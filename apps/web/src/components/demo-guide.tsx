@@ -10,7 +10,7 @@ const STEPS: { title: string; as: string; to: string; go: string; body: ReactNod
     go: "Open wallet setup",
     body: (
       <>
-        Add a person named <b>Olivia</b>, then create the workspace <b>Northwind Studio</b>. Your browser deploys the company token and allowlist
+        Create a demo account named <b>Olivia</b>, then create the workspace <b>Northwind Studio</b>. Your browser deploys the company token and allowlist
         and creates the auditor key. Then run <b>Set up wallet</b>: trustline, allowlist, and registration with a proof made in this tab.
       </>
     ),
@@ -22,7 +22,7 @@ const STEPS: { title: string; as: string; to: string; go: string; body: ReactNod
     go: "Open Treasury",
     body: (
       <>
-        Request <b>3,000</b> tUSDC from the faucet (public), then wrap <b>2,500</b>. Grant the <b>expense operator</b> an allowance of <b>400</b>{" "}
+        Choose <b>Add funds</b>: request <b>5,000</b> tUSDC from the faucet (public), then wrap <b>4,500</b>. Grant the <b>expense operator</b> an allowance of <b>400</b>{" "}
         for 30 days; your balance drops by 400 because the token escrows it.
       </>
     ),
@@ -34,8 +34,8 @@ const STEPS: { title: string; as: string; to: string; go: string; body: ReactNod
     go: "Open People",
     body: (
       <>
-        Create an invite for <b>Ana Ruiz</b> (employee) and one for <b>Priya</b> (auditor). Open Ana's link, choose <b>Join as someone new instead</b>,
-        accept, and run <b>Set up wallet</b>.
+        Choose <b>Invite someone</b> and create an invite for <b>Ana Ruiz</b> (employee), then <b>Invite another</b> for <b>Priya</b> (auditor). Open Ana's
+        link, choose <b>Join as someone new instead</b>, accept, and run <b>Set up wallet</b>.
       </>
     ),
   },
@@ -47,8 +47,8 @@ const STEPS: { title: string; as: string; to: string; go: string; body: ReactNod
     receipts: true,
     body: (
       <>
-        Paste the coffee receipt, choose <b>Read receipt</b>, then <b>Submit claim</b>: the expense operator pays it from its allowance. Then paste
-        the hotel folio, change any field and submit: it goes to review. A claim of 5,000 in equipment is rejected outright.
+        Choose <b>New claim</b>, then <b>Paste receipt text instead</b>. Paste the coffee receipt, choose <b>Read receipt</b>, then <b>Submit claim</b>: the
+        expense operator pays it from its allowance. Then open <b>New claim</b> again with the hotel folio, change any field and submit: it goes to review. A claim of 5,000 in equipment is rejected outright.
       </>
     ),
   },
@@ -59,7 +59,7 @@ const STEPS: { title: string; as: string; to: string; go: string; body: ReactNod
     go: "Open Expenses",
     body: (
       <>
-        Switch to Olivia with <b>Acting as</b>. Under <b>Waiting for your review</b>, choose <b>Approve and pay</b> on the hotel claim: the operator
+        Switch to Olivia with <b>Acting as</b>. Under <b>Needs review</b>, open the hotel claim and choose <b>Approve and pay</b>: the operator
         has only 381.60 left, so it is refused before anything is sent. Then choose <b>Pay from treasury now</b>.
       </>
     ),
@@ -71,7 +71,7 @@ const STEPS: { title: string; as: string; to: string; go: string; body: ReactNod
     go: "Open Payroll",
     body: (
       <>
-        On People, add Ana to payroll at 1,200 a month. On Payroll, prepare <b>December 2026</b>. <b>Pay with payroll operator</b> is refused with no
+        On People, choose <b>Set pay</b> on Ana's row: 1,200 a month. On Payroll, choose <b>Prepare pay run</b> for <b>December 2026</b>. <b>Pay with payroll operator</b> is refused with no
         allowance; choose <b>Pay 1 now from treasury</b>. Then grant the payroll operator 1,500 on Treasury, prepare <b>January 2027</b> and pay it
         with the operator.
       </>
@@ -85,7 +85,7 @@ const STEPS: { title: string; as: string; to: string; go: string; body: ReactNod
     body: (
       <>
         Open Priya's auditor link from People and join as someone new. On Audit, choose <b>Decrypt with auditor key</b>: each payment is decrypted
-        here and matched to its payroll or expense record, and the activity log shows whether its hash chain is intact.
+        here and matched to its payroll or expense record. The line under the title shows whether the log's hash chain is intact.
       </>
     ),
   },
@@ -96,7 +96,7 @@ const STEPS: { title: string; as: string; to: string; go: string; body: ReactNod
     go: "Open My wallet",
     body: (
       <>
-        As Ana, open <b>My wallet</b> and unwrap 100; the unwrapped amount becomes public. As Olivia, on People, <b>Offboard</b> Ana, then{" "}
+        As Ana, open <b>My wallet</b>, choose <b>Withdraw</b> and unwrap 100; the unwrapped amount becomes public. As Olivia, on People, <b>Offboard</b> Ana, then{" "}
         <b>Close account</b> to remove her from the allowlist on chain. After that the token refuses any payment involving her account.
       </>
     ),
@@ -133,7 +133,8 @@ const secondary = `${btn} border border-edge text-ink hover:border-ink-soft hove
  */
 export function DemoGuide({ onClose }: { onClose: () => void }) {
   const [step, setStep] = useState(readStep);
-  const [collapsed, setCollapsed] = useState(false);
+  // On a phone the open guide would cover the page, so it starts as the small pill there.
+  const [collapsed, setCollapsed] = useState(() => window.matchMedia("(max-width: 640px)").matches);
   const [copied, setCopied] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const returnTo = useRef<HTMLElement | null>(null);

@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { Wordmark } from "./components/brand";
 import { DemoGuide } from "./components/demo-guide";
-import { Button, Notice, shortAddr, useAction } from "./components/ui";
+import { Button, Info, Notice, shortAddr, useAction } from "./components/ui";
 import { listIdentities } from "./lib/identity";
 import { useSession, type Role } from "./lib/session";
 import { Audit } from "./pages/audit";
@@ -64,11 +64,13 @@ export function App() {
         <>
           <Route path="/" element={<Landing />} />
           <Route path="/start" element={<Welcome />} />
+          <Route path="/demo" element={<Welcome mode="demo" />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </>
       ) : (
         <>
           <Route path="/start" element={<Navigate to="/" replace />} />
+          <Route path="/demo" element={<Navigate to="/" replace />} />
           <Route path="*" element={<Shell>{workspace ? <WorkspaceRoutes /> : <NoWorkspace />}</Shell>} />
         </>
       )}
@@ -112,7 +114,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const [guided, setGuided] = useState(() => localStorage.getItem("ledgerline.guided") === "1");
   return (
     <div className="min-h-screen md:grid md:grid-cols-[16rem_1fr]">
-      <aside className="starfield relative flex flex-col border-b border-rule bg-rail md:sticky md:top-0 md:h-screen md:overflow-y-auto md:border-r md:border-b-0">
+      <aside className="relative flex flex-col border-b border-rule bg-rail md:sticky md:top-0 md:h-screen md:overflow-y-auto md:border-r md:border-b-0">
         <div className="px-5 pt-5 pb-4">
           <Wordmark />
           {memberships.length > 0 && (
@@ -154,32 +156,18 @@ function Shell({ children }: { children: React.ReactNode }) {
             ))}
           </nav>
         )}
-        <div className="mt-auto border-t border-rule bg-rail/80 px-5 py-4 text-sm">
-          <label className="block text-xs text-ink-soft" htmlFor="person">Acting as</label>
-          <select
-            id="person"
-            className={`${railSelect} mt-1.5`}
-            value={identity?.publicKey ?? ""}
-            onChange={async (e) => {
-              await switchIdentity(e.target.value || null);
-              nav(e.target.value ? "/" : "/start");
+        <div className="mt-auto px-3 py-3">
+          <AccountMenu
+            onSwitch={async (pk) => {
+              await switchIdentity(pk);
+              nav("/");
             }}
-          >
-            {listIdentities().map((i, _, all) => (
-              <option key={i.publicKey} value={i.publicKey}>
-                {i.name}
-                {all.filter((o) => o.name === i.name).length > 1 ? ` (…${i.publicKey.slice(-4)})` : ""}
-              </option>
-            ))}
-            <option value="">Add or switch person…</option>
-          </select>
-          {identity && (
-            <div className="mt-2 flex items-center gap-2 text-xs text-ink-soft">
-              <span className="size-1.5 rounded-full bg-ok shadow-[0_0_6px_var(--color-ok)]" aria-hidden />
-              <span className="tabular-nums">{shortAddr(identity.publicKey)}</span>
-              <span>{identity.kind === "wallet" ? "wallet" : "demo"} · testnet</span>
-            </div>
-          )}
+            onAdd={async () => {
+              const demo = identity?.kind === "demo";
+              await switchIdentity(null);
+              nav(demo ? "/demo" : "/start");
+            }}
+          />
         </div>
       </aside>
       <main className="min-w-0 px-5 py-8 md:px-12 md:py-12">
@@ -218,15 +206,96 @@ function WalletGate({ children }: { children: React.ReactNode }) {
   const registered = workspace.me.onchain_status === "registered";
   return (
     <div className="max-w-xl">
-      <h1 className="text-3xl">Unlock your private balance</h1>
-      <p className="mt-3 text-ink-soft">
-        Amounts on {workspace.name}'s token are encrypted. Your keys for it are derived from one message signature from your wallet, kept in memory
-        on this tab only, and never sent anywhere.
-        {registered ? "" : " This first time your wallet is asked twice, to check it signs consistently before the keys are registered on chain."}
-      </p>
+      <h1 className="flex items-center gap-2 text-3xl">
+        Unlock your private balance
+        <Info label="Why sign?">
+          Amounts on {workspace.name}'s token are encrypted. Your keys for it are derived from one message signature from your wallet, kept in memory on
+          this tab only, and never sent anywhere.
+          {registered ? "" : " This first time your wallet is asked twice, to check it signs consistently before the keys are registered on chain."}
+        </Info>
+      </h1>
+      <p className="mt-3 text-ink-soft">{registered ? "Approve one message in your wallet." : "Approve the same message twice in your wallet."}</p>
       <Button className="mt-6 min-h-11" busy={unlock.busy} onClick={() => unlock.run()}>Sign with your wallet</Button>
       {unlock.error && <div className="mt-4"><Notice tone="error">{unlock.error}</Notice></div>}
     </div>
   );
 }
 
+
+/**
+ * The person menu at the foot of the sidebar: who you are acting as, a switch
+ * between people saved in this browser, and adding another.
+ */
+function AccountMenu({ onSwitch, onAdd }: { onSwitch: (pk: string) => Promise<void>; onAdd: () => Promise<void> }) {
+  const { identity } = useSession();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  if (!identity) return null;
+  const people = listIdentities();
+  const kind = identity.kind === "wallet" ? "Wallet" : "Demo account";
+  return (
+    <div ref={ref} className="relative">
+      {open && (
+        <div role="menu" aria-label="Switch person" className="pop absolute bottom-full left-0 z-30 mb-2 w-full min-w-56 overflow-hidden rounded-xl border border-rule bg-lift p-1.5 shadow-[0_18px_50px_-12px_rgb(0_0_0/0.7)]">
+          {people.map((p) => (
+            <button
+              key={p.publicKey}
+              role="menuitemradio"
+              aria-checked={p.publicKey === identity.publicKey}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-sheet"
+              onClick={async () => {
+                setOpen(false);
+                if (p.publicKey !== identity.publicKey) await onSwitch(p.publicKey);
+              }}
+            >
+              <Avatar name={p.name} />
+              <span className="min-w-0 flex-1 truncate">{p.name}</span>
+              <span className="text-xs text-ink-faint tabular-nums">{p.publicKey.slice(-4)}</span>
+              {p.publicKey === identity.publicKey && <span className="size-1.5 rounded-full bg-intaglio" aria-hidden />}
+            </button>
+          ))}
+          <div className="my-1 border-t border-rule" />
+          <button role="menuitem" className="w-full rounded-lg px-2.5 py-2 text-left text-sm text-ink-soft hover:bg-sheet hover:text-ink" onClick={() => { setOpen(false); void onAdd(); }}>
+            Add or switch person…
+          </button>
+        </div>
+      )}
+      <button
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Acting as ${identity.name}. Switch person`}
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-lift/60"
+      >
+        <Avatar name={identity.name} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[11px] text-ink-faint">Acting as</span>
+          <span className="block truncate text-sm font-medium">{identity.name}</span>
+        </span>
+        <span className="text-right text-[11px] leading-tight text-ink-faint">
+          {kind}
+          <span className="block tabular-nums">{shortAddr(identity.publicKey)}</span>
+        </span>
+      </button>
+    </div>
+  );
+}
+
+function Avatar({ name }: { name: string }) {
+  return (
+    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-seal-soft text-xs font-semibold text-seal" aria-hidden>
+      {name.trim().charAt(0).toUpperCase()}
+    </span>
+  );
+}

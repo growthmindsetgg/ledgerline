@@ -292,3 +292,15 @@ table.chain tbody tr:last-child td:first-child::before {
     scroll-behavior: auto !important;
   }
 }
+
+/* Sheets (modal and drawer) and popovers: one short motion that shows where they came from. */
+.sheet[open] { display: block; }
+.sheet-center[open] > div { animation: sheet-in 160ms cubic-bezier(.2,.8,.2,1); }
+.sheet-side { margin-right: 0; margin-top: 0; }
+.sheet-side[open] > div { animation: drawer-in 200ms cubic-bezier(.2,.8,.2,1); }
+.pop { animation: sheet-in 120ms ease-out; }
+@keyframes sheet-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+@keyframes drawer-in { from { opacity: .4; transform: translateX(24px); } }
+@media (prefers-reduced-motion: reduce) {
+  .sheet-center[open] > div, .sheet-side[open] > div, .pop { animation: none; }
+}

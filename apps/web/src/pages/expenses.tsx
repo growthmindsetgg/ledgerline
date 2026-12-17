@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { Amount, Button, Field, Input, Notice, PageHeader, Section, Select, StatusPill, TxLink, inputCls, useAction } from "../components/ui";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Amount, Button, Card, Field, Info, Input, Notice, PageHeader, Select, Sheet, StatusPill, Tabs, TxLink, inputCls, useAction } from "../components/ui";
 import { api } from "../lib/api";
 import { can, useSession } from "../lib/session";
 
@@ -13,10 +13,19 @@ interface Expense {
 }
 interface Extraction { vendor: string | null; amount: string | null; date: string | null; category: string; description: string | null; confidence: number; source: string; model?: string; notes?: string }
 interface Policy { category: string; perClaimMax: string; monthlyMax: string; receiptRequiredOver: string; autoApproveUnder: string }
+type SubmitResult = { status: string; summary: string; checks: Check[] };
+type TabId = "review" | "all";
 
 export function Expenses() {
   const { workspace, user } = useSession();
   const [items, setItems] = useState<Expense[]>([]);
+  const [claimOpen, setClaimOpen] = useState(false);
+  const [policyOpen, setPolicyOpen] = useState(false);
+  const [result, setResult] = useState<SubmitResult | null>(null);
+  const [picked, setPicked] = useState<TabId | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [keptId, setKeptId] = useState<string | null>(null);
+  const [rejecting, setRejecting] = useState<Expense | null>(null);
   const ws = workspace?.id;
   const load = useCallback(async () => {
     if (ws) setItems(await api<Expense[]>(`/api/workspaces/${ws}/expenses`));
@@ -33,34 +42,146 @@ export function Expenses() {
   const reviewer = can(workspace, "owner", "manager");
   const queue = items.filter((e) => e.status === "flagged" && e.employee_user_id !== user.id);
   const canClaim = workspace.me.role !== "auditor" && workspace.me.onchain_status === "registered";
+  const isOwner = workspace.me.role === "owner";
+  const tab: TabId = picked ?? (queue.length ? "review" : "all");
+  // A claim just approved leaves the queue; keep it on the review tab so its payment outcome and fallbacks stay in view.
+  const rows = reviewer && tab === "review" ? items.filter((e) => queue.includes(e) || e.id === keptId) : items;
+  const newClaim = (
+    <Button onClick={() => { setResult(null); setClaimOpen(true); }}>New claim</Button>
+  );
 
   return (
     <div>
       <PageHeader
         title="Expenses"
-        lede="Upload a receipt and the assistant fills in the claim. Your company's policy, not the assistant, decides what happens next."
+        help="Upload a receipt and the assistant fills in the claim. Your company's policy, not the assistant, decides what happens."
+        actions={
+          (isOwner || canClaim) && (
+            <>
+              {isOwner && <Button variant="quiet" onClick={() => setPolicyOpen(true)}>Spending policy</Button>}
+              {canClaim && newClaim}
+            </>
+          )
+        }
       />
-      {canClaim && <SubmitExpense onDone={load} />}
-      {reviewer && (
-        <Section title="Waiting for your review" aside={<span className="text-sm text-ink-soft">{queue.length} open</span>}>
-          {queue.length === 0 ? <p className="text-ink-soft">Nothing to review.</p> : queue.map((e) => <ExpenseRow key={e.id} e={e} reviewer onDone={load} />)}
-        </Section>
+
+      {result && (
+        <div className="mb-6">
+          <Notice tone={result.status === "rejected" ? "error" : result.status === "approved" ? "ok" : "info"}>
+            {result.summary.replace(/\.?$/, ".")}
+            {result.status === "approved" && " The expense operator is paying it now."}
+          </Notice>
+        </div>
       )}
-      <Section title={reviewer ? "All claims" : "My claims"}>
-        {items.length === 0 ? <p className="text-ink-soft">No claims yet.</p> : items.map((e) => <ExpenseRow key={e.id} e={e} reviewer={reviewer && e.employee_user_id !== user.id} onDone={load} />)}
-      </Section>
-      {workspace.me.role === "owner" && <PolicyEditor />}
+
+      {reviewer && (
+        <div className="mb-4">
+          <Tabs<TabId>
+            label="Claims"
+            value={tab}
+            onChange={(t) => {
+              setPicked(t);
+              setKeptId(null);
+            }}
+            items={[
+              { id: "review", label: "Needs review", count: queue.length },
+              { id: "all", label: "All claims" },
+            ]}
+          />
+        </div>
+      )}
+
+      {rows.length === 0 ? (
+        <Card>
+          {reviewer && tab === "review" ? (
+            <p className="text-ink-soft">Nothing to review.</p>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <p className="text-ink-soft">{canClaim ? "No claims yet. Upload a receipt to start one." : "No claims yet."}</p>
+              {canClaim && newClaim}
+            </div>
+          )}
+        </Card>
+      ) : (
+        <Card flush className="overflow-x-auto">
+          <table className="w-full min-w-[38rem] border-collapse text-sm">
+            <thead>
+              <tr className="text-left text-xs font-medium text-ink-faint">
+                <th className="py-3 pr-4 pl-5 font-medium">Vendor</th>
+                <th className="py-3 pr-4 font-medium">Date</th>
+                <th className="py-3 pr-4 font-medium">Category</th>
+                <th className="py-3 pr-4 text-right font-medium">Amount</th>
+                <th className="py-3 pr-5 font-medium">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((e) => (
+                <ExpenseRow
+                  key={e.id}
+                  e={e}
+                  showEmployee={e.employee_user_id !== user.id}
+                  reviewer={reviewer && e.employee_user_id !== user.id}
+                  open={openId === e.id}
+                  onToggle={() => setOpenId((id) => (id === e.id ? null : e.id))}
+                  onApproved={() => {
+                    setPicked(tab);
+                    setKeptId(e.id);
+                    setOpenId(e.id);
+                  }}
+                  onReject={() => setRejecting(e)}
+                  onDone={load}
+                />
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+
+      {canClaim && (
+        <SubmitExpense
+          open={claimOpen}
+          onClose={() => setClaimOpen(false)}
+          onSubmitted={(r) => {
+            setResult(r);
+            setClaimOpen(false);
+          }}
+          onDone={load}
+        />
+      )}
+      <RejectSheet e={rejecting} onClose={() => setRejecting(null)} onDone={load} />
+      {isOwner && (
+        <Sheet
+          side
+          open={policyOpen}
+          onClose={() => setPolicyOpen(false)}
+          title="Spending policy"
+          description={
+            <>
+              Limits per category. Set auto-approve to 0 to review everything.
+              <span className="mt-1 flex items-center gap-1">
+                <Info label="How the spending policy works">
+                Claims over a per-claim or monthly limit are rejected outright. Claims under the auto-approve amount that pass every check are paid by
+                  the expense operator without review, within its on-chain allowance. Set auto-approve to 0 to review everything.
+                </Info>
+                <span className="text-xs">How the policy works</span>
+              </span>
+            </>
+          }
+        >
+          <PolicyEditor />
+        </Sheet>
+      )}
     </div>
   );
 }
 
-function SubmitExpense({ onDone }: { onDone: () => Promise<void> }) {
+function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: boolean; onClose: () => void; onSubmitted: (r: SubmitResult) => void; onDone: () => Promise<void> }) {
   const { workspace } = useSession();
   const [file, setFile] = useState<File | null>(null);
   const [text, setText] = useState("");
+  const [pasteOpen, setPasteOpen] = useState(false);
   const [proposal, setProposal] = useState<{ uploadId: string; duplicate: boolean; extraction: Extraction } | null>(null);
   const [form, setForm] = useState({ vendor: "", amount: "", date: "", category: "other", description: "" });
-  const [result, setResult] = useState<{ status: string; summary: string; checks: Check[] } | null>(null);
 
   const extract = useAction(async () => {
     const fd = new FormData();
@@ -68,74 +189,120 @@ function SubmitExpense({ onDone }: { onDone: () => Promise<void> }) {
     if (text.trim()) fd.append("text", text);
     const r = await api<{ uploadId: string; duplicate: boolean; extraction: Extraction }>(`/api/workspaces/${workspace!.id}/expenses/extract`, { body: fd });
     setProposal(r);
-    setResult(null);
     const x = r.extraction;
     setForm({ vendor: x.vendor ?? "", amount: x.amount ?? "", date: x.date ?? "", category: x.category, description: x.description ?? "" });
   });
   const submit = useAction(async () => {
-    const r = await api<{ status: string; summary: string; checks: Check[] }>(`/api/workspaces/${workspace!.id}/expenses`, {
+    const r = await api<SubmitResult>(`/api/workspaces/${workspace!.id}/expenses`, {
       body: { uploadId: proposal?.uploadId, ...form, description: form.description || undefined },
     });
-    setResult(r);
     setForm({ vendor: "", amount: "", date: "", category: "other", description: "" });
     setProposal(null);
     setFile(null);
     setText("");
+    setPasteOpen(false);
+    onSubmitted(r);
     await onDone();
   });
   const x = proposal?.extraction;
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const showPaste = pasteOpen || text.length > 0;
+  const close = () => {
+    // The file input remounts empty when the drawer reopens, so drop the file it no longer shows.
+    setFile(null);
+    onClose();
+  };
+  const source = x ? (x.source === "claude" ? "Read by Claude" : x.source === "rules" ? "Read by the built-in text parser" : "Not read automatically") : "";
 
   return (
-    <Section title="New claim">
-      <div className="grid gap-8 rounded-2xl border border-rule bg-sheet/60 p-5 sm:p-6 lg:grid-cols-2 lg:gap-0">
-        <form onSubmit={(e) => { e.preventDefault(); void extract.run(); }} className="space-y-4 lg:border-r lg:border-rule lg:pr-8">
-          <Field label="Receipt" hint="Image, PDF or text file, up to 8 MB">
-            <input type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="block w-full text-sm text-ink-soft file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-edge file:bg-lift file:px-3 file:py-1.5 file:text-sm file:text-ink hover:file:border-ink-soft" />
-          </Field>
-          <Field label="Or paste the receipt text">
+    <Sheet
+      side
+      open={open}
+      onClose={close}
+      title="New claim"
+      description="Add a receipt, check the fields, then submit."
+      footer={
+        <>
+          <Button type="button" variant="quiet" onClick={close}>Cancel</Button>
+          <Button type="submit" form="new-claim-form" busy={submit.busy} disabled={!form.vendor || !(Number(form.amount) > 0) || !form.date}>Submit claim</Button>
+        </>
+      }
+    >
+      <form onSubmit={(e) => { e.preventDefault(); void extract.run(); }} className="space-y-4">
+        <Field label="Receipt" hint="Image, PDF or text file, up to 8 MB">
+          <input type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="block w-full text-sm text-ink-soft file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-edge file:bg-lift file:px-3 file:py-1.5 file:text-sm file:text-ink hover:file:border-ink-soft" />
+        </Field>
+        {showPaste ? (
+          <Field label="Receipt text">
             <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} className={`${inputCls} font-mono text-[13px] leading-relaxed`} placeholder={"Blue Bottle Coffee\n2026-12-15\nTOTAL $18.40"} />
           </Field>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-3">
           <Button busy={extract.busy} disabled={!file && !text.trim()}>Read receipt</Button>
-          {extract.error && <Notice tone="error">{extract.error}</Notice>}
-        </form>
+          <button
+            type="button"
+            onClick={() => {
+              if (showPaste) setText("");
+              setPasteOpen(!showPaste);
+            }}
+            className="text-sm text-intaglio underline decoration-intaglio/35 underline-offset-[3px] hover:decoration-intaglio"
+          >
+            {showPaste ? "Remove pasted text" : "Paste receipt text instead"}
+          </button>
+        </div>
+        {extract.error && <Notice tone="error">{extract.error}</Notice>}
+      </form>
 
-        <form onSubmit={(e) => { e.preventDefault(); void submit.run(); }} className="space-y-4 lg:pl-8">
-          {x && (
-            <Notice tone={x.confidence >= 0.8 ? "ok" : "info"}>
-              {x.source === "claude" ? `Read by Claude (${x.model ?? "model"})` : x.source === "rules" ? "Read by the built-in text parser" : "Not read automatically"}, confidence {Math.round(x.confidence * 100)}%.
-              {x.notes ? ` ${x.notes}.` : ""} Check the fields; changing any of them sends the claim to a reviewer.
-              {proposal?.duplicate && <strong className="block text-alert">This receipt was already claimed.</strong>}
-            </Notice>
-          )}
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Vendor"><Input value={form.vendor} onChange={set("vendor")} /></Field>
-            <Field label="Amount (USD)"><Input inputMode="decimal" value={form.amount} onChange={set("amount")} placeholder="0.00" /></Field>
-            <Field label="Date"><Input type="date" value={form.date} onChange={set("date")} /></Field>
-            <Field label="Category"><Select value={form.category} onChange={set("category")}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</Select></Field>
+      <form id="new-claim-form" onSubmit={(e) => { e.preventDefault(); void submit.run(); }} className="mt-6 space-y-4 border-t border-rule pt-6">
+        {x && (
+          <div className="space-y-1.5 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`rounded-full px-2 py-0.5 text-xs font-medium tabular-nums ring-1 ring-inset ${x.confidence >= 0.8 ? "bg-ok-soft text-ok ring-ok/25" : "bg-lift text-ink-soft ring-edge/40"}`}>
+                {Math.round(x.confidence * 100)}% confidence
+              </span>
+              <span className="text-ink-soft">Changing any field sends the claim to a reviewer.</span>
+            </div>
+            <p className="text-xs text-ink-faint">
+              {source}{x.source === "claude" ? ` (${x.model ?? "model"})` : ""}.{x.notes ? ` ${x.notes}.` : ""}
+            </p>
+            {proposal?.duplicate && <p className="font-medium text-alert">This receipt was already claimed.</p>}
           </div>
-          <Field label="What was it for?"><Input value={form.description} onChange={set("description")} maxLength={200} /></Field>
-          <Button busy={submit.busy} disabled={!form.vendor || !(Number(form.amount) > 0) || !form.date}>Submit claim</Button>
-          {submit.error && <Notice tone="error">{submit.error}</Notice>}
-          {result && (
-            <Notice tone={result.status === "rejected" ? "error" : result.status === "approved" ? "ok" : "info"}>
-              {result.summary.replace(/\.?$/, ".")}
-              {result.status === "approved" && " The expense operator is paying it now."}
-            </Notice>
-          )}
-        </form>
-      </div>
-    </Section>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Vendor"><Input value={form.vendor} onChange={set("vendor")} /></Field>
+          <Field label="Amount (USD)"><Input inputMode="decimal" value={form.amount} onChange={set("amount")} placeholder="0.00" /></Field>
+          <Field label="Date"><Input type="date" value={form.date} onChange={set("date")} /></Field>
+          <Field label="Category"><Select value={form.category} onChange={set("category")}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</Select></Field>
+        </div>
+        <Field label="What was it for?"><Input value={form.description} onChange={set("description")} maxLength={200} /></Field>
+        {submit.error && <Notice tone="error">{submit.error}</Notice>}
+      </form>
+    </Sheet>
   );
 }
 
-function ExpenseRow({ e, reviewer, onDone }: { e: Expense; reviewer: boolean; onDone: () => Promise<void> }) {
+function ExpenseRow({
+  e,
+  reviewer,
+  showEmployee,
+  open,
+  onToggle,
+  onApproved,
+  onReject,
+  onDone,
+}: {
+  e: Expense;
+  reviewer: boolean;
+  showEmployee: boolean;
+  open: boolean;
+  onToggle: () => void;
+  onApproved: () => void;
+  onReject: () => void;
+  onDone: () => Promise<void>;
+}) {
   const { workspace, wallet } = useSession();
-  const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState("");
   const base = `/api/workspaces/${workspace!.id}/expenses/${e.id}`;
-  const approve = useAction(async () => { await api(`${base}/approve`, { body: {} }); await onDone(); });
-  const reject = useAction(async () => { await api(`${base}/reject`, { body: { reason } }); await onDone(); });
+  const approve = useAction(async () => { await api(`${base}/approve`, { body: {} }); onApproved(); await onDone(); });
   const retry = useAction(async () => { await api(`${base}/pay`, { method: "POST" }); await onDone(); });
   const payDirect = useAction(async () => {
     const members = await api<{ user_id: string; stellar_address: string }[]>(`/api/workspaces/${workspace!.id}/members`);
@@ -144,54 +311,119 @@ function ExpenseRow({ e, reviewer, onDone }: { e: Expense; reviewer: boolean; on
     await api(`${base}/paid`, { body: { tx } });
     await onDone();
   });
-  const err = approve.error ?? reject.error ?? retry.error ?? payDirect.error;
+  const err = approve.error ?? retry.error ?? payDirect.error;
+  const source = { manual: "manual entry", rules: "the built-in parser", claude: "Claude", none: "manual entry" }[e.ai_source] ?? e.ai_source;
+  const receipt = e.file_name === "pasted-text.txt" ? "pasted as text" : (e.file_name ?? "none");
+  const detailsId = `claim-${e.id}`;
+
   return (
-    <div className={`border-b border-rule ${open ? "bg-sheet/50" : ""}`}>
-      <button className="grid w-full grid-cols-[1fr_auto] items-baseline gap-x-4 gap-y-1 rounded-md px-2 py-3 text-left transition-colors hover:bg-lift/40 sm:grid-cols-[1fr_auto_auto]" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span>
-          <span className="font-medium">{e.vendor}</span> <span className="text-sm text-ink-soft">{e.category} · {e.expense_date} · {e.employee_name}</span>
-        </span>
-        <Amount units={e.amount} className="font-medium" />
-        <span className="col-start-2 justify-self-end sm:col-start-auto"><StatusPill status={e.status} /></span>
-      </button>
+    <Fragment>
+      <tr onClick={onToggle} className={`cursor-pointer border-t border-rule/70 transition-colors hover:bg-lift/40 ${open ? "bg-lift/30" : ""}`}>
+        <td className="py-3 pr-4 pl-5">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={detailsId}
+            onClick={(ev) => { ev.stopPropagation(); onToggle(); }}
+            className="text-left font-medium text-ink focus-visible:outline-2 focus-visible:outline-intaglio"
+          >
+            {e.vendor}
+          </button>
+          {showEmployee && <div className="text-xs text-ink-faint">{e.employee_name}</div>}
+        </td>
+        <td className="py-3 pr-4 whitespace-nowrap text-ink-soft tabular-nums">{e.expense_date}</td>
+        <td className="py-3 pr-4 text-ink-soft capitalize">{e.category}</td>
+        <td className="py-3 pr-4 text-right font-medium"><Amount units={e.amount} /></td>
+        <td className="py-3 pr-5"><StatusPill status={e.status} /></td>
+      </tr>
       {open && (
-        <div className="grid gap-4 px-2 pt-1 pb-4 text-sm md:grid-cols-2">
-          <div>
-            <div className="text-ink-soft">{e.decision_reason}</div>
-            {e.payment_error && e.status !== "paid" && <div className="mt-1 text-alert">{e.payment_error}</div>}
-            <ul className="mt-2 space-y-1">
-              {e.checks.map((c) => (
-                <li key={c.rule} className="flex gap-2">
-                  <span className={c.pass ? "text-ok" : c.severity === "hard" ? "text-alert" : "text-seal"} aria-label={c.pass ? "passed" : "failed"}>{c.pass ? "✓" : c.severity === "hard" ? "✕" : "!"}</span>
-                  <span>{c.detail}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div className="space-y-2">
-            <div className="text-ink-soft">
-              Fields from {{ manual: "manual entry", rules: "the built-in parser", claude: "Claude", none: "manual entry" }[e.ai_source] ?? e.ai_source}{e.edited ? ", edited by the employee" : ""}; receipt {e.file_name === "pasted-text.txt" ? "pasted as text" : (e.file_name ?? "none")}.
-              {e.decided_by_name && ` Decided by ${e.decided_by_name}.`}
+        <tr id={detailsId} className="bg-lift/30">
+          <td colSpan={5} className="px-5 pt-1 pb-5">
+            <div className="grid gap-5 md:grid-cols-2">
+              <div>
+                {e.decision_reason && <p className="text-ink">{e.decision_reason}</p>}
+                {e.payment_error && e.status !== "paid" && <p className="mt-1 text-alert">{e.payment_error}</p>}
+                {e.checks.length > 0 && (
+                  <ul className="mt-3 space-y-1.5">
+                    {e.checks.map((c) => (
+                      <li key={c.rule} className="flex gap-2">
+                        <span className={c.pass ? "text-ok" : c.severity === "hard" ? "text-alert" : "text-seal"} aria-label={c.pass ? "passed" : "failed"}>{c.pass ? "✓" : c.severity === "hard" ? "✕" : "!"}</span>
+                        <span className="text-ink-soft">{c.detail}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="space-y-3">
+                <p className="text-xs leading-relaxed text-ink-faint">
+                  Fields from {source}{e.edited ? ", edited by the employee" : ""}. Receipt {receipt}.
+                  {e.decided_by_name && ` Decided by ${e.decided_by_name}.`}
+                </p>
+                {e.tx_hash && <p>Paid by {e.paid_via}: <TxLink hash={e.tx_hash} label="view transaction" /></p>}
+                {reviewer && e.status === "flagged" && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button onClick={() => approve.run()} busy={approve.busy}>Approve and pay</Button>
+                    <Button variant="danger" onClick={onReject}>Reject</Button>
+                  </div>
+                )}
+                {reviewer && (e.status === "approved" || e.status === "failed") && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="quiet" onClick={() => retry.run()} busy={retry.busy}>Pay with expense operator</Button>
+                    {workspace!.me.role === "owner" && <Button variant="quiet" onClick={() => payDirect.run()} busy={payDirect.busy}>Pay from treasury now</Button>}
+                  </div>
+                )}
+                {err && <Notice tone="error">{err}</Notice>}
+              </div>
             </div>
-            {e.tx_hash && <div>Paid by {e.paid_via}: <TxLink hash={e.tx_hash} label="view transaction" /></div>}
-            {reviewer && e.status === "flagged" && (
-              <div className="flex flex-wrap items-end gap-2">
-                <Button onClick={() => approve.run()} busy={approve.busy}>Approve and pay</Button>
-                <Input className="w-48" placeholder="Reason to reject" value={reason} onChange={(ev) => setReason(ev.target.value)} />
-                <Button variant="danger" onClick={() => reject.run()} busy={reject.busy} disabled={reason.trim().length < 2}>Reject</Button>
-              </div>
-            )}
-            {reviewer && (e.status === "approved" || e.status === "failed") && (
-              <div className="flex flex-wrap gap-2">
-                <Button variant="quiet" onClick={() => retry.run()} busy={retry.busy}>Pay with expense operator</Button>
-                {workspace!.me.role === "owner" && <Button variant="quiet" onClick={() => payDirect.run()} busy={payDirect.busy}>Pay from treasury now</Button>}
-              </div>
-            )}
-            {err && <Notice tone="error">{err}</Notice>}
-          </div>
-        </div>
+          </td>
+        </tr>
       )}
-    </div>
+    </Fragment>
+  );
+}
+
+function RejectSheet({ e, onClose, onDone }: { e: Expense | null; onClose: () => void; onDone: () => Promise<void> }) {
+  const { workspace } = useSession();
+  const [reason, setReason] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  // Runs after the Sheet has opened its dialog, so focus lands in the reason field rather than on Close.
+  useEffect(() => {
+    if (e) field.current?.focus();
+  }, [e]);
+  const reject = useAction(async (id: string) => {
+    await api(`/api/workspaces/${workspace!.id}/expenses/${id}/reject`, { body: { reason } });
+    await onDone();
+    return true;
+  });
+  const close = () => {
+    setReason("");
+    reject.setError(null);
+    onClose();
+  };
+  const go = async () => {
+    if (!e || reason.trim().length < 2) return;
+    if (await reject.run(e.id)) close();
+  };
+  return (
+    <Sheet
+      open={e !== null}
+      onClose={close}
+      title="Reject claim"
+      description={e ? `${e.vendor}, ${e.expense_date}` : undefined}
+      footer={
+        <>
+          <Button type="button" variant="quiet" onClick={close}>Cancel</Button>
+          <Button type="submit" form="reject-claim-form" variant="danger" busy={reject.busy} disabled={reason.trim().length < 2}>Reject</Button>
+        </>
+      }
+    >
+      <form id="reject-claim-form" onSubmit={(ev) => { ev.preventDefault(); void go(); }} className="space-y-4">
+        <Field label="Reason">
+          <input ref={field} className={inputCls} placeholder="Reason to reject" value={reason} onChange={(ev) => setReason(ev.target.value)} />
+        </Field>
+        {reject.error && <Notice tone="error">{reject.error}</Notice>}
+      </form>
+    </Sheet>
   );
 }
 
@@ -202,32 +434,36 @@ function PolicyEditor() {
   useEffect(() => {
     void load();
   }, [load]);
-  return (
-    <Section title="Spending policy">
-      <p className="mb-3 max-w-2xl text-sm text-ink-soft">
-        Claims over a per-claim or monthly limit are rejected outright. Claims under the auto-approve amount that pass every check are paid by the
-        expense operator without review, within its on-chain allowance. Set auto-approve to 0 to review everything.
-      </p>
-      <div className="table-wrap"><table className="ledger min-w-[40rem]">
-        <thead><tr><th>Category</th><th className="num">Per claim</th><th className="num">Per month</th><th className="num">Receipt over</th><th className="num">Auto-approve under</th><th /></tr></thead>
-        <tbody>{rows.map((p) => <PolicyRow key={p.category} p={p} onDone={load} />)}</tbody>
-      </table></div>
-    </Section>
-  );
+  return <div className="divide-y divide-rule/70">{rows.map((p) => <PolicyRow key={p.category} p={p} onDone={load} />)}</div>;
 }
+
+const POLICY_FIELDS = [
+  ["perClaimMax", "Per claim"],
+  ["monthlyMax", "Per month"],
+  ["receiptRequiredOver", "Receipt over"],
+  ["autoApproveUnder", "Auto-approve under"],
+] as const;
 
 function PolicyRow({ p, onDone }: { p: Policy; onDone: () => Promise<void> }) {
   const { workspace } = useSession();
   const fmt = (u: string) => (Number(BigInt(u)) / 1e7).toString();
   const [v, setV] = useState({ perClaimMax: fmt(p.perClaimMax), monthlyMax: fmt(p.monthlyMax), receiptRequiredOver: fmt(p.receiptRequiredOver), autoApproveUnder: fmt(p.autoApproveUnder) });
   const save = useAction(async () => { await api(`/api/workspaces/${workspace!.id}/expense-policies/${p.category}`, { method: "PUT", body: v }); await onDone(); });
-  const cell = (k: keyof typeof v) => (
-    <td className="num"><Input className="ml-auto max-w-28 min-w-20 text-right" inputMode="decimal" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value.replace(/[^\d.]/g, "") })} /></td>
-  );
   return (
-    <tr className="[&>td]:align-middle">
-      <td className="font-medium capitalize">{p.category}</td>{cell("perClaimMax")}{cell("monthlyMax")}{cell("receiptRequiredOver")}{cell("autoApproveUnder")}
-      <td className="text-right"><Button variant="quiet" className="px-2.5 py-1 text-xs" busy={save.busy} onClick={() => save.run()}>Save</Button>{save.error && <div className="text-xs text-alert">{save.error}</div>}</td>
-    </tr>
+    <div className="py-5 first:pt-1">
+      <div className="mb-3 flex items-center justify-between gap-4">
+        <h3 className="text-sm font-medium capitalize">{p.category}</h3>
+        <Button variant="quiet" className="min-h-8 px-3 py-1 text-xs" busy={save.busy} onClick={() => save.run()}>Save</Button>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        {POLICY_FIELDS.map(([k, label]) => (
+          <label key={k} className="block">
+            <span className="text-xs text-ink-soft">{label}</span>
+            <Input className="mt-1 text-right" inputMode="decimal" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value.replace(/[^\d.]/g, "") })} />
+          </label>
+        ))}
+      </div>
+      {save.error && <p className="mt-2 text-xs text-alert">{save.error}</p>}
+    </div>
   );
 }

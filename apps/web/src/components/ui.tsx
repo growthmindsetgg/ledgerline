@@ -1,4 +1,4 @@
-import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
 import { InsufficientBalanceError, TESTNET, formatAmount } from "@ledgerline/core";
 
 export function Button({
@@ -59,9 +59,9 @@ export function Sealed({ units, label = "sealed on chain" }: { units?: bigint | 
     );
   }
   return (
-    <span className="unseal inline-flex items-baseline gap-1.5 tabular-nums" title="Decrypted in this browser">
+    <span className="unseal inline-flex items-baseline gap-1.5 tabular-nums" title="Encrypted on chain, decrypted in this browser">
       {formatAmount(units)}
-      <span className="text-xs font-normal tracking-normal text-seal">decrypted here</span>
+      <LockIcon className="size-[0.7em] shrink-0 self-center text-seal" />
     </span>
   );
 }
@@ -106,11 +106,14 @@ export function StatusPill({ status }: { status: string }) {
   );
 }
 
-export function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+export function Section({ title, help, aside, children }: { title: string; help?: ReactNode; aside?: ReactNode; children: ReactNode }) {
   return (
     <section className="mt-12 first:mt-0">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-rule pb-2.5">
-        <h2>{title}</h2>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h2 className="flex items-center gap-1.5">
+          {title}
+          {help ? <Info label={`About ${title}`}>{help}</Info> : null}
+        </h2>
         {aside}
       </div>
       {children}
@@ -118,16 +121,184 @@ export function Section({ title, aside, children }: { title: string; aside?: Rea
   );
 }
 
-export function PageHeader({ title, lede, actions }: { title: string; lede?: ReactNode; actions?: ReactNode }) {
+/** Page title, an optional one-line subtitle, an optional "?" explanation, and the page's actions. */
+export function PageHeader({ title, lede, help, actions }: { title: string; lede?: ReactNode; help?: ReactNode; actions?: ReactNode }) {
   return (
-    <header className="mb-10 flex flex-wrap items-end justify-between gap-4">
+    <header className="mb-9 flex flex-wrap items-end justify-between gap-4">
       <div className="max-w-2xl">
-        <h1>{title}</h1>
-        {lede ? <p className="mt-3 max-w-[62ch] text-[1.02rem] leading-relaxed text-ink-soft">{lede}</p> : null}
+        <h1 className="flex items-center gap-2">
+          {title}
+          {help ? <Info label={`About ${title}`}>{help}</Info> : null}
+        </h1>
+        {lede ? <p className="mt-2 text-[0.95rem] text-ink-soft">{lede}</p> : null}
       </div>
-      {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </header>
   );
+}
+
+export function LockIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" className={className} aria-hidden>
+      <rect x="3" y="7" width="10" height="7" rx="1.6" />
+      <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+    </svg>
+  );
+}
+
+/** A small "?" button that reveals an explanation. Closes on Escape, outside click or a second press. */
+export function Info({ label, children, align = "start" }: { label: string; children: ReactNode; align?: "start" | "end" }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
+  const ref = useRef<HTMLSpanElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  // Fixed positioning, clamped to the viewport, so scrolling containers and dialogs never clip it.
+  const place = () => {
+    const r = btn.current?.getBoundingClientRect();
+    if (!r) return;
+    const width = Math.min(352, window.innerWidth - 24);
+    const preferred = align === "end" ? r.right - width : r.left - 8;
+    setPos({ top: r.bottom + 8, left: Math.max(12, Math.min(preferred, window.innerWidth - width - 12)), width });
+  };
+  useEffect(() => {
+    if (!open) return;
+    place();
+    const onMove = () => setOpen(false);
+    window.addEventListener("resize", onMove);
+    window.addEventListener("scroll", onMove, true);
+    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("resize", onMove);
+      window.removeEventListener("scroll", onMove, true);
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  return (
+    <span ref={ref} className="relative inline-flex align-middle text-base font-normal tracking-normal">
+      <button
+        ref={btn}
+        type="button"
+        aria-label={label}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((o) => !o)}
+        className="grid size-6 place-items-center rounded-full text-ink-faint transition-colors hover:bg-lift hover:text-ink focus-visible:outline-2 focus-visible:outline-intaglio"
+      >
+        <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+          <circle cx="8" cy="8" r="6.25" />
+          <path d="M6.4 6.3a1.7 1.7 0 0 1 3.2.6c0 1.1-1.6 1.4-1.6 2.4" strokeLinecap="round" />
+          <circle cx="8" cy="11.4" r=".55" fill="currentColor" stroke="none" />
+        </svg>
+      </button>
+      {open && pos ? (
+        <span
+          id={id}
+          role="note"
+          style={{ top: pos.top, left: pos.left, width: pos.width }}
+          className="pop fixed z-[60] block rounded-xl border border-rule bg-lift p-4 text-left text-sm leading-relaxed text-ink-soft shadow-[0_18px_50px_-12px_rgb(0_0_0/0.7)]"
+        >
+          {children}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/**
+ * A modal sheet built on <dialog>: focus is trapped, Escape closes, the page
+ * behind is inert. `side` slides it in from the right as a drawer.
+ */
+export function Sheet({
+  open,
+  onClose,
+  title,
+  description,
+  side = false,
+  children,
+  footer,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  description?: ReactNode;
+  side?: boolean;
+  children: ReactNode;
+  footer?: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
+  return (
+    <dialog
+      ref={ref}
+      onClose={onClose}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onMouseDown={(e) => e.target === ref.current && onClose()}
+      aria-labelledby={titleId}
+      className={`sheet m-0 max-h-none bg-transparent p-0 text-ink backdrop:bg-[#03050d]/70 backdrop:backdrop-blur-[2px] ${
+        side ? "sheet-side ml-auto h-dvh w-full max-w-[30rem]" : "sheet-center mx-auto mt-[12vh] w-[calc(100%-2rem)] max-w-lg"
+      }`}
+    >
+      {open ? (
+        <div className={`flex flex-col border border-rule bg-sheet shadow-[0_30px_80px_-20px_rgb(0_0_0/0.8)] ${side ? "h-full border-y-0 border-r-0" : "max-h-[76vh] rounded-2xl"}`}>
+          <div className="flex items-start justify-between gap-4 px-6 pt-5 pb-4">
+            <div>
+              <h2 id={titleId} className="text-lg">{title}</h2>
+              {description ? <p className="mt-1 text-sm text-ink-soft">{description}</p> : null}
+            </div>
+            <button type="button" onClick={onClose} aria-label="Close" className="-mr-2 grid size-9 shrink-0 place-items-center rounded-lg text-ink-soft hover:bg-lift hover:text-ink">
+              <svg viewBox="0 0 16 16" className="size-4" stroke="currentColor" strokeWidth="1.6" aria-hidden><path d="M4 4l8 8M12 4l-8 8" /></svg>
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">{children}</div>
+          {footer ? <div className="flex flex-wrap justify-end gap-2 border-t border-rule px-6 py-4">{footer}</div> : null}
+        </div>
+      ) : null}
+    </dialog>
+  );
+}
+
+/** Segmented tabs. Purely visual state: the caller renders the selected panel. */
+export function Tabs<T extends string>({ value, onChange, items, label }: { value: T; onChange: (v: T) => void; items: { id: T; label: string; count?: number }[]; label: string }) {
+  return (
+    <div role="tablist" aria-label={label} className="inline-flex rounded-xl border border-rule bg-rail/60 p-1">
+      {items.map((it) => {
+        const on = it.id === value;
+        return (
+          <button
+            key={it.id}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            onClick={() => onChange(it.id)}
+            className={`inline-flex min-h-9 items-center gap-2 rounded-lg px-3.5 text-sm transition-colors ${on ? "bg-lift font-medium text-ink shadow-[inset_0_1px_0_rgb(255_255_255/0.05)]" : "text-ink-soft hover:text-ink"}`}
+          >
+            {it.label}
+            {it.count ? <span className={`rounded-full px-1.5 text-xs tabular-nums ${on ? "bg-intaglio text-[#1a1405]" : "bg-lift text-ink-soft"}`}>{it.count}</span> : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A quiet card surface for grouping, with optional padding off for tables. */
+export function Card({ children, className = "", flush = false }: { children: ReactNode; className?: string; flush?: boolean }) {
+  return <div className={`surface rounded-2xl ${flush ? "" : "p-5 sm:p-6"} ${className}`}>{children}</div>;
 }
 
 /** Run an async action with busy + error state. */

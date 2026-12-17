@@ -26,8 +26,12 @@ export function WalletPicker({ onConnected, busyLabel = "Connecting…" }: { onC
   useEffect(() => {
     void detectWallets().then(setFound);
   }, []);
+  const [showAll, setShowAll] = useState(false);
   const options = walletOptions();
   const sorted = found ? [...options].sort((a, b) => Number(!!found[b.id]) - Number(!!found[a.id])) : options;
+  const detected = found ? sorted.filter((w) => found[w.id]).length : 0;
+  // With a wallet detected, lead with it and fold the rest; with none, show every option to install.
+  const visible = detected > 0 && !showAll ? sorted.slice(0, detected) : sorted;
 
   const connect = async (w: WalletOption) => {
     setError(null);
@@ -44,11 +48,11 @@ export function WalletPicker({ onConnected, busyLabel = "Connecting…" }: { onC
 
   return (
     <div>
-      <ul className="divide-y divide-rule overflow-hidden rounded-xl border border-rule bg-sheet">
-        {sorted.map((w) => {
+      <ul className="overflow-hidden rounded-xl border border-rule bg-sheet">
+        {visible.map((w) => {
           const installed = found?.[w.id];
           return (
-            <li key={w.id} className="flex items-center gap-3 px-4 py-3">
+            <li key={w.id} className="flex items-center gap-3 px-4 py-3 [&+li]:border-t [&+li]:border-rule/70">
               <WalletIcon wallet={w} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 font-medium">
@@ -64,7 +68,7 @@ export function WalletPicker({ onConnected, busyLabel = "Connecting…" }: { onC
                   {busy === w.id ? busyLabel : "Connect"}
                 </Button>
               ) : w.url ? (
-                <a className="min-h-11 content-center rounded-lg border border-edge px-3 text-sm text-ink-soft hover:border-ink-soft hover:text-ink" href={w.url} target="_blank" rel="noreferrer">
+                <a className="min-h-10 content-center rounded-lg px-3 text-sm text-ink-soft hover:bg-lift hover:text-ink" href={w.url} target="_blank" rel="noreferrer">
                   Install
                 </a>
               ) : null}
@@ -72,11 +76,12 @@ export function WalletPicker({ onConnected, busyLabel = "Connecting…" }: { onC
           );
         })}
       </ul>
+      {detected > 0 && sorted.length > detected && (
+        <button type="button" className="mt-2 min-h-10 text-sm text-ink-soft hover:text-ink" onClick={() => setShowAll((s) => !s)}>
+          {showAll ? "Show fewer wallets" : `More wallets (${sorted.length - detected})`}
+        </button>
+      )}
       {error && <div className="mt-3"><Notice tone="error">{error}</Notice></div>}
-      <p className="mt-3 text-xs leading-relaxed text-ink-soft">
-        The wallet must be set to <strong className="text-ink">Testnet</strong> and able to sign messages (SEP-53). You approve one sign-in message, and one more per
-        company to unlock your private balance. Each payment asks you to sign its transaction.
-      </p>
     </div>
   );
 }

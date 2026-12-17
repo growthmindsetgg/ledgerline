@@ -8,7 +8,7 @@ Built for Stellar Hacks: Full Orbit (Dec 2026). Runs on **Stellar testnet** with
 
 ## Try it live
 
-**https://ledgerline-stellar.vercel.app**: the landing page explains the product; **Launch app** opens sign-in. Either connect a Stellar wallet set to Testnet, or create a demo account (a fresh testnet key kept in your browser, no install) and follow [docs/DEMO.md](docs/DEMO.md) from step 1, or tick "Show the guided demo" to have the steps beside you. Proofs are made in your tab; registration takes about 10 seconds and a payment about 15. `/lab` runs the whole money flow in the browser in about two minutes.
+**https://ledgerline-stellar.vercel.app**: the landing page explains the product; **Launch app** opens wallet sign-in (`/start`) for a Stellar wallet set to Testnet. **No wallet? Use the demo at [ledgerline-stellar.vercel.app/demo](https://ledgerline-stellar.vercel.app/demo)**: create a demo account (a fresh testnet key kept in your browser, no install), keep "Show the guided demo" ticked to have the steps beside you, and see [docs/DEMO.md](docs/DEMO.md). Proofs are made in your tab; registration takes about 10 seconds and a payment about 15. `/lab` runs the whole money flow in the browser in about two minutes.
 
 The live site is the same code as this repository, deployed on Vercel (web app plus one Node function, with Turso as its database and Vercel crons for scheduled payroll and audit anchoring). It runs its **own copy** of the shared contracts, listed under [Deployed contracts](#deployed-contracts-stellar-testnet); the evidence run below used the canonical copy. Receipt reading uses the rule-based parser there (no Claude key is configured). Anyone with the link can create companies on it; treat everything on it as public test data.
 
@@ -73,7 +73,7 @@ Details, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md). What 
 | Claude receipt extraction | **Integrated, optional.** Used when `ANTHROPIC_API_KEY` is set; otherwise a rule-based parser reads text receipts. See the note under Known limitations. |
 | tUSDC | Classic Stellar asset plus its SAC, issued by our deployment so anyone can use the faucet. Circle's testnet USDC is not used. |
 | Hosting | **Vercel** (static web app, one Node function, two crons) with **Turso** (libSQL) storage. Locally the same API runs as a Node server on `node:sqlite`. See [AGENTS.md](AGENTS.md#hosting-on-vercel). |
-| Employee savings (SIP), lending, yield | **Not integrated.** `GET /api/modules` documents each interface. No partner protocol is called, and the app shows them only as planned modules. |
+| Employee savings (SIP), lending, yield | **Not integrated.** `GET /api/modules` documents each interface. No partner protocol is called, and the app does not show them. |
 
 ## Deployed contracts (Stellar testnet)
 

@@ -141,101 +141,92 @@ export function SetupChecklist(props: { balances?: Balances | null }) {
     },
   ];
 
-  const known = tasks.every((t) => t.done !== undefined);
   const doneCount = tasks.filter((t) => t.done === true).length;
   // The next step to take: the first one not done, once its state is known.
   const firstOpen = tasks.find((t) => t.done !== true);
-  const current = firstOpen?.done === false ? firstOpen.key : undefined;
-  const complete = known && doneCount === tasks.length;
-
-  const progress = (
-    <div
-      role="progressbar"
-      aria-label="Setup progress"
-      aria-valuemin={0}
-      aria-valuemax={tasks.length}
-      aria-valuenow={doneCount}
-      aria-valuetext={known ? `${doneCount} of ${tasks.length} done` : "Checking your setup"}
-      aria-busy={!known}
-      className="h-1 overflow-hidden rounded-full bg-lift"
-    >
-      <span className="block h-full rounded-full bg-intaglio transition-[width] duration-500" style={{ width: `${(doneCount / tasks.length) * 100}%` }} />
-    </div>
-  );
-
-  if (complete && !open) {
-    return (
-      <section aria-labelledby="setup-title" className="mb-10 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-rule bg-sheet/70 px-5 py-2">
-        <span className="grid size-6 place-items-center rounded-full bg-ok text-[13px] text-paper" aria-hidden>✓</span>
-        <h2 id="setup-title" className="text-sm font-medium text-ink">Setup complete</h2>
-        <span className="text-sm text-ink-soft">All {tasks.length} steps done.</span>
-        <button type="button" onClick={() => setOpen(true)} className="ml-auto inline-flex min-h-[44px] items-center rounded-lg px-2 text-sm text-intaglio hover:underline">
-          Show checklist
-        </button>
-      </section>
-    );
-  }
+  // Shown only once some step is known to be undone, so a set-up owner never sees it flash; nothing once all are done.
+  if (!tasks.some((t) => t.done === false)) return null;
+  const next = firstOpen?.done === false ? firstOpen : undefined;
 
   return (
-    <section aria-labelledby="setup-title" className="mb-10 rounded-2xl border border-rule bg-sheet/80 px-5 pt-6 pb-2 shadow-[inset_0_1px_0_rgb(255_255_255/0.04)] sm:px-7">
+    <section aria-labelledby="setup-title" className="surface mb-10 rounded-2xl px-5 py-5 sm:px-6">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 id="setup-title" className="text-[1.2rem] font-semibold tracking-[-0.01em] text-ink">Set up {workspace.name}</h2>
-        <span className="text-sm text-ink-soft tabular-nums" aria-hidden>
-          {known ? `${doneCount} of ${tasks.length} done` : "Checking…"}
-        </span>
+        <h2 id="setup-title" className="text-base font-semibold text-ink">Set up {workspace.name}</h2>
+        <span className="text-sm text-ink-soft tabular-nums">{doneCount} of {tasks.length} done</span>
       </div>
-      <div className="mt-4">{progress}</div>
-      {complete && (
-        <button type="button" onClick={() => setOpen(false)} className="mt-2 inline-flex min-h-[44px] items-center rounded-lg text-sm text-intaglio hover:underline">
-          Hide checklist
-        </button>
-      )}
-      <ol className="m-0 mt-4 list-none p-0">
-        {tasks.map((t) => {
-          const isCurrent = t.key === current;
-          return (
-            <li key={t.key} className="grid grid-cols-[1.75rem_1fr] items-start gap-x-3.5 gap-y-3 border-t border-rule py-4 sm:grid-cols-[1.75rem_1fr_auto]">
-              <span
-                aria-hidden
-                className={`mt-0.5 grid size-6 place-items-center rounded-full text-[13px] ${
-                  t.done === true
-                    ? "bg-ok text-paper"
-                    : isCurrent
-                      ? "border-[1.5px] border-intaglio ring-4 ring-intaglio/15"
-                      : t.done === undefined
-                        ? "border-[1.5px] border-dashed border-edge"
-                        : "border-[1.5px] border-edge"
-                }`}
-              >
-                {t.done === true ? "✓" : null}
-              </span>
-              <div className="min-w-0">
-                <h3 className={`text-[0.98rem] font-semibold ${t.done ? "text-ink-soft line-through decoration-ink-soft/60" : "text-ink"}`}>
-                  {t.title}
-                  <span className="sr-only">{t.done === true ? ", done" : t.done === undefined ? ", checking" : ", to do"}</span>
-                </h3>
-                <p className="mt-1 max-w-[62ch] text-sm text-ink-soft">{t.detail}</p>
-              </div>
-              <div className={`col-start-2 sm:col-start-3 sm:row-start-1 ${t.done === false ? "" : "hidden sm:block"}`}>
-                {t.done === true ? (
-                  <span className="inline-flex min-h-[44px] items-center text-sm text-ok" aria-hidden>Done</span>
-                ) : t.done === undefined ? (
-                  <span className="inline-flex min-h-[44px] items-center text-sm text-ink-soft" aria-hidden>Checking…</span>
-                ) : t.to ? (
-                  <Link
-                    to={t.to}
-                    className={`inline-flex min-h-[44px] items-center justify-center rounded-xl px-4 text-sm font-semibold whitespace-nowrap transition-colors ${
-                      isCurrent ? "bg-intaglio text-paper hover:bg-intaglio-deep" : "border border-edge text-ink hover:border-ink-soft hover:bg-lift"
-                    }`}
-                  >
-                    {t.cta}
-                  </Link>
+      <div
+        role="progressbar"
+        aria-label="Setup progress"
+        aria-valuemin={0}
+        aria-valuemax={tasks.length}
+        aria-valuenow={doneCount}
+        aria-valuetext={`${doneCount} of ${tasks.length} done`}
+        className="mt-3 h-1 overflow-hidden rounded-full bg-lift"
+      >
+        <span className="block h-full rounded-full bg-intaglio transition-[width] duration-500" style={{ width: `${(doneCount / tasks.length) * 100}%` }} />
+      </div>
+      <div className="mt-4 flex min-h-10 flex-wrap items-center justify-between gap-3">
+        <p className="text-[0.95rem] text-ink">
+          <span className="text-ink-soft">Next: </span>
+          {next ? next.title : "Checking…"}
+        </p>
+        {next?.to ? (
+          <Link
+            to={next.to}
+            className="inline-flex min-h-10 items-center justify-center rounded-lg bg-intaglio px-4 text-sm font-semibold whitespace-nowrap text-[#1a1405] transition-colors hover:bg-intaglio-deep"
+          >
+            {next.cta}
+          </Link>
+        ) : null}
+      </div>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls="setup-steps"
+        onClick={() => setOpen((o) => !o)}
+        className="mt-2 -ml-1 inline-flex min-h-9 items-center rounded-lg px-1 text-sm text-ink-soft hover:text-ink"
+      >
+        {open ? "Hide steps" : "Show all steps"}
+      </button>
+      {open && (
+        <ol id="setup-steps" className="m-0 mt-2 list-none p-0">
+          {tasks.map((t) => {
+            const isNext = t.key === next?.key;
+            return (
+              <li key={t.key} className="grid grid-cols-[1.5rem_1fr] items-start gap-x-3 gap-y-2 border-t border-rule/70 py-3.5 sm:grid-cols-[1.5rem_1fr_auto]">
+                <span
+                  aria-hidden
+                  className={`mt-0.5 grid size-5 place-items-center rounded-full text-[11px] ${
+                    t.done === true
+                      ? "bg-ok text-paper"
+                      : isNext
+                        ? "border-[1.5px] border-intaglio"
+                        : t.done === undefined
+                          ? "border-[1.5px] border-dashed border-edge"
+                          : "border-[1.5px] border-edge"
+                  }`}
+                >
+                  {t.done === true ? "\u2713" : null}
+                </span>
+                <div className="min-w-0">
+                  <h3 className={`text-sm font-medium ${t.done ? "text-ink-soft" : "text-ink"}`}>
+                    {t.title}
+                    <span className="sr-only">{t.done === true ? ", done" : t.done === undefined ? ", checking" : ", to do"}</span>
+                  </h3>
+                  <p className="mt-1 max-w-[62ch] text-sm text-ink-soft">{t.detail}</p>
+                </div>
+                {t.done === false && t.to && !isNext ? (
+                  <div className="col-start-2 sm:col-start-3 sm:row-start-1">
+                    <Link to={t.to} className="inline-flex min-h-9 items-center rounded-lg border border-edge px-3 text-sm whitespace-nowrap text-ink hover:border-ink-soft hover:bg-lift">
+                      {t.cta}
+                    </Link>
+                  </div>
                 ) : null}
-              </div>
-            </li>
-          );
-        })}
-      </ol>
+              </li>
+            );
+          })}
+        </ol>
+      )}
     </section>
   );
 }

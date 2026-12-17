@@ -76,8 +76,8 @@ export function Landing() {
                 It runs on Stellar testnet with tUSDC, a test dollar we issue.
               </p>
               <div className="mt-9 flex flex-wrap gap-3">
-                <Link to="/start?guided=1" className={btnPrimary}>Try the guided demo</Link>
-                <Link to="/start" className={btnSecondary}>Launch app</Link>
+                <Link to="/start" className={btnPrimary}>Launch app</Link>
+                <Link to="/demo" className={btnSecondary}>Try the guided demo</Link>
               </div>
               <p className="mt-4 max-w-[52ch] text-sm text-ink-soft">
                 No wallet or install needed for the demo: about 10 minutes, playing owner, employee and auditor in one browser.
@@ -303,7 +303,7 @@ export function Landing() {
                 "A guide docked in the corner walks you through the eight steps of the demo script: create the company, fund it, invite people, claim expenses, run payroll, audit, and offboard.",
                 "Play owner, employee and auditor in one browser, switching with Acting as at the bottom of the sidebar.",
               ]}
-              cta={<Link to="/start?guided=1" className={btnPrimary}>Start the guided demo</Link>}
+              cta={<Link to="/demo" className={btnPrimary}>Start the guided demo</Link>}
               after={<Ext href={DOCS.demo}>Read the demo script</Ext>}
             />
             <Path
@@ -364,7 +364,7 @@ export function Landing() {
             </p>
           </div>
           <FooterCol title="Product">
-            <Link to="/start?guided=1" className={footLink}>Guided demo</Link>
+            <Link to="/demo" className={footLink}>Guided demo</Link>
             <Link to="/start" className={footLink}>Launch app</Link>
             <Link to="/lab" className={footLink}>Browser self-test</Link>
           </FooterCol>
