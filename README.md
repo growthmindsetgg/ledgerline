@@ -61,7 +61,7 @@ pnpm dev:web     # terminal 2, open http://localhost:5173
 - **The auditor** of a workspace can read every amount on that company's token.
 - **The Ledgerline server** stores salaries, claim amounts and policy limits encrypted with a server key. It can read them; it cannot move treasury funds.
 
-Details, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md). Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Details, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md). What the AI and the automated operators can do, their limits, and how to run them: [docs/AI-AGENTS.md](docs/AI-AGENTS.md). Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Integrated vs stubbed
 
@@ -139,7 +139,7 @@ packages/core     wallet, workspace helpers, policy engine, audit chain (shared)
 contracts/        AuditAnchor (Rust) and prebuilt wasm for all contracts
 scripts/          judge.ts, deploy-testnet.ts
 deployments/      canonical testnet deployment and evidence run
-docs/             ARCHITECTURE.md, SECURITY.md, DEMO.md
+docs/             ARCHITECTURE.md, SECURITY.md, DEMO.md, AI-AGENTS.md
 ```
 
 Third-party code: OpenZeppelin `stellar-contracts` (MIT) and `stellar-confidential-token-sdk` (MIT), both used as pinned dependencies.
