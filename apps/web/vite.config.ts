@@ -2,6 +2,11 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
+import { createRequire } from "node:module";
+
+// The polyfill plugin injects imports of its Buffer shim into every module that uses
+// Buffer, including packages/core, which (under pnpm) cannot resolve the plugin itself.
+const shim = (name: string) => createRequire(import.meta.url).resolve(`vite-plugin-node-polyfills/shims/${name}`);
 
 // bb.js needs SharedArrayBuffer, which requires cross-origin isolation.
 const isolation = {
@@ -11,6 +16,7 @@ const isolation = {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), nodePolyfills({ include: ["buffer"], globals: { Buffer: true } })],
+  resolve: { alias: { "vite-plugin-node-polyfills/shims/buffer": shim("buffer") } },
   server: { port: 5173, headers: isolation, proxy: { "/api": "http://localhost:8787" } },
   preview: { port: 5173, headers: isolation, proxy: { "/api": "http://localhost:8787" } },
   // noir_js loads its wasm via import.meta.url; pre-bundling breaks those paths.

@@ -7,3 +7,9 @@ apps/web/public/bbjs/
 .secrets/
 data/
 .local/
+.hosted/
+.vercel/
+
+.vercel
+.env*
+dist/

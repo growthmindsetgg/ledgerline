@@ -14,10 +14,13 @@
     "dev:api": "pnpm --filter @ledgerline/api dev",
     "dev:web": "pnpm --filter @ledgerline/web dev",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.scripts.json",
-    "test": "pnpm -r test"
+    "test": "pnpm -r test",
+    "build:vercel": "tsx scripts/build-vercel.ts",
+    "deploy:vercel": "pnpm build:vercel && vercel deploy --prebuilt --prod"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "esbuild": "0.28.2",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0"
   },

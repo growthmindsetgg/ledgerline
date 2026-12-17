@@ -22,7 +22,7 @@ import { withLock } from "../chain.ts";
 import { decAmount, encAmount } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { CATEGORIES, extractReceipt, type Extraction } from "../extract.ts";
-import { body, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
+import { background, body, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
 import { getWorkspace, operatorWallet, ownerAddress, verifyTx } from "../workspace-service.ts";
 
 export const expenseRoutes = new Hono<AppEnv>();
@@ -185,7 +185,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, requireMember("owner
     });
     if (status === "flagged") notify(db, wsId, membersWithRole(db, wsId, "owner", "manager").filter((u) => u !== user.id), "expense", `${user.display_name} submitted an expense for review`, "/expenses");
   });
-  if (status === "approved") void payExpense(db, wsId, id, "expense-agent (policy auto-approval)");
+  if (status === "approved") background(payExpense(db, wsId, id, "expense-agent (policy auto-approval)"));
   return c.json({ id, status, decision: result.decision, summary: result.summary, checks: result.checks });
 });
 
@@ -222,7 +222,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireM
   const { note } = await body(c, z.object({ note: z.string().max(200).optional() }));
   db.prepare("UPDATE expenses SET status = 'approved', decided_by = ?, decision_reason = ? WHERE id = ?").run(c.get("user").id, note ?? "approved by supervisor", e.id);
   appendAudit(db, c.req.param("ws"), actorOf(c), "expense.approved", e.id, { note: note ?? null });
-  void payExpense(db, c.req.param("ws"), e.id, actorOf(c));
+  background(payExpense(db, c.req.param("ws"), e.id, actorOf(c)));
   return c.json({ ok: true });
 });
 
@@ -242,7 +242,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/pay", requireUser, requireMembe
   const db = c.get("db");
   const e = loadExpense(db, c.req.param("ws"), c.req.param("id"));
   if (!["approved", "failed"].includes(e.status)) throw new HTTPException(409, { message: `expense is ${e.status}` });
-  void payExpense(db, c.req.param("ws"), e.id, actorOf(c));
+  background(payExpense(db, c.req.param("ws"), e.id, actorOf(c)));
   return c.json({ started: true }, 202);
 });
 
@@ -263,7 +263,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/paid", requireUser, requireMemb
 /** Reimburse through the expense operator's allowance. Leaves the claim approved (owner can pay directly) if the allowance is short. */
 export async function payExpense(db: DB, wsId: string, id: string, actor: string): Promise<void> {
   const ws = getWorkspace(db, wsId);
-  const claimed = db.prepare("UPDATE expenses SET status = 'paying' WHERE id = ? AND status IN ('approved','failed')").run(id);
+  const claimed = db.prepare("UPDATE expenses SET status = 'paying', paying_since = ? WHERE id = ? AND status IN ('approved','failed')").run(now(), id);
   if (claimed.changes === 0) return;
   const e = db.prepare("SELECT e.*, u.stellar_address FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.id = ?").get(id) as {
     amount_enc: string;

@@ -11,6 +11,9 @@
  * - .local/testnet.json + .local/secrets.json (gitignored): a deployment made
  *   on this machine. A fresh clone gets one automatically on first run (≈1 min),
  *   which never touches the committed file.
+ * - Environment variables (the hosted Vercel instance): LEDGERLINE_DEPLOYMENT
+ *   (the deployment JSON), LEDGERLINE_DEPLOYER_SECRET, LEDGERLINE_ISSUER_SECRET.
+ *   `pnpm deploy:hosted` creates that deployment into .hosted/ (gitignored).
  */
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -32,14 +35,28 @@ export interface DeploySecrets {
 export interface LocalDeployment {
   d: Deployments;
   secrets: DeploySecrets;
-  /** "canonical" = committed deployments/testnet.json; "local" = .local/. */
-  source: "canonical" | "local";
+  /** "canonical" = committed deployments/testnet.json; "local" = .local/; "env" = environment variables. */
+  source: "canonical" | "local" | "env";
 }
 
 export const LOCAL_DIR = join(REPO_ROOT, ".local");
 const CANONICAL_SECRETS = join(REPO_ROOT, ".secrets", "testnet.json");
 const LOCAL_SECRETS = join(LOCAL_DIR, "secrets.json");
 const LOCAL_DEPLOYMENT = join(LOCAL_DIR, "testnet.json");
+export const HOSTED_DIR = join(REPO_ROOT, ".hosted");
+
+/** The deployment named by environment variables, or null if none is set. Throws if it is set but inconsistent. */
+export function envDeployment(env: NodeJS.ProcessEnv = process.env): LocalDeployment | null {
+  const { LEDGERLINE_DEPLOYMENT: json, LEDGERLINE_DEPLOYER_SECRET: deployer, LEDGERLINE_ISSUER_SECRET: issuer } = env;
+  if (!json && !deployer && !issuer) return null;
+  if (!json || !deployer || !issuer) {
+    throw new Error("set all of LEDGERLINE_DEPLOYMENT, LEDGERLINE_DEPLOYER_SECRET and LEDGERLINE_ISSUER_SECRET, or none");
+  }
+  const d = JSON.parse(json) as Deployments;
+  const secrets = { deployer, issuer };
+  if (!matches(d, secrets)) throw new Error("LEDGERLINE_ISSUER_SECRET does not match the issuer in LEDGERLINE_DEPLOYMENT");
+  return { d, secrets, source: "env" };
+}
 
 function readJson<T>(p: string): T | null {
   return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as T) : null;
@@ -51,6 +68,8 @@ function matches(d: Deployments | null, s: DeploySecrets | null): boolean {
 
 /** Find a deployment whose admin keys we hold, without deploying. */
 export function findLocalDeployment(): LocalDeployment | null {
+  const fromEnv = envDeployment();
+  if (fromEnv) return fromEnv;
   const canonical = readJson<Deployments>(deploymentsPath("testnet"));
   const canonicalSecrets = readJson<DeploySecrets>(CANONICAL_SECRETS);
   if (matches(canonical, canonicalSecrets)) return { d: canonical!, secrets: canonicalSecrets!, source: "canonical" };
@@ -64,6 +83,8 @@ export function findLocalDeployment(): LocalDeployment | null {
 export async function ensureLocalDeployment(log: (s: string) => void = console.log): Promise<LocalDeployment> {
   const found = findLocalDeployment();
   if (found) return found;
+  // A serverless instance must never deploy contracts on a cold start.
+  if (process.env.VERCEL) throw new Error("no deployment configured: set LEDGERLINE_DEPLOYMENT and the two admin secrets (see AGENTS.md)");
   log("No deployment with local admin keys; deploying a private copy of the shared contracts to testnet (≈1 min)…");
   return deployShared({ target: "local", log });
 }
@@ -74,15 +95,15 @@ export async function ensureLocalDeployment(log: (s: string) => void = console.l
  * target "canonical" writes deployments/testnet.json + .secrets/ (maintainers only).
  */
 export async function deployShared(opts: {
-  target: "canonical" | "local";
+  target: "canonical" | "local" | "hosted";
   log?: (s: string) => void;
   net?: NetworkConfig;
 }): Promise<LocalDeployment> {
   const log = opts.log ?? console.log;
   const net = opts.net ?? TESTNET;
   const secrets: DeploySecrets = { deployer: Keypair.random().secret(), issuer: Keypair.random().secret() };
-  const secretsPath = opts.target === "canonical" ? CANONICAL_SECRETS : LOCAL_SECRETS;
-  const outPath = opts.target === "canonical" ? deploymentsPath("testnet") : LOCAL_DEPLOYMENT;
+  const secretsPath = { canonical: CANONICAL_SECRETS, local: LOCAL_SECRETS, hosted: join(HOSTED_DIR, "secrets.json") }[opts.target];
+  const outPath = { canonical: deploymentsPath("testnet"), local: LOCAL_DEPLOYMENT, hosted: join(HOSTED_DIR, "testnet.json") }[opts.target];
   // Save keys before spending anything, so a crash mid-deploy loses no funds.
   mkdirSync(join(secretsPath, ".."), { recursive: true });
   writeFileSync(secretsPath, JSON.stringify(secrets, null, 2) + "\n");
@@ -187,5 +208,5 @@ export async function deployShared(opts: {
   mkdirSync(join(outPath, ".."), { recursive: true });
   writeFileSync(outPath, JSON.stringify(d, null, 2) + "\n");
   log(`wrote ${outPath}`);
-  return { d, secrets, source: opts.target };
+  return { d, secrets, source: opts.target === "hosted" ? "env" : opts.target };
 }

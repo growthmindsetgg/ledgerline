@@ -1,6 +1,7 @@
 /**
- * SQLite storage via Node's built-in node:sqlite (no native build step, so the
- * project installs on any OS with Node 22.12+). One file: data/ledgerline.db.
+ * SQLite storage: Node's built-in node:sqlite locally (no native build step, so the
+ * project installs on any OS with Node 22.13+; one file, data/ledgerline.db), or a
+ * Turso (libSQL) database on Vercel, through the same synchronous call shapes.
  *
  * Money columns ending in `_enc` hold AES-256-GCM ciphertext (see crypto.ts):
  * salaries and expense amounts are encrypted at rest. The server key lives in
@@ -8,11 +9,11 @@
  */
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { REPO_ROOT } from "@ledgerline/core/node";
 
 const SCHEMA = `
-PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS users (
@@ -192,6 +193,13 @@ CREATE TABLE IF NOT EXISTS audit_events (
   PRIMARY KEY (workspace_id, seq)
 );
 
+-- Per-account leases, so two server instances never spend from the same Stellar account at once.
+CREATE TABLE IF NOT EXISTS locks (
+  key TEXT PRIMARY KEY,
+  holder TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL REFERENCES workspaces(id),
@@ -204,26 +212,108 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 `;
 
-export type DB = DatabaseSync;
+/** The subset of node:sqlite's API the app uses; also implemented over a remote libSQL (Turso) database. */
+export interface Statement {
+  get(...params: SQLParam[]): unknown;
+  all(...params: SQLParam[]): unknown[];
+  run(...params: SQLParam[]): { changes: number | bigint };
+}
+export type SQLParam = string | number | bigint | null | Uint8Array;
+export interface DB {
+  exec(sql: string): void;
+  prepare(sql: string): Statement;
+  /** "remote" when backed by Turso (several server instances may share it). */
+  readonly kind: "local" | "remote";
+}
 
-export function openDb(file = process.env.LEDGERLINE_DB ?? join(REPO_ROOT, "data", "ledgerline.db")): DB {
-  if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
+const MIGRATIONS = [
+  "ALTER TABLE expenses ADD COLUMN payment_error TEXT",
+  // When an item started paying, so a stale 'paying' row can be told from one another instance is still working on.
+  "ALTER TABLE payroll_items ADD COLUMN paying_since TEXT",
+  "ALTER TABLE expenses ADD COLUMN paying_since TEXT",
+];
+
+function migrate(db: DB): void {
   db.exec(SCHEMA);
   // Columns added after the first schema; ignore "duplicate column" on databases that already have them.
-  for (const ddl of ["ALTER TABLE expenses ADD COLUMN payment_error TEXT"]) {
+  for (const ddl of MIGRATIONS) {
     try {
       db.exec(ddl);
     } catch {}
   }
+}
+
+/**
+ * Local file (default: data/ledgerline.db) via node:sqlite, or a Turso database
+ * when TURSO_DATABASE_URL is set (the Vercel deployment).
+ */
+export function openDb(file = process.env.LEDGERLINE_DB ?? join(REPO_ROOT, "data", "ledgerline.db")): DB {
+  const url = process.env.TURSO_DATABASE_URL;
+  if (url && file !== ":memory:") return openRemote(url, process.env.TURSO_AUTH_TOKEN);
+  if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
+  const raw = new DatabaseSync(file);
+  if (file !== ":memory:") raw.exec("PRAGMA journal_mode = WAL;");
+  const db: DB = {
+    kind: "local",
+    exec: (sql) => raw.exec(sql),
+    prepare: (sql) => raw.prepare(sql) as unknown as Statement,
+  };
+  migrate(db);
+  return db;
+}
+
+function openRemote(url: string, authToken: string | undefined): DB {
+  // libsql's synchronous, better-sqlite3-style driver: the same call shapes as node:sqlite.
+  const Database = createRequire(import.meta.url)("libsql") as new (u: string, o: { authToken?: string }) => {
+    exec(sql: string): void;
+    prepare(sql: string): { get(...p: unknown[]): unknown; all(...p: unknown[]): unknown[]; run(...p: unknown[]): { changes: number } };
+  };
+  const raw = new Database(url, { authToken });
+  // The driver adds a _metadata field to every row; drop it so rows look like node:sqlite's.
+  const strip = (row: unknown) => {
+    if (row && typeof row === "object" && "_metadata" in row) delete (row as Record<string, unknown>)._metadata;
+    return row;
+  };
+  const db: DB = {
+    kind: "remote",
+    exec: (sql) => raw.exec(sql),
+    prepare: (sql) => {
+      const st = raw.prepare(sql);
+      return {
+        get: (...p) => strip(st.get(...p)),
+        all: (...p) => st.all(...p).map(strip),
+        run: (...p) => st.run(...p),
+      };
+    },
+  };
+  migrate(db);
   return db;
 }
 
 export const now = () => new Date().toISOString();
 
+/** Leases in the locks table (for chain.ts useLeases): one holder per key until released or expired. */
+export function leaseStore(db: DB) {
+  return {
+    acquire(key: string, holder: string, ttlMs: number): boolean {
+      const t = now();
+      const r = db
+        .prepare(
+          "INSERT INTO locks (key, holder, expires_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET holder = excluded.holder, expires_at = excluded.expires_at WHERE locks.expires_at < ?",
+        )
+        .run(key, holder, new Date(Date.now() + ttlMs).toISOString(), t);
+      return Number(r.changes) > 0;
+    },
+    release(key: string, holder: string): void {
+      db.prepare("DELETE FROM locks WHERE key = ? AND holder = ?").run(key, holder);
+    },
+  };
+}
+
 /** Run `fn` in a transaction; rolls back on throw. */
 export function tx<T>(db: DB, fn: () => T): T {
-  db.exec("BEGIN");
+  // IMMEDIATE takes the write lock up front, so concurrent writers queue instead of failing at COMMIT.
+  db.exec("BEGIN IMMEDIATE");
   try {
     const out = fn();
     db.exec("COMMIT");

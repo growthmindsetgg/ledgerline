@@ -1,0 +1,92 @@
+{
+  "network": "testnet",
+  "deployedAt": "2026-12-17T13:39:32.455Z",
+  "ozStellarContracts": "v0.8.0 (ddc327e)",
+  "underlying": {
+    "asset": "tUSDC:GDSJ3LIMHNW3Q2QGCSU4FKAFF7NVRIMS6LEDO53YAVSKK6AZLA7TGIT3",
+    "contractId": "CCCBTIU27BGCAB6YNNE6IQACVF2N6DCQDUXLAOMIZQTRZZSGTDNXYWKN",
+    "issuer": "GDSJ3LIMHNW3Q2QGCSU4FKAFF7NVRIMS6LEDO53YAVSKK6AZLA7TGIT3"
+  },
+  "verifier": "CCAE5EZ2CLTSZ37NMVMOHPTG6ZAVHXEMBNNK5XPZDVVK6YRBDBXN6CSX",
+  "auditorRegistry": "CAGD6UM7U2JKMZMTKFQGV7LESPHHQJS7T5WLX46L57QSAQ7Y7FU4GM5H",
+  "factory": "CDFWTFHGGHOZJ7MZCTAJSNPDDP6M5P7Z7MOPJSGSZCNJQUE65OPZEIIJ",
+  "auditAnchor": "CBJCEY3NLKSUGOTB2HEQ2FJ4DEWT5MUHPGPSYRJ4PTMGWBGWMZJTEDND",
+  "wasmHashes": {
+    "verifier": "d72220f0f5e66bb1bba47381398a4c5c24f015c264de42adce6bbeebdc1ff15c",
+    "auditor": "c8e39c99283256fb743f738daf30baa126ac5201b84aafd46d31127af51b00da",
+    "factory": "46d72b49f464428d29fb27f6a3f740130c8c37fad2f9e80641cbbcdce73cdb6f",
+    "compliant_token": "6495a0a43d93db70dbd1fc2e05488cd20412162916ae9f0c65ab515d23a20dd1",
+    "allowlist_policy": "92aafa7cb9833bb71481b3b2f85d353ce10d6a7be44584a4eae0efefa200b33e",
+    "audit_anchor": "5e86e04e5703bbd800b75f323419cbb1b2844007eaff7bc7e4f29c834eb55e6b"
+  },
+  "txs": [
+    {
+      "label": "tUSDC SAC deploy",
+      "hash": "8b5ae71324807f9f1cdfea38728f85be1ec254beaf7549d38055912d9d785942"
+    },
+    {
+      "label": "upload verifier",
+      "hash": "46dde3ca524a15ff4bd7bcfbc30b0168c01814388efd970538bb9aa66377408c"
+    },
+    {
+      "label": "upload auditor",
+      "hash": "d67ac1530ee1141bf429667c4d6f0c1ce5f3a4dcd171e99a91c66e2d80e2f490"
+    },
+    {
+      "label": "upload factory",
+      "hash": "3d26ada6281e035bdc0cf6f4b027083574a42e35797f0395c473d93b24ac38a0"
+    },
+    {
+      "label": "upload compliant_token",
+      "hash": "e53044a42dafbb9c848c9782e42240903e92c286ac3b4746cdb3428fc615aed0"
+    },
+    {
+      "label": "upload allowlist_policy",
+      "hash": "7e5d588d1c95b924ea72d53a4fc752d56fe96732b76db2b019edca973401b52b"
+    },
+    {
+      "label": "upload audit_anchor",
+      "hash": "74afac9982d18d62d171686da043270715c2b35b9121f342d6e567685e0d6611"
+    },
+    {
+      "label": "create verifier",
+      "hash": "552b6ed0351a5a6510e69a4898b8b8f2274c27bbdf3dc41b7adf74353c76c7a0"
+    },
+    {
+      "label": "create auditor registry",
+      "hash": "97791f1ac5639a54df18f32f41e952915d1c8f10b3cec9b6145b4b3843943149"
+    },
+    {
+      "label": "create factory",
+      "hash": "bcd25bd1306315db876442bd651a8f9428c9c770c9d67c7bd2f4381edbc0e169"
+    },
+    {
+      "label": "create audit anchor",
+      "hash": "536a7f7a64e8ff2e1e22e60b2a8293a4cb1c55fa764f8e213673a59ea9d7c2a1"
+    },
+    {
+      "label": "register VK register",
+      "hash": "e4619d1465df3c0a9257b98a7ebbc1d0fac115e5f95a23dd43b86907d1217328"
+    },
+    {
+      "label": "register VK withdraw",
+      "hash": "d2a21196434400b2f20f850e1bf121a9cb8e151abb45d6265a083c98f114e646"
+    },
+    {
+      "label": "register VK transfer",
+      "hash": "06ff8f5f808bf2db7bc848e536108caef5ae05823eeb0e971bc6698f87b078e0"
+    },
+    {
+      "label": "register VK spender_transfer",
+      "hash": "f60f35d7549f4f6e2d52a1bfb4f82991d256e5d4b4fdfdf8cdc236c811aeaf28"
+    },
+    {
+      "label": "register VK set_spender",
+      "hash": "2f0c439a2f66ff2aa7295d2f128a76adfcac201465911577f9061a21444a62fa"
+    },
+    {
+      "label": "register VK clawback",
+      "hash": "1cf4035751c040d1a9edf729be0a614af9154de05451545237aa129f6ffac8a5"
+    }
+  ]
+}

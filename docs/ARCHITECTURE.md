@@ -95,7 +95,8 @@ SQLite tables (see `apps/api/src/db.ts`):
 | --- | --- |
 | Operator allowance missing, short or expired | Refused before anything is sent. Expense stays approved; payroll stops and notifies the owner. Message says what to do. |
 | Contract refusal (replay, revoked allowance, not allowlisted) | Simulation fails, nothing lands, the item is marked failed with the reason. |
-| API restart mid-payment | On start, items left "paying" are marked for review ("check the chain before retrying"). |
+| API restart mid-payment | Local server: on start, items left "paying" are marked for review ("check the chain before retrying"). Vercel: the payroll cron marks only items claimed more than 20 minutes ago, longer than any function can run. |
+| Two server instances acting for one account (Vercel) | A lease row per Stellar account in `locks`; the second waits up to 2 minutes, then reports the account busy. Audit appends retry on a sequence conflict; transactions start with `BEGIN IMMEDIATE`. |
 | Duplicate receipt | SHA-256 per workspace; hard reject. |
 | Background task failure | Logged and recorded in the database. A process-level handler keeps one failed payment from taking the server down. |
 | Claude unavailable or refuses | Falls back to the rule-based parser. Images then need manual entry and go to a human. |
@@ -113,7 +114,22 @@ SQLite tables (see `apps/api/src/db.ts`):
 | Reports, CSV export, subscriptions tracker | Built (off chain) |
 | Employee savings (SIP), lending, yield | **Not integrated.** `GET /api/modules` returns each interface; no partner protocol is called. |
 
-## 8. Spike results (17 Dec 2026)
+## 8. Hosting on Vercel
+
+The live site (https://ledgerline-stellar.vercel.app) runs the same API code as one Vercel Node function (`apps/api/src/vercel.ts`, built by `scripts/build-vercel.ts`), next to the static web app.
+
+| Long-running server (`pnpm dev:api`) | Vercel |
+| --- | --- |
+| `node:sqlite` file | Turso (libSQL) through its synchronous driver, behind the same small interface (`db.ts`) |
+| Deploys its own contracts on first start | Reads the deployment and admin keys from environment variables; refuses to deploy on a cold start |
+| `withLock` queue per account, in process | The same queue plus a lease per account in the database |
+| Fire-and-forget payments | `waitUntil`, so the function stays alive until the payment settles (max 800 s) |
+| `setInterval` scheduler and anchor job | Vercel crons: payroll every minute, anchor every 5 minutes, guarded by `CRON_SECRET` |
+| bb.js parameters in `~/.bb-crs` | Shipped with the function and copied to `/tmp` on a cold start |
+
+Measured on the live site (17 Dec 2026): a server-side register proof takes about 2.5 s cold and 1.2 s warm on one vCPU (231 MB). The `/lab` browser self-test completed in 106 s. A full company setup, an operator-paid expense, an operator-paid payroll run and cron anchoring were run in a browser against it.
+
+## 9. Spike results (17 Dec 2026)
 
 - **S1, own deployment:** passed. All six contracts were built from OZ v0.8.0 and AuditAnchor and deployed to testnet (`deployments/testnet.json`). The underlying asset is tUSDC, which we issue so the faucet works for everyone; Circle testnet USDC is not used.
 - **S2, Node proving on Windows:** passed. The full cycle runs against testnet.

@@ -1,7 +1,8 @@
 /**
  * API tests that need no network: sign-in, RBAC, offboarding, expense routes (limits,
  * duplicates, separation of duties), audit-chain tamper detection, Claude/rules
- * receipt extraction. On-chain paths are covered by `pnpm judge`.
+ * receipt extraction, the cross-instance leases and stale-payment recovery used on
+ * Vercel. On-chain paths are covered by `pnpm judge`.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -9,12 +10,14 @@ import { Keypair } from "@stellar/stellar-sdk";
 process.env.LEDGERLINE_DB = ":memory:";
 process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 process.env.LEDGERLINE_AI = "off";
-const { openDb, now } = await import("./db.ts");
+const { openDb, now, leaseStore } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
 const { sep53Digest } = await import("./auth.ts");
 const { appendAudit, verifyAudit } = await import("./audit.ts");
 const { extractWithRules, extractReceipt, setExtractionClient } = await import("./extract.ts");
 const { encrypt } = await import("./crypto.ts");
+const { useLeases, withLock } = await import("./chain.ts");
+const { recoverInterruptedPayments } = await import("./routes/payroll.ts");
 
 const db = openDb(":memory:");
 const app = buildApp(db);
@@ -278,4 +281,46 @@ test("two sign-ins for the same key at once both succeed (separate challenges)",
   assert.equal((await verify(m1)).status, 200);
   assert.equal((await verify(m2)).status, 200);
   assert.equal((await verify(m1)).status, 401, "each challenge is single-use");
+});
+
+test("leases (Vercel): one holder per account until released or expired", async () => {
+  const leases = leaseStore(db);
+  assert.equal(leases.acquire("GACCOUNT", "a", 60_000), true);
+  assert.equal(leases.acquire("GACCOUNT", "b", 60_000), false, "a second instance must wait");
+  leases.release("GACCOUNT", "b"); // not the holder: no effect
+  assert.equal(leases.acquire("GACCOUNT", "b", 60_000), false);
+  leases.release("GACCOUNT", "a");
+  assert.equal(leases.acquire("GACCOUNT", "b", 60_000), true);
+  // An expired lease (its instance died) can be taken over.
+  assert.equal(leases.acquire("GOTHER", "dead", -1), true);
+  assert.equal(leases.acquire("GOTHER", "c", 60_000), true);
+
+  // withLock waits for a lease another instance holds, then runs.
+  useLeases(leases);
+  try {
+    assert.equal(leases.acquire("GBUSY", "other-instance", 60_000), true);
+    setTimeout(() => leases.release("GBUSY", "other-instance"), 300);
+    const t0 = Date.now();
+    assert.equal(await withLock("GBUSY", async () => "ran"), "ran");
+    assert.ok(Date.now() - t0 >= 250, "ran only after the other holder released");
+  } finally {
+    useLeases(null);
+  }
+});
+
+test("stale-payment recovery (Vercel cron) leaves payments another instance is still making", async () => {
+  const owner = await signIn(Keypair.random(), "Rhea");
+  const ws = fakeWorkspace(owner.userId, "ws_recover");
+  db.prepare("INSERT INTO payroll_runs (id, workspace_id, period_label, status, created_by, created_at) VALUES ('run_r', ?, 'R', 'in_progress', ?, ?)").run(ws, owner.userId, now());
+  const paying = async (id: string, since: string) => {
+    const user = await signIn(Keypair.random(), id);
+    db.prepare("INSERT INTO employees (id, workspace_id, user_id, title, salary_enc, pay_frequency, created_at) VALUES (?, ?, ?, 't', ?, 'monthly', ?)").run(`emp_${id}`, ws, user.userId, encrypt("1"), now());
+    db.prepare("INSERT INTO payroll_items (id, run_id, employee_id, recipient_address, amount_enc, status, paying_since) VALUES (?, 'run_r', ?, 'GX', ?, 'paying', ?)").run(id, `emp_${id}`, encrypt("1"), since);
+  };
+  await paying("it_old", new Date(Date.now() - 30 * 60_000).toISOString());
+  await paying("it_new", now());
+  recoverInterruptedPayments(db, 20 * 60_000);
+  const status = (id: string) => (db.prepare("SELECT status FROM payroll_items WHERE id = ?").get(id) as { status: string }).status;
+  assert.equal(status("it_old"), "failed", "abandoned by a dead instance: marked for review");
+  assert.equal(status("it_new"), "paying", "still in progress elsewhere: untouched");
 });

@@ -28,6 +28,25 @@ export function appendAudit(
   subject: string,
   data: Record<string, unknown> = {},
 ): AuditEventBody & { hash: string } {
+  // Read-head-then-insert races when several server instances append at once; the
+  // (workspace_id, seq) primary key turns the race into a conflict, so retry on a fresh head.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return appendOnce(db, workspaceId, actor, action, subject, data);
+    } catch (e) {
+      if (attempt >= 5 || !/UNIQUE|PRIMARY KEY|constraint/i.test(String((e as Error).message))) throw e;
+    }
+  }
+}
+
+function appendOnce(
+  db: DB,
+  workspaceId: string,
+  actor: string,
+  action: string,
+  subject: string,
+  data: Record<string, unknown>,
+): AuditEventBody & { hash: string } {
   const last = db
     .prepare("SELECT seq, hash FROM audit_events WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1")
     .get(workspaceId) as { seq: number; hash: string } | undefined;
@@ -110,22 +129,27 @@ export async function anchorWorkspace(db: DB, workspaceId: string): Promise<stri
   });
 }
 
-/** Background job: anchor every workspace with unanchored events. */
+/** Anchor every workspace with unanchored events (a Vercel cron calls this every 5 minutes). */
+export async function anchorTick(db: DB): Promise<void> {
+  const ids = db.prepare("SELECT id FROM workspaces WHERE anchor_writer_secret_enc IS NOT NULL").all() as { id: string }[];
+  for (const { id } of ids) {
+    try {
+      const tx = await anchorWorkspace(db, id);
+      if (tx) console.log(`[anchor] ${id} → ${tx}`);
+    } catch (e) {
+      console.error(`[anchor] ${id}:`, (e as Error).message);
+    }
+  }
+}
+
+/** Background job for the long-running Node server. */
 export function startAnchorJob(db: DB, everyMs = 5 * 60_000): () => void {
   let busy = false;
   const tick = async () => {
     if (busy) return;
     busy = true;
     try {
-      const ids = db.prepare("SELECT id FROM workspaces WHERE anchor_writer_secret_enc IS NOT NULL").all() as { id: string }[];
-      for (const { id } of ids) {
-        try {
-          const tx = await anchorWorkspace(db, id);
-          if (tx) console.log(`[anchor] ${id} → ${tx}`);
-        } catch (e) {
-          console.error(`[anchor] ${id}:`, (e as Error).message);
-        }
-      }
+      await anchorTick(db);
     } finally {
       busy = false;
     }

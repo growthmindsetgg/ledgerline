@@ -19,7 +19,7 @@ import { actorOf, issueChallenge, requireMember, requireUser, verifyChallenge, t
 import { chainContext, withLock } from "../chain.ts";
 import { decrypt, encrypt } from "../crypto.ts";
 import { now, tx } from "../db.ts";
-import { body, newId, notify } from "../util.ts";
+import { background, body, newId, notify } from "../util.ts";
 import {
   agentSigner,
   contractsOf,
@@ -127,7 +127,7 @@ workspaceRoutes.post("/workspaces", requireUser, async (c) => {
       auditorId: b.auditorId,
     });
   });
-  void setupOperators(db, id);
+  background(setupOperators(db, id));
   return c.json({ id });
 });
 

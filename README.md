@@ -6,6 +6,12 @@ Salaries and reimbursements move as confidential transfers on Stellar: the chain
 
 Built for Stellar Hacks: Full Orbit (Dec 2026). Runs on **Stellar testnet** with a test dollar, tUSDC.
 
+## Try it live
+
+**https://ledgerline-stellar.vercel.app**: no install. Choose a name to get a fresh testnet key in your browser, then follow [docs/DEMO.md](docs/DEMO.md) from step 1. Proofs are made in your tab; registration takes about 10 seconds and a payment about 15. `/lab` runs the whole money flow in the browser in about two minutes.
+
+The live site is the same code as this repository, deployed on Vercel (web app plus one Node function, with Turso as its database and Vercel crons for scheduled payroll and audit anchoring). It runs its **own copy** of the shared contracts, listed under [Deployed contracts](#deployed-contracts-stellar-testnet); the evidence run below used the canonical copy. Receipt reading uses the rule-based parser there (no Claude key is configured). Anyone with the link can create companies on it; treat everything on it as public test data.
+
 ## How to run
 
 Requirements: Node 24 (tested; 22.13 is the minimum, for built-in `node:sqlite`), pnpm 10, internet. No Rust and no API keys needed. Developed and tested on Windows 11; the code uses no platform-specific paths, but macOS and Linux were not tried.
@@ -66,6 +72,7 @@ Details, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md). Desig
 | AuditAnchor contract | **Ours**, Rust, 8 tests |
 | Claude receipt extraction | **Integrated, optional.** Used when `ANTHROPIC_API_KEY` is set; otherwise a rule-based parser reads text receipts. See the note under Known limitations. |
 | tUSDC | Classic Stellar asset plus its SAC, issued by our deployment so anyone can use the faucet. Circle's testnet USDC is not used. |
+| Hosting | **Vercel** (static web app, one Node function, two crons) with **Turso** (libSQL) storage. Locally the same API runs as a Node server on `node:sqlite`. See [AGENTS.md](AGENTS.md#hosting-on-vercel). |
 | Employee savings (SIP), lending, yield | **Not integrated.** `GET /api/modules` documents each interface. No partner protocol is called, and the app shows them only as planned modules. |
 
 ## Deployed contracts (Stellar testnet)
@@ -81,6 +88,16 @@ Canonical deployment, from [`deployments/testnet.json`](deployments/testnet.json
 | AuditAnchor | [`CCGFEDCZT2PXTXNG6CXV7KQOBAQ2DIFLNS5YVEIVW54NP4Z2TS3KHZYO`](https://stellar.expert/explorer/testnet/contract/CCGFEDCZT2PXTXNG6CXV7KQOBAQ2DIFLNS5YVEIVW54NP4Z2TS3KHZYO) |
 
 Each company gets its own compliant token and allowlist from the factory. Wasm hashes are in `deployments/testnet.json` and `contracts/wasm/SHA256SUMS`.
+
+The live site uses its own deployment of the same wasms, from [`deployments/hosted-testnet.json`](deployments/hosted-testnet.json) (deploy transactions included):
+
+| Contract | ID |
+| --- | --- |
+| tUSDC (SAC) | [`CCCBTIU27BGCAB6YNNE6IQACVF2N6DCQDUXLAOMIZQTRZZSGTDNXYWKN`](https://stellar.expert/explorer/testnet/contract/CCCBTIU27BGCAB6YNNE6IQACVF2N6DCQDUXLAOMIZQTRZZSGTDNXYWKN) |
+| Verifier | [`CCAE5EZ2CLTSZ37NMVMOHPTG6ZAVHXEMBNNK5XPZDVVK6YRBDBXN6CSX`](https://stellar.expert/explorer/testnet/contract/CCAE5EZ2CLTSZ37NMVMOHPTG6ZAVHXEMBNNK5XPZDVVK6YRBDBXN6CSX) |
+| Auditor registry | [`CAGD6UM7U2JKMZMTKFQGV7LESPHHQJS7T5WLX46L57QSAQ7Y7FU4GM5H`](https://stellar.expert/explorer/testnet/contract/CAGD6UM7U2JKMZMTKFQGV7LESPHHQJS7T5WLX46L57QSAQ7Y7FU4GM5H) |
+| Token factory | [`CDFWTFHGGHOZJ7MZCTAJSNPDDP6M5P7Z7MOPJSGSZCNJQUE65OPZEIIJ`](https://stellar.expert/explorer/testnet/contract/CDFWTFHGGHOZJ7MZCTAJSNPDDP6M5P7Z7MOPJSGSZCNJQUE65OPZEIIJ) |
+| AuditAnchor | [`CBJCEY3NLKSUGOTB2HEQ2FJ4DEWT5MUHPGPSYRJ4PTMGWBGWMZJTEDND`](https://stellar.expert/explorer/testnet/contract/CBJCEY3NLKSUGOTB2HEQ2FJ4DEWT5MUHPGPSYRJ4PTMGWBGWMZJTEDND) |
 
 ### Evidence run
 
@@ -107,6 +124,7 @@ Run of 17 Dec 2026: 27 transactions in 234 s.
 ## Known limitations
 
 - Testnet only; nothing is audited. People's Stellar keys sit in the browser's `localStorage` so one browser can play every role.
+- On the live site, a workspace whose background operator setup fails shows the error on its Overview page, but there is no retry button yet; create a new workspace.
 - The public RPC keeps events for about 7 days, which bounds the auditor view.
 - Holders are G-accounts. Passkey smart accounts were not attempted.
 - Claude extraction has unit tests with a stubbed client: schema normalisation, the non-USD confidence cap, and refusal fallback. It was not run against the live API during development, because no API key was available there. The rule-based path is what the demo and `pnpm judge` exercise.

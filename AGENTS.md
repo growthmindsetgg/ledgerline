@@ -28,7 +28,7 @@ pnpm dev:web        # http://localhost:5173, open this one
 
 ```sh
 pnpm typecheck      # core, api, web, scripts
-pnpm test           # policy engine (13) and API (auth, RBAC, offboarding, audit chain, extraction)
+pnpm test           # policy engine (13) and API (auth, RBAC, offboarding, audit chain, extraction, leases)
 pnpm test:contracts # AuditAnchor (needs Rust; optional)
 ```
 
@@ -44,6 +44,29 @@ None are required. None hold secrets that ship with the repo.
 | `ANCHOR_EVERY_MS` | `300000` (5 min) | How often the audit-log head is anchored on chain (only when it changed). |
 | `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) | unset | Enables Claude receipt extraction (`claude-opus-5-5`). Without it, a rule-based parser reads text receipts. |
 | `LEDGERLINE_AI` | unset | `off` forces the rule-based parser; `on` uses Claude with credentials from an `ant auth login` profile. |
+| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | unset | Use a Turso (libSQL) database instead of the SQLite file. Set on Vercel by the Turso integration. |
+| `LEDGERLINE_DEPLOYMENT`, `LEDGERLINE_DEPLOYER_SECRET`, `LEDGERLINE_ISSUER_SECRET` | unset | The deployment JSON and its two admin keys, instead of `.local/` or `.secrets/`. All three or none. Hosted instance only. |
+| `CRON_SECRET` | unset | Bearer token Vercel sends to the cron routes. Required on Vercel. |
+
+## Hosting on Vercel
+
+The live site (https://ledgerline-stellar.vercel.app) is built locally and uploaded with Vercel's Build Output API:
+
+```sh
+pnpm build:vercel        # .vercel/output: web app, the API as one Node function, routes, crons
+vercel deploy --prebuilt --prod
+# or both: pnpm deploy:vercel
+```
+
+`scripts/build-vercel.ts` bundles `apps/api/src/vercel.ts` with esbuild. It keeps four packages on disk next to the bundle: bb.js, the two Noir wasm packages and the Linux build of `libsql`. It also ships the circuit files and bb.js's proving parameters (`~/.bb-crs`, downloaded the first time the API makes a proof locally). Every response carries the cross-origin isolation headers the in-browser prover needs.
+
+How the hosted API differs from `pnpm dev:api` (details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#8-hosting-on-vercel)):
+
+- Storage is Turso, through the same synchronous calls as `node:sqlite` (`apps/api/src/db.ts`).
+- The deployment comes from environment variables and is never deployed on a cold start. Create one with `pnpm deploy:testnet --hosted` (writes `.hosted/`, gitignored), then add its JSON and keys, a fresh `LEDGERLINE_DATA_KEY` and `CRON_SECRET` as sensitive variables with `vercel env add`. Keep `.hosted/`: without the data key the encrypted columns cannot be read.
+- Work for one Stellar account is serialized across instances by leases in the `locks` table, not only in process.
+- Payments and operator setup run after the response through `waitUntil` (`background()` in `apps/api/src/util.ts`).
+- Vercel crons call `/api/cron/payroll` every minute (scheduled runs, plus marking payments abandoned for 20 minutes for review) and `/api/cron/anchor` every 5 minutes.
 
 ## Layout
 
@@ -51,12 +74,12 @@ None are required. None hold secrets that ship with the repo.
 - `apps/api`: Hono API.
 - `apps/web`: React app.
 - `contracts/audit-anchor`: Rust contract.
-- `scripts/`: judge and deploy.
+- `scripts/`: judge, contract deploy and the Vercel build.
 - `docs/`: `ARCHITECTURE.md`, `SECURITY.md`, `DEMO.md`.
 
 ## Rules for changes
 
-- Never commit `.secrets/`, `.local/`, `data/` or any private key. Demo keys are generated at run time and funded by Friendbot.
+- Never commit `.secrets/`, `.local/`, `.hosted/`, `.vercel/`, `data/` or any private key. Demo keys are generated at run time and funded by Friendbot.
 - `deployments/testnet.json` is the canonical deployment. Only `pnpm deploy:testnet --canonical`, run by a maintainer with `.secrets/testnet.json`, may change it.
 - Spending decisions belong to `packages/core/src/policy.ts` and the on-chain allowance, never to model output. Keep that boundary.
 - Money only moves on Stellar. Do not add off-chain balance bookkeeping that could disagree with the chain.

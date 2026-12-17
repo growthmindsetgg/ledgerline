@@ -14,7 +14,9 @@
     "@hono/node-server": "^1.14.0",
     "@ledgerline/core": "workspace:*",
     "@stellar/stellar-sdk": "^14.2.0",
+    "@vercel/functions": "^4.0.3",
     "hono": "^4.8.0",
+    "libsql": "0.5.29",
     "zod": "^4.6.7"
   }
 }

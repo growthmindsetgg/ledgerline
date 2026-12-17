@@ -1,6 +1,6 @@
 # Demo: one company, three people, one browser
 
-About 10 minutes on Stellar testnet. Start the app (`pnpm dev:api`, `pnpm dev:web`) and open http://localhost:5173. Use **Acting as** at the bottom of the left rail to switch between people; each person is a separate Stellar key kept in this browser.
+About 10 minutes on Stellar testnet. Open the live site, https://ledgerline-stellar.vercel.app, or start the app locally (`pnpm dev:api`, `pnpm dev:web`) and open http://localhost:5173. Use **Acting as** at the bottom of the left rail to switch between people; each person is a separate Stellar key kept in this browser.
 
 Proofs are made in the browser tab. A registration takes about 10 seconds; a payment about 15.
 

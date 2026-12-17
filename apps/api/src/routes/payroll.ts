@@ -21,7 +21,7 @@ import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { withLock } from "../chain.ts";
 import { decAmount, encAmount } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
-import { body, errMsg, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
+import { background, body, errMsg, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
 import { getWorkspace, operatorWallet, ownerAddress, verifyTx } from "../workspace-service.ts";
 
 export const payrollRoutes = new Hono<AppEnv>();
@@ -177,8 +177,8 @@ payrollRoutes.get("/workspaces/:ws/payroll/runs/:run", requireUser, requireMembe
 payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/items/:item/start", requireUser, requireMember("owner"), (c) => {
   const db = c.get("db");
   const r = db
-    .prepare("UPDATE payroll_items SET status = 'paying', error = NULL WHERE id = ? AND run_id = ? AND status IN ('pending','failed')")
-    .run(c.req.param("item"), c.req.param("run"));
+    .prepare("UPDATE payroll_items SET status = 'paying', paying_since = ?, error = NULL WHERE id = ? AND run_id = ? AND status IN ('pending','failed')")
+    .run(now(), c.req.param("item"), c.req.param("run"));
   if (r.changes === 0) throw new HTTPException(409, { message: "item is already paid or being paid" });
   db.prepare("UPDATE payroll_runs SET method = 'owner_signed' WHERE id = ?").run(c.req.param("run"));
   refreshRunStatus(db, c.req.param("run"));
@@ -210,7 +210,7 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/execute-operator", require
   const ws = getWorkspace(db, c.req.param("ws"));
   if (ws.operators_status !== "ready") throw new HTTPException(409, { message: `payroll operator not ready (${ws.operators_status})` });
   runView(db, c.req.param("run")); // 404s if missing
-  void executeRunWithOperator(db, ws.id, c.req.param("run"), actorOf(c));
+  background(executeRunWithOperator(db, ws.id, c.req.param("run"), actorOf(c)));
   return c.json({ started: true }, 202);
 });
 
@@ -223,7 +223,7 @@ export async function executeRunWithOperator(db: DB, wsId: string, runId: string
   const items = db.prepare("SELECT * FROM payroll_items WHERE run_id = ? AND status IN ('pending','failed')").all(runId) as unknown as ItemRow[];
   await withLock(operator.address, async () => {
     for (const item of items) {
-      const claimed = db.prepare("UPDATE payroll_items SET status = 'paying', error = NULL WHERE id = ? AND status IN ('pending','failed')").run(item.id);
+      const claimed = db.prepare("UPDATE payroll_items SET status = 'paying', paying_since = ?, error = NULL WHERE id = ? AND status IN ('pending','failed')").run(now(), item.id);
       if (claimed.changes === 0) continue;
       refreshRunStatus(db, runId);
       try {
@@ -271,9 +271,9 @@ payrollRoutes.put("/workspaces/:ws/payroll/schedule", requireUser, requireMember
   return c.json({ ok: true });
 });
 
-/** Every minute: workspaces whose payroll is due get a run; with auto on, the operator pays it. Schedule advances one month. */
-export function startPayrollScheduler(db: DB, everyMs = 60_000): () => void {
-  const tick = async () => {
+/** Workspaces whose payroll is due get a run; with auto on, the operator pays it. Schedule advances one month. */
+export async function payrollTick(db: DB): Promise<void> {
+  {
     const due = db
       .prepare("SELECT id, owner_user_id, next_payroll_at, payroll_auto FROM workspaces WHERE next_payroll_at IS NOT NULL AND next_payroll_at <= ?")
       .all(now()) as { id: string; owner_user_id: string; next_payroll_at: string; payroll_auto: number }[];
@@ -289,18 +289,27 @@ export function startPayrollScheduler(db: DB, everyMs = 60_000): () => void {
         notify(db, w.id, membersWithRole(db, w.id, "owner"), "payroll", `Scheduled payroll could not start: ${errMsg(e)}`, "/payroll");
       }
     }
-  };
-  const h = setInterval(() => void tick().catch((e) => console.error("[scheduler]", e)), everyMs);
+  }
+}
+
+/** Every minute, in the long-running Node server. (On Vercel a cron calls payrollTick.) */
+export function startPayrollScheduler(db: DB, everyMs = 60_000): () => void {
+  const h = setInterval(() => void payrollTick(db).catch((e) => console.error("[scheduler]", e)), everyMs);
   return () => clearInterval(h);
 }
 
-/** On start-up: items left 'paying' by a crash may or may not have landed. Mark them for review, never auto-retry. */
-export function recoverInterruptedPayments(db: DB): void {
+/**
+ * Items left 'paying' by a crash may or may not have landed. Mark them for review, never auto-retry.
+ * The Node server runs this at start-up, when nothing else can be paying. On Vercel other instances may be
+ * mid-payment, so the cron passes `olderThanMs` and only rows claimed longer ago than any function can run are touched.
+ */
+export function recoverInterruptedPayments(db: DB, olderThanMs = 0): void {
+  const cutoff = new Date(Date.now() - olderThanMs).toISOString();
   const r = db
-    .prepare("UPDATE payroll_items SET status = 'failed', error = 'interrupted by a restart; check the chain before retrying' WHERE status = 'paying' AND tx_hash IS NULL")
-    .run();
+    .prepare("UPDATE payroll_items SET status = 'failed', error = 'interrupted; check the chain before retrying' WHERE status = 'paying' AND tx_hash IS NULL AND (paying_since IS NULL OR paying_since <= ?)")
+    .run(cutoff);
   const e = db
-    .prepare("UPDATE expenses SET status = 'failed', payment_error = 'payment interrupted by a restart; check the chain before retrying' WHERE status = 'paying'")
-    .run();
+    .prepare("UPDATE expenses SET status = 'failed', payment_error = 'payment interrupted; check the chain before retrying' WHERE status = 'paying' AND (paying_since IS NULL OR paying_since <= ?)")
+    .run(cutoff);
   if (r.changes || e.changes) console.warn(`[recover] ${r.changes} payroll items and ${e.changes} expenses marked for review`);
 }

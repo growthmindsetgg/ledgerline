@@ -8,7 +8,8 @@ import { miscRoutes } from "./routes/misc.ts";
 import { payrollRoutes } from "./routes/payroll.ts";
 import { workspaceRoutes } from "./routes/workspaces.ts";
 
-export function buildApp(db: DB): Hono<AppEnv> {
+/** `extra` adds routes ahead of the API's own (the Vercel entry's cron routes). */
+export function buildApp(db: DB, extra?: (app: Hono<AppEnv>) => void): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   app.use("*", async (c, next) => {
     c.set("db", db);
@@ -20,6 +21,7 @@ export function buildApp(db: DB): Hono<AppEnv> {
     return c.json({ error: err instanceof Error ? err.message.split("\n")[0] : String(err) }, 500);
   });
   app.get("/api/health", (c) => c.json({ ok: true }));
+  extra?.(app);
   app.route("/api/chain", chainRoutes);
   app.route("/api", workspaceRoutes);
   app.route("/api", payrollRoutes);

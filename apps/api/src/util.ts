@@ -3,7 +3,18 @@ import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { z } from "zod";
 import { InsufficientBalanceError, formatAmount } from "@ledgerline/core";
+import { waitUntil } from "@vercel/functions";
 import { now, type DB } from "./db.ts";
+
+/**
+ * Run work after the response is sent (payments, operator setup). On Vercel the
+ * function is kept alive until it settles (waitUntil); a plain Node server just
+ * keeps running it. Failures are logged: callers record their own outcome.
+ */
+export function background(work: Promise<unknown>): void {
+  const p = work.catch((e) => console.error("[background]", e));
+  if (process.env.VERCEL) waitUntil(p);
+}
 
 export const newId = (prefix: string) => `${prefix}_${randomBytes(8).toString("hex")}`;
 

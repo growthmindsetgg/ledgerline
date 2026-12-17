@@ -23,6 +23,7 @@ An employee who unwraps a whole salary in one go reveals it. The wallet page say
   - The agent can add and remove allowlist members and write audit anchors. It cannot move funds.
   - The operators can spend only what the owner grants with `set_spender`, until expiry. Revoking ends that at once. The contract refuses replays (3506), revoked allowances (3504) and expired ones (3505); `pnpm judge` shows the first two on chain.
 - **No secret is committed.** Shared-contract admin keys, the data key and the local database live in `.secrets/`, `.local/` and `data/`, all gitignored.
+- **The live site** keeps its admin keys, data key and cron secret as sensitive Vercel environment variables (not readable back from the dashboard), with a local copy in `.hosted/` (gitignored). Its database is Turso; amounts and server keys in it are encrypted with that data key, as locally.
 
 ## Enforced limits
 
@@ -50,6 +51,7 @@ On the canonical testnet deployment the deployer key has not been burned, becaus
 - The server can read salaries and claim amounts (D5 in ARCHITECTURE.md). Client-side encryption with a workspace key would remove that.
 - Owner-signed payments are checked on chain for success, sender and contract. The recipient and amount are encrypted, so they are verified through the auditor view, not by the server.
 - Sessions are bearer tokens valid for 7 days, stored in `localStorage`.
+- The live site is an open testnet demo: anyone can create a company, and its faucet mints test dollars for anyone. There is no rate limiting.
 
 ## Reporting
 
