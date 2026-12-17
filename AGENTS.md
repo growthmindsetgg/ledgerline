@@ -58,6 +58,8 @@ vercel deploy --prebuilt --prod
 # or both: pnpm deploy:vercel
 ```
 
+The Vercel project is not connected to GitHub, so pushing does not deploy: a build from source would lack the bundled prover files. If the deploy output has no "Aliased" line (production auto-assignment is off after a rollback), run `vercel promote <deployment url>` and check the site serves the new `assets/index-*.js`.
+
 `scripts/build-vercel.ts` bundles `apps/api/src/vercel.ts` with esbuild. It keeps four packages on disk next to the bundle: bb.js, the two Noir wasm packages and the Linux build of `libsql`. It also ships the circuit files and bb.js's proving parameters (`~/.bb-crs`, downloaded the first time the API makes a proof locally). Every response carries the cross-origin isolation headers the in-browser prover needs.
 
 How the hosted API differs from `pnpm dev:api` (details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#8-hosting-on-vercel)):
