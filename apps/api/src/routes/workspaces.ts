@@ -1,0 +1,334 @@
+/**
+ * Sign-in, workspaces, members, invites, offboarding, notifications.
+ *
+ * Workspace creation is split so the owner's key never leaves the browser:
+ *   1. POST /workspaces/draft: the server makes the workspace's agent and
+ *      operator keys and returns their addresses.
+ *   2. The browser registers an auditor key and deploys the token through the
+ *      factory (owner signs), naming the agent as allowlist manager.
+ *   3. POST /workspaces: the server checks those facts on chain, then records
+ *      the workspace and registers the operator accounts in the background.
+ */
+import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { Keypair } from "@stellar/stellar-sdk";
+import { z } from "zod";
+import { TESTNET, allowMember, friendbotFund, removeMember } from "@ledgerline/core";
+import { appendAudit } from "../audit.ts";
+import { actorOf, issueChallenge, requireMember, requireUser, verifyChallenge, type AppEnv, type Role } from "../auth.ts";
+import { chainContext, withLock } from "../chain.ts";
+import { decrypt, encrypt } from "../crypto.ts";
+import { now, tx } from "../db.ts";
+import { body, newId, notify } from "../util.ts";
+import {
+  agentSigner,
+  contractsOf,
+  getWorkspace,
+  ownerAddress,
+  publicKeyOf,
+  setupOperators,
+  verifyRegistered,
+  verifyWorkspaceToken,
+} from "../workspace-service.ts";
+
+export const workspaceRoutes = new Hono<AppEnv>();
+const address = z.string().regex(/^G[A-Z2-7]{55}$/, "invalid Stellar address");
+
+// ----- auth -----------------------------------------------------------------
+
+workspaceRoutes.post("/auth/challenge", async (c) => {
+  const { address: a } = await body(c, z.object({ address }));
+  return c.json(issueChallenge(c.get("db"), a));
+});
+
+workspaceRoutes.post("/auth/verify", async (c) => {
+  const b = await body(c, z.object({ address, signature: z.string().min(80), displayName: z.string().max(60).optional() }));
+  return c.json(verifyChallenge(c.get("db"), b.address, b.signature, b.displayName));
+});
+
+workspaceRoutes.get("/me", requireUser, (c) => {
+  const db = c.get("db");
+  const user = c.get("user");
+  const memberships = db
+    .prepare(
+      `SELECT m.workspace_id, m.role, m.status, m.onchain_status, w.name FROM memberships m JOIN workspaces w ON w.id = m.workspace_id
+       WHERE m.user_id = ? AND m.status IN ('active','offboarding') ORDER BY m.created_at`,
+    )
+    .all(user.id);
+  return c.json({ user, memberships });
+});
+
+// ----- workspace creation ---------------------------------------------------
+
+workspaceRoutes.post("/workspaces/draft", requireUser, async (c) => {
+  const db = c.get("db");
+  const keys = { agent: Keypair.random(), payroll: Keypair.random(), expense: Keypair.random() };
+  // The agent signs allowlist changes and anchors, so it needs XLM before the token exists.
+  await friendbotFund(keys.agent.publicKey(), TESTNET);
+  const id = newId("drf");
+  db.prepare(
+    "INSERT INTO workspace_drafts (id, owner_user_id, agent_secret_enc, payroll_operator_secret_enc, expense_operator_secret_enc, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+  ).run(id, c.get("user").id, encrypt(keys.agent.secret()), encrypt(keys.payroll.secret()), encrypt(keys.expense.secret()), now());
+  return c.json({
+    draftId: id,
+    agent: keys.agent.publicKey(),
+    payrollOperator: keys.payroll.publicKey(),
+    expenseOperator: keys.expense.publicKey(),
+  });
+});
+
+workspaceRoutes.post("/workspaces", requireUser, async (c) => {
+  const db = c.get("db");
+  const user = c.get("user");
+  const b = await body(
+    c,
+    z.object({
+      draftId: z.string(),
+      name: z.string().min(2).max(60),
+      token: z.string().regex(/^C[A-Z2-7]{55}$/),
+      policy: z.string().regex(/^C[A-Z2-7]{55}$/),
+      auditorId: z.number().int().positive(),
+      fromLedger: z.number().int().positive(),
+    }),
+  );
+  const draft = db.prepare("SELECT * FROM workspace_drafts WHERE id = ? AND owner_user_id = ?").get(b.draftId, user.id) as
+    | { agent_secret_enc: string; payroll_operator_secret_enc: string; expense_operator_secret_enc: string }
+    | undefined;
+  if (!draft) throw new HTTPException(404, { message: "draft not found" });
+  await verifyWorkspaceToken(b.token, b.policy, user.stellar_address, publicKeyOf(draft.agent_secret_enc));
+
+  const id = newId("ws");
+  tx(db, () => {
+    db.prepare(
+      `INSERT INTO workspaces (id, name, owner_user_id, token_contract, policy_contract, auditor_id, from_ledger,
+        agent_secret_enc, payroll_operator_secret_enc, expense_operator_secret_enc, anchor_writer_secret_enc, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id,
+      b.name,
+      user.id,
+      b.token,
+      b.policy,
+      b.auditorId,
+      b.fromLedger,
+      draft.agent_secret_enc,
+      draft.payroll_operator_secret_enc,
+      draft.expense_operator_secret_enc,
+      draft.agent_secret_enc, // the agent key also writes audit anchors
+      now(),
+    );
+    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").run(id, user.id, now());
+    db.prepare("DELETE FROM workspace_drafts WHERE id = ?").run(b.draftId);
+    seedDefaultPolicies(db, id);
+    appendAudit(db, id, `${user.display_name} <${user.stellar_address}>`, "workspace.created", id, {
+      name: b.name,
+      token: b.token,
+      policy: b.policy,
+      auditorId: b.auditorId,
+    });
+  });
+  void setupOperators(db, id);
+  return c.json({ id });
+});
+
+function seedDefaultPolicies(db: import("../db.ts").DB, wsId: string) {
+  // Conservative defaults the owner can edit: [category, per-claim max, monthly max, receipt over, auto-approve under] in tUSDC.
+  const defaults: [string, string, string, string, string][] = [
+    ["meals", "150", "600", "25", "50"],
+    ["travel", "1500", "4000", "25", "100"],
+    ["lodging", "800", "3000", "0", "0"],
+    ["software", "500", "1500", "0", "60"],
+    ["office", "300", "800", "25", "40"],
+    ["equipment", "2000", "3000", "0", "0"],
+    ["other", "200", "400", "0", "0"],
+  ];
+  const enc = (v: string) => encrypt((BigInt(v) * 10_000_000n).toString());
+  const stmt = db.prepare(
+    "INSERT INTO expense_policies (workspace_id, category, per_claim_max_enc, monthly_max_enc, receipt_required_over_enc, auto_approve_under_enc) VALUES (?, ?, ?, ?, ?, ?)",
+  );
+  for (const [cat, per, month, receipt, auto] of defaults) stmt.run(wsId, cat, enc(per), enc(month), enc(receipt), enc(auto));
+}
+
+// ----- workspace info & membership -------------------------------------------
+
+workspaceRoutes.get("/workspaces/:ws", requireUser, requireMember(), async (c) => {
+  const db = c.get("db");
+  const ws = getWorkspace(db, c.req.param("ws"));
+  const ctx = await chainContext();
+  return c.json({
+    id: ws.id,
+    name: ws.name,
+    contracts: contractsOf(ws),
+    fromLedger: ws.from_ledger,
+    ownerAddress: ownerAddress(db, ws),
+    agent: publicKeyOf(ws.agent_secret_enc),
+    payrollOperator: publicKeyOf(ws.payroll_operator_secret_enc),
+    expenseOperator: publicKeyOf(ws.expense_operator_secret_enc),
+    operatorsStatus: ws.operators_status,
+    nextPayrollAt: ws.next_payroll_at,
+    payrollAuto: !!ws.payroll_auto,
+    me: c.get("member"),
+    deployments: ctx.d,
+  });
+});
+
+workspaceRoutes.get("/workspaces/:ws/members", requireUser, requireMember(), (c) => {
+  const rows = c
+    .get("db")
+    .prepare(
+      `SELECT u.id AS user_id, u.display_name, u.stellar_address, m.role, m.status, m.onchain_status, m.created_at
+       FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY m.created_at`,
+    )
+    .all(c.req.param("ws"));
+  return c.json(rows);
+});
+
+/** The workspace agent allowlists the caller so they can register on the token. */
+workspaceRoutes.post("/workspaces/:ws/members/me/allowlist", requireUser, requireMember(), async (c) => {
+  const db = c.get("db");
+  const ws = getWorkspace(db, c.req.param("ws"));
+  const ctx = await chainContext();
+  const agent = agentSigner(ws);
+  const txHash = await withLock(agent.publicKey, () => allowMember(ctx.d, contractsOf(ws), agent, c.get("user").stellar_address));
+  db.prepare("UPDATE memberships SET onchain_status = 'allowlisted' WHERE workspace_id = ? AND user_id = ? AND onchain_status = 'pending'").run(
+    ws.id,
+    c.get("user").id,
+  );
+  if (txHash) appendAudit(db, ws.id, "workspace-agent", "member.allowlisted", c.get("user").stellar_address, { tx: txHash });
+  return c.json({ tx: txHash });
+});
+
+/** The browser registered the caller on the token (ZK proof in the browser); verify on chain. */
+workspaceRoutes.post("/workspaces/:ws/members/me/registered", requireUser, requireMember(), async (c) => {
+  const db = c.get("db");
+  const ws = getWorkspace(db, c.req.param("ws"));
+  const { tx: txHash } = await body(c, z.object({ tx: z.string().nullable().optional() }));
+  await verifyRegistered(ws, c.get("user").stellar_address);
+  db.prepare("UPDATE memberships SET onchain_status = 'registered' WHERE workspace_id = ? AND user_id = ?").run(ws.id, c.get("user").id);
+  appendAudit(db, ws.id, actorOf(c), "member.registered", c.get("user").stellar_address, { tx: txHash ?? null, auditorId: ws.auditor_id });
+  return c.json({ ok: true });
+});
+
+// ----- invites ----------------------------------------------------------------
+
+workspaceRoutes.post("/workspaces/:ws/invites", requireUser, requireMember("owner", "manager"), async (c) => {
+  const db = c.get("db");
+  const b = await body(c, z.object({ role: z.enum(["manager", "employee", "auditor"]), label: z.string().max(60).optional() }));
+  if (c.get("member").role === "manager" && b.role !== "employee") {
+    throw new HTTPException(403, { message: "managers can only invite employees" });
+  }
+  const code = newId("inv").slice(4);
+  db.prepare("INSERT INTO invites (code, workspace_id, role, label, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+    code,
+    c.req.param("ws"),
+    b.role,
+    b.label ?? null,
+    c.get("user").id,
+    now(),
+  );
+  appendAudit(db, c.req.param("ws"), actorOf(c), "invite.created", code, { role: b.role, label: b.label ?? null });
+  return c.json({ code });
+});
+
+workspaceRoutes.get("/workspaces/:ws/invites", requireUser, requireMember("owner", "manager"), (c) => {
+  return c.json(
+    c
+      .get("db")
+      .prepare("SELECT code, role, label, accepted_by, created_at FROM invites WHERE workspace_id = ? ORDER BY created_at DESC")
+      .all(c.req.param("ws")),
+  );
+});
+
+workspaceRoutes.get("/invites/:code", (c) => {
+  const inv = c
+    .get("db")
+    .prepare("SELECT i.role, i.label, i.accepted_by, w.name AS workspace_name FROM invites i JOIN workspaces w ON w.id = i.workspace_id WHERE i.code = ?")
+    .get(c.req.param("code"));
+  if (!inv) throw new HTTPException(404, { message: "invite not found" });
+  return c.json(inv);
+});
+
+workspaceRoutes.post("/invites/:code/accept", requireUser, (c) => {
+  const db = c.get("db");
+  const user = c.get("user");
+  const inv = db.prepare("SELECT * FROM invites WHERE code = ?").get(c.req.param("code")) as
+    | { workspace_id: string; role: Role; label: string | null; accepted_by: string | null; created_by: string }
+    | undefined;
+  if (!inv) throw new HTTPException(404, { message: "invite not found" });
+  if (inv.accepted_by && inv.accepted_by !== user.id) throw new HTTPException(409, { message: "invite already used" });
+  const existing = db.prepare("SELECT role, status FROM memberships WHERE workspace_id = ? AND user_id = ?").get(inv.workspace_id, user.id) as
+    | { role: string; status: string }
+    | undefined;
+  if (existing?.status === "active") return c.json({ workspaceId: inv.workspace_id, role: existing.role });
+  if (existing) throw new HTTPException(409, { message: "this account was offboarded from the workspace" });
+  tx(db, () => {
+    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)").run(inv.workspace_id, user.id, inv.role, now());
+    db.prepare("UPDATE invites SET accepted_by = ? WHERE code = ?").run(user.id, c.req.param("code"));
+    appendAudit(db, inv.workspace_id, `${user.display_name} <${user.stellar_address}>`, "invite.accepted", c.req.param("code"), { role: inv.role });
+    notify(db, inv.workspace_id, [inv.created_by], "member", `${user.display_name} joined as ${inv.role}`, "/people");
+  });
+  return c.json({ workspaceId: inv.workspace_id, role: inv.role });
+});
+
+// ----- offboarding --------------------------------------------------------------
+
+/**
+ * Offboarding has two steps, because the token's compliance hooks check the allowlist on withdrawals too:
+ * an account removed from the allowlist can no longer cash out.
+ *   1. offboard: off payroll, no new claims or app actions; still allowlisted so they can unwrap what they hold.
+ *   2. close: removed from the allowlist on chain. Anything not cashed out stays locked until re-allowed.
+ */
+workspaceRoutes.post("/workspaces/:ws/members/:userId/offboard", requireUser, requireMember("owner"), async (c) => {
+  const db = c.get("db");
+  const ws = getWorkspace(db, c.req.param("ws"));
+  const target = db
+    .prepare("SELECT m.role, u.stellar_address, u.display_name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ? AND m.status = 'active'")
+    .get(ws.id, c.req.param("userId")) as { role: string; stellar_address: string; display_name: string } | undefined;
+  if (!target) throw new HTTPException(404, { message: "active member not found" });
+  if (target.role === "owner") throw new HTTPException(400, { message: "the owner cannot be offboarded" });
+  tx(db, () => {
+    db.prepare("UPDATE memberships SET status = 'offboarding' WHERE workspace_id = ? AND user_id = ?").run(ws.id, c.req.param("userId"));
+    db.prepare("UPDATE employees SET active = 0 WHERE workspace_id = ? AND user_id = ?").run(ws.id, c.req.param("userId"));
+    appendAudit(db, ws.id, actorOf(c), "member.offboarded", target.stellar_address, { role: target.role });
+    notify(db, ws.id, [c.req.param("userId")], "member", `You were offboarded from ${ws.name}. Cash out your balance from My wallet before your account is closed.`, "/wallet");
+  });
+  return c.json({ status: "offboarding" });
+});
+
+workspaceRoutes.post("/workspaces/:ws/members/:userId/close", requireUser, requireMember("owner"), async (c) => {
+  const db = c.get("db");
+  const ws = getWorkspace(db, c.req.param("ws"));
+  const target = db
+    .prepare("SELECT m.role, m.onchain_status, u.stellar_address FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ? AND m.status = 'offboarding'")
+    .get(ws.id, c.req.param("userId")) as { role: string; onchain_status: string; stellar_address: string } | undefined;
+  if (!target) throw new HTTPException(404, { message: "offboard this member before closing their account" });
+  let txHash: string | null = null;
+  if (target.onchain_status !== "pending") {
+    const ctx = await chainContext();
+    const agent = agentSigner(ws);
+    txHash = await withLock(agent.publicKey, () => removeMember(ctx.d, contractsOf(ws), agent, target.stellar_address));
+  }
+  tx(db, () => {
+    db.prepare("UPDATE memberships SET status = 'offboarded', onchain_status = 'removed' WHERE workspace_id = ? AND user_id = ?").run(ws.id, c.req.param("userId"));
+    appendAudit(db, ws.id, actorOf(c), "member.closed", target.stellar_address, { role: target.role, tx: txHash });
+  });
+  return c.json({ tx: txHash });
+});
+
+// ----- notifications --------------------------------------------------------------
+
+workspaceRoutes.get("/workspaces/:ws/notifications", requireUser, requireMember(), (c) => {
+  return c.json(
+    c
+      .get("db")
+      .prepare("SELECT id, kind, message, link, read_at, created_at FROM notifications WHERE workspace_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 50")
+      .all(c.req.param("ws"), c.get("user").id),
+  );
+});
+
+workspaceRoutes.post("/workspaces/:ws/notifications/read", requireUser, requireMember(), (c) => {
+  c.get("db").prepare("UPDATE notifications SET read_at = ? WHERE workspace_id = ? AND user_id = ? AND read_at IS NULL").run(now(), c.req.param("ws"), c.get("user").id);
+  return c.json({ ok: true });
+});
+
+void decrypt;

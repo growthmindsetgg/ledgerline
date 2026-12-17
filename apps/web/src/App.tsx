@@ -1,0 +1,162 @@
+import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { Button, Notice, shortAddr } from "./components/ui";
+import { listIdentities } from "./lib/identity";
+import { useSession, type Role } from "./lib/session";
+import { Audit } from "./pages/audit";
+import { Expenses } from "./pages/expenses";
+import { Home } from "./pages/home";
+import { Treasury, Wallet } from "./pages/money";
+import { CreateWorkspace, Join, WalletSetup, Welcome } from "./pages/onboarding";
+import { Payroll } from "./pages/payroll";
+import { People } from "./pages/people";
+import { Reports } from "./pages/reports";
+
+const NAV: { to: string; label: string; roles: Role[] }[] = [
+  { to: "/", label: "Overview", roles: ["owner", "manager", "employee", "auditor"] },
+  { to: "/treasury", label: "Treasury", roles: ["owner"] },
+  { to: "/payroll", label: "Payroll", roles: ["owner", "manager"] },
+  { to: "/expenses", label: "Expenses", roles: ["owner", "manager", "employee", "auditor"] },
+  { to: "/people", label: "People", roles: ["owner", "manager", "employee", "auditor"] },
+  { to: "/wallet", label: "My wallet", roles: ["manager", "employee"] },
+  { to: "/reports", label: "Reports", roles: ["owner", "manager", "auditor"] },
+  { to: "/audit", label: "Audit", roles: ["owner", "manager", "auditor"] },
+];
+
+export function App() {
+  const { ready, identity, workspace, loadError } = useSession();
+  if (!ready) return <div className="p-10 text-ink-soft">Loading…</div>;
+  if (loadError)
+    return (
+      <div className="mx-auto max-w-xl px-6 py-16">
+        {loadError.unreachable ? (
+          <>
+            <h1>Can't reach the Ledgerline server</h1>
+            <p className="mt-2 text-ink-soft">
+              The API did not answer ({loadError.message}). If you just started it, it may still be deploying or connecting to Stellar testnet. Start it with{" "}
+              <code>pnpm dev:api</code>, then try again.
+            </p>
+          </>
+        ) : (
+          <>
+            <h1>Couldn't sign in</h1>
+            <p className="mt-2 text-ink-soft">The server refused the sign-in: {loadError.message}.</p>
+          </>
+        )}
+        <Button className="mt-6" onClick={() => location.reload()}>Try again</Button>
+      </div>
+    );
+  return (
+    <Routes>
+      <Route path="/join/:code" element={<Join />} />
+      <Route path="*" element={!identity ? <Welcome /> : <Shell>{workspace ? <WorkspaceRoutes /> : <NoWorkspace />}</Shell>} />
+    </Routes>
+  );
+}
+
+function WorkspaceRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<Home />} />
+      <Route path="/setup" element={<WalletSetup />} />
+      <Route path="/treasury" element={<Treasury />} />
+      <Route path="/payroll" element={<Payroll />} />
+      <Route path="/expenses" element={<Expenses />} />
+      <Route path="/people" element={<People />} />
+      <Route path="/wallet" element={<Wallet />} />
+      <Route path="/reports" element={<Reports />} />
+      <Route path="/audit" element={<Audit />} />
+      <Route path="/new" element={<CreateWorkspace />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
+
+function NoWorkspace() {
+  return (
+    <Routes>
+      <Route path="*" element={<CreateWorkspace />} />
+    </Routes>
+  );
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
+  const { identity, workspace, memberships, switchIdentity, openWorkspace } = useSession();
+  const nav = useNavigate();
+  const role = workspace?.me.role;
+  return (
+    <div className="min-h-screen md:grid md:grid-cols-[15rem_1fr]">
+      <aside className="flex flex-col border-b border-rule bg-sheet md:min-h-screen md:border-r md:border-b-0">
+        <div className="px-5 pt-5 pb-4">
+          <div className="text-lg font-semibold tracking-tight">Ledgerline</div>
+          {memberships.length > 0 && (
+            <select
+              aria-label="Workspace"
+              className="mt-2 w-full rounded border border-rule bg-paper px-2 py-1 text-sm"
+              value={workspace?.id ?? ""}
+              onChange={async (e) => {
+                if (e.target.value === "__new") {
+                  await openWorkspace(null);
+                  nav("/new");
+                } else {
+                  await openWorkspace(e.target.value);
+                  nav("/");
+                }
+              }}
+            >
+              {memberships.map((m) => <option key={m.workspace_id} value={m.workspace_id}>{m.name} ({m.role})</option>)}
+              <option value="__new">New company…</option>
+            </select>
+          )}
+        </div>
+        {role && (
+          <nav className="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-col md:overflow-visible">
+            {NAV.filter((n) => (workspace?.me.status === "offboarding" ? ["/", "/wallet"].includes(n.to) : n.roles.includes(role))).map((n) => (
+              <NavLink
+                key={n.to}
+                to={n.to}
+                end={n.to === "/"}
+                className={({ isActive }) => `whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm ${isActive ? "bg-paper font-medium text-ink" : "text-ink-soft hover:text-ink"}`}
+              >
+                {n.label}
+              </NavLink>
+            ))}
+          </nav>
+        )}
+        <div className="mt-auto border-t border-rule px-5 py-4 text-sm">
+          <label className="block text-xs text-ink-soft" htmlFor="person">Acting as</label>
+          <select
+            id="person"
+            className="mt-1 w-full rounded border border-rule bg-paper px-2 py-1"
+            value={identity?.publicKey ?? ""}
+            onChange={async (e) => {
+              await switchIdentity(e.target.value || null);
+              nav("/");
+            }}
+          >
+            {listIdentities().map((i, _, all) => (
+              <option key={i.publicKey} value={i.publicKey}>
+                {i.name}
+                {all.filter((o) => o.name === i.name).length > 1 ? ` (…${i.publicKey.slice(-4)})` : ""}
+              </option>
+            ))}
+            <option value="">Add or switch person…</option>
+          </select>
+          {identity && <div className="mt-1 text-xs text-ink-soft">{shortAddr(identity.publicKey)} · testnet</div>}
+        </div>
+      </aside>
+      <main className="px-5 py-8 md:px-10 md:py-10">
+        <div className="max-w-5xl">
+          {workspace?.me.status === "offboarding" && (
+            <div className="mb-6">
+              <Notice>
+                You were offboarded from {workspace.name}. Your balance is still yours: unwrap it from My wallet before the owner closes your
+                account, after which the token no longer lets this account move funds.
+              </Notice>
+            </div>
+          )}
+          {children}
+        </div>
+      </main>
+    </div>
+  );
+}

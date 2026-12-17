@@ -1,0 +1,126 @@
+# Ledgerline
+
+**Confidential payroll and expense reimbursements for companies that pay in stablecoins, on Stellar.**
+
+Salaries and reimbursements move as confidential transfers on Stellar: the chain records who was paid and when, never how much. An AI assistant reads receipts, but only a deterministic policy engine decides, and automatic payments come from an on-chain allowance that the contract caps. The company's auditor can decrypt every amount and match it against the books, without trusting the server.
+
+Built for Stellar Hacks: Full Orbit (Dec 2026). Runs on **Stellar testnet** with a test dollar, tUSDC.
+
+## How to run
+
+Requirements: Node 24 (tested; 22.13 is the minimum, for built-in `node:sqlite`), pnpm 10, internet. No Rust and no API keys needed. Developed and tested on Windows 11; the code uses no platform-specific paths, but macOS and Linux were not tried.
+
+```sh
+pnpm install
+pnpm judge
+```
+
+`pnpm judge` runs the whole money flow headlessly on testnet, with real zero-knowledge proofs, and prints every transaction. It takes 4 to 6 minutes and exits non-zero if any step fails or any expected refusal gets through.
+
+Then open the app:
+
+```sh
+pnpm dev:api     # terminal 1, API on :8787
+pnpm dev:web     # terminal 2, open http://localhost:5173
+```
+
+**On a fresh clone**, the first `pnpm judge` or `pnpm dev:api` deploys your own copy of the shared contracts to testnet. No admin keys are committed, and your copy funds the tUSDC faucet. This takes one to two minutes, once; later runs reuse it. In our clean-copy rehearsals, `pnpm judge` took 5 min 47 s including that deploy, and `pnpm dev:api` was listening after about 90 s. Until the API prints `listening`, the web app shows "Can't reach the Ledgerline server".
+
+[docs/DEMO.md](docs/DEMO.md) is a 10-minute click-through playing owner, employee and auditor in one browser. More commands (tests, typecheck, environment variables) are in [AGENTS.md](AGENTS.md).
+
+## What it does
+
+| Area | What you can do | On chain? |
+| --- | --- | --- |
+| Company workspace | The owner deploys the company's own confidential tUSDC token and allowlist from the browser, and creates an auditor key. Roles: owner, manager, employee, auditor. Invite links. Two-step offboarding. | Yes |
+| Treasury | Get test dollars, wrap them into the confidential balance, unwrap. Grant, replace and revoke capped allowances for the payroll and expense operators. | Yes |
+| Payroll | Salaries (encrypted at rest), pay runs, monthly schedule. Pay from the treasury (one proof per payslip in the owner's browser) or through the payroll operator's allowance. | Yes |
+| Expenses | Upload a receipt. Claude (or the built-in parser) proposes the fields. The policy engine rejects, sends to review, or auto-approves, and the expense operator pays approved claims from its allowance. Reviewers approve or reject with a reason. | Yes |
+| Audit | Hash-chained activity log anchored on chain. The auditor decrypts every amount on the company token in their browser and sees each matched to a payroll or expense record. | Yes |
+| Reports | Monthly spend, six-month trend, CSV export, software subscriptions tracker. | Off chain |
+
+### How the AI is kept inside the limits
+
+1. Claude (`claude-opus-5-5`, structured outputs) only fills form fields. Receipt text is treated as untrusted data.
+2. The policy engine in `packages/core/src/policy.ts` (13 tests) decides:
+   - **Rejects:** over the per-claim or monthly limit, duplicate receipt.
+   - **Sends to a human:** no receipt file, date out of range, confidence under 0.8, any field the employee edited, at or above the auto-approve amount.
+   - Nobody can approve their own claim.
+3. Auto-approved claims are paid by the expense operator, which can only spend the confidential allowance the owner granted, until it expires. When the allowance is short, the payment is refused before anything is sent (the contract would refuse it too), and the claim waits with the reason shown.
+
+## Privacy: what is hidden and what is not
+
+- **Hidden on chain:** confidential balances and every payroll, reimbursement and operator payment amount.
+- **Public on chain:** who paid whom, when, and the amounts of wraps and unwraps. Unwrapping a whole salary at once reveals it.
+- **The auditor** of a workspace can read every amount on that company's token.
+- **The Ledgerline server** stores salaries, claim amounts and policy limits encrypted with a server key. It can read them; it cannot move treasury funds.
+
+Details, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md). Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Integrated vs stubbed
+
+| Piece | Status |
+| --- | --- |
+| OpenZeppelin confidential token suite v0.8.0 (verifier, auditor registry, factory, compliant token, allowlist) | **Integrated**, deployed by us from the pinned tag |
+| `stellar-confidential-token-sdk` (MIT, commit `aad1706`), bb.js 0.87.0 | **Integrated**, proofs made in the browser and in Node |
+| AuditAnchor contract | **Ours**, Rust, 8 tests |
+| Claude receipt extraction | **Integrated, optional.** Used when `ANTHROPIC_API_KEY` is set; otherwise a rule-based parser reads text receipts. See the note under Known limitations. |
+| tUSDC | Classic Stellar asset plus its SAC, issued by our deployment so anyone can use the faucet. Circle's testnet USDC is not used. |
+| Employee savings (SIP), lending, yield | **Not integrated.** `GET /api/modules` documents each interface. No partner protocol is called, and the app shows them only as planned modules. |
+
+## Deployed contracts (Stellar testnet)
+
+Canonical deployment, from [`deployments/testnet.json`](deployments/testnet.json):
+
+| Contract | ID |
+| --- | --- |
+| tUSDC (SAC) | [`CC62AOH5R2JHLSAI3D2KDZQMLPQIDAXATALWKTLSNR2DEDUDVAKQEI3C`](https://stellar.expert/explorer/testnet/contract/CC62AOH5R2JHLSAI3D2KDZQMLPQIDAXATALWKTLSNR2DEDUDVAKQEI3C) |
+| Verifier | [`CB53IC7GYUU5FF6XKZS6XBMDQSFJW62EBOJBT3O2RFECNAPC7CWSXKIC`](https://stellar.expert/explorer/testnet/contract/CB53IC7GYUU5FF6XKZS6XBMDQSFJW62EBOJBT3O2RFECNAPC7CWSXKIC) |
+| Auditor registry | [`CBPSOD5MQVR2NW77VYSVD5E2MQDZYUJCVYVCGSQJ6CF4MXMHQZYGCOHO`](https://stellar.expert/explorer/testnet/contract/CBPSOD5MQVR2NW77VYSVD5E2MQDZYUJCVYVCGSQJ6CF4MXMHQZYGCOHO) |
+| Token factory | [`CB5HGXJBONALA2D4JWCQDXEU6IFAWTD72MBYAXWEMH62LCPK4ZVT4FW7`](https://stellar.expert/explorer/testnet/contract/CB5HGXJBONALA2D4JWCQDXEU6IFAWTD72MBYAXWEMH62LCPK4ZVT4FW7) |
+| AuditAnchor | [`CCGFEDCZT2PXTXNG6CXV7KQOBAQ2DIFLNS5YVEIVW54NP4Z2TS3KHZYO`](https://stellar.expert/explorer/testnet/contract/CCGFEDCZT2PXTXNG6CXV7KQOBAQ2DIFLNS5YVEIVW54NP4Z2TS3KHZYO) |
+
+Each company gets its own compliant token and allowlist from the factory. Wasm hashes are in `deployments/testnet.json` and `contracts/wasm/SHA256SUMS`.
+
+### Evidence run
+
+[`deployments/judge-run.json`](deployments/judge-run.json) is a full `pnpm judge` run against the canonical deployment. It lists every transaction hash. Highlights:
+
+Run of 17 Dec 2026: 27 transactions in 234 s.
+
+| Step | Result |
+| --- | --- |
+| Company token created through the factory | [`CB7TCRBT…`](https://stellar.expert/explorer/testnet/contract/CB7TCRBTTT4M3BFH4PQB6CEKB7SS6MU37UXCF2KQQLT3SFXIHJDEYKNP) |
+| Owner wraps 2,000 tUSDC (public amount) | [`643173bb…`](https://stellar.expert/explorer/testnet/tx/643173bbab194984f2ba7f2a2f7572f829d5dc439d0fcb3b5f92ba5962e9630a) |
+| Owner pays Ana (amount hidden) | [`d9259e2e…`](https://stellar.expert/explorer/testnet/tx/d9259e2ea084c442c20f292615cc788cf63e6bfc96398d5c24e219eac12685cf) |
+| Owner grants the operator a 600 allowance | [`b9178be6…`](https://stellar.expert/explorer/testnet/tx/b9178be6697bf2ca4441e59b2c7aed555fa8cf6a137556f833936bfdcfc85cce) |
+| Operator pays Ana from the allowance, without the owner | [`8ccfea69…`](https://stellar.expert/explorer/testnet/tx/8ccfea69c415cd92718048833bfb39924c711bcbec9dfd17f2a104bec15c784a) |
+| Operator replays a payment against the same allowance | refused by the contract (3506) |
+| Owner revokes the operator | [`6de16a17…`](https://stellar.expert/explorer/testnet/tx/6de16a175cc3238ca808973661b0e6bac5df1dc9f10a598a0c65f694bfc64724) |
+| Operator submits a payment it proved before the revoke | refused (3504) |
+| Ana unwraps 100 to public tUSDC | [`19a58281…`](https://stellar.expert/explorer/testnet/tx/19a582811bfc3390e027f1643b7d9ef977e8d8948687462cd9a742a8661d6a68) |
+| Ravi removed from the allowlist | [`36eaaf85…`](https://stellar.expert/explorer/testnet/tx/36eaaf85b2951c42922dd14a763d090ec47b0d1d22210b9636a240583ef3e1c6) |
+| Ravi tries to unwrap; owner tries to pay Ravi | both refused (3602) |
+| Auditor decrypts all 5 confidential payments | totals match the payroll ledger |
+| Audit-log head anchored on chain | [`24a71ec2…`](https://stellar.expert/explorer/testnet/tx/24a71ec265bb874cae58025c8b22fb53fad3f322102d672087ef64cdba343033) |
+
+## Known limitations
+
+- Testnet only; nothing is audited. People's Stellar keys sit in the browser's `localStorage` so one browser can play every role.
+- The public RPC keeps events for about 7 days, which bounds the auditor view.
+- Holders are G-accounts. Passkey smart accounts were not attempted.
+- Claude extraction has unit tests with a stubbed client: schema normalisation, the non-USD confidence cap, and refusal fallback. It was not run against the live API during development, because no API key was available there. The rule-based path is what the demo and `pnpm judge` exercise.
+
+## Repository
+
+```
+apps/web          React app (Vite, Tailwind)
+apps/api          Hono API, SQLite, scheduler, operator payments, audit anchoring
+packages/core     wallet, workspace helpers, policy engine, audit chain (shared)
+contracts/        AuditAnchor (Rust) and prebuilt wasm for all contracts
+scripts/          judge.ts, deploy-testnet.ts
+deployments/      canonical testnet deployment and evidence run
+docs/             ARCHITECTURE.md, SECURITY.md, DEMO.md
+```
+
+Third-party code: OpenZeppelin `stellar-contracts` (MIT) and `stellar-confidential-token-sdk` (MIT), both used as pinned dependencies.

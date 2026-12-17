@@ -1,0 +1,252 @@
+{
+  "deployment": "canonical",
+  "ranAt": "2026-12-17T10:18:20.548Z",
+  "seconds": 234,
+  "workspace": {
+    "token": "CB7TCRBTTT4M3BFH4PQB6CEKB7SS6MU37UXCF2KQQLT3SFXIHJDEYKNP",
+    "policy": "CA3WE523VXORV4UCLAEXHGVASXPD6KO6MBHEQ6MKJTCF7BVIU3XBGXU7",
+    "auditorId": 1898535240
+  },
+  "accounts": {
+    "owner": "GCYILXLXCWMJYQPQOWNUEKS7DA6PVD3VFXS4JYJ2JYMANR5L24Y4OSTG",
+    "operator": "GARR2DNCSZDCIOM5L54B3XQ6GNX4T5JY5XW7GEURKGXGOGVMKQXDFXYM",
+    "ana": "GALMFGEIBSF3CSVDAZKEVQGQ7CUXB3ZTJWBEQPTDES66GOC7VYOJPK7P",
+    "ravi": "GDF5S5Y4SQCEB2IK3KJSJCK6LX6GX7ZDQT5SFFHVXDU36XKIW3PSVKTZ"
+  },
+  "steps": [
+    {
+      "step": "register workspace auditor key",
+      "result": "auditor_id 1898535240",
+      "tx": "70add7a8811f17b7f695c6e616bbc6fece5815d1db7a34dea123082f32ee248b",
+      "link": "https://stellar.expert/explorer/testnet/tx/70add7a8811f17b7f695c6e616bbc6fece5815d1db7a34dea123082f32ee248b"
+    },
+    {
+      "step": "create workspace token + allowlist (factory)",
+      "result": "token CB7TCRBTTT4M3BFH4PQB6CEKB7SS6MU37UXCF2KQQLT3SFXIHJDEYKNP"
+    },
+    {
+      "step": "owner: tUSDC trustline",
+      "result": "added",
+      "tx": "57b78d648a98df33fe53ab3845daec2f82033d4b0f57fac695f3a55e65ea0ffa",
+      "link": "https://stellar.expert/explorer/testnet/tx/57b78d648a98df33fe53ab3845daec2f82033d4b0f57fac695f3a55e65ea0ffa"
+    },
+    {
+      "step": "owner: allowlisted by owner",
+      "result": "allowed",
+      "tx": "ed234b9c809b35d207bf2f4b59dfc362354f0e6cd4fde58a60a63e17695f71d8",
+      "link": "https://stellar.expert/explorer/testnet/tx/ed234b9c809b35d207bf2f4b59dfc362354f0e6cd4fde58a60a63e17695f71d8"
+    },
+    {
+      "step": "owner: register on token",
+      "result": "ZK proof + submit 5.2s",
+      "tx": "e164f1badc2df912d71aa06ce6986867dd175ada188e9da0885e89b922cd8f78",
+      "link": "https://stellar.expert/explorer/testnet/tx/e164f1badc2df912d71aa06ce6986867dd175ada188e9da0885e89b922cd8f78"
+    },
+    {
+      "step": "operator: tUSDC trustline",
+      "result": "added",
+      "tx": "674f04a001168516aaf26652c0b0d3d2ee56f92b161ad7c4f6f35df7322c23aa",
+      "link": "https://stellar.expert/explorer/testnet/tx/674f04a001168516aaf26652c0b0d3d2ee56f92b161ad7c4f6f35df7322c23aa"
+    },
+    {
+      "step": "operator: allowlisted by owner",
+      "result": "allowed",
+      "tx": "119a6e6bfbde9eb295b5dd1d378a07521ee2d1c84cb7d0eb86f7e2e7c5393be5",
+      "link": "https://stellar.expert/explorer/testnet/tx/119a6e6bfbde9eb295b5dd1d378a07521ee2d1c84cb7d0eb86f7e2e7c5393be5"
+    },
+    {
+      "step": "operator: register on token",
+      "result": "ZK proof + submit 9.8s",
+      "tx": "ccb6cb2408359bdbb4f492cfc780424966ffc0072ce9fb752c6f820d96c0a956",
+      "link": "https://stellar.expert/explorer/testnet/tx/ccb6cb2408359bdbb4f492cfc780424966ffc0072ce9fb752c6f820d96c0a956"
+    },
+    {
+      "step": "ana: tUSDC trustline",
+      "result": "added",
+      "tx": "11634140b87a8b1e6036ca16574e3861e45eafb238d69d018ee1d77a6b810a6b",
+      "link": "https://stellar.expert/explorer/testnet/tx/11634140b87a8b1e6036ca16574e3861e45eafb238d69d018ee1d77a6b810a6b"
+    },
+    {
+      "step": "ana: allowlisted by owner",
+      "result": "allowed",
+      "tx": "ae9306d138ec2637cd73a0da5b042618966f869b4973bf08a7e3a43cc6fe8806",
+      "link": "https://stellar.expert/explorer/testnet/tx/ae9306d138ec2637cd73a0da5b042618966f869b4973bf08a7e3a43cc6fe8806"
+    },
+    {
+      "step": "ana: register on token",
+      "result": "ZK proof + submit 5.2s",
+      "tx": "fac359dda818a4a51d7187be67e84f2539dc99b4e784e618dd368747e78f2ec7",
+      "link": "https://stellar.expert/explorer/testnet/tx/fac359dda818a4a51d7187be67e84f2539dc99b4e784e618dd368747e78f2ec7"
+    },
+    {
+      "step": "ravi: tUSDC trustline",
+      "result": "added",
+      "tx": "33574006bfca5d6ce2e1cd62ac3fc1a0ef76066ea61c66f33596b676fb20a0b3",
+      "link": "https://stellar.expert/explorer/testnet/tx/33574006bfca5d6ce2e1cd62ac3fc1a0ef76066ea61c66f33596b676fb20a0b3"
+    },
+    {
+      "step": "ravi: allowlisted by owner",
+      "result": "allowed",
+      "tx": "4462f7aade7524da34c10b12a94be3dff063ddd1d4e37bc0780c2e8277d01cec",
+      "link": "https://stellar.expert/explorer/testnet/tx/4462f7aade7524da34c10b12a94be3dff063ddd1d4e37bc0780c2e8277d01cec"
+    },
+    {
+      "step": "ravi: register on token",
+      "result": "ZK proof + submit 7.5s",
+      "tx": "a477dd2665eb31eea7a8adc04f15ebfdcdce9b50633441ae4af69233322112a1",
+      "link": "https://stellar.expert/explorer/testnet/tx/a477dd2665eb31eea7a8adc04f15ebfdcdce9b50633441ae4af69233322112a1"
+    },
+    {
+      "step": "faucet 2,000 tUSDC to owner",
+      "result": "public payment",
+      "tx": "dcc215608d683ba93985081638477f911d588d0d0bd55df838f806b062e5cc8c",
+      "link": "https://stellar.expert/explorer/testnet/tx/dcc215608d683ba93985081638477f911d588d0d0bd55df838f806b062e5cc8c"
+    },
+    {
+      "step": "owner wraps 2,000 tUSDC into confidential balance",
+      "result": "deposit (amount public)",
+      "tx": "643173bbab194984f2ba7f2a2f7572f829d5dc439d0fcb3b5f92ba5962e9630a",
+      "link": "https://stellar.expert/explorer/testnet/tx/643173bbab194984f2ba7f2a2f7572f829d5dc439d0fcb3b5f92ba5962e9630a"
+    },
+    {
+      "step": "owner merge",
+      "result": "receiving → spendable",
+      "tx": "b58a61738bfd348b3f55b1db8977f39626d673a42b900a24bf80259db42cfe89",
+      "link": "https://stellar.expert/explorer/testnet/tx/b58a61738bfd348b3f55b1db8977f39626d673a42b900a24bf80259db42cfe89"
+    },
+    {
+      "step": "pay Ana",
+      "result": "confidential transfer",
+      "tx": "d9259e2ea084c442c20f292615cc788cf63e6bfc96398d5c24e219eac12685cf",
+      "link": "https://stellar.expert/explorer/testnet/tx/d9259e2ea084c442c20f292615cc788cf63e6bfc96398d5c24e219eac12685cf"
+    },
+    {
+      "step": "pay Ravi",
+      "result": "confidential transfer",
+      "tx": "48791ae3b1cad48ec9be0b173721eb803ad49df7ea49c9334ff0f00422127ef0",
+      "link": "https://stellar.expert/explorer/testnet/tx/48791ae3b1cad48ec9be0b173721eb803ad49df7ea49c9334ff0f00422127ef0"
+    },
+    {
+      "step": "owner grants operator a 600 allowance (~3 days)",
+      "result": "set_spender",
+      "tx": "b9178be6697bf2ca4441e59b2c7aed555fa8cf6a137556f833936bfdcfc85cce",
+      "link": "https://stellar.expert/explorer/testnet/tx/b9178be6697bf2ca4441e59b2c7aed555fa8cf6a137556f833936bfdcfc85cce"
+    },
+    {
+      "step": "operator pays Ana from allowance",
+      "result": "spender transfer",
+      "tx": "8ccfea69c415cd92718048833bfb39924c711bcbec9dfd17f2a104bec15c784a",
+      "link": "https://stellar.expert/explorer/testnet/tx/8ccfea69c415cd92718048833bfb39924c711bcbec9dfd17f2a104bec15c784a"
+    },
+    {
+      "step": "operator pays Ravi from allowance",
+      "result": "spender transfer",
+      "tx": "2f087d64486d9852ab4c20833c7931c2e521a1a1f7b28d5f394279cbbd2612c2",
+      "link": "https://stellar.expert/explorer/testnet/tx/2f087d64486d9852ab4c20833c7931c2e521a1a1f7b28d5f394279cbbd2612c2"
+    },
+    {
+      "step": "operator allowance remaining",
+      "result": "50.00 tUSDC (live)"
+    },
+    {
+      "step": "operator spends 30 of the remaining 50",
+      "result": "spender transfer",
+      "tx": "3fdf3090378a3d9606885ae629730e0bec97257da785d249a5c479306f503812",
+      "link": "https://stellar.expert/explorer/testnet/tx/3fdf3090378a3d9606885ae629730e0bec97257da785d249a5c479306f503812"
+    },
+    {
+      "step": "operator replays a second 30 against the same 50",
+      "result": "REFUSED by the contract in simulation, so it never lands (contract error 3506)"
+    },
+    {
+      "step": "owner revokes operator",
+      "result": "revoke_spender",
+      "tx": "6de16a175cc3238ca808973661b0e6bac5df1dc9f10a598a0c65f694bfc64724",
+      "link": "https://stellar.expert/explorer/testnet/tx/6de16a175cc3238ca808973661b0e6bac5df1dc9f10a598a0c65f694bfc64724"
+    },
+    {
+      "step": "operator submits a pre-built payment after revoke",
+      "result": "REFUSED by the contract in simulation, so it never lands (contract error 3504)"
+    },
+    {
+      "step": "Ana withdraws 100 to public tUSDC",
+      "result": "withdraw (amount public)",
+      "tx": "19a582811bfc3390e027f1643b7d9ef977e8d8948687462cd9a742a8661d6a68",
+      "link": "https://stellar.expert/explorer/testnet/tx/19a582811bfc3390e027f1643b7d9ef977e8d8948687462cd9a742a8661d6a68"
+    },
+    {
+      "step": "owner removes Ravi from the allowlist",
+      "result": "disallow",
+      "tx": "36eaaf85b2951c42922dd14a763d090ec47b0d1d22210b9636a240583ef3e1c6",
+      "link": "https://stellar.expert/explorer/testnet/tx/36eaaf85b2951c42922dd14a763d090ec47b0d1d22210b9636a240583ef3e1c6"
+    },
+    {
+      "step": "Ravi tries to withdraw after removal",
+      "result": "REFUSED by the contract in simulation, so it never lands (contract error 3602)"
+    },
+    {
+      "step": "owner tries to pay Ravi after removal",
+      "result": "REFUSED by the contract in simulation, so it never lands (contract error 3602)"
+    },
+    {
+      "step": "owner balance",
+      "result": "confidential 870.00 · public 0.00 tUSDC"
+    },
+    {
+      "step": "operator balance",
+      "result": "confidential 0.00 · public 0.00 tUSDC"
+    },
+    {
+      "step": "ana balance",
+      "result": "confidential 530.00 · public 100.00 tUSDC"
+    },
+    {
+      "step": "ravi balance",
+      "result": "confidential 500.00 · public 0.00 tUSDC"
+    },
+    {
+      "step": "public deposit (amount visible to all)",
+      "result": "owner → owner 2,000.00 tUSDC"
+    },
+    {
+      "step": "auditor decrypts transfer",
+      "result": "owner → ana 300.00 tUSDC"
+    },
+    {
+      "step": "auditor decrypts transfer",
+      "result": "owner → ravi 250.00 tUSDC"
+    },
+    {
+      "step": "auditor decrypts spender_transfer",
+      "result": "owner → ana 300.00 tUSDC (by operator)"
+    },
+    {
+      "step": "auditor decrypts spender_transfer",
+      "result": "owner → ravi 250.00 tUSDC (by operator)"
+    },
+    {
+      "step": "auditor decrypts spender_transfer",
+      "result": "owner → ana 30.00 tUSDC (by operator)"
+    },
+    {
+      "step": "public withdraw (auditor channel opened)",
+      "result": "ana → ana 100.00 tUSDC"
+    },
+    {
+      "step": "auditor totals match the payroll ledger",
+      "result": "Ana received 630.00 (300 owner + 330 operator)"
+    },
+    {
+      "step": "register audit stream (writer = owner)",
+      "result": "AuditAnchor.register",
+      "tx": "1c0cad592039fc2d95e794816ce44eb0531eebf578e78f1274945d20105dba6e",
+      "link": "https://stellar.expert/explorer/testnet/tx/1c0cad592039fc2d95e794816ce44eb0531eebf578e78f1274945d20105dba6e"
+    },
+    {
+      "step": "anchor audit-log head",
+      "result": "seq 43, head 8846424bba94178a…",
+      "tx": "24a71ec265bb874cae58025c8b22fb53fad3f322102d672087ef64cdba343033",
+      "link": "https://stellar.expert/explorer/testnet/tx/24a71ec265bb874cae58025c8b22fb53fad3f322102d672087ef64cdba343033"
+    }
+  ]
+}

@@ -1,0 +1,288 @@
+/**
+ * Expenses: upload → AI extraction (proposal) → employee confirms → the
+ * deterministic policy engine decides → supervisor approval when required →
+ * confidential reimbursement.
+ *
+ * Who can move money here, and what stops them:
+ * - The AI never decides or pays. It fills fields; evaluateExpense() decides.
+ * - Edited or hand-typed claims are never auto-approved (confidence forced low).
+ * - Hard-limit failures are rejected and cannot be approved in-app.
+ * - Nobody approves their own claim.
+ * - Payment goes through the expense operator's confidential allowance, which
+ *   the owner sets on chain; the contract refuses anything beyond it.
+ */
+import { createHash } from "node:crypto";
+import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import { evaluateExpense, formatAmount, parseAmount, type CategoryPolicy } from "@ledgerline/core";
+import { appendAudit } from "../audit.ts";
+import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
+import { withLock } from "../chain.ts";
+import { decAmount, encAmount } from "../crypto.ts";
+import { now, tx, type DB } from "../db.ts";
+import { CATEGORIES, extractReceipt, type Extraction } from "../extract.ts";
+import { body, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
+import { getWorkspace, operatorWallet, ownerAddress, verifyTx } from "../workspace-service.ts";
+
+export const expenseRoutes = new Hono<AppEnv>();
+const MAX_UPLOAD = 8 * 1024 * 1024;
+const amountStr = z.string().regex(/^\d+(\.\d{1,2})?$/, "amount like 42.50");
+
+// ----- policies ----------------------------------------------------------------
+
+function loadPolicy(db: DB, wsId: string, category: string): CategoryPolicy | null {
+  const r = db.prepare("SELECT * FROM expense_policies WHERE workspace_id = ? AND category = ?").get(wsId, category) as Record<string, string> | undefined;
+  if (!r) return null;
+  return {
+    category,
+    perClaimMax: decAmount(r.per_claim_max_enc!),
+    monthlyMax: decAmount(r.monthly_max_enc!),
+    receiptRequiredOver: decAmount(r.receipt_required_over_enc!),
+    autoApproveUnder: decAmount(r.auto_approve_under_enc!),
+  };
+}
+
+expenseRoutes.get("/workspaces/:ws/expense-policies", requireUser, requireMember(), (c) => {
+  const db = c.get("db");
+  return c.json(
+    CATEGORIES.map((cat) => loadPolicy(db, c.req.param("ws"), cat))
+      .filter((p): p is CategoryPolicy => !!p)
+      .map((p) => ({ category: p.category, perClaimMax: p.perClaimMax.toString(), monthlyMax: p.monthlyMax.toString(), receiptRequiredOver: p.receiptRequiredOver.toString(), autoApproveUnder: p.autoApproveUnder.toString() })),
+  );
+});
+
+expenseRoutes.put("/workspaces/:ws/expense-policies/:category", requireUser, requireMember("owner"), async (c) => {
+  const db = c.get("db");
+  const cat = c.req.param("category");
+  if (!(CATEGORIES as readonly string[]).includes(cat)) throw new HTTPException(400, { message: "unknown category" });
+  const b = await body(c, z.object({ perClaimMax: amountStr, monthlyMax: amountStr, receiptRequiredOver: amountStr, autoApproveUnder: amountStr }));
+  const v = Object.fromEntries(Object.entries(b).map(([k, s]) => [k, parseAmount(s)])) as Record<keyof typeof b, bigint>;
+  if (v.autoApproveUnder > v.perClaimMax) throw new HTTPException(400, { message: "auto-approve threshold cannot exceed the per-claim limit" });
+  if (v.perClaimMax > v.monthlyMax) throw new HTTPException(400, { message: "per-claim limit cannot exceed the monthly limit" });
+  db.prepare(
+    `INSERT INTO expense_policies (workspace_id, category, per_claim_max_enc, monthly_max_enc, receipt_required_over_enc, auto_approve_under_enc)
+     VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, category) DO UPDATE SET per_claim_max_enc = excluded.per_claim_max_enc,
+     monthly_max_enc = excluded.monthly_max_enc, receipt_required_over_enc = excluded.receipt_required_over_enc, auto_approve_under_enc = excluded.auto_approve_under_enc`,
+  ).run(c.req.param("ws"), cat, encAmount(v.perClaimMax), encAmount(v.monthlyMax), encAmount(v.receiptRequiredOver), encAmount(v.autoApproveUnder));
+  // Policy limits are configuration, not salaries: logged in full so the auditor can see what rules applied when.
+  appendAudit(db, c.req.param("ws"), actorOf(c), "policy.updated", cat, b);
+  return c.json({ ok: true });
+});
+
+// ----- extraction -----------------------------------------------------------------
+
+expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, requireMember(), async (c) => {
+  const db = c.get("db");
+  const form = await c.req.formData();
+  const file = form.get("file");
+  const text = (form.get("text") as string | null)?.slice(0, 20_000) || undefined;
+  let f: { bytes: Buffer; mime: string; name: string } | null = null;
+  if (file && typeof file !== "string") {
+    if (file.size > MAX_UPLOAD) throw new HTTPException(413, { message: "receipt files are limited to 8 MB" });
+    f = { bytes: Buffer.from(await file.arrayBuffer()), mime: file.type || "application/octet-stream", name: file.name };
+  }
+  if (!f && !text) throw new HTTPException(400, { message: "upload a receipt file or paste its text" });
+  const sha256 = createHash("sha256").update(f ? f.bytes : Buffer.from(text!, "utf8")).digest("hex");
+  const duplicate = !!db.prepare("SELECT 1 FROM expenses WHERE workspace_id = ? AND file_sha256 = ? AND status != 'rejected'").get(c.req.param("ws"), sha256);
+  const extraction = await extractReceipt(f, text);
+  const uploadId = newId("upl");
+  db.prepare("INSERT INTO uploads (id, workspace_id, user_id, file_name, mime, sha256, extraction_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
+    uploadId,
+    c.req.param("ws"),
+    c.get("user").id,
+    f?.name ?? "pasted-text.txt",
+    f?.mime ?? "text/plain",
+    sha256,
+    JSON.stringify(extraction),
+    now(),
+  );
+  return c.json({ uploadId, sha256, duplicate, extraction });
+});
+
+// ----- submit ---------------------------------------------------------------------
+
+const MANUAL_CONFIDENCE = 0.5; // below MIN_AUTO_CONFIDENCE: anything a human typed or changed goes to a human
+
+expenseRoutes.post("/workspaces/:ws/expenses", requireUser, requireMember("owner", "manager", "employee"), async (c) => {
+  const db = c.get("db");
+  const wsId = c.req.param("ws");
+  const user = c.get("user");
+  if (c.get("member").onchain_status !== "registered") throw new HTTPException(409, { message: "finish wallet setup before claiming expenses" });
+  const b = await body(
+    c,
+    z.object({
+      uploadId: z.string().optional(),
+      vendor: z.string().min(1).max(80),
+      amount: amountStr,
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      category: z.enum(CATEGORIES),
+      description: z.string().max(200).optional(),
+    }),
+  );
+  const amount = parseAmount(b.amount);
+  let upload: { file_name: string; sha256: string; extraction_json: string } | undefined;
+  if (b.uploadId) {
+    upload = db.prepare("SELECT file_name, sha256, extraction_json FROM uploads WHERE id = ? AND workspace_id = ? AND user_id = ?").get(b.uploadId, wsId, user.id) as typeof upload;
+    if (!upload) throw new HTTPException(404, { message: "upload not found" });
+  }
+  const ex: Extraction | null = upload ? JSON.parse(upload.extraction_json) : null;
+  const edited =
+    !ex ||
+    ex.source === "none" ||
+    ex.amount === null ||
+    parseAmount(ex.amount) !== amount ||
+    ex.date !== b.date ||
+    ex.category !== b.category ||
+    (ex.vendor ?? "").trim().toLowerCase() !== b.vendor.trim().toLowerCase();
+  const confidence = edited ? Math.min(ex?.confidence ?? 0, MANUAL_CONFIDENCE) : ex!.confidence;
+  const duplicate = !!upload && !!db.prepare("SELECT 1 FROM expenses WHERE workspace_id = ? AND file_sha256 = ? AND status != 'rejected'").get(wsId, upload.sha256);
+
+  const month = b.date.slice(0, 7);
+  const spent = (db
+    .prepare("SELECT amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND category = ? AND substr(expense_date, 1, 7) = ? AND status IN ('approved','paying','paid')")
+    .all(wsId, user.id, b.category, month) as { amount_enc: string }[]).reduce((s, r) => s + decAmount(r.amount_enc), 0n);
+
+  const result = evaluateExpense(
+    { amount, category: b.category, hasReceipt: !!upload && upload.file_name !== "pasted-text.txt", confidence, duplicate, date: b.date },
+    { policy: loadPolicy(db, wsId, b.category), spentThisMonth: spent, today: now().slice(0, 10) },
+    (v) => formatAmount(v),
+  );
+  const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
+  const id = newId("exp");
+  tx(db, () => {
+    db.prepare(
+      `INSERT INTO expenses (id, workspace_id, employee_user_id, file_name, file_sha256, vendor, expense_date, amount_enc, category, description,
+        ai_source, edited, policy_decision, ai_confidence, policy_json, status, decision_reason, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id,
+      wsId,
+      user.id,
+      upload?.file_name ?? null,
+      // A duplicate keeps its record without the hash, so the UNIQUE constraint does not block the (rejected) claim.
+      duplicate ? null : (upload?.sha256 ?? null),
+      b.vendor,
+      b.date,
+      encAmount(amount),
+      b.category,
+      b.description ?? null,
+      ex?.source ?? "manual",
+      edited ? 1 : 0,
+      result.decision,
+      confidence,
+      JSON.stringify(result.checks),
+      status,
+      result.summary,
+      now(),
+    );
+    appendAudit(db, wsId, actorOf(c), "expense.submitted", id, {
+      category: b.category,
+      aiSource: ex?.source ?? "manual",
+      edited,
+      decision: result.decision,
+      failedChecks: result.checks.filter((k) => !k.pass).map((k) => k.rule),
+    });
+    if (status === "flagged") notify(db, wsId, membersWithRole(db, wsId, "owner", "manager").filter((u) => u !== user.id), "expense", `${user.display_name} submitted an expense for review`, "/expenses");
+  });
+  if (status === "approved") void payExpense(db, wsId, id, "expense-agent (policy auto-approval)");
+  return c.json({ id, status, decision: result.decision, summary: result.summary, checks: result.checks });
+});
+
+// ----- list & decide ---------------------------------------------------------------
+
+expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) => {
+  const m = c.get("member");
+  const own = m.role === "employee";
+  const rows = c
+    .get("db")
+    .prepare(
+      `SELECT e.*, u.display_name AS employee_name, d.display_name AS decided_by_name FROM expenses e
+       JOIN users u ON u.id = e.employee_user_id LEFT JOIN users d ON d.id = e.decided_by
+       WHERE e.workspace_id = ? ${own ? "AND e.employee_user_id = ?" : ""} ORDER BY e.created_at DESC LIMIT 200`,
+    )
+    .all(...[c.req.param("ws"), ...(own ? [m.user_id] : [])]) as ({ amount_enc: string; policy_json: string } & Record<string, unknown>)[];
+  return c.json(rows.map(({ amount_enc, policy_json, ...r }) => ({ ...r, amount: decAmount(amount_enc).toString(), checks: JSON.parse(policy_json) })));
+});
+
+function loadExpense(db: DB, wsId: string, id: string) {
+  const e = db.prepare("SELECT * FROM expenses WHERE id = ? AND workspace_id = ?").get(id, wsId) as
+    | { id: string; status: string; employee_user_id: string; policy_decision: string; amount_enc: string }
+    | undefined;
+  if (!e) throw new HTTPException(404, { message: "expense not found" });
+  return e;
+}
+
+expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireMember("owner", "manager"), async (c) => {
+  const db = c.get("db");
+  const e = loadExpense(db, c.req.param("ws"), c.req.param("id"));
+  if (e.employee_user_id === c.get("user").id) throw new HTTPException(403, { message: "you cannot approve your own expense" });
+  if (e.policy_decision === "reject") throw new HTTPException(409, { message: "this claim broke a hard policy limit; change the policy first if it should be allowed" });
+  if (e.status !== "flagged") throw new HTTPException(409, { message: `expense is ${e.status}` });
+  const { note } = await body(c, z.object({ note: z.string().max(200).optional() }));
+  db.prepare("UPDATE expenses SET status = 'approved', decided_by = ?, decision_reason = ? WHERE id = ?").run(c.get("user").id, note ?? "approved by supervisor", e.id);
+  appendAudit(db, c.req.param("ws"), actorOf(c), "expense.approved", e.id, { note: note ?? null });
+  void payExpense(db, c.req.param("ws"), e.id, actorOf(c));
+  return c.json({ ok: true });
+});
+
+expenseRoutes.post("/workspaces/:ws/expenses/:id/reject", requireUser, requireMember("owner", "manager"), async (c) => {
+  const db = c.get("db");
+  const e = loadExpense(db, c.req.param("ws"), c.req.param("id"));
+  if (!["flagged", "approved", "failed"].includes(e.status)) throw new HTTPException(409, { message: `expense is ${e.status}` });
+  const { reason } = await body(c, z.object({ reason: z.string().min(2).max(200) }));
+  db.prepare("UPDATE expenses SET status = 'rejected', decided_by = ?, decision_reason = ? WHERE id = ?").run(c.get("user").id, reason, e.id);
+  appendAudit(db, c.req.param("ws"), actorOf(c), "expense.rejected", e.id, { reason });
+  notify(db, c.req.param("ws"), [e.employee_user_id], "expense", `Your expense was rejected: ${reason}`, "/expenses");
+  return c.json({ ok: true });
+});
+
+/** Retry an approved/failed payment through the expense operator. */
+expenseRoutes.post("/workspaces/:ws/expenses/:id/pay", requireUser, requireMember("owner", "manager"), (c) => {
+  const db = c.get("db");
+  const e = loadExpense(db, c.req.param("ws"), c.req.param("id"));
+  if (!["approved", "failed"].includes(e.status)) throw new HTTPException(409, { message: `expense is ${e.status}` });
+  void payExpense(db, c.req.param("ws"), e.id, actorOf(c));
+  return c.json({ started: true }, 202);
+});
+
+/** The owner paid it directly from the browser (owner-signed transfer); verify and record. */
+expenseRoutes.post("/workspaces/:ws/expenses/:id/paid", requireUser, requireMember("owner"), async (c) => {
+  const db = c.get("db");
+  const ws = getWorkspace(db, c.req.param("ws"));
+  const e = loadExpense(db, ws.id, c.req.param("id"));
+  if (!["approved", "failed"].includes(e.status)) throw new HTTPException(409, { message: `expense is ${e.status}` });
+  const { tx: hash } = await body(c, z.object({ tx: z.string() }));
+  await verifyTx(hash, ownerAddress(db, ws), ws.token_contract);
+  db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = 'owner', payment_error = NULL WHERE id = ?").run(hash, e.id);
+  appendAudit(db, ws.id, actorOf(c), "expense.paid", e.id, { tx: hash, via: "owner" });
+  notify(db, ws.id, [e.employee_user_id], "expense", "Your expense was reimbursed (confidential)", "/wallet");
+  return c.json({ ok: true });
+});
+
+/** Reimburse through the expense operator's allowance. Leaves the claim approved (owner can pay directly) if the allowance is short. */
+export async function payExpense(db: DB, wsId: string, id: string, actor: string): Promise<void> {
+  const ws = getWorkspace(db, wsId);
+  const claimed = db.prepare("UPDATE expenses SET status = 'paying' WHERE id = ? AND status IN ('approved','failed')").run(id);
+  if (claimed.changes === 0) return;
+  const e = db.prepare("SELECT e.*, u.stellar_address FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.id = ?").get(id) as {
+    amount_enc: string;
+    stellar_address: string;
+    employee_user_id: string;
+  };
+  try {
+    if (ws.operators_status !== "ready") throw new Error(`expense operator not ready (${ws.operators_status})`);
+    const op = await operatorWallet(ws, "expense");
+    const hash = await withLock(op.address, () => op.payFromAllowance(ownerAddress(db, ws), e.stellar_address, decAmount(e.amount_enc)));
+    db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = 'expense-operator', payment_error = NULL WHERE id = ?").run(hash, id);
+    appendAudit(db, wsId, actor, "expense.paid", id, { tx: hash, via: "expense-operator", operator: op.address });
+    notify(db, wsId, [e.employee_user_id], "expense", "Your expense was reimbursed (confidential)", "/wallet");
+  } catch (err) {
+    const { msg, stop: short } = operatorPaymentError(err, "expense");
+    // Allowance missing, short or expired: refused before anything was sent, so the claim stays approved and payable.
+    // Other errors: mark failed for review.
+    db.prepare("UPDATE expenses SET status = ?, payment_error = ? WHERE id = ?").run(short ? "approved" : "failed", msg, id);
+    appendAudit(db, wsId, actor, "expense.payment_failed", id, { error: msg });
+    notify(db, wsId, membersWithRole(db, wsId, "owner"), "expense", `Expense reimbursement waiting: ${msg}`, "/expenses");
+  }
+}

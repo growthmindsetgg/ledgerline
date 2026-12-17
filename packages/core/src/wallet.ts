@@ -1,0 +1,362 @@
+/**
+ * ConfidentialWallet: one Stellar account's view of one workspace's
+ * confidential token. Wraps the SDK's witness builders, provers, submitters and
+ * StateEngine behind money-shaped methods (pay, deposit, withdraw...).
+ *
+ * Runs in the browser (provers backed by bb.js from /bbjs) and in Node (provers
+ * from the SDK's circuit loader). The prover factory is injected so this file
+ * stays environment-neutral.
+ *
+ * Critical-path rules enforced here:
+ * - every proof is built from StateEngine.spendableForProof(), which checks the
+ *   local opening against the on-chain commitment first (no stale balances);
+ * - amounts are bigint base units; negative or zero payments are refused;
+ * - balance shortfalls throw InsufficientBalanceError before any proof is made.
+ */
+import { Asset, Keypair, Operation, StrKey } from "@stellar/stellar-sdk";
+import {
+  ChainClient,
+  MemoryStore,
+  SpenderWallet,
+  StateEngine,
+  addressToField,
+  buildRegisterWitness,
+  buildSetSpenderWitness,
+  buildSpenderTransferWitness,
+  buildTransferWitness,
+  buildWithdrawWitness,
+  deriveKeys,
+  deriveSk,
+  skSigningPayload,
+  submitDeposit,
+  submitMerge,
+  submitRegister,
+  submitRevokeSpender,
+  submitSetSpender,
+  submitSpenderTransfer,
+  submitTransfer,
+  submitWithdraw,
+  type CircuitProver,
+  type KeyPair,
+  type Point,
+  type Signer,
+  type StateStore,
+} from "stellar-confidential-token-sdk";
+import { TESTNET, type NetworkConfig } from "./network.ts";
+import type { Deployments } from "./deployments.ts";
+import { secretSigner, submitOperations } from "./tx.ts";
+
+export type CircuitName = "register" | "transfer" | "withdraw" | "set_spender" | "spender_transfer";
+export type ProverFactory = (name: CircuitName) => CircuitProver;
+
+/** The per-workspace contracts (deployed through the factory at workspace creation). */
+export interface WorkspaceContracts {
+  token: string;
+  policy: string;
+  auditorId: number;
+}
+
+export class InsufficientBalanceError extends Error {
+  constructor(
+    readonly needed: bigint,
+    readonly available: bigint,
+  ) {
+    super(`insufficient confidential balance: need ${needed}, have ${available}`);
+    this.name = "InsufficientBalanceError";
+  }
+}
+
+export interface PreparedAllowancePayment {
+  owner: string;
+  to: string;
+  amount: bigint;
+  witness: ReturnType<typeof buildSpenderTransferWitness>;
+  proof: Uint8Array;
+}
+
+export interface Balances {
+  registered: boolean;
+  /** Spendable confidential balance (what transfers draw from). */
+  spendable: bigint;
+  /** Received but not yet merged into spendable. */
+  receiving: bigint;
+  /** Plain (public) tUSDC balance on the account, if it has a trustline. */
+  publicBalance: bigint | null;
+}
+
+export interface WalletOptions {
+  secret: string;
+  workspace: WorkspaceContracts;
+  deployments: Deployments;
+  provers: ProverFactory;
+  /** Ledger to start event replay from (workspace creation ledger). */
+  fromLedger: number;
+  store?: StateStore;
+  net?: NetworkConfig;
+}
+
+/**
+ * Derive the account's confidential secret from its Stellar key, following the
+ * SDK's signer-root scheme (a SEP-53 signature over the token + account). The
+ * same Stellar key always yields the same confidential keys, so there is no
+ * second secret to back up.
+ */
+export function deriveConfidentialKeys(secret: string, token: string): KeyPair {
+  const kp = Keypair.fromSecret(secret);
+  const payload = skSigningPayload(token, kp.publicKey());
+  const root = kp.sign(Buffer.from(payload));
+  // Signer-root obligation: ed25519 signatures are deterministic, so a second
+  // signature must be identical; check it rather than trusting one.
+  if (!Buffer.from(kp.sign(Buffer.from(payload))).equals(root)) throw new Error("non-deterministic signer root");
+  if (!kp.verify(Buffer.from(payload), root)) throw new Error("signer root failed verification");
+  const { sk, addrF } = deriveSk(new Uint8Array(root), token, kp.publicKey());
+  return deriveKeys(sk, addrF);
+}
+
+export class ConfidentialWallet {
+  readonly address: string;
+  readonly signer: Signer;
+  readonly keys: KeyPair;
+  readonly client: ChainClient;
+  readonly engine: StateEngine;
+  readonly net: NetworkConfig;
+  private readonly opts: WalletOptions;
+
+  constructor(opts: WalletOptions) {
+    this.opts = opts;
+    this.net = opts.net ?? TESTNET;
+    this.signer = secretSigner(opts.secret, this.net);
+    this.address = this.signer.publicKey;
+    this.keys = deriveConfidentialKeys(opts.secret, opts.workspace.token);
+    this.client = new ChainClient({
+      rpcUrl: this.net.rpcUrl,
+      networkPassphrase: this.net.passphrase,
+      contracts: {
+        token: opts.workspace.token,
+        verifier: opts.deployments.verifier,
+        auditor: opts.deployments.auditorRegistry,
+      },
+    });
+    this.engine = new StateEngine({
+      client: this.client,
+      store: opts.store ?? new MemoryStore(),
+      keys: this.keys,
+      address: this.address,
+      fromLedger: opts.fromLedger,
+    });
+  }
+
+  private get underlyingAsset(): Asset {
+    const [code, issuer] = this.opts.deployments.underlying.asset.split(":") as [string, string];
+    return new Asset(code, issuer);
+  }
+
+  // ----- onboarding ---------------------------------------------------------
+
+  /** Add a trustline for tUSDC so the account can hold and withdraw it. Idempotent. */
+  async ensureTrustline(): Promise<string | null> {
+    if ((await this.publicBalance()) !== null) return null;
+    const r = await submitOperations(this.signer, [Operation.changeTrust({ asset: this.underlyingAsset })], this.net);
+    return r.hash;
+  }
+
+  /** Register this account on the workspace token under the workspace auditor. Idempotent. */
+  async register(): Promise<string | null> {
+    if (await this.client.isRegistered(this.address)) return null;
+    const w = buildRegisterWitness(this.keys, this.address);
+    const { proof } = await this.opts.provers("register").prove(w.inputs);
+    const r = await submitRegister(this.client, this.signer, this.address, this.opts.workspace.auditorId, w, proof);
+    return r.hash;
+  }
+
+  // ----- reads --------------------------------------------------------------
+
+  async publicBalance(): Promise<bigint | null> {
+    const res = await fetch(`${horizonUrl(this.net)}/accounts/${this.address}`);
+    if (res.status === 404) return null;
+    const acct = (await res.json()) as { balances: { asset_code?: string; asset_issuer?: string; balance: string }[] };
+    const a = this.underlyingAsset;
+    const line = acct.balances.find((b) => b.asset_code === a.getCode() && b.asset_issuer === a.getIssuer());
+    if (!line) return null;
+    const [whole, frac = ""] = line.balance.split(".") as [string, string?];
+    return BigInt(whole) * 10_000_000n + BigInt(frac.padEnd(7, "0").slice(0, 7));
+  }
+
+  /** Sync from chain events and return decrypted balances (verified against on-chain commitments). */
+  async balances(): Promise<Balances> {
+    const registered = await this.client.isRegistered(this.address);
+    const publicBalance = await this.publicBalance();
+    if (!registered) return { registered, spendable: 0n, receiving: 0n, publicBalance };
+    const s = await this.engine.sync();
+    return { registered, spendable: s.spendable.v, receiving: s.receiving.v, publicBalance };
+  }
+
+  /** Auditor key for an auditor id (from the registry). */
+  auditorKey(auditorId: number): Promise<Point> {
+    return this.client.auditorKey(auditorId);
+  }
+
+  // ----- money movement -------------------------------------------------------
+
+  /** Move public tUSDC into this account's confidential balance (public amount), then merge. */
+  async deposit(amount: bigint): Promise<{ depositTx: string; mergeTx: string }> {
+    assertPositive(amount);
+    const pub = (await this.publicBalance()) ?? 0n;
+    if (pub < amount) throw new InsufficientBalanceError(amount, pub);
+    const d = await submitDeposit(this.client, this.signer, this.address, this.address, amount);
+    const m = await submitMerge(this.client, this.signer, this.address);
+    await this.engine.sync();
+    return { depositTx: d.hash, mergeTx: m.hash };
+  }
+
+  /** Fold received funds into the spendable balance (no proof needed). */
+  async merge(): Promise<string | null> {
+    const b = await this.balances();
+    if (b.receiving === 0n) return null;
+    const r = await submitMerge(this.client, this.signer, this.address);
+    await this.engine.sync();
+    return r.hash;
+  }
+
+  /** Confidential transfer: the amount is hidden on chain; the auditor can decrypt it. */
+  async pay(to: string, amount: bigint): Promise<string> {
+    assertPositive(amount);
+    assertAccount(to);
+    await this.merge();
+    const opening = await this.engine.spendableForProof();
+    if (opening.v < amount) throw new InsufficientBalanceError(amount, opening.v);
+    const recipient = await this.client.confidentialBalance(to);
+    if (!recipient) throw new Error(`recipient ${to} is not registered on this workspace token`);
+    const mine = await this.client.confidentialBalance(this.address);
+    if (!mine) throw new Error("this account is not registered on the workspace token");
+    const w = buildTransferWitness({
+      keys: this.keys,
+      v: opening.v,
+      r: opening.r,
+      amount,
+      pvkB: recipient.viewingPublicKey,
+      kAudR: await this.client.auditorKey(recipient.auditorId),
+      kAudS: await this.client.auditorKey(mine.auditorId),
+    });
+    const { proof } = await this.opts.provers("transfer").prove(w.inputs);
+    const r = await submitTransfer(this.client, this.signer, this.address, to, w, proof);
+    await this.engine.setSpendable(w.next);
+    return r.hash;
+  }
+
+  /** Withdraw confidential funds back to public tUSDC. The amount becomes public. */
+  async withdraw(amount: bigint): Promise<string> {
+    assertPositive(amount);
+    await this.ensureTrustline();
+    await this.merge();
+    const opening = await this.engine.spendableForProof();
+    if (opening.v < amount) throw new InsufficientBalanceError(amount, opening.v);
+    const mine = await this.client.confidentialBalance(this.address);
+    const w = buildWithdrawWitness({
+      keys: this.keys,
+      v: opening.v,
+      r: opening.r,
+      amount,
+      kAudS: await this.client.auditorKey(mine!.auditorId),
+    });
+    const { proof } = await this.opts.provers("withdraw").prove(w.inputs);
+    const r = await submitWithdraw(this.client, this.signer, this.address, this.address, amount, w, proof);
+    await this.engine.setSpendable(w.next);
+    return r.hash;
+  }
+
+  // ----- capped operator (on-chain allowance) ---------------------------------
+
+  /**
+   * Give `spender` a confidential allowance of `amount`, live until
+   * `liveUntilLedger`. The chain refuses any spend above it or after expiry.
+   * One delegation per (owner, spender): call revokeSpender first to resize.
+   */
+  async setSpender(spender: string, amount: bigint, liveUntilLedger: number): Promise<string> {
+    assertPositive(amount);
+    await this.merge();
+    const opening = await this.engine.spendableForProof();
+    if (opening.v < amount) throw new InsufficientBalanceError(amount, opening.v);
+    const spenderAcct = await this.client.confidentialBalance(spender);
+    if (!spenderAcct) throw new Error(`spender ${spender} is not registered on this workspace token`);
+    const mine = await this.client.confidentialBalance(this.address);
+    const w = buildSetSpenderWitness({
+      keys: this.keys,
+      v: opening.v,
+      r: opening.r,
+      amount,
+      spender,
+      yOp: spenderAcct.spendingKey,
+      kAudS: await this.client.auditorKey(mine!.auditorId),
+    });
+    const { proof } = await this.opts.provers("set_spender").prove(w.inputs);
+    const r = await submitSetSpender(this.client, this.signer, this.address, spender, liveUntilLedger, w, proof);
+    await this.engine.sync();
+    return r.hash;
+  }
+
+  async revokeSpender(spender: string): Promise<string> {
+    const r = await submitRevokeSpender(this.client, this.signer, this.address, spender);
+    await this.engine.sync();
+    return r.hash;
+  }
+
+  /** The owner's view of an allowance it granted (null if none). */
+  delegation(spender: string) {
+    return this.engine.delegation(spender);
+  }
+
+  /** As a spender: pay `to` out of `owner`'s allowance. Refused on chain past the cap or expiry. */
+  async payFromAllowance(owner: string, to: string, amount: bigint): Promise<string> {
+    return this.submitAllowancePayment(await this.proveAllowancePayment(owner, to, amount));
+  }
+
+  /**
+   * Build (but do not submit) a spender transfer against the allowance as it
+   * stands now. Split from submission so callers can show that the contract,
+   * not this client, refuses a proof made against a stale allowance.
+   */
+  async proveAllowancePayment(owner: string, to: string, amount: bigint): Promise<PreparedAllowancePayment> {
+    assertPositive(amount);
+    assertAccount(to);
+    const sw = new SpenderWallet({ client: this.client, keys: this.keys, address: this.address });
+    const allowance = await sw.allowanceForProof(owner);
+    if (allowance.v < amount) throw new InsufficientBalanceError(amount, allowance.v);
+    const recipient = await this.client.confidentialBalance(to);
+    if (!recipient) throw new Error(`recipient ${to} is not registered on this workspace token`);
+    const ownerAcct = await this.client.confidentialBalance(owner);
+    const witness = buildSpenderTransferWitness({
+      keys: this.keys,
+      allowance: { dvk: allowance.dvk, sigmaA: allowance.sigmaA, v: allowance.v },
+      amount,
+      pvkRecipient: recipient.viewingPublicKey,
+      kAudR: await this.client.auditorKey(recipient.auditorId),
+      kAudS: await this.client.auditorKey(ownerAcct!.auditorId),
+    });
+    const { proof } = await this.opts.provers("spender_transfer").prove(witness.inputs);
+    return { owner, to, amount, witness, proof };
+  }
+
+  async submitAllowancePayment(p: PreparedAllowancePayment): Promise<string> {
+    const r = await submitSpenderTransfer(this.client, this.signer, this.address, p.owner, p.to, p.witness, p.proof);
+    return r.hash;
+  }
+
+  /** As a spender: what remains of `owner`'s allowance, and its status. */
+  async allowanceFrom(owner: string) {
+    const sw = new SpenderWallet({ client: this.client, keys: this.keys, address: this.address });
+    return sw.allowance(owner);
+  }
+}
+
+function assertPositive(amount: bigint): void {
+  if (typeof amount !== "bigint" || amount <= 0n) throw new Error("amount must be a positive bigint");
+}
+
+function assertAccount(a: string): void {
+  if (!StrKey.isValidEd25519PublicKey(a)) throw new Error(`not a Stellar account address: ${a}`);
+}
+
+export function horizonUrl(net: NetworkConfig): string {
+  return net.name === "testnet" ? "https://horizon-testnet.stellar.org" : "https://horizon.stellar.org";
+}

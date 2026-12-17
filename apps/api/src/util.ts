@@ -1,0 +1,57 @@
+import { randomBytes } from "node:crypto";
+import type { Context } from "hono";
+import { HTTPException } from "hono/http-exception";
+import type { z } from "zod";
+import { InsufficientBalanceError, formatAmount } from "@ledgerline/core";
+import { now, type DB } from "./db.ts";
+
+export const newId = (prefix: string) => `${prefix}_${randomBytes(8).toString("hex")}`;
+
+/** Parse and validate a JSON body; 400 with the first issue on failure. */
+export async function body<T extends z.ZodTypeAny>(c: Context, schema: T): Promise<z.infer<T>> {
+  let raw: unknown;
+  try {
+    raw = await c.req.json();
+  } catch {
+    throw new HTTPException(400, { message: "expected a JSON body" });
+  }
+  const r = schema.safeParse(raw);
+  if (!r.success) {
+    const i = r.error.issues[0]!;
+    throw new HTTPException(400, { message: `${i.path.join(".") || "body"}: ${i.message}` });
+  }
+  return r.data;
+}
+
+export function notify(db: DB, workspaceId: string, userIds: string[], kind: string, message: string, link?: string): void {
+  const stmt = db.prepare(
+    "INSERT INTO notifications (id, workspace_id, user_id, kind, message, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  );
+  for (const u of new Set(userIds)) stmt.run(newId("ntf"), workspaceId, u, kind, message, link ?? null, now());
+}
+
+/** User ids of active members with any of `roles`. */
+export function membersWithRole(db: DB, workspaceId: string, ...roles: string[]): string[] {
+  const rows = db
+    .prepare(`SELECT user_id FROM memberships WHERE workspace_id = ? AND status = 'active' AND role IN (${roles.map(() => "?").join(",")})`)
+    .all(workspaceId, ...roles) as { user_id: string }[];
+  return rows.map((r) => r.user_id);
+}
+
+export const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 300);
+
+/**
+ * A payment failure from an operator, in words the owner can act on.
+ * `stop` is true when every later payment by this operator would fail the same way.
+ */
+export function operatorPaymentError(e: unknown, operator: "payroll" | "expense"): { msg: string; stop: boolean } {
+  const name = e instanceof Error ? e.name : "";
+  const raw = errMsg(e);
+  if (e instanceof InsufficientBalanceError)
+    return { msg: `the ${operator} operator's allowance has ${formatAmount(e.available)} left; pay from the treasury or grant a larger allowance on the Treasury page`, stop: true };
+  if (name === "DelegationNotFoundError" || /Error\(Contract, #3504\)|DelegationNotFound/.test(raw))
+    return { msg: `the ${operator} operator has no allowance; grant one on the Treasury page`, stop: true };
+  if (name === "DelegationExpiredError" || /Error\(Contract, #3505\)|DelegationExpired/.test(raw))
+    return { msg: `the ${operator} operator's allowance has expired; replace it on the Treasury page`, stop: true };
+  return { msg: raw, stop: false };
+}

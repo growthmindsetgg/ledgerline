@@ -1,0 +1,62 @@
+# AGENTS.md
+
+Instructions for people and coding agents who run or change this repository.
+
+## Run it
+
+Requirements: Node 24 (tested; 22.13 minimum, for built-in `node:sqlite`), pnpm 10, and internet access to Stellar testnet. Rust is **not** needed: prebuilt contract wasm is in `contracts/wasm/`.
+
+```sh
+pnpm install
+pnpm judge          # headless end-to-end run on testnet with real ZK proofs, 4 to 6 minutes
+```
+
+`pnpm install` may warn about an ignored build script for `msgpackr-extract`. It is an optional native speed-up with a JavaScript fallback, so nothing needs approving.
+
+`pnpm judge` exits 0 only if every step succeeds and every expected refusal is refused by the contract. It prints a table of transactions and writes `.local/judge-run.json`.
+
+Then the app:
+
+```sh
+pnpm dev:api        # http://localhost:8787 (first start on a fresh clone: see below)
+pnpm dev:web        # http://localhost:5173, open this one
+```
+
+**First start on a fresh clone.** No admin keys are committed, so the first run of `pnpm judge` or `pnpm dev:api` deploys your own copy of the shared contracts to testnet into `.local/`. It takes one to two minutes. Both commands share that copy, and later runs reuse it. While it deploys, the web app shows "Can't reach the Ledgerline server" until the API prints `listening`.
+
+## Check it
+
+```sh
+pnpm typecheck      # core, api, web, scripts
+pnpm test           # policy engine (13) and API (auth, RBAC, offboarding, audit chain, extraction)
+pnpm test:contracts # AuditAnchor (needs Rust; optional)
+```
+
+## Environment variables
+
+None are required. None hold secrets that ship with the repo.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `8787` | API port. The web dev server proxies `/api` to 8787. |
+| `LEDGERLINE_DB` | `data/ledgerline.db` | SQLite file; `:memory:` for tests. |
+| `LEDGERLINE_DATA_KEY` | generated into `.secrets/data-key` | Base64 32-byte key that encrypts amounts and server keys at rest. |
+| `ANCHOR_EVERY_MS` | `300000` (5 min) | How often the audit-log head is anchored on chain (only when it changed). |
+| `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) | unset | Enables Claude receipt extraction (`claude-opus-5-5`). Without it, a rule-based parser reads text receipts. |
+| `LEDGERLINE_AI` | unset | `off` forces the rule-based parser; `on` uses Claude with credentials from an `ant auth login` profile. |
+
+## Layout
+
+- `packages/core`: shared library (wallet, workspace helpers, policy engine, audit chain).
+- `apps/api`: Hono API.
+- `apps/web`: React app.
+- `contracts/audit-anchor`: Rust contract.
+- `scripts/`: judge and deploy.
+- `docs/`: `ARCHITECTURE.md`, `SECURITY.md`, `DEMO.md`.
+
+## Rules for changes
+
+- Never commit `.secrets/`, `.local/`, `data/` or any private key. Demo keys are generated at run time and funded by Friendbot.
+- `deployments/testnet.json` is the canonical deployment. Only `pnpm deploy:testnet --canonical`, run by a maintainer with `.secrets/testnet.json`, may change it.
+- Spending decisions belong to `packages/core/src/policy.ts` and the on-chain allowance, never to model output. Keep that boundary.
+- Money only moves on Stellar. Do not add off-chain balance bookkeeping that could disagree with the chain.

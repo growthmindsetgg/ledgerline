@@ -1,0 +1,100 @@
+@import "tailwindcss";
+@import "@fontsource-variable/schibsted-grotesk";
+
+/*
+ * Security-printing palette: banknote paper, intaglio ink, and one violet
+ * reserved for confidential (sealed) values. Errors use vermilion only.
+ */
+@theme {
+  --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-paper: #eef0ea;
+  --color-sheet: #f8f9f5;
+  --color-ink: #1d2b2a;
+  --color-ink-soft: #4d5b58;
+  --color-rule: #cdd3c9;
+  --color-intaglio: #2f5d50;
+  --color-intaglio-deep: #234a3f;
+  --color-seal: #5b4b8a;
+  --color-seal-soft: #e7e3f1;
+  --color-alert: #b3412e;
+  --color-alert-soft: #f5e1dc;
+  --color-ok: #2f6b3c;
+  --color-ok-soft: #dfeadf;
+}
+
+html {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1 {
+  font-size: 1.85rem;
+  line-height: 1.15;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+h2 {
+  font-size: 1.2rem;
+  line-height: 1.3;
+  font-weight: 620;
+}
+h3 {
+  font-size: 1rem;
+  font-weight: 620;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-intaglio);
+  outline-offset: 2px;
+}
+
+/* The sealed strip: a guilloché band standing in for a value you cannot decrypt. */
+.sealed {
+  background-color: var(--color-seal-soft);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='12' viewBox='0 0 24 12'%3E%3Cpath d='M0 6 Q6 0 12 6 T24 6' fill='none' stroke='%235b4b8a' stroke-opacity='.45' stroke-width='.8'/%3E%3Cpath d='M0 9 Q6 3 12 9 T24 9' fill='none' stroke='%235b4b8a' stroke-opacity='.25' stroke-width='.6'/%3E%3Cpath d='M0 3 Q6 -3 12 3 T24 3' fill='none' stroke='%235b4b8a' stroke-opacity='.25' stroke-width='.6'/%3E%3C/svg%3E");
+  background-size: 24px 12px;
+}
+
+/* The one orchestrated moment: a sealed value opening when decrypted locally. */
+@keyframes unseal {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+.unseal {
+  animation: unseal 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .unseal {
+    animation: none;
+  }
+}
+
+table.ledger {
+  width: 100%;
+  border-collapse: collapse;
+}
+table.ledger th {
+  text-align: left;
+  font-weight: 560;
+  color: var(--color-ink-soft);
+  font-size: 0.85rem;
+  padding: 0.4rem 0.75rem 0.4rem 0;
+  border-bottom: 1px solid var(--color-ink);
+}
+table.ledger td {
+  padding: 0.6rem 0.75rem 0.6rem 0;
+  border-bottom: 1px solid var(--color-rule);
+  vertical-align: top;
+}
+table.ledger td.num,
+table.ledger th.num {
+  text-align: right;
+}

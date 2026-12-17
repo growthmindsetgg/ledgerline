@@ -1,0 +1,28 @@
+{
+  "name": "ledgerline",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build:contracts": "stellar contract build --package audit-anchor",
+    "test:contracts": "cargo test -p audit-anchor",
+    "deploy:testnet": "tsx scripts/deploy-testnet.ts",
+    "judge": "tsx scripts/judge.ts",
+    "dev:api": "pnpm --filter @ledgerline/api dev",
+    "dev:web": "pnpm --filter @ledgerline/web dev",
+    "typecheck": "pnpm -r typecheck && tsc -p tsconfig.scripts.json",
+    "test": "pnpm -r test"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  },
+  "dependencies": {
+    "@ledgerline/core": "workspace:*",
+    "@stellar/stellar-sdk": "^14.6.1"
+  }
+}

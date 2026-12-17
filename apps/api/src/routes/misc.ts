@@ -1,0 +1,182 @@
+/**
+ * Subscriptions (tracking), reports, the audit log, and the status of modules
+ * that are designed but not integrated (SIP, lending, yield).
+ */
+import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import { parseAmount, formatAmount } from "@ledgerline/core";
+import { anchorWorkspace, appendAudit, listAudit, verifyAudit } from "../audit.ts";
+import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
+import { decAmount, encAmount } from "../crypto.ts";
+import { now, type DB } from "../db.ts";
+import { body, newId } from "../util.ts";
+
+export const miscRoutes = new Hono<AppEnv>();
+
+// ----- subscriptions ------------------------------------------------------------
+
+miscRoutes.get("/workspaces/:ws/subscriptions", requireUser, requireMember("owner", "manager", "auditor"), (c) => {
+  const rows = c
+    .get("db")
+    .prepare(
+      "SELECT s.*, u.display_name AS owner_name FROM subscriptions s LEFT JOIN users u ON u.id = s.owner_user_id WHERE s.workspace_id = ? ORDER BY s.status, s.next_renewal",
+    )
+    .all(c.req.param("ws")) as ({ amount_enc: string } & Record<string, unknown>)[];
+  return c.json(rows.map(({ amount_enc, ...r }) => ({ ...r, amount: decAmount(amount_enc).toString() })));
+});
+
+const subSchema = z.object({
+  vendor: z.string().min(1).max(60),
+  amount: z.string().regex(/^\d+(\.\d{1,2})?$/),
+  cycle: z.enum(["monthly", "yearly"]),
+  nextRenewal: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  ownerUserId: z.string().nullable().optional(),
+});
+
+miscRoutes.post("/workspaces/:ws/subscriptions", requireUser, requireMember("owner", "manager"), async (c) => {
+  const b = await body(c, subSchema);
+  const id = newId("sub");
+  c.get("db")
+    .prepare("INSERT INTO subscriptions (id, workspace_id, vendor, amount_enc, cycle, next_renewal, owner_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(id, c.req.param("ws"), b.vendor, encAmount(parseAmount(b.amount)), b.cycle, b.nextRenewal, b.ownerUserId ?? null, now());
+  appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "subscription.added", id, { vendor: b.vendor, cycle: b.cycle });
+  return c.json({ id });
+});
+
+miscRoutes.post("/workspaces/:ws/subscriptions/:id/cancel", requireUser, requireMember("owner", "manager"), (c) => {
+  const r = c.get("db").prepare("UPDATE subscriptions SET status = 'cancelled' WHERE id = ? AND workspace_id = ?").run(c.req.param("id"), c.req.param("ws"));
+  if (!r.changes) throw new HTTPException(404, { message: "subscription not found" });
+  appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "subscription.cancelled", c.req.param("id"));
+  return c.json({ ok: true });
+});
+
+// ----- reports ---------------------------------------------------------------------
+
+interface LedgerLine {
+  date: string;
+  kind: "payroll" | "expense" | "subscription";
+  party: string;
+  category: string;
+  amount: bigint;
+  status: string;
+  tx: string | null;
+}
+
+function ledger(db: DB, wsId: string): LedgerLine[] {
+  const pay = db
+    .prepare(
+      `SELECT r.created_at AS date, u.display_name AS party, pi.amount_enc, pi.status, pi.tx_hash, r.period_label FROM payroll_items pi
+       JOIN payroll_runs r ON r.id = pi.run_id JOIN employees e ON e.id = pi.employee_id JOIN users u ON u.id = e.user_id WHERE r.workspace_id = ?`,
+    )
+    .all(wsId) as { date: string; party: string; amount_enc: string; status: string; tx_hash: string | null; period_label: string }[];
+  const exp = db
+    .prepare(
+      "SELECT e.expense_date AS date, u.display_name AS party, e.category, e.amount_enc, e.status, e.tx_hash FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.workspace_id = ?",
+    )
+    .all(wsId) as { date: string; party: string; category: string; amount_enc: string; status: string; tx_hash: string | null }[];
+  const subs = db.prepare("SELECT vendor, amount_enc, cycle, next_renewal, status FROM subscriptions WHERE workspace_id = ?").all(wsId) as {
+    vendor: string;
+    amount_enc: string;
+    cycle: string;
+    next_renewal: string;
+    status: string;
+  }[];
+  return [
+    ...pay.map((p) => ({ date: p.date.slice(0, 10), kind: "payroll" as const, party: p.party, category: p.period_label, amount: decAmount(p.amount_enc), status: p.status, tx: p.tx_hash })),
+    ...exp.map((e) => ({ date: e.date, kind: "expense" as const, party: e.party, category: e.category, amount: decAmount(e.amount_enc), status: e.status, tx: e.tx_hash })),
+    ...subs.map((s) => ({ date: s.next_renewal, kind: "subscription" as const, party: s.vendor, category: s.cycle, amount: decAmount(s.amount_enc), status: s.status, tx: null })),
+  ].sort((a, b) => b.date.localeCompare(a.date));
+}
+
+miscRoutes.get("/workspaces/:ws/reports/summary", requireUser, requireMember("owner", "manager", "auditor"), (c) => {
+  const db = c.get("db");
+  const month = c.req.query("month") ?? now().slice(0, 7);
+  const lines = ledger(db, c.req.param("ws"));
+  const inMonth = lines.filter((l) => l.date.startsWith(month));
+  const sum = (ls: LedgerLine[]) => ls.reduce((s, l) => s + l.amount, 0n).toString();
+  const paidPayroll = inMonth.filter((l) => l.kind === "payroll" && l.status === "paid");
+  const exp = inMonth.filter((l) => l.kind === "expense");
+  const byCategory: Record<string, string> = {};
+  for (const l of exp.filter((e) => e.status === "paid")) byCategory[l.category] = (BigInt(byCategory[l.category] ?? "0") + l.amount).toString();
+  const activeSubs = lines.filter((l) => l.kind === "subscription" && l.status === "active");
+  const monthlyBurn = activeSubs.reduce((s, l) => s + (l.category === "yearly" ? l.amount / 12n : l.amount), 0n);
+  const trend: { month: string; payroll: string; expenses: string }[] = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(`${month}-01T00:00:00Z`);
+    d.setUTCMonth(d.getUTCMonth() - i);
+    const m = d.toISOString().slice(0, 7);
+    const ls = lines.filter((l) => l.date.startsWith(m) && l.status === "paid");
+    trend.push({ month: m, payroll: sum(ls.filter((l) => l.kind === "payroll")), expenses: sum(ls.filter((l) => l.kind === "expense")) });
+  }
+  return c.json({
+    month,
+    payrollPaid: sum(paidPayroll),
+    payrollPeople: new Set(paidPayroll.map((l) => l.party)).size,
+    expensesPaid: sum(exp.filter((e) => e.status === "paid")),
+    expensesPending: sum(exp.filter((e) => e.status === "flagged" || e.status === "approved")),
+    expensesPendingCount: exp.filter((e) => e.status === "flagged").length,
+    expensesByCategory: byCategory,
+    subscriptionsMonthly: monthlyBurn.toString(),
+    subscriptionsActive: activeSubs.length,
+    upcomingRenewals: activeSubs.filter((s) => s.date >= now().slice(0, 10)).slice(-5).map((s) => ({ vendor: s.party, date: s.date, amount: s.amount.toString() })),
+    trend,
+  });
+});
+
+miscRoutes.get("/workspaces/:ws/reports/ledger.csv", requireUser, requireMember("owner", "manager", "auditor"), (c) => {
+  const esc = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+  const rows = ledger(c.get("db"), c.req.param("ws")).map((l) =>
+    [l.date, l.kind, l.party, l.category, formatAmount(l.amount).replace(/,/g, ""), l.status, l.tx ?? ""].map(esc).join(","),
+  );
+  appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "report.exported", "ledger.csv", { rows: rows.length });
+  c.header("content-type", "text/csv; charset=utf-8");
+  c.header("content-disposition", `attachment; filename="ledgerline-${c.req.param("ws")}.csv"`);
+  return c.body(["date,kind,party,category,amount_tusdc,status,tx_hash", ...rows].join("\n") + "\n");
+});
+
+// ----- audit log ------------------------------------------------------------------
+
+miscRoutes.get("/workspaces/:ws/audit", requireUser, requireMember("owner", "manager", "auditor"), (c) => {
+  const db = c.get("db");
+  const rows = listAudit(db, c.req.param("ws"));
+  const lastAnchored = [...rows].reverse().find((r) => r.anchoredTx);
+  return c.json({ verify: verifyAudit(db, c.req.param("ws")), lastAnchored: lastAnchored ? { seq: lastAnchored.seq, tx: lastAnchored.anchoredTx, hash: lastAnchored.hash } : null, rows: rows.reverse() });
+});
+
+miscRoutes.post("/workspaces/:ws/audit/anchor", requireUser, requireMember("owner", "auditor"), async (c) => {
+  const hash = await anchorWorkspace(c.get("db"), c.req.param("ws"));
+  return c.json({ tx: hash });
+});
+
+// ----- not-yet-integrated modules ---------------------------------------------------
+
+/**
+ * Designed, not integrated. Listed so the UI can show them honestly, with the
+ * interface Ledgerline would call. No partner protocol is called today.
+ */
+miscRoutes.get("/modules", (c) =>
+  c.json([
+    {
+      key: "sip",
+      name: "Employee savings plans (SIP)",
+      status: "stub",
+      interface: "schedule(employee, amount, cadence, destination) -> planId; contributions are confidential transfers to a savings account the employee controls",
+      note: "Needs an investment destination on Stellar; none is integrated.",
+    },
+    {
+      key: "lending",
+      name: "Treasury credit line",
+      status: "stub",
+      interface: "quote(collateral, amount) -> terms; draw(termsId) -> tx; repay(amount) -> tx",
+      note: "A Soroban lending market (for example Blend) could back this; not integrated or tested.",
+    },
+    {
+      key: "yield",
+      name: "Idle treasury yield",
+      status: "stub",
+      interface: "deposit(amount) -> position; withdraw(position, amount) -> tx; apy() -> number",
+      note: "Would move public (unwrapped) tUSDC into a yield venue; not integrated.",
+    },
+  ]),
+);

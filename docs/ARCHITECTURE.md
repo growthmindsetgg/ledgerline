@@ -1,0 +1,122 @@
+# Ledgerline architecture (as built)
+
+Built for Stellar Hacks: Full Orbit, 14 to 29 Dec 2026. This document describes what is in the repository, not plans. The planned modules that are not built are listed in [section 7](#7-integrated-vs-stubbed).
+
+## 1. What runs where
+
+```
+ Browser (React 19 + Vite)                         Stellar testnet (protocol 30)
+  ├─ person's Stellar key (localStorage, testnet)   ├─ tUSDC (classic asset + SAC; we issue it)
+  ├─ confidential keys derived from it (SEP-53)     ├─ OZ confidential suite v0.8.0 (ddc327e):
+  ├─ ZK proofs made in the tab (bb.js 0.87, COOP/COEP)│    verifier · auditor registry · factory
+  ├─ owner: deploys company token, pays, grants      │    → per company: compliant token + allowlist
+  │   operator allowances                            └─ AuditAnchor (ours, Rust)
+  ├─ auditor: decrypts every amount locally                ▲
+  └─ REST + Bearer session (SEP-53 sign-in)                │ server keys: agent, two operators
+          ▼                                                │
+ API (Node 24, Hono, node:sqlite) ─────────────────────────┘
+  ├─ auth (challenge signed with the Stellar key), RBAC per workspace
+  ├─ payroll runs, scheduler, operator payments (capped on chain)
+  ├─ expenses: extraction (Claude or rules) → deterministic policy → queue → payment
+  ├─ hash-chained audit log, anchored on chain
+  └─ SQLite file in data/ (amounts encrypted at rest, AES-256-GCM)
+```
+
+Packages:
+
+| Path | Role |
+| --- | --- |
+| `packages/core` | Browser-safe library: network config, amounts, `ConfidentialWallet` (wraps the SDK), workspace helpers, expense policy engine, audit-chain hashing. `core/node` adds deployment and circuit loading. |
+| `apps/api` | Hono API, scheduler, operator payments, audit anchoring. |
+| `apps/web` | React app: onboarding, treasury, payroll, expenses, people, reports, audit. `/lab` is a browser self-test. |
+| `contracts/audit-anchor` | Soroban contract, 8 tests. |
+| `contracts/wasm` | Prebuilt wasm for all six contracts, with SHA-256 sums, so nobody needs Rust to run the project. |
+| `scripts/judge.ts` | Headless end-to-end run on testnet. |
+| `scripts/deploy-testnet.ts` | Deploys the shared contracts (into `.local/` by default). |
+
+## 2. Keys and who holds them
+
+| Key | Held by | Can do |
+| --- | --- | --- |
+| Each person's Stellar key | Their browser (`localStorage`; testnet demo) | Sign in; sign their own transactions. Their confidential keys are derived from it with a SEP-53 signature and never leave the browser. |
+| Company owner | Owner's browser | Token admin and policy admin. Pays from the treasury. Grants and revokes operator allowances. |
+| Workspace auditor key | Created in the owner's browser; given to the auditor inside the invite link fragment (`#k=…`, never sent to the server) | Decrypts every amount on that company's token. Fixed when each account registers. |
+| Agent (per workspace) | API, encrypted at rest | Allowlist manager (adds and removes members), audit anchor writer. Cannot move funds. |
+| Payroll operator, expense operator (per workspace) | API, encrypted at rest | Spend only from the confidential allowance the owner grants, until it runs out or expires. The token contract enforces both. |
+| Deployer, issuer | Whoever deployed the shared contracts (`.local/secrets.json` on a fresh clone) | Auditor registry manager; testnet faucet for tUSDC. |
+
+The server never holds a key that can spend the treasury directly.
+
+## 3. Key decisions
+
+**D1. Payroll is scheduled off chain and paid by a human or a capped operator.** A confidential transfer needs a proof made with the sender's keys, so no contract can pay salaries on a timer. Two paths exist:
+- The owner pays from the treasury, with one proof per payslip made in their browser.
+- The payroll operator pays from an allowance the owner granted with `set_spender`. The chain caps the total and stops at expiry.
+
+**D2. The AI cannot bypass limits.** Three layers enforce this:
+1. Claude only proposes fields. The deterministic policy engine (`packages/core/src/policy.ts`) decides:
+   - Hard rules reject: per-claim limit, monthly limit, duplicate receipt, non-positive amount.
+   - Soft rules send the claim to a human: no receipt file, date outside the policy window, extraction confidence below 0.8, at or above the auto-approve threshold, no category policy.
+   - Edited or hand-entered claims get confidence 0.5, so they always go to a human.
+   - Nobody approves their own claim.
+2. An auto-approved claim is paid by the expense operator, which can only spend its on-chain allowance.
+3. A shortfall leaves the claim approved and unpaid, with the reason shown. It is never partly paid.
+
+**D3. Accountability without leaking amounts.**
+- Every sensitive action appends an audit event: `hash = sha256(prev_hash ‖ canonical_json(event))`.
+- A job anchors the head on chain through `AuditAnchor`. Anyone can check the log was not rewritten.
+- Each payment row stores its tx hash. The auditor view decrypts the on-chain amounts in the browser and matches each against the app's books.
+
+**D4. Offboarding takes two steps.** The token's compliance hooks check the allowlist on withdrawals as well as transfers, so a removed account can no longer cash out. `scripts/judge.ts` shows the contract refusing both.
+1. Offboard: the member leaves payroll and loses all app actions but keeps read access and stays allowlisted, so they can unwrap their balance.
+2. Close account: the agent removes them from the allowlist.
+
+**D5. Plaintext in the backend is stated, not hidden.** Salaries, claim amounts and policy limits are stored encrypted with a server key (`LEDGERLINE_DATA_KEY`, or a generated `.secrets/data-key`). This lets dashboards and reports work. Anyone with the database and that key can read them.
+
+## 4. What the chain shows
+
+- **Hidden:** confidential balances and transfer amounts (payroll, reimbursements, operator payments).
+- **Public:** sender and receiver addresses, timing, and the amounts of wraps (deposits) and unwraps (withdrawals).
+- **Readable by the auditor:** every amount on the company token. The public RPC keeps events for about 7 days, so the auditor view covers that window.
+
+## 5. Data model
+
+SQLite tables (see `apps/api/src/db.ts`):
+
+- users, sessions, sign_in_challenges (several pending per address)
+- workspaces (encrypted agent and operator keys, schedule), memberships (role, status, on-chain status), invites
+- employees (salary encrypted), payroll_runs, payroll_items (tx hash per payslip)
+- expense_policies (limits encrypted), uploads (SHA-256 per receipt), expenses (policy checks, decision, payment error, tx hash)
+- subscriptions, audit_events (hash chain, anchor tx), notifications
+
+## 6. Failure handling
+
+| Failure | Behaviour |
+| --- | --- |
+| Operator allowance missing, short or expired | Refused before anything is sent. Expense stays approved; payroll stops and notifies the owner. Message says what to do. |
+| Contract refusal (replay, revoked allowance, not allowlisted) | Simulation fails, nothing lands, the item is marked failed with the reason. |
+| API restart mid-payment | On start, items left "paying" are marked for review ("check the chain before retrying"). |
+| Duplicate receipt | SHA-256 per workspace; hard reject. |
+| Background task failure | Logged and recorded in the database. A process-level handler keeps one failed payment from taking the server down. |
+| Claude unavailable or refuses | Falls back to the rule-based parser. Images then need manual entry and go to a human. |
+| Owner-signed payment reported by the browser | The API fetches the tx from the chain and checks that it succeeded, was sent by the owner, and called the workspace token. Recipient and amount are encrypted, so the auditor view cross-checks those. |
+
+## 7. Integrated vs stubbed
+
+| Module | Status |
+| --- | --- |
+| Workspaces, roles (owner, manager, employee, auditor), invites, two-step offboarding | Built |
+| Treasury: faucet, wrap, unwrap, operator allowances | Built, on chain |
+| Confidential payroll: salaries, runs, owner-signed and operator payments, monthly schedule | Built, on chain |
+| Expenses: extraction, policy, review queue, confidential reimbursement | Built, on chain |
+| Audit log with on-chain anchor; auditor decryption | Built, on chain |
+| Reports, CSV export, subscriptions tracker | Built (off chain) |
+| Employee savings (SIP), lending, yield | **Not integrated.** `GET /api/modules` returns each interface; no partner protocol is called. |
+
+## 8. Spike results (17 Dec 2026)
+
+- **S1, own deployment:** passed. All six contracts were built from OZ v0.8.0 and AuditAnchor and deployed to testnet (`deployments/testnet.json`). The underlying asset is tUSDC, which we issue so the faucet works for everyone; Circle testnet USDC is not used.
+- **S2, Node proving on Windows:** passed. The full cycle runs against testnet.
+- **S3, capped operator:** passed. Spend within the allowance works. Over-allowance replay is refused (3506), revoked is refused (3504), expired is refused (3505).
+- **S5, browser proving:** passed. Register takes about 8 to 10 s, transfer about 15 s, withdraw about 14 s, with `crossOriginIsolated` on.
+- **S4, smart-account holder:** not attempted. Holders are G-accounts.

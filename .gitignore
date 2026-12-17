@@ -1,0 +1,9 @@
+.vendor/
+node_modules/
+target/
+.env
+*.local
+apps/web/public/bbjs/
+.secrets/
+data/
+.local/

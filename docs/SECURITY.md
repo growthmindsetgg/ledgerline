@@ -1,0 +1,56 @@
+# Security and privacy notes
+
+Ledgerline is a hackathon build on **Stellar testnet**. Nothing here is audited. The confidential token contracts (OpenZeppelin `stellar-contracts` v0.8.0) and the client SDK (`brozorec/stellar-confidential-token-sdk` at `aad1706`) are developer previews.
+
+## What is private, and from whom
+
+| Data | On chain | In the Ledgerline database |
+| --- | --- | --- |
+| Confidential balances | Encrypted (commitments). Readable by the holder and the workspace auditor. | Not stored |
+| Payroll and reimbursement amounts | Encrypted. Readable by sender, recipient, auditor. | Encrypted at rest (AES-256-GCM, server key) |
+| Who paid whom, and when | **Public** | Stored |
+| Wrap (deposit) and unwrap (withdraw) amounts | **Public** | Not stored |
+| Salaries, policy limits | Not on chain | Encrypted at rest (server key) |
+
+An employee who unwraps a whole salary in one go reveals it. The wallet page says that unwrapped amounts are public.
+
+## Keys
+
+- **People's Stellar keys** live in the browser's `localStorage`. This is acceptable for a testnet demo where several people share one browser. A production build would use a wallet, a passkey smart account, or encrypted storage.
+- **Confidential keys** are derived in the browser from the Stellar key through a SEP-53 signature. They are never sent anywhere.
+- **The auditor key** is generated in the owner's browser. It is delivered only in the invite link's fragment (`#k=…`), which browsers do not send to servers. The join page removes it from the address bar after saving it.
+- **Server keys:** the agent and two operators per workspace, encrypted at rest with `LEDGERLINE_DATA_KEY` (or a generated `.secrets/data-key`).
+  - The agent can add and remove allowlist members and write audit anchors. It cannot move funds.
+  - The operators can spend only what the owner grants with `set_spender`, until expiry. Revoking ends that at once. The contract refuses replays (3506), revoked allowances (3504) and expired ones (3505); `pnpm judge` shows the first two on chain.
+- **No secret is committed.** Shared-contract admin keys, the data key and the local database live in `.secrets/`, `.local/` and `data/`, all gitignored.
+
+## Enforced limits
+
+- **Expense policy** is deterministic code (`packages/core/src/policy.ts`, 13 tests). Claude's output only fills form fields. Receipt text is treated as untrusted data, and the system prompt tells the model to ignore instructions written on receipts. Even a manipulated extraction cannot approve anything: hard limits reject, low confidence or edited fields need a human, and auto-approval needs every check to pass.
+- **Separation of duties:** nobody can approve their own claim. Managers can invite employees only. Only the owner changes policy, pays from the treasury, grants allowances or offboards.
+- **On-chain caps:** operator payments cannot exceed the allowance. A compromised API can at most spend the remaining allowances, and only to accounts on the company allowlist.
+
+## Privileged roles in the shared contracts
+
+| Contract | Role | Holder |
+| --- | --- | --- |
+| Verifier | manager (can change verification keys; a wrong key would accept forged proofs) | Deployer key |
+| Auditor registry | manager (registers auditor public keys) | Deployer key; the API registers keys on request |
+| Factory | deploys company tokens | Anyone |
+| Company token | admin, config, freeze, clawback | The company owner |
+| Company allowlist | admin: owner; manager: workspace agent | |
+| AuditAnchor | writer per stream, set once at registration | The workspace agent |
+
+On the canonical testnet deployment the deployer key has not been burned, because this is testnet. Production would move the verifier manager to a multisig or burn it.
+
+## Known gaps
+
+- The SDK does not check on chain that a registered public key matches the derived keys. This is the SDK's documented gap.
+- The public RPC keeps events for about 7 days. Balance state is cached per browser, and the auditor view covers the retained window.
+- The server can read salaries and claim amounts (D5 in ARCHITECTURE.md). Client-side encryption with a workspace key would remove that.
+- Owner-signed payments are checked on chain for success, sender and contract. The recipient and amount are encrypted, so they are verified through the auditor view, not by the server.
+- Sessions are bearer tokens valid for 7 days, stored in `localStorage`.
+
+## Reporting
+
+This is a hackathon project. Open an issue on the repository.

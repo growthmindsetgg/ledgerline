@@ -1,0 +1,135 @@
+/**
+ * Append-only, hash-chained audit log per workspace. Each event's hash covers
+ * the previous hash, so editing or deleting any row breaks verification from
+ * that row on. The latest head is periodically anchored on chain
+ * (AuditAnchor contract), so the server cannot rewrite history it has anchored.
+ *
+ * Audit bodies never contain plaintext amounts; they reference the encrypted
+ * records and on-chain tx hashes. Amounts stay readable to the auditor through
+ * the confidential token's auditor channel.
+ */
+import { createHash } from "node:crypto";
+import { Address, Keypair, xdr } from "@stellar/stellar-sdk";
+import { AUDIT_GENESIS, ChainClient, TESTNET, canonicalJson, secretSigner, type AuditEventBody } from "@ledgerline/core";
+import { chainContext, withLock } from "./chain.ts";
+import { decrypt } from "./crypto.ts";
+import { now, type DB } from "./db.ts";
+
+function hashEvent(prev: string, body: AuditEventBody): string {
+  // Same construction as core's chainHash (sha256(prev || canonical(body))), synchronous for SQLite transactions.
+  return createHash("sha256").update(prev).update(canonicalJson(body)).digest("hex");
+}
+
+export function appendAudit(
+  db: DB,
+  workspaceId: string,
+  actor: string,
+  action: string,
+  subject: string,
+  data: Record<string, unknown> = {},
+): AuditEventBody & { hash: string } {
+  const last = db
+    .prepare("SELECT seq, hash FROM audit_events WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1")
+    .get(workspaceId) as { seq: number; hash: string } | undefined;
+  const body: AuditEventBody = { seq: (last?.seq ?? 0) + 1, workspaceId, actor, action, subject, data, at: now() };
+  const hash = hashEvent(last?.hash ?? AUDIT_GENESIS, body);
+  db.prepare("INSERT INTO audit_events (workspace_id, seq, body_json, hash) VALUES (?, ?, ?, ?)").run(
+    workspaceId,
+    body.seq,
+    canonicalJson(body),
+    hash,
+  );
+  return { ...body, hash };
+}
+
+export interface AuditRow {
+  seq: number;
+  body: AuditEventBody;
+  hash: string;
+  anchoredTx: string | null;
+}
+
+export function listAudit(db: DB, workspaceId: string): AuditRow[] {
+  const rows = db
+    .prepare("SELECT seq, body_json, hash, anchored_tx FROM audit_events WHERE workspace_id = ? ORDER BY seq")
+    .all(workspaceId) as { seq: number; body_json: string; hash: string; anchored_tx: string | null }[];
+  return rows.map((r) => ({ seq: r.seq, body: JSON.parse(r.body_json), hash: r.hash, anchoredTx: r.anchored_tx }));
+}
+
+/** Recompute the chain; returns the first broken seq, or null if intact. */
+export function verifyAudit(db: DB, workspaceId: string): { ok: boolean; brokenAt: number | null; head: string } {
+  let prev = AUDIT_GENESIS;
+  for (const r of listAudit(db, workspaceId)) {
+    if (hashEvent(prev, r.body) !== r.hash) return { ok: false, brokenAt: r.seq, head: prev };
+    prev = r.hash;
+  }
+  return { ok: true, brokenAt: null, head: prev };
+}
+
+/** The 32-byte stream id used on chain: sha256(workspace id). */
+export const anchorStreamId = (workspaceId: string) => createHash("sha256").update(workspaceId).digest();
+
+/**
+ * Anchor the current head of one workspace's log. The writer is a per-workspace
+ * key held by the server (registered once as the stream's only writer).
+ */
+export async function anchorWorkspace(db: DB, workspaceId: string): Promise<string | null> {
+  const ws = db
+    .prepare("SELECT anchor_writer_secret_enc, anchor_registered FROM workspaces WHERE id = ?")
+    .get(workspaceId) as { anchor_writer_secret_enc: string | null; anchor_registered: number } | undefined;
+  if (!ws?.anchor_writer_secret_enc) return null;
+  const v = verifyAudit(db, workspaceId);
+  if (!v.ok) throw new Error(`audit chain broken at seq ${v.brokenAt}; refusing to anchor`);
+  const head = db
+    .prepare("SELECT seq, hash, anchored_tx FROM audit_events WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1")
+    .get(workspaceId) as { seq: number; hash: string; anchored_tx: string | null } | undefined;
+  if (!head || head.anchored_tx) return null;
+
+  const ctx = await chainContext();
+  const secret = decrypt(ws.anchor_writer_secret_enc);
+  const signer = secretSigner(secret, TESTNET);
+  const client = new ChainClient({
+    rpcUrl: TESTNET.rpcUrl,
+    networkPassphrase: TESTNET.passphrase,
+    contracts: { token: "", verifier: ctx.d.verifier, auditor: ctx.d.auditorRegistry },
+  });
+  const stream = xdr.ScVal.scvBytes(anchorStreamId(workspaceId));
+  return withLock(signer.publicKey, async () => {
+    if (!ws.anchor_registered) {
+      await client.invoke(ctx.d.auditAnchor, "register", [stream, new Address(Keypair.fromSecret(secret).publicKey()).toScVal()], signer);
+      db.prepare("UPDATE workspaces SET anchor_registered = 1 WHERE id = ?").run(workspaceId);
+    }
+    const r = await client.invoke(
+      ctx.d.auditAnchor,
+      "anchor",
+      [stream, xdr.ScVal.scvU64(new xdr.Uint64(BigInt(head.seq))), xdr.ScVal.scvBytes(Buffer.from(head.hash, "hex"))],
+      signer,
+    );
+    db.prepare("UPDATE audit_events SET anchored_tx = ? WHERE workspace_id = ? AND seq = ?").run(r.hash, workspaceId, head.seq);
+    return r.hash;
+  });
+}
+
+/** Background job: anchor every workspace with unanchored events. */
+export function startAnchorJob(db: DB, everyMs = 5 * 60_000): () => void {
+  let busy = false;
+  const tick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const ids = db.prepare("SELECT id FROM workspaces WHERE anchor_writer_secret_enc IS NOT NULL").all() as { id: string }[];
+      for (const { id } of ids) {
+        try {
+          const tx = await anchorWorkspace(db, id);
+          if (tx) console.log(`[anchor] ${id} → ${tx}`);
+        } catch (e) {
+          console.error(`[anchor] ${id}:`, (e as Error).message);
+        }
+      }
+    } finally {
+      busy = false;
+    }
+  };
+  const h = setInterval(tick, everyMs);
+  return () => clearInterval(h);
+}

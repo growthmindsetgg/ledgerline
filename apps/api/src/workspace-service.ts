@@ -1,0 +1,147 @@
+/**
+ * Server-side view of a workspace: its contracts, its server-held keys, the
+ * operator wallets (which can only spend inside the owner's on-chain
+ * allowance), and the chain checks the API runs before trusting anything the
+ * browser reports.
+ */
+import { HTTPException } from "hono/http-exception";
+import { Address, FeeBumpTransaction, Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
+import {
+  ConfidentialWallet,
+  MANAGER_ROLE,
+  TESTNET,
+  allowMember,
+  chainClient,
+  friendbotFund,
+  hasRole,
+  readAdmin,
+  rpcServer,
+  secretSigner,
+  type Signer,
+  type WorkspaceContracts,
+} from "@ledgerline/core";
+import { chainContext, nodeProvers, withLock } from "./chain.ts";
+import { decrypt } from "./crypto.ts";
+import type { DB } from "./db.ts";
+
+export interface WorkspaceRow {
+  id: string;
+  name: string;
+  owner_user_id: string;
+  token_contract: string;
+  policy_contract: string;
+  auditor_id: number;
+  from_ledger: number;
+  agent_secret_enc: string;
+  payroll_operator_secret_enc: string;
+  expense_operator_secret_enc: string;
+  anchor_writer_secret_enc: string | null;
+  operators_status: string;
+  next_payroll_at: string | null;
+  payroll_auto: number;
+  created_at: string;
+}
+
+export function getWorkspace(db: DB, id: string): WorkspaceRow {
+  const ws = db.prepare("SELECT * FROM workspaces WHERE id = ?").get(id) as WorkspaceRow | undefined;
+  if (!ws) throw new HTTPException(404, { message: "workspace not found" });
+  return ws;
+}
+
+export const contractsOf = (ws: WorkspaceRow): WorkspaceContracts => ({
+  token: ws.token_contract,
+  policy: ws.policy_contract,
+  auditorId: ws.auditor_id,
+});
+
+export const ownerAddress = (db: DB, ws: WorkspaceRow) =>
+  (db.prepare("SELECT stellar_address FROM users WHERE id = ?").get(ws.owner_user_id) as { stellar_address: string }).stellar_address;
+
+export const agentSigner = (ws: WorkspaceRow): Signer => secretSigner(decrypt(ws.agent_secret_enc), TESTNET);
+export const publicKeyOf = (secretEnc: string) => Keypair.fromSecret(decrypt(secretEnc)).publicKey();
+
+export type OperatorKind = "payroll" | "expense";
+
+export async function operatorWallet(ws: WorkspaceRow, kind: OperatorKind): Promise<ConfidentialWallet> {
+  const ctx = await chainContext();
+  return new ConfidentialWallet({
+    secret: decrypt(kind === "payroll" ? ws.payroll_operator_secret_enc : ws.expense_operator_secret_enc),
+    workspace: contractsOf(ws),
+    deployments: ctx.d,
+    provers: nodeProvers,
+    fromLedger: ws.from_ledger,
+  });
+}
+
+/** What the browser claims about a new workspace token, checked on chain. */
+export async function verifyWorkspaceToken(token: string, policy: string, owner: string, agent: string): Promise<void> {
+  const ctx = await chainContext();
+  const client = chainClient(ctx.d, token);
+  const admin = await readAdmin(client, token).catch(() => null);
+  if (admin !== owner) throw new HTTPException(400, { message: `token admin is ${admin ?? "unknown"}, expected the owner ${owner}` });
+  if (!(await hasRole(client, policy, agent, MANAGER_ROLE).catch(() => false))) {
+    throw new HTTPException(400, { message: "the workspace agent does not hold the allowlist manager role on this policy" });
+  }
+}
+
+/** A member's registration, checked on chain (and that it is under the workspace auditor). */
+export async function verifyRegistered(ws: WorkspaceRow, address: string): Promise<void> {
+  const ctx = await chainContext();
+  const acct = await chainClient(ctx.d, ws.token_contract).confidentialBalance(address);
+  if (!acct) throw new HTTPException(400, { message: "account is not registered on the workspace token yet" });
+  if (acct.auditorId !== ws.auditor_id) {
+    throw new HTTPException(400, { message: `account registered under auditor ${acct.auditorId}, not the workspace auditor ${ws.auditor_id}` });
+  }
+}
+
+/** A tx hash the browser reports, checked: it exists, succeeded, and was sent by `source`. */
+/**
+ * Check a payment the owner's browser reports: it succeeded, was sent by `source`, and called the
+ * workspace token `contract`. Recipient and amount are encrypted, so the auditor view cross-checks those.
+ */
+export async function verifyTx(hash: string, source: string, contract: string): Promise<void> {
+  if (!/^[0-9a-f]{64}$/.test(hash)) throw new HTTPException(400, { message: "invalid tx hash" });
+  const server = rpcServer(TESTNET);
+  for (let i = 0; i < 10; i++) {
+    const r = await server.getTransaction(hash);
+    if (r.status === "SUCCESS") {
+      const parsed = TransactionBuilder.fromXDR(r.envelopeXdr.toXDR("base64"), TESTNET.passphrase);
+      const src = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction.source : parsed.source;
+      if (src !== source) throw new HTTPException(400, { message: "transaction was not sent by the expected account" });
+      const inner = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : parsed;
+      const called = inner.operations.flatMap((op) =>
+        op.type === "invokeHostFunction" && op.func.switch().name === "hostFunctionTypeInvokeContract"
+          ? [Address.fromScAddress(op.func.invokeContract().contractAddress()).toString()]
+          : [],
+      );
+      if (!called.includes(contract)) throw new HTTPException(400, { message: "transaction did not call this workspace's token" });
+      return;
+    }
+    if (r.status === "FAILED") throw new HTTPException(400, { message: "transaction failed on chain" });
+    await new Promise((res) => setTimeout(res, 1500));
+  }
+  throw new HTTPException(400, { message: "transaction not found on chain" });
+}
+
+/**
+ * After a workspace is created: allowlist and register the two operator
+ * accounts on its token (server-side proofs), so the owner can grant them
+ * allowances. Runs in the background; status lands in operators_status.
+ */
+export async function setupOperators(db: DB, wsId: string): Promise<void> {
+  const ws = getWorkspace(db, wsId);
+  const ctx = await chainContext();
+  const agent = agentSigner(ws);
+  try {
+    for (const kind of ["payroll", "expense"] as const) {
+      const w = await operatorWallet(ws, kind);
+      await friendbotFund(w.address, TESTNET);
+      await withLock(agent.publicKey, () => allowMember(ctx.d, contractsOf(ws), agent, w.address));
+      await withLock(w.address, () => w.register());
+    }
+    db.prepare("UPDATE workspaces SET operators_status = 'ready' WHERE id = ?").run(wsId);
+  } catch (e) {
+    console.error(`[operators] ${wsId}:`, e);
+    db.prepare("UPDATE workspaces SET operators_status = ? WHERE id = ?").run(`failed: ${(e as Error).message.slice(0, 200)}`, wsId);
+  }
+}
