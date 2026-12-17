@@ -190,12 +190,20 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
     if (from && root.current && !root.current.contains(from)) returnTo.current = from;
   };
 
-  const copy = async (label: string, text: string) => {
+  const copy = async (label: string, text: string, pre: HTMLElement | null) => {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(label);
     } catch {
-      setCopied(null);
+      // Clipboard blocked (embedded browser, no permission): select the text so Ctrl+C or Cmd+C copies it.
+      if (pre) {
+        const range = document.createRange();
+        range.selectNodeContents(pre);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+      }
+      setCopied(`${label}:select`);
     }
   };
 
@@ -290,13 +298,17 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
                 <summary className="flex min-h-[44px] cursor-pointer items-center px-3 text-sm text-ink">Show the {r.label}</summary>
                 <pre className="m-0 overflow-x-auto px-3 pb-2 font-mono text-[13px] leading-relaxed text-ink-soft">{r.text}</pre>
                 <div className="px-3 pb-3">
-                  <button type="button" onClick={() => void copy(r.label, r.text)} className={secondary}>
-                    {copied === r.label ? "Copied" : `Copy the ${r.label}`}
+                  <button
+                    type="button"
+                    onClick={(ev) => void copy(r.label, r.text, ev.currentTarget.parentElement?.previousElementSibling as HTMLElement | null)}
+                    className={secondary}
+                  >
+                    {copied === r.label ? "Copied" : copied === `${r.label}:select` ? "Selected: press Ctrl+C" : `Copy the ${r.label}`}
                   </button>
                 </div>
               </details>
             ))}
-            <p className="sr-only" aria-live="polite">{copied ? `Copied the ${copied}` : ""}</p>
+            <p className="sr-only" aria-live="polite">{copied ? (copied.endsWith(":select") ? "Text selected. Press Control C to copy it." : `Copied the ${copied}`) : ""}</p>
           </div>
         )}
 
