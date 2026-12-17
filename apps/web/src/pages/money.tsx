@@ -190,15 +190,27 @@ function AllowanceRow({ label, spender, ready, onChange }: { label: string; spen
   }, [load]);
   const grant = useAction(async () => {
     if (!wallet) return;
+    let granted = false;
     try {
       if (allowance) await wallet.revokeSpender(spender); // one delegation per operator: replace it
       const latest = await wallet.client.latestLedger();
       const tx = await wallet.setSpender(spender, parseAmount(amount), latest + Math.round(Number(days) * LEDGERS_PER_DAY));
+      granted = true;
       setAmount("");
+      setAllowance(undefined); // "Reading allowance…" until the RPC catches up, instead of a stale "No allowance"
       await onChange(`${label} allowance granted`, tx);
       setOpen(false);
     } finally {
-      await load(); // if the revoke landed but the grant failed, show that there is no allowance now
+      if (!granted) await load(); // if the revoke landed but the grant failed, show that there is no allowance now
+      else
+        for (let i = 0; i < 8; i++) {
+          const a = await wallet.delegation(spender).catch(() => null);
+          if (a || i === 7) {
+            setAllowance(a);
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 1500));
+        }
     }
   });
   const revoke = useAction(async () => {

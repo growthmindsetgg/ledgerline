@@ -303,7 +303,7 @@ export function Landing() {
                 "A guide docked in the corner walks you through the eight steps of the demo script: create the company, fund it, invite people, claim expenses, run payroll, audit, and offboard.",
                 "Play owner, employee and auditor in one browser, switching with Acting as at the bottom of the sidebar.",
               ]}
-              cta={<Link to="/demo" className={btnPrimary}>Start the guided demo</Link>}
+              cta={<Link to="/demo" className={btnSecondary}>Start the guided demo</Link>}
               after={<Ext href={DOCS.demo}>Read the demo script</Ext>}
             />
             <Path
@@ -314,7 +314,7 @@ export function Landing() {
                 "Sign one message to sign in. It costs nothing and moves no funds.",
                 "Create a company to become its owner, or open the invite link you were sent to join as employee, manager or auditor.",
               ]}
-              cta={<Link to="/start" className={btnSecondary}>Connect a wallet</Link>}
+              cta={<Link to="/start" className={btnPrimary}>Connect a wallet</Link>}
               after={<span>Your role comes from the company you create or the invite you open.</span>}
             />
           </div>

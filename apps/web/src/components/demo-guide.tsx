@@ -47,8 +47,8 @@ const STEPS: { title: string; as: string; to: string; go: string; body: ReactNod
     receipts: true,
     body: (
       <>
-        Choose <b>New claim</b>, then <b>Paste receipt text instead</b>. Paste the coffee receipt, choose <b>Read receipt</b>, then <b>Submit claim</b>: the
-        expense operator pays it from its allowance. Then open <b>New claim</b> again with the hotel folio, change any field and submit: it goes to review. A claim of 5,000 in equipment is rejected outright.
+        Copy the coffee receipt below first. Then choose <b>New claim</b>, <b>Paste receipt text instead</b>, paste it, choose <b>Read receipt</b> and{" "}
+        <b>Submit claim</b>: the expense operator pays it from its allowance. Copy the hotel folio and do the same, change any field and submit: it goes to review. A claim of 5,000 in equipment is rejected outright.
       </>
     ),
   },
