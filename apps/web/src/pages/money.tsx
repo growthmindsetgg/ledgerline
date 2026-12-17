@@ -28,10 +28,10 @@ export function useBalances() {
 
 function BalancePanel({ balances, error }: { balances: Balances | null; error: string | null }) {
   return (
-    <div className="grid gap-6 sm:grid-cols-2">
-      <div className="border-l-4 border-seal pl-4">
-        <div className="text-sm text-ink-soft">Confidential balance</div>
-        <div className="mt-1 text-3xl font-semibold">
+    <div className="grid overflow-hidden rounded-2xl border border-rule bg-sheet/70 sm:grid-cols-[1.4fr_1fr]">
+      <div className="relative border-b border-rule bg-gradient-to-br from-seal/[0.10] via-transparent to-transparent px-6 py-5 sm:border-r sm:border-b-0">
+        <div className="flex items-center gap-2 text-sm text-ink-soft"><span className="size-2 rounded-full bg-seal shadow-[0_0_8px_var(--color-seal)]" aria-hidden />Confidential balance</div>
+        <div className="mt-2 text-[2rem] leading-tight font-semibold tracking-tight tabular-nums">
           {balances ? <Sealed units={balances.spendable + balances.receiving} /> : <Sealed label="decrypting…" />}
         </div>
         {balances && balances.receiving > 0n && (
@@ -40,12 +40,12 @@ function BalancePanel({ balances, error }: { balances: Balances | null; error: s
           </div>
         )}
       </div>
-      <div className="border-l-4 border-rule pl-4">
-        <div className="text-sm text-ink-soft">Public tUSDC</div>
-        <div className="mt-1 text-3xl font-semibold"><Amount units={balances?.publicBalance ?? null} /></div>
+      <div className="px-6 py-5">
+        <div className="flex items-center gap-2 text-sm text-ink-soft"><span className="size-2 rounded-full border border-ink-soft" aria-hidden />Public tUSDC</div>
+        <div className="mt-2 text-[2rem] leading-tight font-semibold tracking-tight"><Amount units={balances?.publicBalance ?? null} /></div>
         <div className="mt-1 text-xs text-ink-soft">Visible to anyone on chain</div>
       </div>
-      {error && <div className="sm:col-span-2"><Notice tone="error">{error}</Notice></div>}
+      {error && <div className="border-t border-rule p-4 sm:col-span-2"><Notice tone="error">{error}</Notice></div>}
     </div>
   );
 }
@@ -63,8 +63,8 @@ function AmountForm({ label, action, cta, hint }: { label: string; action: (unit
         if (Number(v) > 0) void a.run();
       }}
     >
-      <label className="block text-sm font-medium" htmlFor={`amt-${cta}`}>{label}</label>
-      <div className="mt-1 flex gap-2">
+      <label className="block text-sm font-medium text-ink" htmlFor={`amt-${cta}`}>{label}</label>
+      <div className="mt-1.5 flex gap-2">
         <Input id={`amt-${cta}`} className="min-w-0 flex-1" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value.replace(/[^\d.]/g, ""))} placeholder="0.00" />
         <Button variant="quiet" className="whitespace-nowrap" busy={a.busy} disabled={!(Number(v) > 0)}>{cta}</Button>
       </div>
@@ -156,10 +156,10 @@ function AllowanceRow({ label, spender, ready, onChange }: { label: string; spen
     await load();
   });
   return (
-    <div className="grid gap-4 border-b border-rule pb-6 md:grid-cols-[1fr_auto]">
+    <div className="grid gap-4 border-b border-rule pb-6 last:border-b-0 md:grid-cols-[1fr_auto]">
       <div>
         <h3>{label}</h3>
-        <div className="text-sm text-ink-soft">{shortAddr(spender)} · {ready === "ready" ? "registered" : <StatusPill status={ready} />}</div>
+        <div className="mt-0.5 text-sm text-ink-soft"><span className="tabular-nums">{shortAddr(spender)}</span> · {ready === "ready" ? "registered" : <StatusPill status={ready} />}</div>
         <div className="mt-2 text-sm">
           {allowance === undefined ? (
             "Reading allowance…"
@@ -223,7 +223,7 @@ export function Wallet() {
         {pay.length === 0 ? (
           <p className="text-ink-soft">No pay runs include you yet.</p>
         ) : (
-          <table className="ledger">
+          <div className="table-wrap"><table className="ledger">
             <thead><tr><th>Period</th><th className="num">Amount</th><th>Status</th><th>On chain</th></tr></thead>
             <tbody>
               {pay.map((p) => (
@@ -235,7 +235,7 @@ export function Wallet() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </Section>
     </div>

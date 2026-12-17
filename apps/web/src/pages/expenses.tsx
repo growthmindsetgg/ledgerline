@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Amount, Button, Field, Input, Notice, PageHeader, Section, Select, StatusPill, TxLink, useAction } from "../components/ui";
+import { Amount, Button, Field, Input, Notice, PageHeader, Section, Select, StatusPill, TxLink, inputCls, useAction } from "../components/ui";
 import { api } from "../lib/api";
 import { can, useSession } from "../lib/session";
 
@@ -88,19 +88,19 @@ function SubmitExpense({ onDone }: { onDone: () => Promise<void> }) {
 
   return (
     <Section title="New claim">
-      <div className="grid gap-8 lg:grid-cols-2">
-        <form onSubmit={(e) => { e.preventDefault(); void extract.run(); }} className="space-y-3">
+      <div className="grid gap-8 rounded-2xl border border-rule bg-sheet/60 p-5 sm:p-6 lg:grid-cols-2 lg:gap-0">
+        <form onSubmit={(e) => { e.preventDefault(); void extract.run(); }} className="space-y-4 lg:border-r lg:border-rule lg:pr-8">
           <Field label="Receipt" hint="Image, PDF or text file, up to 8 MB">
-            <input type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="block text-sm file:mr-3 file:rounded-md file:border file:border-rule file:bg-sheet file:px-3 file:py-1.5" />
+            <input type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="block w-full text-sm text-ink-soft file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-edge file:bg-lift file:px-3 file:py-1.5 file:text-sm file:text-ink hover:file:border-ink-soft" />
           </Field>
           <Field label="Or paste the receipt text">
-            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} className="w-full rounded-md border border-rule bg-sheet px-3 py-2 text-sm outline-none focus:border-intaglio" placeholder={"Blue Bottle Coffee\n2026-12-15\nTOTAL $18.40"} />
+            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} className={`${inputCls} font-mono text-[13px] leading-relaxed`} placeholder={"Blue Bottle Coffee\n2026-12-15\nTOTAL $18.40"} />
           </Field>
           <Button busy={extract.busy} disabled={!file && !text.trim()}>Read receipt</Button>
           {extract.error && <Notice tone="error">{extract.error}</Notice>}
         </form>
 
-        <form onSubmit={(e) => { e.preventDefault(); void submit.run(); }} className="space-y-3">
+        <form onSubmit={(e) => { e.preventDefault(); void submit.run(); }} className="space-y-4 lg:pl-8">
           {x && (
             <Notice tone={x.confidence >= 0.8 ? "ok" : "info"}>
               {x.source === "claude" ? `Read by Claude (${x.model ?? "model"})` : x.source === "rules" ? "Read by the built-in text parser" : "Not read automatically"}, confidence {Math.round(x.confidence * 100)}%.
@@ -146,16 +146,16 @@ function ExpenseRow({ e, reviewer, onDone }: { e: Expense; reviewer: boolean; on
   });
   const err = approve.error ?? reject.error ?? retry.error ?? payDirect.error;
   return (
-    <div className="border-b border-rule py-3">
-      <button className="grid w-full grid-cols-[1fr_auto_auto] items-baseline gap-4 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
+    <div className={`border-b border-rule ${open ? "bg-sheet/50" : ""}`}>
+      <button className="grid w-full grid-cols-[1fr_auto] items-baseline gap-x-4 gap-y-1 rounded-md px-2 py-3 text-left transition-colors hover:bg-lift/40 sm:grid-cols-[1fr_auto_auto]" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span>
           <span className="font-medium">{e.vendor}</span> <span className="text-sm text-ink-soft">{e.category} · {e.expense_date} · {e.employee_name}</span>
         </span>
         <Amount units={e.amount} className="font-medium" />
-        <StatusPill status={e.status} />
+        <span className="col-start-2 justify-self-end sm:col-start-auto"><StatusPill status={e.status} /></span>
       </button>
       {open && (
-        <div className="mt-3 grid gap-4 pl-0 text-sm md:grid-cols-2">
+        <div className="grid gap-4 px-2 pt-1 pb-4 text-sm md:grid-cols-2">
           <div>
             <div className="text-ink-soft">{e.decision_reason}</div>
             {e.payment_error && e.status !== "paid" && <div className="mt-1 text-alert">{e.payment_error}</div>}
@@ -208,10 +208,10 @@ function PolicyEditor() {
         Claims over a per-claim or monthly limit are rejected outright. Claims under the auto-approve amount that pass every check are paid by the
         expense operator without review, within its on-chain allowance. Set auto-approve to 0 to review everything.
       </p>
-      <table className="ledger">
+      <div className="table-wrap"><table className="ledger min-w-[40rem]">
         <thead><tr><th>Category</th><th className="num">Per claim</th><th className="num">Per month</th><th className="num">Receipt over</th><th className="num">Auto-approve under</th><th /></tr></thead>
         <tbody>{rows.map((p) => <PolicyRow key={p.category} p={p} onDone={load} />)}</tbody>
-      </table>
+      </table></div>
     </Section>
   );
 }
@@ -222,12 +222,12 @@ function PolicyRow({ p, onDone }: { p: Policy; onDone: () => Promise<void> }) {
   const [v, setV] = useState({ perClaimMax: fmt(p.perClaimMax), monthlyMax: fmt(p.monthlyMax), receiptRequiredOver: fmt(p.receiptRequiredOver), autoApproveUnder: fmt(p.autoApproveUnder) });
   const save = useAction(async () => { await api(`/api/workspaces/${workspace!.id}/expense-policies/${p.category}`, { method: "PUT", body: v }); await onDone(); });
   const cell = (k: keyof typeof v) => (
-    <td className="num"><Input className="w-24 text-right" inputMode="decimal" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value.replace(/[^\d.]/g, "") })} /></td>
+    <td className="num"><Input className="ml-auto max-w-28 min-w-20 text-right" inputMode="decimal" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value.replace(/[^\d.]/g, "") })} /></td>
   );
   return (
-    <tr>
-      <td>{p.category}</td>{cell("perClaimMax")}{cell("monthlyMax")}{cell("receiptRequiredOver")}{cell("autoApproveUnder")}
-      <td><Button variant="quiet" className="px-2 py-1 text-xs" busy={save.busy} onClick={() => save.run()}>Save</Button>{save.error && <div className="text-xs text-alert">{save.error}</div>}</td>
+    <tr className="[&>td]:align-middle">
+      <td className="font-medium capitalize">{p.category}</td>{cell("perClaimMax")}{cell("monthlyMax")}{cell("receiptRequiredOver")}{cell("autoApproveUnder")}
+      <td className="text-right"><Button variant="quiet" className="px-2.5 py-1 text-xs" busy={save.busy} onClick={() => save.run()}>Save</Button>{save.error && <div className="text-xs text-alert">{save.error}</div>}</td>
     </tr>
   );
 }

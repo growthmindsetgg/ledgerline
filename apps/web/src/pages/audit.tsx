@@ -72,7 +72,7 @@ export function Audit() {
         ) : chain.length === 0 ? (
           <p className="text-ink-soft">No payments in the retained event window.</p>
         ) : (
-          <table className="ledger">
+          <div className="table-wrap"><table className="ledger min-w-[42rem]">
             <thead><tr><th>Type</th><th>From</th><th>To</th><th className="num">Amount</th><th>In the app's books</th><th>Tx</th></tr></thead>
             <tbody>
               {chain.map((e, i) => {
@@ -96,7 +96,7 @@ export function Audit() {
                 );
               })}
             </tbody>
-          </table>
+          </table></div>
         )}
         {decrypt.error && <div className="mt-3"><Notice tone="error">{decrypt.error}</Notice></div>}
       </Section>
@@ -116,12 +116,12 @@ export function Audit() {
           </div>
         )}
         {anchor.error && <div className="mb-3"><Notice tone="error">{humanError(anchor.error)}</Notice></div>}
-        <table className="ledger">
+        <div className="table-wrap"><table className="ledger chain min-w-[58rem] lg:min-w-0">
           <thead><tr><th>#</th><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead>
           <tbody>
             {log?.rows.map((r) => (
               <tr key={r.seq}>
-                <td className="text-ink-soft">{r.seq}{r.anchoredTx && <> <StatusPill status="anchored" /></>}</td>
+                <td className="whitespace-nowrap text-ink-soft tabular-nums"><span className={`chain-node ${r.anchoredTx ? "is-anchored" : ""}`} aria-hidden />{r.seq}{r.anchoredTx && <> <StatusPill status="anchored" /></>}</td>
                 <td className="whitespace-nowrap">{new Date(r.body.at).toLocaleString()}</td>
                 <td>{r.body.actor.replace(/ <G[A-Z0-9]+>$/, "")}</td>
                 <td>{r.body.action.replace(/[._]/g, " ")}</td>
@@ -132,7 +132,7 @@ export function Audit() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </Section>
     </div>
   );

@@ -30,8 +30,8 @@ export function Trend({ trend }: { trend: Summary["trend"] }) {
         const e = Number(BigInt(t.expenses));
         return (
           <div key={t.month} className="grid grid-cols-[4.5rem_1fr_7rem] items-center gap-3 text-sm">
-            <span className="text-ink-soft">{t.month}</span>
-            <span className="flex h-3 overflow-hidden rounded-sm bg-sheet">
+            <span className="text-ink-soft tabular-nums">{t.month}</span>
+            <span className="flex h-2.5 overflow-hidden rounded-full bg-lift/70">
               <span className="bg-intaglio" style={{ width: `${(p / max) * 100}%` }} />
               <span className="bg-seal" style={{ width: `${(e / max) * 100}%` }} />
             </span>
@@ -40,8 +40,8 @@ export function Trend({ trend }: { trend: Summary["trend"] }) {
         );
       })}
       <div className="flex gap-4 pt-1 text-xs text-ink-soft">
-        <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-intaglio" />Payroll</span>
-        <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-seal" />Expenses</span>
+        <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-full bg-intaglio" />Payroll</span>
+        <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-full bg-seal" />Expenses</span>
       </div>
     </div>
   );
@@ -70,17 +70,17 @@ export function Reports() {
       {s && (
         <>
           <Section title={`Spending in ${s.month}`}>
-            <dl className="grid gap-6 sm:grid-cols-4">
-              <div><dt className="text-sm text-ink-soft">Payroll paid</dt><dd className="text-2xl font-semibold"><Amount units={s.payrollPaid} /></dd><dd className="text-xs text-ink-soft">{s.payrollPeople} {s.payrollPeople === 1 ? "person" : "people"}</dd></div>
-              <div><dt className="text-sm text-ink-soft">Expenses reimbursed</dt><dd className="text-2xl font-semibold"><Amount units={s.expensesPaid} /></dd></div>
-              <div><dt className="text-sm text-ink-soft">Expenses waiting</dt><dd className="text-2xl font-semibold"><Amount units={s.expensesPending} /></dd><dd className="text-xs text-ink-soft">{s.expensesPendingCount} to review</dd></div>
-              <div><dt className="text-sm text-ink-soft">Subscriptions per month</dt><dd className="text-2xl font-semibold"><Amount units={s.subscriptionsMonthly} /></dd><dd className="text-xs text-ink-soft">{s.subscriptionsActive} active</dd></div>
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-6 lg:grid-cols-4 lg:gap-0 lg:divide-x lg:divide-rule [&>div]:lg:px-6 [&>div:first-child]:lg:pl-0">
+              <div><dt className="text-sm text-ink-soft">Payroll paid</dt><dd className="mt-1 text-2xl font-semibold tracking-tight"><Amount units={s.payrollPaid} /></dd><dd className="text-xs text-ink-soft">{s.payrollPeople} {s.payrollPeople === 1 ? "person" : "people"}</dd></div>
+              <div><dt className="text-sm text-ink-soft">Expenses reimbursed</dt><dd className="mt-1 text-2xl font-semibold tracking-tight"><Amount units={s.expensesPaid} /></dd></div>
+              <div><dt className="text-sm text-ink-soft">Expenses waiting</dt><dd className="mt-1 text-2xl font-semibold tracking-tight"><Amount units={s.expensesPending} /></dd><dd className="text-xs text-ink-soft">{s.expensesPendingCount} to review</dd></div>
+              <div><dt className="text-sm text-ink-soft">Subscriptions per month</dt><dd className="mt-1 text-2xl font-semibold tracking-tight"><Amount units={s.subscriptionsMonthly} /></dd><dd className="text-xs text-ink-soft">{s.subscriptionsActive} active</dd></div>
             </dl>
             {Object.keys(s.expensesByCategory).length > 0 && (
-              <table className="ledger mt-6 max-w-md">
+              <div className="table-wrap"><table className="ledger mt-6 max-w-md">
                 <thead><tr><th>Expense category</th><th className="num">Reimbursed</th></tr></thead>
                 <tbody>{Object.entries(s.expensesByCategory).map(([k, v]) => <tr key={k}><td>{k}</td><td className="num"><Amount units={v} /></td></tr>)}</tbody>
-              </table>
+              </table></div>
             )}
           </Section>
           <Section title="Last six months"><Trend trend={s.trend} /></Section>
@@ -89,10 +89,10 @@ export function Reports() {
       {can(workspace, "owner", "manager") && <Subscriptions />}
       <Section title="Planned modules">
         <p className="mb-3 text-sm text-ink-soft">Designed but not built. No partner protocol is called.</p>
-        <table className="ledger">
+        <div className="table-wrap"><table className="ledger min-w-[36rem]">
           <thead><tr><th>Module</th><th>Status</th><th>Interface</th></tr></thead>
           <tbody>{modules.map((m) => <tr key={m.key}><td>{m.name}<div className="text-xs text-ink-soft">{m.note}</div></td><td><StatusPill status="not integrated" /></td><td className="text-sm">{m.interface}</td></tr>)}</tbody>
-        </table>
+        </table></div>
       </Section>
     </div>
   );
@@ -129,7 +129,7 @@ function Subscriptions() {
       </form>
       {add.error && <Notice tone="error">{add.error}</Notice>}
       {subs.length > 0 && (
-        <table className="ledger">
+        <div className="table-wrap"><table className="ledger min-w-[36rem]">
           <thead><tr><th>Vendor</th><th className="num">Amount</th><th>Billed</th><th>Renews</th><th>Status</th><th /></tr></thead>
           <tbody>
             {subs.map((s) => (
@@ -139,7 +139,7 @@ function Subscriptions() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
     </Section>
   );

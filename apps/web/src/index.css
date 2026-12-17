@@ -2,27 +2,37 @@
 @import "@fontsource-variable/schibsted-grotesk";
 
 /*
- * Security-printing palette: banknote paper, intaglio ink, and one violet
- * reserved for confidential (sealed) values. Errors use vermilion only.
+ * Ephemeris: the palette of a celestial chart. Deep indigo night, starlight
+ * text, gold for anything you can act on, and one nebula violet reserved for
+ * confidential (sealed) values. Token names are kept from the first theme so
+ * every page re-themes from here:
+ *   paper  = night sky (page)        sheet = raised surface
+ *   ink    = starlight (text)        ink-soft = dust (secondary text)
+ *   rule   = hairline                edge = field and control border (3:1)
+ *   intaglio = corona gold (actions) seal = nebula violet (confidential)
  */
 @theme {
   --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
-  --color-paper: #eef0ea;
-  --color-sheet: #f8f9f5;
-  --color-ink: #1d2b2a;
-  --color-ink-soft: #4d5b58;
-  --color-rule: #cdd3c9;
-  --color-intaglio: #2f5d50;
-  --color-intaglio-deep: #234a3f;
-  --color-seal: #5b4b8a;
-  --color-seal-soft: #e7e3f1;
-  --color-alert: #b3412e;
-  --color-alert-soft: #f5e1dc;
-  --color-ok: #2f6b3c;
-  --color-ok-soft: #dfeadf;
+  --color-paper: #0b1024;
+  --color-sheet: #121a38;
+  --color-lift: #1a2448;
+  --color-rail: #080c1c;
+  --color-ink: #e6eaf6;
+  --color-ink-soft: #9ba6c6;
+  --color-rule: #263160;
+  --color-edge: #5a679a;
+  --color-intaglio: #f0c36a;
+  --color-intaglio-deep: #f7d898;
+  --color-seal: #b9a2ff;
+  --color-seal-soft: #231e4a;
+  --color-alert: #ff8a7a;
+  --color-alert-soft: #3a1c26;
+  --color-ok: #6eddb0;
+  --color-ok-soft: #12332e;
 }
 
 html {
+  color-scheme: dark;
   background: var(--color-paper);
   color: var(--color-ink);
   font-family: var(--font-sans);
@@ -31,20 +41,44 @@ html {
   -webkit-font-smoothing: antialiased;
 }
 
+body {
+  min-height: 100vh;
+  /* One faint glow where the light comes from; the rest is night. */
+  background:
+    radial-gradient(60rem 30rem at 85% -10%, rgb(64 86 170 / 0.18), transparent 70%),
+    var(--color-paper);
+  background-attachment: fixed;
+}
+
+::selection {
+  background: rgb(240 195 106 / 0.35);
+  color: var(--color-ink);
+}
+
+@layer base {
 h1 {
-  font-size: 1.85rem;
-  line-height: 1.15;
-  font-weight: 650;
-  letter-spacing: -0.015em;
+  font-size: 2.15rem;
+  line-height: 1.1;
+  font-weight: 680;
+  letter-spacing: -0.025em;
 }
 h2 {
-  font-size: 1.2rem;
+  font-size: 1.08rem;
   line-height: 1.3;
-  font-weight: 620;
+  font-weight: 640;
+  letter-spacing: -0.005em;
 }
 h3 {
   font-size: 1rem;
   font-weight: 620;
+}
+
+code {
+  font-size: 0.9em;
+  padding: 0.05em 0.35em;
+  border-radius: 4px;
+  background: var(--color-lift);
+}
 }
 
 :focus-visible {
@@ -52,31 +86,115 @@ h3 {
   outline-offset: 2px;
 }
 
-/* The sealed strip: a guilloché band standing in for a value you cannot decrypt. */
+input::placeholder,
+textarea::placeholder {
+  color: #77819f;
+}
+
+/* Figures line up wherever money appears. */
+.tabular-nums,
+table.ledger td.num,
+dd,
+input[inputmode="decimal"] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Signature: the orbit ---------- */
+
+/* A field of fixed stars for the rail and the welcome sky. Static, original. */
+.starfield {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240' viewBox='0 0 240 240'%3E%3Cg fill='%23e6eaf6'%3E%3Ccircle cx='12' cy='18' r='.7' opacity='.55'/%3E%3Ccircle cx='71' cy='44' r='.5' opacity='.4'/%3E%3Ccircle cx='131' cy='9' r='.9' opacity='.6'/%3E%3Ccircle cx='199' cy='37' r='.5' opacity='.35'/%3E%3Ccircle cx='226' cy='96' r='.7' opacity='.5'/%3E%3Ccircle cx='168' cy='78' r='.4' opacity='.3'/%3E%3Ccircle cx='38' cy='103' r='.6' opacity='.45'/%3E%3Ccircle cx='96' cy='121' r='1' opacity='.65'/%3E%3Ccircle cx='150' cy='152' r='.5' opacity='.35'/%3E%3Ccircle cx='211' cy='171' r='.8' opacity='.5'/%3E%3Ccircle cx='19' cy='176' r='.5' opacity='.35'/%3E%3Ccircle cx='64' cy='209' r='.7' opacity='.5'/%3E%3Ccircle cx='121' cy='226' r='.4' opacity='.3'/%3E%3Ccircle cx='182' cy='214' r='.6' opacity='.4'/%3E%3C/g%3E%3Ccircle cx='96' cy='121' r='.6' fill='%23f0c36a'/%3E%3C/svg%3E");
+  background-size: 240px 240px;
+}
+
+/* The planet in the wordmark travels one full orbit when the app opens, then rests. */
+@keyframes orbit-settle {
+  from {
+    offset-distance: 45%;
+  }
+  to {
+    offset-distance: 145%;
+  }
+}
+.orbit-body {
+  transform-box: view-box;
+  offset-path: path("M 3.78 20.45 A 13 6 -20 1 1 28.22 11.55 A 13 6 -20 1 1 3.78 20.45");
+  offset-rotate: 0deg;
+  offset-distance: 45%;
+  animation: orbit-settle 2.4s cubic-bezier(0.25, 0.1, 0.2, 1) 0.15s both;
+}
+
+/* Navigation sits on an orbit track: each page is a node, the current one lit. */
+.nav-track {
+  position: relative;
+}
+@media (min-width: 768px) {
+  .nav-track::before {
+    content: "";
+    position: absolute;
+    left: calc(0.75rem + 0.625rem + 4px);
+    top: 0.9rem;
+    bottom: 0.9rem;
+    width: 1px;
+    background: linear-gradient(var(--color-rule), var(--color-rule) 85%, transparent);
+  }
+}
+.nav-node {
+  position: relative;
+  z-index: 1;
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 999px;
+  border: 1.5px solid var(--color-edge);
+  background: var(--color-rail);
+  transition: background-color 160ms, border-color 160ms, box-shadow 160ms;
+}
+.nav-link:hover .nav-node {
+  border-color: var(--color-ink-soft);
+}
+.nav-link[aria-current="page"] .nav-node {
+  border-color: var(--color-intaglio);
+  background: var(--color-intaglio);
+  box-shadow: 0 0 0 3px rgb(240 195 106 / 0.16), 0 0 12px rgb(240 195 106 / 0.55);
+}
+
+/* ---------- Confidential values ---------- */
+
+/* The sealed strip: a band of nebula standing in for a value you cannot decrypt. */
 .sealed {
   background-color: var(--color-seal-soft);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='12' viewBox='0 0 24 12'%3E%3Cpath d='M0 6 Q6 0 12 6 T24 6' fill='none' stroke='%235b4b8a' stroke-opacity='.45' stroke-width='.8'/%3E%3Cpath d='M0 9 Q6 3 12 9 T24 9' fill='none' stroke='%235b4b8a' stroke-opacity='.25' stroke-width='.6'/%3E%3Cpath d='M0 3 Q6 -3 12 3 T24 3' fill='none' stroke='%235b4b8a' stroke-opacity='.25' stroke-width='.6'/%3E%3C/svg%3E");
-  background-size: 24px 12px;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='14' viewBox='0 0 36 14'%3E%3Cg fill='%23b9a2ff'%3E%3Ccircle cx='3' cy='4' r='.7' opacity='.7'/%3E%3Ccircle cx='11' cy='10' r='.5' opacity='.5'/%3E%3Ccircle cx='19' cy='3' r='.5' opacity='.45'/%3E%3Ccircle cx='26' cy='9' r='.8' opacity='.7'/%3E%3Ccircle cx='33' cy='5' r='.4' opacity='.4'/%3E%3C/g%3E%3Cpath d='M0 12 Q9 8 18 11 T36 10' fill='none' stroke='%23b9a2ff' stroke-opacity='.25' stroke-width='.6'/%3E%3C/svg%3E"),
+    linear-gradient(90deg, rgb(185 162 255 / 0.1), rgb(185 162 255 / 0.22) 50%, rgb(185 162 255 / 0.1));
+  background-size: 36px 14px, 100% 100%;
+  box-shadow: inset 0 0 0 1px rgb(185 162 255 / 0.28);
 }
 
 /* The one orchestrated moment: a sealed value opening when decrypted locally. */
 @keyframes unseal {
   from {
     clip-path: inset(0 100% 0 0);
+    filter: brightness(1.8);
   }
   to {
     clip-path: inset(0 0 0 0);
+    filter: brightness(1);
   }
 }
 .unseal {
-  animation: unseal 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
-}
-@media (prefers-reduced-motion: reduce) {
-  .unseal {
-    animation: none;
-  }
+  animation: unseal 520ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
+/* ---------- Ledger tables ---------- */
+
+.table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-edge) transparent;
+}
+@layer components {
 table.ledger {
   width: 100%;
   border-collapse: collapse;
@@ -85,16 +203,79 @@ table.ledger th {
   text-align: left;
   font-weight: 560;
   color: var(--color-ink-soft);
-  font-size: 0.85rem;
-  padding: 0.4rem 0.75rem 0.4rem 0;
-  border-bottom: 1px solid var(--color-ink);
+  font-size: 0.8rem;
+  letter-spacing: 0.01em;
+  padding: 0.45rem 0.9rem 0.45rem 0;
+  border-bottom: 1px solid var(--color-edge);
+  white-space: nowrap;
 }
 table.ledger td {
-  padding: 0.6rem 0.75rem 0.6rem 0;
+  padding: 0.65rem 0.9rem 0.65rem 0;
   border-bottom: 1px solid var(--color-rule);
   vertical-align: top;
+}
+table.ledger tbody tr {
+  transition: background-color 120ms;
+}
+table.ledger tbody tr:hover {
+  background: rgb(26 36 72 / 0.45);
 }
 table.ledger td.num,
 table.ledger th.num {
   text-align: right;
+}
+}
+
+/* The audit log as a hash chain: each event a link, anchored events lit. */
+table.chain th:first-child {
+  padding-left: 1.6rem;
+}
+table.chain td:first-child {
+  position: relative;
+  padding-left: 1.6rem;
+}
+table.chain td:first-child::before {
+  content: "";
+  position: absolute;
+  left: 0.42rem;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--color-edge);
+  opacity: 0.6;
+}
+table.chain tbody tr:first-child td:first-child::before {
+  top: 1.1rem;
+}
+table.chain tbody tr:last-child td:first-child::before {
+  bottom: calc(100% - 1.1rem);
+}
+.chain-node {
+  position: absolute;
+  left: calc(0.42rem - 4px);
+  top: calc(0.65rem + 0.45rem - 4px);
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 1.5px solid var(--color-edge);
+  background: var(--color-paper);
+}
+.chain-node.is-anchored {
+  border-color: var(--color-ok);
+  background: var(--color-ok);
+  box-shadow: 0 0 8px rgb(110 221 176 / 0.6);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .unseal,
+  .orbit-body {
+    animation: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { TESTNET, createWorkspaceToken, friendbotFund, generateAuditorKey, secretSigner, type Deployments } from "@ledgerline/core";
+import { Mark, OrbitSky, Wordmark } from "../components/brand";
 import { Button, Field, Input, Notice, PageHeader, TxLink, shortAddr, useAction } from "../components/ui";
 import { api } from "../lib/api";
 import { createIdentity, listIdentities, removeIdentity, saveAuditorSecret } from "../lib/identity";
@@ -20,9 +21,12 @@ export function Welcome() {
   const pick = useAction((pk: string) => switchIdentity(pk));
 
   return (
-    <div className="mx-auto max-w-xl px-6 py-16">
-      <h1 className="text-4xl">Ledgerline</h1>
-      <p className="mt-3 text-lg text-ink-soft">
+    <div className="starfield relative min-h-screen overflow-hidden">
+      <OrbitSky className="pointer-events-none absolute top-1/2 left-[80%] hidden w-[56rem] max-w-none -translate-x-1/2 -translate-y-1/2 xl:block" />
+      <div className="relative mx-auto max-w-6xl px-6 py-14 sm:py-20">
+      <div className="max-w-xl">
+      <h1 className="flex items-center gap-3.5 text-[2.9rem] sm:text-6xl"><Mark size={52} />Ledgerline</h1>
+      <p className="mt-5 mb-8 text-lg leading-relaxed text-ink-soft sm:text-xl">
         Payroll, expenses and treasury for a company that pays in stablecoins, with salaries and reimbursements kept confidential on Stellar.
       </p>
       <Notice>
@@ -33,11 +37,12 @@ export function Welcome() {
       {ids.length > 0 && (
         <div className="mt-10">
           <h2>Continue as</h2>
-          <ul className="mt-3 divide-y divide-rule border-y border-rule">
+          <ul className="relative mt-3 divide-y divide-rule overflow-hidden rounded-xl border border-rule bg-sheet">
             {ids.map((i) => (
-              <li key={i.publicKey} className="flex items-center justify-between gap-3 py-2.5">
-                <button className="text-left hover:text-intaglio" onClick={() => pick.run(i.publicKey)} disabled={pick.busy}>
-                  <span className="font-medium">{i.name}</span> <span className="text-sm text-ink-soft">{shortAddr(i.publicKey)}</span>
+              <li key={i.publicKey} className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-lift/50">
+                <button className="flex items-center gap-3 text-left hover:text-intaglio" onClick={() => pick.run(i.publicKey)} disabled={pick.busy}>
+                  <span className="flex size-8 items-center justify-center rounded-full border border-edge bg-lift text-sm font-semibold text-ink" aria-hidden>{i.name.trim().charAt(0).toUpperCase()}</span>
+                  <span className="font-medium">{i.name}</span> <span className="text-sm text-ink-soft tabular-nums">{shortAddr(i.publicKey)}</span>
                 </button>
                 <button
                   className="text-xs text-ink-soft hover:text-alert"
@@ -58,20 +63,22 @@ export function Welcome() {
       )}
 
       <form
-        className="mt-10 flex items-end gap-3"
+        className="mt-10 flex flex-wrap items-start gap-3"
         onSubmit={(e) => {
           e.preventDefault();
           if (name.trim()) void create.run();
         }}
       >
-        <div className="flex-1">
+        <div className="min-w-56 flex-1">
           <Field label="New person" hint="A display name. A fresh Stellar testnet key is created for them.">
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Olivia (owner)" maxLength={40} />
           </Field>
         </div>
-        <Button busy={create.busy} disabled={!name.trim()}>Add person</Button>
+        <Button className="mt-[26px]" busy={create.busy} disabled={!name.trim()}>Add person</Button>
       </form>
       {create.error && <div className="mt-3"><Notice tone="error">{create.error}</Notice></div>}
+      </div>
+      </div>
     </div>
   );
 }
@@ -80,17 +87,23 @@ type Step = { label: string; state: "todo" | "doing" | "done" | "error"; tx?: st
 
 function Steps({ steps }: { steps: Step[] }) {
   return (
-    <ol className="mt-6 space-y-2">
+    <ol className="relative mt-8 space-y-3.5 before:absolute before:top-3 before:bottom-3 before:left-[11px] before:w-px before:bg-rule">
       {steps.map((s, i) => (
-        <li key={i} className="flex items-baseline gap-3 text-sm">
+        <li key={i} className="relative flex items-baseline gap-3.5 text-sm">
           <span
-            className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
-              s.state === "done" ? "bg-ok text-sheet" : s.state === "doing" ? "bg-intaglio text-sheet" : s.state === "error" ? "bg-alert text-sheet" : "border border-rule text-ink-soft"
+            className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums ${
+              s.state === "done"
+                ? "bg-ok text-paper"
+                : s.state === "doing"
+                  ? "bg-intaglio text-paper shadow-[0_0_0_4px_rgb(240_195_106/0.18),0_0_14px_rgb(240_195_106/0.6)]"
+                  : s.state === "error"
+                    ? "bg-alert text-paper"
+                    : "border border-edge bg-paper text-ink-soft"
             }`}
           >
             {i + 1}
           </span>
-          <span className={s.state === "todo" ? "text-ink-soft" : ""}>
+          <span className={`pt-0.5 ${s.state === "todo" ? "text-ink-soft" : ""}`}>
             {s.label}
             {s.state === "doing" && <span className="ml-2 text-ink-soft">working…</span>}
             {s.tx && <span className="ml-2"><TxLink hash={s.tx} /></span>}
@@ -245,17 +258,18 @@ export function Join() {
     await refresh();
     nav(r.role === "auditor" ? "/audit" : "/setup");
   });
-  if (err) return <div className="mx-auto max-w-xl px-6 py-16"><Notice tone="error">{err}</Notice></div>;
+  if (err) return <div className="mx-auto max-w-xl px-6 py-16"><div className="mb-10"><Wordmark /></div><Notice tone="error">{err}</Notice></div>;
   if (!invite) return null;
   return (
     <div className="mx-auto max-w-xl px-6 py-16">
+      <div className="mb-10"><Wordmark /></div>
       <h1>Join {invite.workspace_name}</h1>
       <p className="mt-2 text-ink-soft">You are invited as {invite.role}{invite.label ? ` (${invite.label})` : ""}.</p>
       <div className="mt-6 space-y-4">
         {identity && !asNew ? (
           <p>
             Joining as <span className="font-medium">{identity.name}</span>.{" "}
-            <button className="text-intaglio underline" onClick={() => setAsNew(true)}>Join as someone new instead</button>
+            <button className="text-intaglio underline decoration-intaglio/35 underline-offset-[3px] hover:decoration-intaglio" onClick={() => setAsNew(true)}>Join as someone new instead</button>
           </p>
         ) : (
           <Field label="Your name" hint="Creates a Stellar testnet key for you in this browser.">

@@ -38,14 +38,14 @@ export function People() {
       <PageHeader title="People" lede="Invite your team, set compensation, and offboard. Salaries are encrypted at rest and paid confidentially." />
 
       <Section title="Team">
-        <table className="ledger">
+        <div className="table-wrap"><table className="ledger min-w-[42rem]">
           <thead><tr><th>Name</th><th>Role</th><th>Wallet</th><th>Title</th><th className="num">Pay per period</th><th /></tr></thead>
           <tbody>
             {members.map((m) => {
               const emp = employees.find((e) => e.user_id === m.user_id);
               return (
                 <tr key={m.user_id} className={m.status !== "active" ? "text-ink-soft" : ""}>
-                  <td>{m.display_name} <span className="text-xs text-ink-soft">{shortAddr(m.stellar_address)}</span></td>
+                  <td><span className="font-medium">{m.display_name}</span> <span className="text-xs text-ink-soft tabular-nums">{shortAddr(m.stellar_address)}</span></td>
                   <td>{m.role}{m.status !== "active" && <> <StatusPill status={m.status} /></>}</td>
                   <td>{m.role === "auditor" ? <span className="text-xs text-ink-soft">not needed</span> : <StatusPill status={m.onchain_status} />}</td>
                   <td>{emp?.title ?? "–"}</td>
@@ -58,7 +58,7 @@ export function People() {
               );
             })}
           </tbody>
-        </table>
+        </table></div>
       </Section>
 
       {can(workspace, "owner", "manager") && (
@@ -69,7 +69,7 @@ export function People() {
           <Section title="Invites">
             <InviteForm ws={workspace.id} isOwner={isOwner} onDone={load} />
             {invites.length > 0 && (
-              <table className="ledger mt-4">
+              <div className="table-wrap"><table className="ledger mt-4 min-w-[32rem]">
                 <thead><tr><th>For</th><th>Role</th><th>Link</th><th>Status</th></tr></thead>
                 <tbody>
                   {invites.map((i) => (
@@ -81,7 +81,7 @@ export function People() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </table></div>
             )}
             {isOwner && !auditorSecret && <div className="mt-3"><Notice>The auditor key for this workspace is not in this browser, so auditor links will not carry it.</Notice></div>}
           </Section>

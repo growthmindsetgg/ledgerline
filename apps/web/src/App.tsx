@@ -1,4 +1,5 @@
 import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { Wordmark } from "./components/brand";
 import { Button, Notice, shortAddr } from "./components/ui";
 import { listIdentities } from "./lib/identity";
 import { useSession, type Role } from "./lib/session";
@@ -24,10 +25,17 @@ const NAV: { to: string; label: string; roles: Role[] }[] = [
 
 export function App() {
   const { ready, identity, workspace, loadError } = useSession();
-  if (!ready) return <div className="p-10 text-ink-soft">Loading…</div>;
+  if (!ready)
+    return (
+      <div className="flex min-h-screen items-center justify-center gap-3 text-ink-soft">
+        <span className="size-3 animate-spin rounded-full border-2 border-intaglio border-t-transparent" aria-hidden />
+        Loading…
+      </div>
+    );
   if (loadError)
     return (
       <div className="mx-auto max-w-xl px-6 py-16">
+        <div className="mb-10"><Wordmark /></div>
         {loadError.unreachable ? (
           <>
             <h1>Can't reach the Ledgerline server</h1>
@@ -79,19 +87,22 @@ function NoWorkspace() {
   );
 }
 
+const railSelect =
+  "w-full rounded-lg border border-edge bg-[#0d1430] px-2.5 py-1.5 text-ink hover:border-ink-soft focus:border-intaglio focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-intaglio";
+
 function Shell({ children }: { children: React.ReactNode }) {
   const { identity, workspace, memberships, switchIdentity, openWorkspace } = useSession();
   const nav = useNavigate();
   const role = workspace?.me.role;
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[15rem_1fr]">
-      <aside className="flex flex-col border-b border-rule bg-sheet md:min-h-screen md:border-r md:border-b-0">
+    <div className="min-h-screen md:grid md:grid-cols-[16rem_1fr]">
+      <aside className="starfield relative flex flex-col border-b border-rule bg-rail md:sticky md:top-0 md:h-screen md:overflow-y-auto md:border-r md:border-b-0">
         <div className="px-5 pt-5 pb-4">
-          <div className="text-lg font-semibold tracking-tight">Ledgerline</div>
+          <Wordmark />
           {memberships.length > 0 && (
             <select
               aria-label="Workspace"
-              className="mt-2 w-full rounded border border-rule bg-paper px-2 py-1 text-sm"
+              className={`${railSelect} mt-4 text-sm`}
               value={workspace?.id ?? ""}
               onChange={async (e) => {
                 if (e.target.value === "__new") {
@@ -109,24 +120,29 @@ function Shell({ children }: { children: React.ReactNode }) {
           )}
         </div>
         {role && (
-          <nav className="flex gap-1 overflow-x-auto px-3 pb-3 md:flex-col md:overflow-visible">
+          <nav className="nav-track flex gap-1 overflow-x-auto px-3 pb-3 [scrollbar-width:none] md:mt-2 md:flex-col md:gap-0.5 md:overflow-visible">
             {NAV.filter((n) => (workspace?.me.status === "offboarding" ? ["/", "/wallet"].includes(n.to) : n.roles.includes(role))).map((n) => (
               <NavLink
                 key={n.to}
                 to={n.to}
                 end={n.to === "/"}
-                className={({ isActive }) => `whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm ${isActive ? "bg-paper font-medium text-ink" : "text-ink-soft hover:text-ink"}`}
+                className={({ isActive }) =>
+                  `nav-link flex items-center gap-3 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm transition-colors md:py-2 ${
+                    isActive ? "bg-lift/70 font-medium text-ink" : "text-ink-soft hover:bg-lift/40 hover:text-ink"
+                  }`
+                }
               >
+                <span className="nav-node" aria-hidden />
                 {n.label}
               </NavLink>
             ))}
           </nav>
         )}
-        <div className="mt-auto border-t border-rule px-5 py-4 text-sm">
+        <div className="mt-auto border-t border-rule bg-rail/80 px-5 py-4 text-sm">
           <label className="block text-xs text-ink-soft" htmlFor="person">Acting as</label>
           <select
             id="person"
-            className="mt-1 w-full rounded border border-rule bg-paper px-2 py-1"
+            className={`${railSelect} mt-1.5`}
             value={identity?.publicKey ?? ""}
             onChange={async (e) => {
               await switchIdentity(e.target.value || null);
@@ -141,11 +157,17 @@ function Shell({ children }: { children: React.ReactNode }) {
             ))}
             <option value="">Add or switch person…</option>
           </select>
-          {identity && <div className="mt-1 text-xs text-ink-soft">{shortAddr(identity.publicKey)} · testnet</div>}
+          {identity && (
+            <div className="mt-2 flex items-center gap-2 text-xs text-ink-soft">
+              <span className="size-1.5 rounded-full bg-ok shadow-[0_0_6px_var(--color-ok)]" aria-hidden />
+              <span className="tabular-nums">{shortAddr(identity.publicKey)}</span>
+              <span>on Stellar testnet</span>
+            </div>
+          )}
         </div>
       </aside>
-      <main className="px-5 py-8 md:px-10 md:py-10">
-        <div className="max-w-5xl">
+      <main className="min-w-0 px-5 py-8 md:px-12 md:py-12">
+        <div className="mx-auto max-w-5xl">
           {workspace?.me.status === "offboarding" && (
             <div className="mb-6">
               <Notice>

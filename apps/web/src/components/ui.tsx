@@ -9,15 +9,15 @@ export function Button({
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "quiet" | "danger"; busy?: boolean }) {
   const styles = {
-    primary: "bg-intaglio text-sheet hover:bg-intaglio-deep",
-    quiet: "border border-rule bg-sheet text-ink hover:border-ink",
-    danger: "border border-alert text-alert hover:bg-alert-soft",
+    primary: "bg-intaglio font-semibold text-[#1a1405] shadow-[0_0_0_1px_rgb(240_195_106/0.4),0_6px_20px_-8px_rgb(240_195_106/0.55)] hover:bg-intaglio-deep disabled:bg-lift disabled:text-ink-soft disabled:hover:bg-lift",
+    quiet: "border border-edge bg-sheet/60 text-ink hover:border-ink-soft hover:bg-lift disabled:opacity-45 disabled:hover:border-edge disabled:hover:bg-sheet/60",
+    danger: "border border-alert/70 text-alert hover:bg-alert-soft disabled:opacity-45",
   }[variant];
   return (
     <button
       {...rest}
       disabled={rest.disabled || busy}
-      className={`inline-flex items-center gap-2 rounded-md px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${styles} ${className}`}
+      className={`inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:shadow-none ${styles} ${className}`}
     >
       {busy ? <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden /> : null}
       {children}
@@ -28,14 +28,15 @@ export function Button({
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="text-sm font-medium">{label}</span>
-      <div className="mt-1">{children}</div>
+      <span className="text-sm font-medium text-ink">{label}</span>
+      <div className="mt-1.5">{children}</div>
       {hint ? <span className="mt-1 block text-xs text-ink-soft">{hint}</span> : null}
     </label>
   );
 }
 
-const inputCls = "w-full rounded-md border border-rule bg-sheet px-3 py-2 text-sm outline-none focus:border-intaglio";
+export const inputCls =
+  "w-full rounded-lg border border-edge bg-[#0d1430] px-3 py-2 text-sm text-ink transition-colors hover:border-ink-soft focus:border-intaglio focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-intaglio disabled:opacity-60";
 export const Input = (p: InputHTMLAttributes<HTMLInputElement>) => <input {...p} className={`${inputCls} ${p.className ?? ""}`} />;
 export const Select = (p: SelectHTMLAttributes<HTMLSelectElement>) => <select {...p} className={`${inputCls} ${p.className ?? ""}`} />;
 
@@ -52,7 +53,7 @@ export function Amount({ units, className = "" }: { units: bigint | string | nul
 export function Sealed({ units, label = "sealed on chain" }: { units?: bigint | null; label?: string }) {
   if (units === undefined || units === null) {
     return (
-      <span className="sealed inline-flex min-w-24 items-center justify-center rounded px-2 py-0.5 text-xs text-seal" title="Encrypted on chain. Only the holder and the workspace auditor can read it.">
+      <span className="sealed inline-flex min-w-24 items-center justify-center rounded-md px-2.5 py-0.5 align-middle text-xs font-medium text-seal" title="Encrypted on chain. Only the holder and the workspace auditor can read it.">
         {label}
       </span>
     );
@@ -60,7 +61,7 @@ export function Sealed({ units, label = "sealed on chain" }: { units?: bigint | 
   return (
     <span className="unseal inline-flex items-baseline gap-1.5 tabular-nums" title="Decrypted in this browser">
       {formatAmount(units)}
-      <span className="text-xs text-seal">decrypted here</span>
+      <span className="text-xs font-normal tracking-normal text-seal">decrypted here</span>
     </span>
   );
 }
@@ -68,32 +69,38 @@ export function Sealed({ units, label = "sealed on chain" }: { units?: bigint | 
 export function TxLink({ hash, label }: { hash?: string | null; label?: string }) {
   if (!hash) return null;
   return (
-    <a className="text-intaglio underline decoration-rule underline-offset-2 hover:decoration-intaglio" href={TESTNET.explorerTx(hash)} target="_blank" rel="noreferrer">
+    <a className="tabular-nums text-intaglio underline decoration-intaglio/35 underline-offset-[3px] hover:decoration-intaglio" href={TESTNET.explorerTx(hash)} target="_blank" rel="noreferrer">
       {label ?? `${hash.slice(0, 8)}…`}
     </a>
   );
 }
 
 export function Notice({ tone = "info", children }: { tone?: "info" | "error" | "ok"; children: ReactNode }) {
-  const styles = { info: "border-rule bg-sheet", error: "border-alert bg-alert-soft text-alert", ok: "border-ok bg-ok-soft text-ok" }[tone];
-  return <div role={tone === "error" ? "alert" : "status"} className={`rounded-md border px-3.5 py-2.5 text-sm ${styles}`}>{children}</div>;
+  const styles = {
+    info: "border-rule border-l-ink-soft bg-sheet/80 text-ink",
+    error: "border-alert/40 border-l-alert bg-alert-soft text-[#ffc2b9]",
+    ok: "border-ok/35 border-l-ok bg-ok-soft text-[#b5f0d8]",
+  }[tone];
+  return <div role={tone === "error" ? "alert" : "status"} className={`rounded-lg border border-l-[3px] px-3.5 py-2.5 text-sm ${styles}`}>{children}</div>;
 }
 
 export function StatusPill({ status }: { status: string }) {
   const tone: Record<string, string> = {
-    paid: "bg-ok-soft text-ok",
-    completed: "bg-ok-soft text-ok",
-    registered: "bg-ok-soft text-ok",
-    ready: "bg-ok-soft text-ok",
-    approved: "bg-seal-soft text-seal",
-    flagged: "bg-seal-soft text-seal",
-    failed: "bg-alert-soft text-alert",
-    rejected: "bg-alert-soft text-alert",
-    partial: "bg-alert-soft text-alert",
+    paid: "bg-ok-soft text-ok ring-ok/25",
+    completed: "bg-ok-soft text-ok ring-ok/25",
+    registered: "bg-ok-soft text-ok ring-ok/25",
+    ready: "bg-ok-soft text-ok ring-ok/25",
+    accepted: "bg-ok-soft text-ok ring-ok/25",
+    anchored: "bg-ok-soft text-ok ring-ok/25",
+    approved: "bg-seal-soft text-seal ring-seal/25",
+    flagged: "bg-seal-soft text-seal ring-seal/25",
+    failed: "bg-alert-soft text-alert ring-alert/25",
+    rejected: "bg-alert-soft text-alert ring-alert/25",
+    partial: "bg-alert-soft text-alert ring-alert/25",
   };
   const label: Record<string, string> = { flagged: "needs review", in_progress: "in progress", allowlisted: "allowlisted" };
   return (
-    <span className={`inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium ${tone[status] ?? "bg-paper text-ink-soft"}`}>
+    <span className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${tone[status] ?? "bg-lift text-ink-soft ring-edge/40"}`}>
       {label[status] ?? status.replace(/_/g, " ")}
     </span>
   );
@@ -101,8 +108,8 @@ export function StatusPill({ status }: { status: string }) {
 
 export function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
-    <section className="mt-10 first:mt-0">
-      <div className="mb-3 flex items-end justify-between gap-4 border-b border-ink pb-2">
+    <section className="mt-12 first:mt-0">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-rule pb-2.5">
         <h2>{title}</h2>
         {aside}
       </div>
@@ -113,12 +120,12 @@ export function Section({ title, aside, children }: { title: string; aside?: Rea
 
 export function PageHeader({ title, lede, actions }: { title: string; lede?: ReactNode; actions?: ReactNode }) {
   return (
-    <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
+    <header className="mb-10 flex flex-wrap items-end justify-between gap-4">
       <div className="max-w-2xl">
         <h1>{title}</h1>
-        {lede ? <p className="mt-2 text-ink-soft">{lede}</p> : null}
+        {lede ? <p className="mt-3 max-w-[62ch] text-[1.02rem] leading-relaxed text-ink-soft">{lede}</p> : null}
       </div>
-      {actions ? <div className="flex gap-2">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
     </header>
   );
 }

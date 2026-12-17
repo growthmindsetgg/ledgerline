@@ -89,7 +89,7 @@ function RunBlock({ run, isOwner, onChange }: { run: Run; isOwner: boolean; onCh
         </span>
       }
     >
-      <table className="ledger">
+      <div className="table-wrap"><table className="ledger">
         <thead><tr><th>Employee</th><th className="num">Amount</th><th>Status</th><th>On chain</th></tr></thead>
         <tbody>
           {run.items.map((i) => (
@@ -101,7 +101,7 @@ function RunBlock({ run, isOwner, onChange }: { run: Run; isOwner: boolean; onCh
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
       {unpaid.length > 0 && (
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {isOwner && <Button onClick={() => paySigned.run()} busy={paySigned.busy} disabled={payOperator.busy}>Pay {unpaid.length} now from treasury</Button>}
