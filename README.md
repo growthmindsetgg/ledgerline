@@ -8,7 +8,7 @@ Built for Stellar Hacks: Full Orbit (Dec 2026). Runs on **Stellar testnet** with
 
 ## Try it live
 
-**https://ledgerline-stellar.vercel.app**: no install. Choose a name to get a fresh testnet key in your browser, then follow [docs/DEMO.md](docs/DEMO.md) from step 1. Proofs are made in your tab; registration takes about 10 seconds and a payment about 15. `/lab` runs the whole money flow in the browser in about two minutes.
+**https://ledgerline-stellar.vercel.app**: the landing page explains the product; **Launch app** opens sign-in. Either connect a Stellar wallet set to Testnet, or create a demo account (a fresh testnet key kept in your browser, no install) and follow [docs/DEMO.md](docs/DEMO.md) from step 1, or tick "Show the guided demo" to have the steps beside you. Proofs are made in your tab; registration takes about 10 seconds and a payment about 15. `/lab` runs the whole money flow in the browser in about two minutes.
 
 The live site is the same code as this repository, deployed on Vercel (web app plus one Node function, with Turso as its database and Vercel crons for scheduled payroll and audit anchoring). It runs its **own copy** of the shared contracts, listed under [Deployed contracts](#deployed-contracts-stellar-testnet); the evidence run below used the canonical copy. Receipt reading uses the rule-based parser there (no Claude key is configured). Anyone with the link can create companies on it; treat everything on it as public test data.
 
@@ -123,7 +123,8 @@ Run of 17 Dec 2026: 27 transactions in 234 s.
 
 ## Known limitations
 
-- Testnet only; nothing is audited. People's Stellar keys sit in the browser's `localStorage` so one browser can play every role.
+- Testnet only; nothing is audited. Demo accounts keep their Stellar key in the browser's `localStorage` so one browser can play every role.
+- **Wallets** connect through the Stellar Wallets Kit's modules (Freighter/Varial, xBull extension, Hana, LOBSTR, Klever, OneKey, Bitget). Ledgerline needs a wallet that signs transactions and SEP-53 messages, because each person's confidential keys come from a message signature (the SDK's signer root). The code verifies every such signature, requires two identical signatures before the keys are registered, and afterwards requires the keys to match the ones registered on chain. The full flow (sign-in, company creation, registration, wrap) was tested with a development wallet that answers like a SEP-53 extension; no third-party wallet extension has been run against it yet. Albedo, Rabet, Ledger, Trezor and HOT are not offered: their modules cannot sign messages, only reach testnet unreliably, or use a popup that the cross-origin isolation needed by the in-browser prover blocks.
 - On the live site, a workspace whose background operator setup fails shows the error on its Overview page, but there is no retry button yet; create a new workspace.
 - The public RPC keeps events for about 7 days, which bounds the auditor view.
 - Holders are G-accounts. Passkey smart accounts were not attempted.

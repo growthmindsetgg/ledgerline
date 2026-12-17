@@ -1,34 +1,57 @@
 /**
- * Local identities ("people on this device"). Each is a Stellar keypair kept
- * in this browser's localStorage, so one judge can play owner, manager,
- * employee and auditor side by side. Testnet only: a production build would
- * use a wallet (SEP-53 signMessage) and never hold raw secrets in storage.
+ * People on this device. Two kinds:
+ * - demo: a Stellar testnet keypair kept in this browser's localStorage, so
+ *   one judge can play owner, manager, employee and auditor side by side;
+ * - wallet: an external Stellar wallet (Freighter, xBull, ...). Only its
+ *   address and wallet id are stored; every signature comes from the wallet.
  */
 import { Keypair } from "@stellar/stellar-sdk";
-import { sep53Payload } from "@ledgerline/core";
+import { TESTNET, secretSigner, sep53Payload, type Signer } from "@ledgerline/core";
+import { walletSignMessage, walletSigner } from "./wallets";
 
-export interface Identity {
+export interface DemoIdentity {
+  kind: "demo";
   name: string;
   publicKey: string;
   secret: string;
 }
+export interface WalletIdentity {
+  kind: "wallet";
+  name: string;
+  publicKey: string;
+  walletId: string;
+}
+export type Identity = DemoIdentity | WalletIdentity;
 
 const KEY = "ledgerline:identities";
 const ACTIVE = "ledgerline:active";
 
 export function listIdentities(): Identity[] {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? "[]") as Identity[];
+    // Entries saved before wallets existed have no kind: they are demo keys.
+    return (JSON.parse(localStorage.getItem(KEY) ?? "[]") as Identity[]).map((i) => (i.kind ? i : { ...(i as Omit<DemoIdentity, "kind">), kind: "demo" }));
   } catch {
     return [];
   }
 }
 
-export function createIdentity(name: string): Identity {
+export function createIdentity(name: string): DemoIdentity {
   const kp = Keypair.random();
-  const id = { name: name.trim(), publicKey: kp.publicKey(), secret: kp.secret() };
+  const id: DemoIdentity = { kind: "demo", name: name.trim(), publicKey: kp.publicKey(), secret: kp.secret() };
   localStorage.setItem(KEY, JSON.stringify([...listIdentities(), id]));
   return id;
+}
+
+/** Remember a connected wallet (address and wallet id only); replaces an earlier entry for the same address. */
+export function addWalletIdentity(name: string, publicKey: string, walletId: string): WalletIdentity {
+  const id: WalletIdentity = { kind: "wallet", name: name.trim(), publicKey, walletId };
+  localStorage.setItem(KEY, JSON.stringify([...listIdentities().filter((i) => i.publicKey !== publicKey), id]));
+  return id;
+}
+
+/** Signs this person's transactions: the local key for demo accounts, the wallet otherwise. */
+export function identitySigner(id: Identity): Signer {
+  return id.kind === "demo" ? secretSigner(id.secret, TESTNET) : walletSigner(id.walletId, id.publicKey);
 }
 
 export function removeIdentity(publicKey: string): void {
@@ -39,10 +62,15 @@ export function removeIdentity(publicKey: string): void {
 export const activeKey = () => localStorage.getItem(ACTIVE);
 export const setActiveKey = (k: string | null) => (k ? localStorage.setItem(ACTIVE, k) : localStorage.removeItem(ACTIVE));
 
-/** Sign a sign-in message the SEP-53 way: ed25519 over sha256(prefix || message). */
-export function signMessage(id: Identity, message: string): string {
-  const sig = Keypair.fromSecret(id.secret).sign(Buffer.from(sep53Payload(new TextEncoder().encode(message))));
-  return Buffer.from(sig).toString("base64");
+/** Sign a message the SEP-53 way (ed25519 over sha256(prefix || message)); returns the raw signature. */
+export async function signMessageRaw(id: Identity, message: string): Promise<Uint8Array> {
+  if (id.kind === "wallet") return walletSignMessage(id.walletId, id.publicKey, message);
+  return new Uint8Array(Keypair.fromSecret(id.secret).sign(Buffer.from(sep53Payload(new TextEncoder().encode(message)))));
+}
+
+/** Sign-in signature, base64 as the API expects. */
+export async function signMessage(id: Identity, message: string): Promise<string> {
+  return Buffer.from(await signMessageRaw(id, message)).toString("base64");
 }
 
 // Per-identity API session tokens.

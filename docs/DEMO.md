@@ -6,7 +6,7 @@ Proofs are made in the browser tab. A registration takes about 10 seconds; a pay
 
 ## 1. Owner: create the company (2 min)
 
-1. **Add person:** "Olivia". This signs you in with a fresh testnet key.
+1. On the landing page choose **Try the guided demo** (or **Launch app**). Under **Use a demo account** enter "Olivia". This signs you in with a fresh testnet key. (With a Stellar wallet set to Testnet you can **Connect** instead; you will approve a sign-in message, and one more to unlock your private balance.)
 2. **Create workspace:** "Northwind Studio". Watch the steps:
    - Your account is funded.
    - The server prepares the workspace agent and two operator keys.

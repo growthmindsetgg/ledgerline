@@ -1,11 +1,14 @@
+import { useState } from "react";
 import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { Wordmark } from "./components/brand";
-import { Button, Notice, shortAddr } from "./components/ui";
+import { DemoGuide } from "./components/demo-guide";
+import { Button, Notice, shortAddr, useAction } from "./components/ui";
 import { listIdentities } from "./lib/identity";
 import { useSession, type Role } from "./lib/session";
 import { Audit } from "./pages/audit";
 import { Expenses } from "./pages/expenses";
 import { Home } from "./pages/home";
+import { Landing } from "./pages/landing";
 import { Treasury, Wallet } from "./pages/money";
 import { CreateWorkspace, Join, WalletSetup, Welcome } from "./pages/onboarding";
 import { Payroll } from "./pages/payroll";
@@ -56,7 +59,19 @@ export function App() {
   return (
     <Routes>
       <Route path="/join/:code" element={<Join />} />
-      <Route path="*" element={!identity ? <Welcome /> : <Shell>{workspace ? <WorkspaceRoutes /> : <NoWorkspace />}</Shell>} />
+      <Route path="/about" element={<Landing />} />
+      {!identity ? (
+        <>
+          <Route path="/" element={<Landing />} />
+          <Route path="/start" element={<Welcome />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </>
+      ) : (
+        <>
+          <Route path="/start" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<Shell>{workspace ? <WorkspaceRoutes /> : <NoWorkspace />}</Shell>} />
+        </>
+      )}
     </Routes>
   );
 }
@@ -94,6 +109,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const { identity, workspace, memberships, switchIdentity, openWorkspace } = useSession();
   const nav = useNavigate();
   const role = workspace?.me.role;
+  const [guided, setGuided] = useState(() => localStorage.getItem("ledgerline.guided") === "1");
   return (
     <div className="min-h-screen md:grid md:grid-cols-[16rem_1fr]">
       <aside className="starfield relative flex flex-col border-b border-rule bg-rail md:sticky md:top-0 md:h-screen md:overflow-y-auto md:border-r md:border-b-0">
@@ -146,7 +162,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             value={identity?.publicKey ?? ""}
             onChange={async (e) => {
               await switchIdentity(e.target.value || null);
-              nav("/");
+              nav(e.target.value ? "/" : "/start");
             }}
           >
             {listIdentities().map((i, _, all) => (
@@ -161,7 +177,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             <div className="mt-2 flex items-center gap-2 text-xs text-ink-soft">
               <span className="size-1.5 rounded-full bg-ok shadow-[0_0_6px_var(--color-ok)]" aria-hidden />
               <span className="tabular-nums">{shortAddr(identity.publicKey)}</span>
-              <span>on Stellar testnet</span>
+              <span>{identity.kind === "wallet" ? "wallet" : "demo"} · testnet</span>
             </div>
           )}
         </div>
@@ -176,9 +192,41 @@ function Shell({ children }: { children: React.ReactNode }) {
               </Notice>
             </div>
           )}
-          {children}
+          <WalletGate>{children}</WalletGate>
         </div>
       </main>
+      {guided && (
+        <DemoGuide
+          onClose={() => {
+            localStorage.removeItem("ledgerline.guided");
+            setGuided(false);
+          }}
+        />
+      )}
     </div>
   );
 }
+
+/**
+ * A connected-wallet person needs one wallet signature per company before any
+ * page that uses their confidential balance. Auditors only use the auditor key.
+ */
+function WalletGate({ children }: { children: React.ReactNode }) {
+  const { identity, workspace, walletLocked, unlockWallet } = useSession();
+  const unlock = useAction(() => unlockWallet());
+  if (!walletLocked || !identity || !workspace || workspace.me.role === "auditor") return <>{children}</>;
+  const registered = workspace.me.onchain_status === "registered";
+  return (
+    <div className="max-w-xl">
+      <h1 className="text-3xl">Unlock your private balance</h1>
+      <p className="mt-3 text-ink-soft">
+        Amounts on {workspace.name}'s token are encrypted. Your keys for it are derived from one message signature from your wallet, kept in memory
+        on this tab only, and never sent anywhere.
+        {registered ? "" : " This first time your wallet is asked twice, to check it signs consistently before the keys are registered on chain."}
+      </p>
+      <Button className="mt-6 min-h-11" busy={unlock.busy} onClick={() => unlock.run()}>Sign with your wallet</Button>
+      {unlock.error && <div className="mt-4"><Notice tone="error">{unlock.error}</Notice></div>}
+    </div>
+  );
+}
+

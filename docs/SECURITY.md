@@ -16,7 +16,8 @@ An employee who unwraps a whole salary in one go reveals it. The wallet page say
 
 ## Keys
 
-- **People's Stellar keys** live in the browser's `localStorage`. This is acceptable for a testnet demo where several people share one browser. A production build would use a wallet, a passkey smart account, or encrypted storage.
+- **Demo accounts** keep their Stellar key in the browser's `localStorage`. This is acceptable for a testnet demo where several people share one browser.
+- **Wallet accounts** keep no key in the browser: only the address and wallet id are stored. The confidential keys are derived from a SEP-53 signature over a fixed message, held in memory for the tab, never stored or sent. Before registration the wallet must give the same signature twice (a wallet that signs non-deterministically would bind keys it can never rebuild); after it, the derived key must equal the one registered on chain.
 - **Confidential keys** are derived in the browser from the Stellar key through a SEP-53 signature. They are never sent anywhere.
 - **The auditor key** is generated in the owner's browser. It is delivered only in the invite link's fragment (`#k=…`), which browsers do not send to servers. The join page removes it from the address bar after saving it.
 - **Server keys:** the agent and two operators per workspace, encrypted at rest with `LEDGERLINE_DATA_KEY` (or a generated `.secrets/data-key`).

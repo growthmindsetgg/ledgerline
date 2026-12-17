@@ -4,9 +4,9 @@
  * this browser from their Stellar key; proofs made in this tab).
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ConfidentialWallet, LocalStorageStore, type Deployments, type WorkspaceContracts } from "@ledgerline/core";
+import { ConfidentialWallet, LocalStorageStore, confidentialKeysFromRoot, signerRootMessage, type Deployments, type KeyPair, type WorkspaceContracts } from "@ledgerline/core";
 import { api, ApiError, setSessionToken } from "./api";
-import { activeKey, listIdentities, loadToken, saveToken, setActiveKey, signMessage, type Identity } from "./identity";
+import { activeKey, identitySigner, listIdentities, loadToken, saveToken, setActiveKey, signMessage, signMessageRaw, type Identity } from "./identity";
 import { browserProvers } from "./prover";
 
 export type Role = "owner" | "manager" | "employee" | "auditor";
@@ -41,6 +41,9 @@ interface SessionValue {
   memberships: Membership[];
   workspace: WorkspaceInfo | null;
   wallet: ConfidentialWallet | null;
+  /** A connected-wallet person whose confidential keys need one wallet signature for this workspace. */
+  walletLocked: boolean;
+  unlockWallet: () => Promise<void>;
   ready: boolean;
   /** Set when the API could not be reached while loading the person's session. */
   /** Set when the start-up load failed; `unreachable` means no answer or a server error (not a refusal). */
@@ -67,7 +70,7 @@ function signIn(id: Identity): Promise<string> {
 async function signInOnce(id: Identity): Promise<string> {
   const ch = await api<{ message: string }>("/api/auth/challenge", { body: { address: id.publicKey } });
   const { token } = await api<{ token: string }>("/api/auth/verify", {
-    body: { address: id.publicKey, signature: signMessage(id, ch.message), displayName: id.name },
+    body: { address: id.publicKey, signature: await signMessage(id, ch.message), displayName: id.name },
   });
   saveToken(id.publicKey, token);
   return token;
@@ -175,20 +178,64 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Confidential keys of wallet users, per account and token: memory only, never stored.
+  const walletKeys = useRef(new Map<string, KeyPair>());
+  const [unlocked, setUnlocked] = useState(0);
+
   const wallet = useMemo(() => {
     if (!identity || !workspace) return null;
-    return new ConfidentialWallet({
-      secret: identity.secret,
+    const common = {
       workspace: workspace.contracts,
       deployments: workspace.deployments,
       provers: browserProvers,
       fromLedger: workspace.fromLedger,
       store: new LocalStorageStore(`ledgerline:state:${workspace.contracts.token}:`),
+    };
+    if (identity.kind === "demo") return new ConfidentialWallet({ ...common, secret: identity.secret });
+    const keys = walletKeys.current.get(`${identity.publicKey}:${workspace.contracts.token}`);
+    return keys ? new ConfidentialWallet({ ...common, signer: identitySigner(identity), keys }) : null;
+  }, [identity, workspace?.id, workspace?.contracts.token, unlocked]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const walletLocked = !!identity && identity.kind === "wallet" && !!workspace && !wallet;
+
+  /**
+   * Derive a wallet user's confidential keys from one SEP-53 signature (the
+   * SDK's signer root). Registration binds the keys on chain once, so before
+   * that the wallet must sign twice identically; after it, the derived key must
+   * match the registered one.
+   */
+  const unlockWallet = useCallback(async () => {
+    const id = identityRef.current;
+    const ws = workspaceRef.current;
+    if (!id || id.kind !== "wallet" || !ws) return;
+    const token = ws.contracts.token;
+    const message = signerRootMessage(token, id.publicKey);
+    const root = await signMessageRaw(id, message);
+    const keys = confidentialKeysFromRoot(root, token, id.publicKey);
+    const probe = new ConfidentialWallet({
+      workspace: ws.contracts,
+      deployments: ws.deployments,
+      provers: browserProvers,
+      fromLedger: ws.fromLedger,
+      signer: identitySigner(id),
+      keys,
     });
-  }, [identity, workspace?.id, workspace?.contracts.token]); // eslint-disable-line react-hooks/exhaustive-deps
+    const onChain = await probe.client.confidentialBalance(id.publicKey);
+    if (onChain) {
+      if (!onChain.spendingKey.equals(keys.Y))
+        throw new Error("The keys from this wallet don't match the ones registered for this account. Use the same wallet and account you registered with.");
+    } else {
+      const again = await signMessageRaw(id, message);
+      if (!Buffer.from(again).equals(Buffer.from(root)))
+        throw new Error("This wallet gave two different signatures for the same message, so it can't hold confidential keys safely. Use Freighter or a demo account.");
+    }
+    if (identityRef.current?.publicKey !== id.publicKey || workspaceRef.current?.id !== ws.id) return;
+    walletKeys.current.set(`${id.publicKey}:${token}`, keys);
+    setUnlocked((n) => n + 1);
+  }, []);
 
   return (
-    <Ctx.Provider value={{ identity, user, memberships, workspace, wallet, ready, loadError, switchIdentity, openWorkspace, refresh }}>
+    <Ctx.Provider value={{ identity, user, memberships, workspace, wallet, walletLocked, unlockWallet, ready, loadError, switchIdentity, openWorkspace, refresh }}>
       {children}
     </Ctx.Provider>
   );

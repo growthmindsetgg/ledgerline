@@ -27,6 +27,7 @@ import {
   buildWithdrawWitness,
   deriveKeys,
   deriveSk,
+  skSigningMessage,
   skSigningPayload,
   submitDeposit,
   submitMerge,
@@ -85,7 +86,11 @@ export interface Balances {
 }
 
 export interface WalletOptions {
-  secret: string;
+  /** A raw Stellar secret (demo accounts, Node, the API's operators)... */
+  secret?: string;
+  /** ...or an external wallet: its signer and the confidential keys derived from its signer root. */
+  signer?: Signer;
+  keys?: KeyPair;
   workspace: WorkspaceContracts;
   deployments: Deployments;
   provers: ProverFactory;
@@ -108,8 +113,25 @@ export function deriveConfidentialKeys(secret: string, token: string): KeyPair {
   // Signer-root obligation: ed25519 signatures are deterministic, so a second
   // signature must be identical; check it rather than trusting one.
   if (!Buffer.from(kp.sign(Buffer.from(payload))).equals(root)) throw new Error("non-deterministic signer root");
-  if (!kp.verify(Buffer.from(payload), root)) throw new Error("signer root failed verification");
-  const { sk, addrF } = deriveSk(new Uint8Array(root), token, kp.publicKey());
+  return confidentialKeysFromRoot(new Uint8Array(root), token, kp.publicKey());
+}
+
+/**
+ * The text an external wallet signs with SEP-53 `signMessage` to produce the
+ * signer root. SEP-53 hashes "Stellar Signed Message:\n" + this text, which is
+ * exactly the SDK's `skSigningPayload`, so a SEP-53 wallet holding the same key
+ * yields the same confidential keys as `deriveConfidentialKeys`.
+ */
+export function signerRootMessage(token: string, account: string): string {
+  return new TextDecoder().decode(skSigningMessage(token, account));
+}
+
+/** Confidential keys from a signer root (64-byte ed25519 signature), after verifying it is the account's SEP-53 signature. */
+export function confidentialKeysFromRoot(root: Uint8Array, token: string, account: string): KeyPair {
+  if (root.length !== 64) throw new Error("signer root must be a 64-byte ed25519 signature");
+  if (!Keypair.fromPublicKey(account).verify(Buffer.from(skSigningPayload(token, account)), Buffer.from(root)))
+    throw new Error("signer root failed verification: the wallet did not sign the SEP-53 message with this account");
+  const { sk, addrF } = deriveSk(root, token, account);
   return deriveKeys(sk, addrF);
 }
 
@@ -125,9 +147,14 @@ export class ConfidentialWallet {
   constructor(opts: WalletOptions) {
     this.opts = opts;
     this.net = opts.net ?? TESTNET;
-    this.signer = secretSigner(opts.secret, this.net);
+    if (opts.secret) {
+      this.signer = secretSigner(opts.secret, this.net);
+      this.keys = deriveConfidentialKeys(opts.secret, opts.workspace.token);
+    } else if (opts.signer && opts.keys) {
+      this.signer = opts.signer;
+      this.keys = opts.keys;
+    } else throw new Error("ConfidentialWallet needs a secret, or a signer with its confidential keys");
     this.address = this.signer.publicKey;
-    this.keys = deriveConfidentialKeys(opts.secret, opts.workspace.token);
     this.client = new ChainClient({
       rpcUrl: this.net.rpcUrl,
       networkPassphrase: this.net.passphrase,

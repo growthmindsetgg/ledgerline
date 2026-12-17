@@ -2,6 +2,7 @@
   "name": "@ledgerline/web",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "postinstall": "node scripts/copy-bbjs.mjs",
@@ -12,6 +13,7 @@
   },
   "dependencies": {
     "@aztec/bb.js": "0.87.0",
+    "@creit.tech/stellar-wallets-kit": "2.8.0",
     "@fontsource-variable/schibsted-grotesk": "^5.3.1",
     "@ledgerline/core": "workspace:*",
     "@stellar/stellar-sdk": "^14.2.0",
