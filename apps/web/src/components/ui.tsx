@@ -9,7 +9,7 @@ export function Button({
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "quiet" | "danger"; busy?: boolean }) {
   const styles = {
-    primary: "bg-intaglio font-semibold text-[#1a1405] shadow-[0_0_0_1px_rgb(240_195_106/0.4),0_6px_20px_-8px_rgb(240_195_106/0.55)] hover:bg-intaglio-deep disabled:bg-lift disabled:text-ink-soft disabled:hover:bg-lift",
+    primary: "bg-intaglio font-semibold text-[#1a1405] hover:bg-intaglio-deep active:bg-intaglio-press disabled:bg-lift disabled:text-ink-soft disabled:hover:bg-lift",
     quiet: "border border-edge bg-sheet/60 text-ink hover:border-ink-soft hover:bg-lift disabled:opacity-45 disabled:hover:border-edge disabled:hover:bg-sheet/60",
     danger: "border border-alert/70 text-alert hover:bg-alert-soft disabled:opacity-45",
   }[variant];
@@ -17,7 +17,7 @@ export function Button({
     <button
       {...rest}
       disabled={rest.disabled || busy}
-      className={`inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:shadow-none ${styles} ${className}`}
+      className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:shadow-none ${styles} ${className}`}
     >
       {busy ? <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden /> : null}
       {children}

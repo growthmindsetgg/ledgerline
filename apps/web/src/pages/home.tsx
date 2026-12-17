@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { OrbitArc } from "../components/brand";
+import { SetupChecklist } from "../components/setup-checklist";
 import { Amount, Notice, PageHeader, Sealed, Section } from "../components/ui";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
@@ -25,11 +26,8 @@ export function Home() {
 
   const todo: { text: string; to: string }[] = [];
   if (needsSetup) todo.push({ text: "Set up your confidential wallet", to: "/setup" });
-  if (role === "owner") {
-    if (balances && balances.registered && balances.spendable + balances.receiving === 0n) todo.push({ text: "Fund the treasury with test dollars", to: "/treasury" });
-    todo.push({ text: "Invite your team and set their pay", to: "/people" });
-  }
-  if ((role === "owner" || role === "manager") && summary && summary.expensesPendingCount > 0) todo.push({ text: `Review ${summary.expensesPendingCount} expense claims`, to: "/expenses" });
+  // Owners get the setup checklist instead of this list.
+  if (role === "manager" && summary && summary.expensesPendingCount > 0) todo.push({ text: `Review ${summary.expensesPendingCount} expense claims`, to: "/expenses" });
   if (role === "employee" && !needsSetup) todo.push({ text: "Claim an expense", to: "/expenses" });
   if (role === "auditor") todo.push({ text: "Check on-chain payments against the books", to: "/audit" });
 
@@ -39,7 +37,8 @@ export function Home() {
       {workspace.operatorsStatus !== "ready" && role === "owner" && (
         <div className="mb-6"><Notice tone={workspace.operatorsStatus.startsWith("failed") ? "error" : "info"}>Payment operators: {workspace.operatorsStatus === "pending" ? "being registered on your token (about a minute)." : workspace.operatorsStatus}</Notice></div>
       )}
-      {todo.length > 0 && (
+      {role === "owner" && <SetupChecklist balances={balances} />}
+      {role !== "owner" && todo.length > 0 && (
         <ul className="-mt-4 mb-10 flex flex-wrap gap-2">
           {todo.map((t) => (
             <li key={t.to + t.text}>

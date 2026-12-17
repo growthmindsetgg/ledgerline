@@ -13,21 +13,23 @@
  */
 @theme {
   --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
-  --color-paper: #0b1024;
-  --color-sheet: #121a38;
-  --color-lift: #1a2448;
-  --color-rail: #080c1c;
-  --color-ink: #e6eaf6;
-  --color-ink-soft: #9ba6c6;
-  --color-rule: #263160;
-  --color-edge: #5a679a;
-  --color-intaglio: #f0c36a;
-  --color-intaglio-deep: #f7d898;
+  --color-paper: #090d1e;
+  --color-sheet: #10162d;
+  --color-lift: #171f3d;
+  --color-rail: #070a17;
+  --color-ink: #eef0f8;
+  --color-ink-soft: #a7afca;
+  --color-ink-faint: #7f88a8;
+  --color-rule: #222a4c;
+  --color-edge: #5f6a98;
+  --color-intaglio: #f2c46d;
+  --color-intaglio-deep: #f7d693;
+  --color-intaglio-press: #ddae57;
   --color-seal: #b9a2ff;
-  --color-seal-soft: #231e4a;
-  --color-alert: #ff8a7a;
+  --color-seal-soft: #1e1940;
+  --color-alert: #ff8f7f;
   --color-alert-soft: #3a1c26;
-  --color-ok: #6eddb0;
+  --color-ok: #62d6a6;
   --color-ok-soft: #12332e;
 }
 
@@ -36,18 +38,14 @@ html {
   background: var(--color-paper);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
 
 body {
   min-height: 100vh;
-  /* One faint glow where the light comes from; the rest is night. */
-  background:
-    radial-gradient(60rem 30rem at 85% -10%, rgb(64 86 170 / 0.18), transparent 70%),
-    var(--color-paper);
-  background-attachment: fixed;
+  background: var(--color-paper);
 }
 
 ::selection {
@@ -57,10 +55,10 @@ body {
 
 @layer base {
 h1 {
-  font-size: 2.15rem;
+  font-size: 2rem;
   line-height: 1.1;
   font-weight: 680;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.03em;
 }
 h2 {
   font-size: 1.08rem;
@@ -88,7 +86,22 @@ code {
 
 input::placeholder,
 textarea::placeholder {
-  color: #77819f;
+  color: var(--color-ink-faint);
+}
+
+/* Raised surfaces: hairline plus a faint top highlight, no drop shadows. */
+.surface {
+  background: var(--color-sheet);
+  border: 1px solid var(--color-rule);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* Figures line up wherever money appears. */
