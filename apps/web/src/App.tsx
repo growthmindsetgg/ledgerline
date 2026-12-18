@@ -130,6 +130,8 @@ function RoleRoute({ path, children }: { path: string; children: React.ReactNode
   const { workspace } = useSession();
   const item = NAV.find((n) => n.to === path);
   if (!item || !workspace || visibleNav(workspace).some((n) => n.to === path)) return <>{children}</>;
+  // The owner's own money is the treasury: links to My wallet (e.g. from a reimbursement notice) go there.
+  if (path === "/wallet" && workspace.me.role === "owner") return <Navigate to="/treasury" replace />;
   const who = item.roles.map((r) => ROLE_WORDS[r]);
   const list = who.length > 1 ? `${who.slice(0, -1).join(", ")} and ${who[who.length - 1]}` : who[0];
   return (

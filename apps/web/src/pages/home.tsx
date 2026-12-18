@@ -73,7 +73,10 @@ export function Home() {
   );
 
   // While setup is open (or still being checked) the setup bar's button is the one action on the page.
-  const setupDone = !!setup && setup.tasks.every((t) => t.done === true);
+  // A company that has paid payroll once is up and running: revoking or letting an allowance expire
+  // later reopens that checklist step but doesn't take the page's actions away.
+  const paidOnce = !!setup && setup.tasks.some((t) => t.key === "payroll" && t.done === true);
+  const setupDone = !!setup && (paidOnce || setup.tasks.every((t) => t.done === true));
   const showActions = role === "owner" && !needsSetup && setupDone;
 
   return (
@@ -103,7 +106,7 @@ export function Home() {
           )}
         </div>
         <div className={`order-1 min-w-0 lg:order-none lg:col-span-4 ${expectsSummary ? "" : "lg:row-span-2"}`}>
-          <NeedsYou needs={needs} loading={expectsSummary && !summary && role !== "auditor"} setupFirst={setupHero} />
+          <NeedsYou needs={needs} loading={expectsSummary && !summary && role !== "auditor"} setupFirst={setupHero && !paidOnce} />
         </div>
         {expectsSummary ? (
           <div className="order-4 min-w-0 lg:order-none lg:col-span-4 lg:self-start">
