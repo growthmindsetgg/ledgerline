@@ -207,7 +207,7 @@ function TeamSummary({ members, employees }: { members: Member[]; employees: Emp
   const needWallet = active.filter((m) => m.role !== "auditor");
   const walletReady = needWallet.filter((m) => m.onchain_status === "registered").length;
   const row = (label: string, value: string) => (
-    <div className="flex min-h-11 items-center justify-between gap-4 border-b border-rule text-sm last:border-b-0">
+    <div key={label} className="flex min-h-11 items-center justify-between gap-4 border-b border-rule text-sm last:border-b-0">
       <dt className="text-ink-soft">{label}</dt>
       <dd className="font-medium tabular-nums">{value}</dd>
     </div>

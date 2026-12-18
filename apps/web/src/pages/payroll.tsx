@@ -178,7 +178,7 @@ function RunLifecycle({ run, workspace }: { run: Run | undefined; workspace: Wor
     {
       title: "Prepared",
       state: run ? "done" : "current",
-      meta: run ? `${run.period_label}, ${n} ${n === 1 ? "person" : "people"}` : <>Pay set on <Link to="/people" className="underline decoration-ink/30 underline-offset-2 hover:text-ink">People</Link>, then prepare a run</>,
+      meta: run ? `${run.period_label}, ${n} ${n === 1 ? "person" : "people"}` : <>Set pay on <Link to="/people" className="underline decoration-ink/30 underline-offset-2 hover:text-ink">People</Link>, then prepare a run</>,
     },
     { title: "Paying", state: !run ? "todo" : completed || allPaid ? "done" : "current", meta: run ? `${paid} of ${n} paid` : "–" },
     { title: "Paid", state: completed || allPaid ? "done" : "todo", meta: run && (completed || allPaid) ? fmtDate(run.completed_at ?? run.created_at) : "–" },
