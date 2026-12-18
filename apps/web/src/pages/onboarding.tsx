@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { KeyRound, Lock, ShieldCheck } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { TESTNET, createWorkspaceToken, friendbotFund, generateAuditorKey, type Deployments } from "@ledgerline/core";
 import { Wordmark } from "../components/brand";
 import { DemoAccountForm, WalletPicker } from "../components/connect";
-import { Button, Field, Info, Input, Notice, PageHeader, TxLink, shortAddr, useAction } from "../components/ui";
+import { Button, Field, Info, Initials, Input, Notice, PageHeader, TxLink, shortAddr, useAction } from "../components/ui";
 import { api } from "../lib/api";
+import { TwoViews } from "./landing";
 import { addWalletIdentity, createIdentity, identitySigner, listIdentities, removeIdentity, saveAuditorSecret } from "../lib/identity";
 import { useSession } from "../lib/session";
 
@@ -32,12 +34,8 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
   };
 
   return (
-    <div className="relative min-h-screen">
-      <header className="mx-auto flex max-w-5xl items-center px-6 py-5">
-        <Link to="/" aria-label="Ledgerline home" className="inline-flex min-h-11 items-center"><Wordmark /></Link>
-      </header>
-      <main className="mx-auto max-w-[26rem] px-5 pt-6 pb-20 sm:pt-12">
-        <h1 className="flex items-center gap-1.5 text-[1.75rem]">
+    <AuthFrame>
+        <h1 className="flex items-center gap-1.5 text-[2rem] leading-10 font-semibold tracking-[-0.025em]">
           {demo ? "Try the demo" : "Sign in"}
           <Info label={demo ? "About demo accounts" : "About signing in with a wallet"}>
             {demo ? (
@@ -55,11 +53,11 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
         {mine.length > 0 && !pending && (
           <section className="mt-8" aria-labelledby="continue-h">
             <h2 id="continue-h" className="text-sm font-medium text-ink-soft">Continue as</h2>
-            <ul className="surface mt-2 divide-y divide-rule overflow-hidden rounded-xl">
+            <ul className="surface mt-2 divide-y divide-rule overflow-hidden rounded-[14px]">
               {mine.map((i) => (
-                <li key={i.publicKey} className="flex items-center justify-between gap-3 px-3 transition-colors hover:bg-rail">
+                <li key={i.publicKey} className="flex items-center justify-between gap-3 px-3 transition-colors duration-[120ms] hover:bg-lift">
                   <button className="flex min-h-14 flex-1 items-center gap-3 text-left" onClick={() => pick.run(i.publicKey).then(() => nav("/"))} disabled={pick.busy}>
-                    <span className="flex size-8 items-center justify-center rounded-full bg-[#e3e6ea] text-sm font-semibold text-ink" aria-hidden>{i.name.trim().charAt(0).toUpperCase()}</span>
+                    <Initials name={i.name} size={32} />
                     <span className="font-medium">{i.name}</span>
                     <span className="text-sm text-ink-faint tabular-nums">{shortAddr(i.publicKey)}</span>
                   </button>
@@ -85,7 +83,7 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
         <section className="mt-8" aria-label={demo ? "New demo account" : "Connect a wallet"}>
           {mine.length > 0 && !pending && <h2 className="mb-2 text-sm font-medium text-ink-soft">{demo ? "Or create another person" : "Or connect another wallet"}</h2>}
           {demo ? (
-            <div className="surface rounded-xl p-5">
+            <div className="surface rounded-[14px] p-5">
               <DemoAccountForm
                 hintText=""
                 onCreate={async (name) => {
@@ -95,12 +93,12 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
                 }}
               />
               <label className="mt-4 flex min-h-11 cursor-pointer items-center gap-3 text-sm">
-                <input type="checkbox" className="size-4 accent-[#14161a]" checked={guided} onChange={(e) => setGuided(e.target.checked)} />
+                <input type="checkbox" className="size-4" checked={guided} onChange={(e) => setGuided(e.target.checked)} />
                 Show the guided demo
               </label>
             </div>
           ) : pending ? (
-            <div className="surface rounded-xl p-5">
+            <div className="surface rounded-[14px] p-5">
               <p className="text-sm text-ink-soft">
                 Connected {pending.walletName} <span className="tabular-nums text-ink">{shortAddr(pending.address)}</span>.
               </p>
@@ -137,6 +135,44 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
             <>No wallet? <Link className="font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink" to="/demo">Try the demo</Link></>
           )}
         </p>
+    </AuthFrame>
+  );
+}
+
+const POINTS = [
+  { icon: KeyRound, title: "Keys stay on your device", body: "Wallet keys stay in your wallet; demo keys stay in this browser." },
+  { icon: Lock, title: "Amounts are encrypted", body: "The chain shows who was paid and when, never how much." },
+  { icon: ShieldCheck, title: "Your auditor sees it all", body: "The company auditor decrypts every amount and matches it to the books." },
+];
+
+/** Sign-in pages: the form on the left, what Ledgerline keeps private on the right (wide screens only). */
+function AuthFrame({ children }: { children: ReactNode }) {
+  return (
+    <div className="relative isolate min-h-screen overflow-hidden">
+      <div className="atmosphere pointer-events-none absolute inset-y-0 right-0 -z-10 h-[48rem] w-full lg:w-3/5" aria-hidden />
+      <header className="mx-auto flex max-w-[1200px] items-center justify-between px-5 py-4 sm:px-6">
+        <Link to="/" aria-label="Ledgerline home" className="inline-flex min-h-11 items-center"><Wordmark /></Link>
+        <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-rule px-2.5 text-xs text-ink-soft">
+          <span className="size-1.5 rounded-full bg-ok" aria-hidden />
+          Testnet
+        </span>
+      </header>
+      <main className="mx-auto grid max-w-[1200px] items-start gap-12 px-5 pt-6 pb-20 sm:px-6 sm:pt-12 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-16 lg:pt-20 xl:gap-24">
+        <div className="min-w-0">{children}</div>
+        <aside className="hidden min-w-0 lg:block" aria-label="What Ledgerline keeps private">
+          <p className="max-w-[24ch] text-[1.75rem] leading-9 font-medium tracking-[-0.02em]">Payroll in stablecoins. Amounts stay private.</p>
+          <div className="mt-8"><TwoViews /></div>
+          <ul className="m-0 mt-8 grid list-none gap-6 p-0 xl:grid-cols-3">
+            {POINTS.map((p) => (
+              <li key={p.title}>
+                <span className="grid size-8 place-items-center rounded-lg border border-rule bg-lift text-ink-soft" aria-hidden><p.icon className="size-4" strokeWidth={1.5} /></span>
+                <div className="mt-3 text-sm font-medium">{p.title}</div>
+                <p className="mt-1 text-[13px] leading-relaxed text-ink-soft">{p.body}</p>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-8 text-xs text-ink-faint">Stellar testnet only. Not audited.</p>
+        </aside>
       </main>
     </div>
   );
@@ -146,18 +182,18 @@ type Step = { label: string; state: "todo" | "doing" | "done" | "error"; tx?: st
 
 function Steps({ steps }: { steps: Step[] }) {
   return (
-    <ol className="surface relative mt-6 space-y-3.5 rounded-xl p-5 before:absolute before:top-8 before:bottom-8 before:left-[31px] before:w-px before:bg-rule">
+    <ol className="surface relative mt-6 space-y-3.5 rounded-[14px] p-5 before:absolute before:top-8 before:bottom-8 before:left-[31px] before:w-px before:bg-rule">
       {steps.map((s, i) => (
         <li key={i} className="relative flex items-baseline gap-3.5 text-sm">
           <span
             className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums ${
               s.state === "done"
-                ? "bg-ok text-white"
+                ? "bg-ok text-paper"
                 : s.state === "doing"
-                  ? "bg-seal text-white shadow-[0_0_0_4px_rgb(75_63_209/0.15)]"
+                  ? "bg-veil-2 text-ink ring-4 ring-veil"
                   : s.state === "error"
-                    ? "bg-alert text-white"
-                    : "border border-edge bg-sheet text-ink-soft"
+                    ? "bg-alert text-paper"
+                    : "border border-edge bg-card text-ink-soft"
             }`}
           >
             {i + 1}
@@ -323,12 +359,11 @@ export function Join() {
     await switchIdentity(pk);
     await acceptAs(pk);
   };
-  if (err) return <div className="mx-auto max-w-[26rem] px-5 py-12"><div className="mb-10"><Wordmark /></div><Notice tone="error">{err}</Notice></div>;
+  if (err) return <AuthFrame><Notice tone="error">{err}</Notice></AuthFrame>;
   if (!invite) return null;
   return (
-    <div className="mx-auto max-w-[26rem] px-5 py-12">
-      <div className="mb-10"><Wordmark /></div>
-      <h1 className="text-[1.75rem]">Join {invite.workspace_name}</h1>
+    <AuthFrame>
+      <h1 className="text-[2rem] leading-10 font-semibold tracking-[-0.025em]">Join {invite.workspace_name}</h1>
       <p className="mt-1 text-ink-soft">{invite.label ? `${invite.label}, invited as ${invite.role}.` : `Invited as ${invite.role}.`}</p>
       {invite.accepted_by ? (
         <div className="mt-6"><Notice>This invite has already been used.</Notice></div>
@@ -344,7 +379,7 @@ export function Join() {
       ) : (
         <div className="mt-8">
           {demoFirst !== other ? (
-            <section aria-labelledby="join-demo-h" className="surface rounded-xl p-5">
+            <section aria-labelledby="join-demo-h" className="surface rounded-[14px] p-5">
               <h2 id="join-demo-h" className="mb-4">Join with a demo account</h2>
               <DemoAccountForm cta="Accept invite" hintText="" defaultName={invite.label ?? ""} onCreate={async (n) => joinNew(createIdentity(n).publicKey)} />
             </section>
@@ -366,7 +401,7 @@ export function Join() {
           </button>
         </div>
       )}
-    </div>
+    </AuthFrame>
   );
 }
 

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { Amount, Button, Card, Empty, Field, Input, Notice, PageHeader, Section, Select, Sheet, StatusPill, td, th, useAction } from "../components/ui";
+import { formatAmount } from "@ledgerline/core";
+import { CategoryBar, StackedBars, monthShort } from "../components/charts";
+import { Amount, Button, Empty, Field, FigureText, Initials, Input, Notice, PageHeader, PanelTitle, Select, Sheet, StatusPill, rowHover, tableCls, tableWrap, td, th, useAction } from "../components/ui";
 import { api, getSessionToken } from "../lib/api";
 import { can, useSession } from "../lib/session";
 
@@ -26,45 +28,12 @@ function monthLabel(ym: string, long = false) {
   return Number.isNaN(d.getTime()) ? ym : d.toLocaleString(undefined, { month: long ? "long" : "short", year: "numeric" });
 }
 
-/** Monthly spend, payroll vs expenses, as stacked horizontal bars (no chart library). */
-export function Trend({ trend }: { trend: Summary["trend"] }) {
-  const max = Math.max(1, ...trend.map((t) => Number(BigInt(t.payroll) + BigInt(t.expenses))));
-  return (
-    <div>
-      <div className="mb-4 flex justify-end gap-4 text-xs text-ink-faint">
-        <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-ink" />Payroll</span>
-        <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-seal" />Expenses</span>
-      </div>
-      <div className="space-y-3" role="img" aria-label="Monthly payroll and expenses for the last six months">
-        {trend.map((t) => {
-          const p = Number(BigInt(t.payroll));
-          const e = Number(BigInt(t.expenses));
-          return (
-            <div key={t.month} className="grid grid-cols-[4.75rem_1fr_6.5rem] items-center gap-4 text-sm">
-              <span className="text-xs text-ink-faint tabular-nums">{monthLabel(t.month)}</span>
-              <span className="flex h-2 gap-px overflow-hidden rounded-full bg-lift">
-                <span className="bg-ink" style={{ width: `${(p / max) * 100}%` }} />
-                <span className="bg-seal" style={{ width: `${(e / max) * 100}%` }} />
-              </span>
-              <Amount units={BigInt(t.payroll) + BigInt(t.expenses)} className="text-right text-ink-soft" />
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-const TH = th;
-const TD = td;
-const TR = "";
-
 function Stat({ label, units, meta }: { label: string; units: string; meta?: string }) {
   return (
-    <div className="px-5 py-5 sm:px-6">
+    <div className="surface rounded-[14px] p-4 sm:p-5 min-[1600px]:p-6">
       <dt className="text-[13px] text-ink-soft">{label}</dt>
-      <dd className="mt-1 text-xl font-[620] tracking-tight"><Amount units={units} /></dd>
-      {meta ? <dd className="mt-0.5 text-xs text-ink-faint">{meta}</dd> : null}
+      <dd className="mt-2 text-[1.375rem] leading-7 font-medium tracking-[-0.02em] sm:text-[1.75rem] sm:leading-8"><FigureText text={formatAmount(BigInt(units))} /></dd>
+      {meta ? <dd className="mt-1 text-xs text-ink-faint">{meta}</dd> : null}
     </div>
   );
 }
@@ -81,47 +50,47 @@ export function Reports() {
     a.click();
     URL.revokeObjectURL(url);
   };
-  const categories = s ? Object.entries(s.expensesByCategory) : [];
   return (
     <div>
       <PageHeader
         title="Reports"
-        actions={
-          <>
-            <div className="w-40"><Input type="month" aria-label="Month" value={month} onChange={(e) => setMonth(e.target.value)} /></div>
-            <Button onClick={download}>Export ledger CSV</Button>
-          </>
-        }
+        actions={<Input type="month" aria-label="Month" className="w-44" value={month} onChange={(e) => setMonth(e.target.value)} />}
+        primary={<Button onClick={download}>Export ledger CSV</Button>}
       />
       {s && (
         <>
-          <Section title={monthLabel(s.month, true)}>
-            <Card flush>
-              <dl className="grid grid-cols-2 lg:grid-cols-4 [&>div]:border-rule max-lg:[&>div:nth-child(n+3)]:border-t max-lg:[&>div:nth-child(even)]:border-l lg:[&>div+div]:border-l">
-                <Stat label="Payroll paid" units={s.payrollPaid} meta={`${s.payrollPeople} ${s.payrollPeople === 1 ? "person" : "people"}`} />
-                <Stat label="Expenses reimbursed" units={s.expensesPaid} />
-                <Stat label="Expenses waiting" units={s.expensesPending} meta={`${s.expensesPendingCount} to review`} />
-                <Stat label="Subscriptions per month" units={s.subscriptionsMonthly} meta={`${s.subscriptionsActive} active`} />
-              </dl>
-            </Card>
-            {categories.length > 0 && (
-              <Card flush className="mt-4 overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead><tr><th className={TH}>Category</th><th className={`${TH} text-right`}>Reimbursed</th></tr></thead>
-                    <tbody>
-                      {categories.map(([k, v]) => (
-                        <tr key={k} className={TR}><td className={`${TD} capitalize`}>{k}</td><td className={`${TD} text-right tabular-nums`}><Amount units={v} /></td></tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </Card>
-            )}
-          </Section>
-          <Section title="Last six months">
-            <Card><Trend trend={s.trend} /></Card>
-          </Section>
+          <section aria-labelledby="month-title">
+            <h2 id="month-title" className="sr-only">{monthLabel(s.month, true)}</h2>
+            <dl className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-4">
+              <Stat label="Payroll paid" units={s.payrollPaid} meta={`${s.payrollPeople} ${s.payrollPeople === 1 ? "person" : "people"}, ${monthLabel(s.month, true)}`} />
+              <Stat label="Expenses reimbursed" units={s.expensesPaid} meta={monthLabel(s.month, true)} />
+              <Stat label="Expenses waiting" units={s.expensesPending} meta={`${s.expensesPendingCount} to review`} />
+              <Stat label="Subscriptions per month" units={s.subscriptionsMonthly} meta={`${s.subscriptionsActive} active`} />
+            </dl>
+          </section>
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:mt-6 sm:gap-6 lg:grid-cols-12">
+            <section className="surface min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 lg:col-span-8" aria-labelledby="trend-title">
+              <PanelTitle id="trend-title" title="Last six months" />
+              <div className="mt-4">
+                <StackedBars
+                  months={s.trend.map((t) => t.month)}
+                  series={[
+                    { key: "payroll", label: "Payroll", color: "seal" },
+                    { key: "expenses", label: "Expenses", color: "series-2" },
+                  ]}
+                  values={[s.trend.map((t) => BigInt(t.payroll)), s.trend.map((t) => BigInt(t.expenses))]}
+                  rangeLabel={s.trend.length ? `${monthShort(s.trend[0]!.month, true)} to ${monthShort(s.trend[s.trend.length - 1]!.month, true)}` : undefined}
+                  empty={<p className="max-w-[40ch] text-sm text-ink-soft">Your payroll and expenses appear here, month by month, after the first payment.</p>}
+                />
+              </div>
+            </section>
+            <section className="surface min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 lg:col-span-4" aria-labelledby="cat-title">
+              <PanelTitle id="cat-title" title="Reimbursed by category" aside={<span className="text-xs text-ink-faint">{monthLabel(s.month, true)}</span>} />
+              <div className="mt-4">
+                <CategoryBar compact data={s.expensesByCategory} empty={<p className="text-sm text-ink-soft">Nothing reimbursed in {monthLabel(s.month, true)}.</p>} />
+              </div>
+            </section>
+          </div>
         </>
       )}
       {can(workspace, "owner", "manager") && <Subscriptions />}
@@ -156,32 +125,68 @@ function Subscriptions() {
   };
   const addButton = <Button variant="quiet" onClick={openSheet}>Add subscription</Button>;
   return (
-    <Section title="Subscriptions" help="Tracked here for budgeting and renewals. Vendors are paid outside Ledgerline." aside={subs && subs.length > 0 ? addButton : undefined}>
-      {subs === null ? null : subs.length === 0 ? (
-        <Empty action={addButton}>No subscriptions yet.</Empty>
-      ) : (
-        <Card flush className="overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[36rem] text-sm">
+    <section className="mt-10" aria-labelledby="subs-title">
+      <PanelTitle
+        id="subs-title"
+        title="Subscriptions"
+        help="Tracked here for budgeting and renewals. Vendors are paid outside Ledgerline."
+        aside={subs && subs.length > 0 ? addButton : undefined}
+      />
+      <div className="mt-2">
+        {subs === null ? null : subs.length === 0 ? (
+          <Empty action={addButton}>No subscriptions yet.</Empty>
+        ) : (
+          <div className={tableWrap}>
+            <table className={tableCls}>
               <thead>
-                <tr><th className={TH}>Vendor</th><th className={`${TH} text-right`}>Amount</th><th className={TH}>Billed</th><th className={TH}>Renews</th><th className={TH}>Status</th><th className={TH} aria-label="Actions" /></tr>
+                <tr>
+                  <th className={th}>Vendor</th>
+                  <th className={`${th} hidden sm:table-cell`}>Billed</th>
+                  <th className={`${th} hidden sm:table-cell`}>Renews</th>
+                  <th className={`${th} text-right`}>Amount</th>
+                  <th className={`${th} hidden sm:table-cell`}>Status</th>
+                  <th className={`${th} hidden sm:table-cell`} aria-label="Actions" />
+                </tr>
               </thead>
               <tbody>
-                {subs.map((s) => (
-                  <tr key={s.id} className={`${TR} ${s.status === "cancelled" ? "text-ink-soft" : ""}`}>
-                    <td className={TD}>{s.vendor}</td>
-                    <td className={`${TD} text-right tabular-nums`}><Amount units={s.amount} /></td>
-                    <td className={`${TD} capitalize text-ink-soft`}>{s.cycle}</td>
-                    <td className={`${TD} whitespace-nowrap text-ink-soft tabular-nums`}>{s.next_renewal}</td>
-                    <td className={TD}><StatusPill status={s.status} /></td>
-                    <td className={`${TD} text-right`}>{s.status === "active" && <button className="min-h-8 rounded-md px-2 text-xs text-ink-soft hover:bg-alert-soft hover:text-alert" onClick={() => cancel.run(s.id)}>Mark cancelled</button>}</td>
-                  </tr>
-                ))}
+                {subs.map((s) => {
+                  const cancelBtn =
+                    s.status === "active" ? (
+                      <button className="min-h-8 rounded-full bg-veil px-3 text-xs font-medium text-ink hover:bg-alert-soft hover:text-alert" onClick={() => cancel.run(s.id)}>
+                        Mark cancelled
+                      </button>
+                    ) : null;
+                  return (
+                    <tr key={s.id} className={`${rowHover} ${s.status === "cancelled" ? "text-ink-soft" : ""}`}>
+                      <td className={`${td} h-[60px]`}>
+                        <span className="flex min-w-0 items-center gap-3">
+                          <Initials name={s.vendor} square />
+                          <span className="min-w-0">
+                            <span className="block font-medium">{s.vendor}</span>
+                            <span className="block text-xs text-ink-faint">
+                              {s.owner_name ?? <span className="capitalize">{s.cycle}</span>}
+                              <span className="tabular-nums sm:hidden">, renews {s.next_renewal}</span>
+                            </span>
+                          </span>
+                        </span>
+                        {cancelBtn && <div className="mt-2 pl-10 sm:hidden">{cancelBtn}</div>}
+                      </td>
+                      <td className={`${td} hidden capitalize text-ink-soft sm:table-cell`}>{s.cycle}</td>
+                      <td className={`${td} hidden whitespace-nowrap text-ink-soft tabular-nums sm:table-cell`}>{s.next_renewal}</td>
+                      <td className={`${td} text-right`}>
+                        <div className="font-medium tabular-nums"><Amount units={s.amount} /></div>
+                        <div className="mt-1 sm:hidden"><StatusPill status={s.status} /></div>
+                      </td>
+                      <td className={`${td} hidden sm:table-cell`}><StatusPill status={s.status} /></td>
+                      <td className={`${td} hidden text-right sm:table-cell`}>{cancelBtn}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
-        </Card>
-      )}
+        )}
+      </div>
       {cancel.error && <div className="mt-3"><Notice tone="error">{cancel.error}</Notice></div>}
       <Sheet
         open={open}
@@ -209,6 +214,6 @@ function Subscriptions() {
           {add.error && <div className="sm:col-span-2"><Notice tone="error">{add.error}</Notice></div>}
         </form>
       </Sheet>
-    </Section>
+    </section>
   );
 }

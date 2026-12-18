@@ -1,47 +1,63 @@
 @import "tailwindcss";
-@import "@fontsource-variable/schibsted-grotesk";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 
 /*
- * Clear ledger: a light, quiet workspace. White sheets on a cool grey desk,
- * near-black ink for text and the primary action, and one colour, privacy
- * indigo, kept for confidential (sealed) amounts and keyboard focus.
- * Token names are kept from the first theme so every page re-themes here:
- *   paper = desk (page)          sheet = card / table surface
- *   lift  = subtle fill, hover   rail  = sidebar
+ * Stellar night ledger. A neutral near-black desk with three surface steps,
+ * Stellar yellow kept for the one primary action, focus and the active nav
+ * marker, and violet kept for confidential (sealed) values only.
+ *   paper / rail = desk and sidebar     sheet = inset main panel
+ *   card  = cards on the panel          lift / lift-2 = raised, selected
  *   ink / ink-soft / ink-faint = text, strongest to quietest (all AA)
- *   rule  = hairline             edge  = field border (3:1)
- *   intaglio = primary action    seal  = privacy indigo
+ *   rule  = hairline (white 8%)         edge  = field border (white 14%)
+ *   intaglio = Stellar yellow           seal  = confidential violet
  */
 @theme {
-  --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
-  --color-paper: #f3f4f6;
-  --color-sheet: #ffffff;
-  --color-lift: #eef0f3;
-  --color-rail: #fafafb;
-  --color-ink: #14161a;
-  --color-ink-soft: #4f5662;
-  --color-ink-faint: #636b78;
-  --color-rule: #e3e5e9;
-  --color-edge: #828995;
-  --color-intaglio: #14161a;
-  --color-intaglio-deep: #30343c;
-  --color-intaglio-press: #000000;
-  --color-seal: #4b3fd1;
-  --color-seal-soft: #eeecfb;
-  --color-alert: #b42318;
-  --color-alert-soft: #fef0ee;
-  --color-ok: #067647;
-  --color-ok-soft: #e7f6ee;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --color-paper: #0b0c0f;
+  --color-rail: #0b0c0f;
+  --color-sheet: #121318;
+  --color-card: #16181d;
+  --color-lift: #1a1c22;
+  --color-lift-2: #23262e;
+  --color-ink: #edeef2;
+  --color-ink-soft: #a3a8b4;
+  --color-ink-faint: #808694;
+  --color-rule: #ffffff14;
+  --color-edge: #ffffff24;
+  --color-veil: #ffffff0f;
+  --color-veil-2: #ffffff1a;
+  --color-intaglio: #fdda24;
+  --color-intaglio-deep: #e9c70f;
+  --color-intaglio-press: #d4b400;
+  --color-on-intaglio: #0b0c0f;
+  --color-seal: #9a8cff;
+  --color-seal-soft: #9a8cff1f;
+  --color-ok: #5bd69a;
+  --color-ok-soft: #5bd69a1f;
+  --color-warn: #f5b544;
+  --color-warn-soft: #f5b5441f;
+  --color-alert: #f2726b;
+  --color-alert-soft: #f2726b1f;
+  --color-series-2: #6e74a8;
+  --color-cat-2: #4f8c94;
+  --color-cat-3: #a08a5c;
+  --color-cat-4: #9a6b78;
+  --color-cat-5: #6b7280;
+  --color-backdrop: #05060899;
 }
 
 html {
-  color-scheme: light;
+  color-scheme: dark;
   background: var(--color-paper);
   color: var(--color-ink);
   font-family: var(--font-sans);
   font-size: 16px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: "cv11" 1;
 }
 
 body {
@@ -50,38 +66,48 @@ body {
 }
 
 ::selection {
-  background: rgb(75 63 209 / 0.18);
+  background: color-mix(in srgb, var(--color-intaglio) 30%, transparent);
   color: var(--color-ink);
 }
 
 @layer base {
-h1 {
-  font-size: 1.625rem;
-  line-height: 1.15;
-  font-weight: 640;
-  letter-spacing: -0.025em;
-}
-h2 {
-  font-size: 1rem;
-  line-height: 1.3;
-  font-weight: 620;
-  letter-spacing: -0.01em;
-}
-h3 {
-  font-size: 0.95rem;
-  font-weight: 600;
-}
+  h1 {
+    font-size: 1.5rem;
+    line-height: 2rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  h2 {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+  }
+  h3 {
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
 
-code {
-  font-size: 0.88em;
-  padding: 0.05em 0.35em;
-  border-radius: 4px;
-  background: var(--color-lift);
-}
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.86em;
+    padding: 0.05em 0.35em;
+    border-radius: 4px;
+    background: var(--color-lift);
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--color-intaglio);
+  }
+
+  option {
+    background: var(--color-lift);
+    color: var(--color-ink);
+  }
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-seal);
+  outline: 2px solid var(--color-intaglio);
   outline-offset: 2px;
 }
 
@@ -90,29 +116,30 @@ textarea::placeholder {
   color: var(--color-ink-faint);
 }
 
-/* Raised surfaces: white sheet, hairline, the faintest lift off the desk. */
+/* Raised surfaces: a card one step above the panel, a hairline, no shadow. */
 .surface {
-  background: var(--color-sheet);
+  background-color: var(--color-card);
+  background-image: linear-gradient(to top, #ffffff05, transparent);
   border: 1px solid var(--color-rule);
-  box-shadow: 0 1px 2px rgb(20 22 26 / 0.04);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
-}
-
-/* Money figures. Schibsted's tabular full stop and comma are as wide as a
-   digit, which gaps every amount ("4 , 500 . 00"), so amounts use its
-   proportional lining digits everywhere; right-aligned columns still line up
-   at the decimal for same-length values. */
+/* Money figures: Geist's tabular figures, so columns line up. */
 .tabular-nums,
 dd,
 input[inputmode="decimal"] {
-  font-variant-numeric: lining-nums proportional-nums !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Big figures: tighter tracking, cents de-emphasised. */
+.figure {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+.figure .cents {
+  font-size: 0.6em;
+  color: var(--color-ink-faint);
+  letter-spacing: -0.01em;
 }
 
 /* ---------- Navigation ---------- */
@@ -120,29 +147,90 @@ input[inputmode="decimal"] {
 .nav-link[aria-current="page"] .nav-icon {
   color: var(--color-ink);
 }
-
-/* ---------- Confidential values: the one signature ---------- */
-
-/* A sealed amount: a hatched indigo strip, the redaction you cannot read through. */
-.sealed {
-  background-color: var(--color-seal-soft);
-  background-image: repeating-linear-gradient(135deg, rgb(75 63 209 / 0.13) 0 1px, transparent 1px 5px);
-  box-shadow: inset 0 0 0 1px rgb(75 63 209 / 0.22);
+.nav-link[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--color-intaglio);
 }
 
-/* The one orchestrated moment: a sealed value opening when decrypted locally. */
+/* ---------- Scrollbars on the dark UI ---------- */
+
+* {
+  scrollbar-color: #ffffff24 transparent;
+  scrollbar-width: thin;
+}
+
+/* ---------- Confidential values ---------- */
+
+/* Kept for any caller still using it: a sealed strip in seal violet. */
+.sealed {
+  background-color: var(--color-seal-soft);
+}
+
+/* A decrypted value settling in. Under reduced motion this is a plain fade. */
 @keyframes unseal {
   from {
-    clip-path: inset(0 100% 0 0);
-    opacity: 0.4;
+    opacity: 0;
   }
   to {
-    clip-path: inset(0 0 0 0);
     opacity: 1;
   }
 }
 .unseal {
-  animation: unseal 520ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation: unseal 320ms ease-out both;
+}
+
+/* ---------- Motion ---------- */
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.page-in {
+  animation: rise 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes bar-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+.bar-grow {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: bar-grow 400ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes bar-grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+.bar-grow-x {
+  transform-origin: left;
+  animation: bar-grow-x 400ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+.skeleton {
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--color-lift) 0%, var(--color-lift-2) 50%, var(--color-lift) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
 }
 
 /* ---------- Tables ---------- */
@@ -150,41 +238,107 @@ input[inputmode="decimal"] {
 .table-wrap {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-edge) transparent;
 }
 @layer components {
-table.ledger {
-  width: 100%;
-  border-collapse: collapse;
-}
-table.ledger td.num,
-table.ledger th.num {
-  text-align: right;
-}
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .unseal {
-    animation: none;
+  table.ledger {
+    width: 100%;
+    border-collapse: collapse;
   }
-
-  *,
-  *::before,
-  *::after {
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  table.ledger td.num,
+  table.ledger th.num {
+    text-align: right;
   }
 }
 
 /* Sheets (modal and drawer) and popovers: one short motion that shows where they came from. */
-.sheet[open] { display: block; }
-.sheet-center[open] > div { animation: sheet-in 160ms cubic-bezier(.2,.8,.2,1); }
-.sheet-side { margin-right: 0; margin-top: 0; }
-.sheet-side[open] > div { animation: drawer-in 200ms cubic-bezier(.2,.8,.2,1); }
-.pop { animation: sheet-in 120ms ease-out; }
-@keyframes sheet-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }
-@keyframes drawer-in { from { opacity: .4; transform: translateX(24px); } }
+.sheet[open] {
+  display: block;
+}
+.sheet::backdrop {
+  background: var(--color-backdrop);
+  backdrop-filter: blur(2px);
+}
+.sheet-center[open] > div {
+  animation: sheet-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.sheet-side {
+  margin-right: 0;
+  margin-top: 0;
+}
+.sheet-side[open] > div {
+  animation: drawer-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.sheet-left[open] > div {
+  animation: drawer-in-left 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.pop {
+  animation: pop-in 160ms ease-out;
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes drawer-in {
+  from {
+    opacity: 0.4;
+    transform: translateX(24px);
+  }
+}
+@keyframes drawer-in-left {
+  from {
+    opacity: 0.4;
+    transform: translateX(-24px);
+  }
+}
+
+/* ---------- Landing atmosphere ---------- */
+
+.atmosphere {
+  background-image:
+    radial-gradient(ellipse 60% 50% at 70% 30%, #fdda2414, transparent 70%),
+    radial-gradient(circle at center, #ffffff10 1px, transparent 1.2px);
+  background-size:
+    100% 100%,
+    24px 24px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
+  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+}
+
+.glass {
+  background: #ffffff0a;
+  border: 1px solid #ffffff1f;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+/* Everything above is gated on reduced motion. */
 @media (prefers-reduced-motion: reduce) {
-  .sheet-center[open] > div, .sheet-side[open] > div, .pop { animation: none; }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .bar-grow,
+  .bar-grow-x,
+  .page-in,
+  .pop,
+  .sheet-center[open] > div,
+  .sheet-side[open] > div,
+  .sheet-left[open] > div {
+    animation: none;
+  }
+  .skeleton {
+    animation: none;
+  }
 }

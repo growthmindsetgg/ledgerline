@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
-import { Wordmark } from "./components/brand";
+import { useEffect, useId, useRef, useState } from "react";
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Bell, Check, ChevronsUpDown, Menu, Plus, X } from "lucide-react";
+import { Mark, Wordmark } from "./components/brand";
 import { DemoGuide } from "./components/demo-guide";
 import { Icon } from "./components/icons";
-import { Button, Info, Notice, shortAddr, useAction } from "./components/ui";
+import { Button, Info, Initials, Notice, sentence, shortAddr, useAction } from "./components/ui";
+import { api } from "./lib/api";
 import { listIdentities } from "./lib/identity";
 import { useSession, type Role } from "./lib/session";
 import { Audit } from "./pages/audit";
@@ -106,85 +108,124 @@ function NoWorkspace() {
   );
 }
 
-const railSelect =
-  "w-full rounded-lg border border-edge bg-sheet px-2.5 py-1.5 font-medium text-ink hover:border-ink-soft focus:border-seal focus:outline-none";
+type NavItem = (typeof NAV)[number];
+const GROUPS: { label: string | null; paths: string[] }[] = [
+  { label: null, paths: ["/"] },
+  { label: "Money", paths: ["/treasury", "/payroll", "/expenses"] },
+  { label: "Team", paths: ["/people", "/wallet"] },
+  { label: "Records", paths: ["/reports", "/audit"] },
+];
+const EXTRA_TITLES: Record<string, string> = { "/setup": "Wallet setup", "/new": "New company" };
+
+/** True while the media query matches; read synchronously so the first render is right. */
+function useMedia(query: string) {
+  const [match, setMatch] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const on = () => setMatch(m.matches);
+    on();
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, [query]);
+  return match;
+}
+
+/** Close a popover on outside press and Escape; Escape hands focus back to its trigger. */
+function useDismiss(open: boolean, close: () => void, ref: React.RefObject<HTMLElement | null>, trigger?: React.RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && close();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        close();
+        trigger?.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+}
+
+/** Arrow keys, Home and End move focus between a menu's items. */
+function menuKeys(e: React.KeyboardEvent<HTMLElement>) {
+  const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
+  const i = items.indexOf(document.activeElement as HTMLElement);
+  let next = -1;
+  if (e.key === "ArrowDown") next = (i + 1) % items.length;
+  else if (e.key === "ArrowUp") next = (i - 1 + items.length) % items.length;
+  else if (e.key === "Home") next = 0;
+  else if (e.key === "End") next = items.length - 1;
+  if (next >= 0) {
+    e.preventDefault();
+    items[next]?.focus();
+  }
+}
 
 function Shell({ children }: { children: React.ReactNode }) {
-  const { identity, workspace, memberships, switchIdentity, openWorkspace } = useSession();
+  const { identity, workspace, switchIdentity } = useSession();
   const nav = useNavigate();
-  const role = workspace?.me.role;
   const [guided, setGuided] = useState(() => localStorage.getItem("ledgerline.guided") === "1");
+  const wide = useMedia("(min-width: 1024px)");
+  const tablet = useMedia("(min-width: 768px)");
+  const [navOpen, setNavOpen] = useState(false);
+  const accountProps = {
+    onSwitch: async (pk: string) => {
+      await switchIdentity(pk);
+      nav("/");
+    },
+    onAdd: async () => {
+      const demo = identity?.kind === "demo";
+      await switchIdentity(null);
+      nav(demo ? "/demo" : "/start");
+    },
+  };
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[15rem_1fr]">
-      <aside className="relative z-20 flex flex-col border-b border-rule bg-rail md:sticky md:top-0 md:h-screen md:overflow-y-auto md:border-r md:border-b-0">
-        <div className="px-4 pt-4 pb-3 md:px-4 md:pt-5">
-          <div className="flex min-h-10 items-center px-1"><Wordmark /></div>
-          {memberships.length > 0 && (
-            <select
-              aria-label="Workspace"
-              className={`${railSelect} mt-3 text-sm md:mt-4`}
-              value={workspace?.id ?? ""}
-              onChange={async (e) => {
-                if (e.target.value === "__new") {
-                  await openWorkspace(null);
-                  nav("/new");
-                } else {
-                  await openWorkspace(e.target.value);
-                  nav("/");
-                }
-              }}
-            >
-              {memberships.map((m) => <option key={m.workspace_id} value={m.workspace_id}>{m.name}</option>)}
-              <option value="__new">New company…</option>
-            </select>
-          )}
-        </div>
-        {role && (
-          <nav className="flex gap-1 overflow-x-auto px-3 pb-3 [scrollbar-width:none] md:mt-1 md:flex-col md:gap-px md:overflow-visible">
-            {NAV.filter((n) => (workspace?.me.status === "offboarding" ? ["/", "/wallet"].includes(n.to) : n.roles.includes(role))).map((n) => (
-              <NavLink
-                key={n.to}
-                to={n.to}
-                end={n.to === "/"}
-                className={({ isActive }) =>
-                  `nav-link flex min-h-9 items-center gap-2.5 whitespace-nowrap rounded-md px-2.5 text-sm transition-colors ${
-                    isActive ? "bg-[#e9ebef] font-medium text-ink" : "text-ink-soft hover:bg-lift hover:text-ink"
-                  }`
-                }
-              >
-                <Icon name={n.to} className="nav-icon size-4 shrink-0 text-ink-faint" />
-                {n.label}
-              </NavLink>
-            ))}
-          </nav>
-        )}
-        {/* On phones the person menu sits top right, beside the wordmark; on wider screens at the foot of the sidebar. */}
-        <div className="absolute top-4 right-3 md:static md:mt-auto md:border-t md:border-rule md:px-3 md:py-3">
-          <AccountMenu
-            onSwitch={async (pk) => {
-              await switchIdentity(pk);
-              nav("/");
-            }}
-            onAdd={async () => {
-              const demo = identity?.kind === "demo";
-              await switchIdentity(null);
-              nav(demo ? "/demo" : "/start");
-            }}
-          />
-        </div>
-      </aside>
-      <main className={`min-w-0 px-5 py-7 md:px-10 md:py-10 ${guided ? "pb-24 md:pb-24" : ""}`}>
-        <div className="mx-auto max-w-[66rem]">
-          {workspace?.me.status === "offboarding" && (
-            <div className="mb-6">
-              <Notice>
-                You were offboarded from {workspace.name}. Withdraw your balance from My wallet before the owner closes your account.
-              </Notice>
+    <div className="min-h-screen bg-paper">
+      {tablet && (
+        <aside className="fixed inset-y-0 left-0 z-30 flex w-16 flex-col bg-rail lg:w-[248px]">
+          <div className="px-3 pt-3 pb-2 lg:px-3">
+            <WorkspaceSwitcher compact={!wide} />
+          </div>
+          <div className="min-h-0 flex-1 lg:overflow-y-auto">
+            <SideNav compact={!wide} />
+          </div>
+          {wide && (
+            <div className="border-t border-rule px-3 py-3">
+              <AccountMenu {...accountProps} placement="up" />
             </div>
           )}
-          <WalletGate>{children}</WalletGate>
+        </aside>
+      )}
+      {!tablet && navOpen && (
+        <NavSheet onClose={() => setNavOpen(false)}>
+          <div className="px-3">
+            <WorkspaceSwitcher compact={false} />
+          </div>
+          <div className="mt-3">
+            <SideNav compact={false} onNavigate={() => setNavOpen(false)} />
+          </div>
+        </NavSheet>
+      )}
+      <div className="md:pl-16 lg:h-screen lg:pl-[248px]">
+        <div className="flex min-h-screen flex-col bg-sheet md:border-l md:border-rule lg:m-2 lg:ml-0 lg:h-[calc(100vh-1rem)] lg:min-h-0 lg:overflow-y-auto lg:rounded-2xl lg:border lg:border-rule" id="panel">
+          <TopBar onMenu={() => setNavOpen(true)} menuOpen={navOpen} account={<AccountMenu {...accountProps} placement="down" compact secondary={wide} />} />
+          <main className={`page-in mx-auto w-full max-w-[1440px] flex-1 px-4 pt-5 md:px-6 md:pt-6 lg:px-8 lg:pt-7 min-[1600px]:px-10 ${guided ? "pb-28" : "pb-10"}`}>
+            {workspace?.me.status === "offboarding" && (
+              <div className="mb-6">
+                <Notice>
+                  You were offboarded from {workspace.name}. Withdraw your balance from My wallet before the owner closes your account.
+                </Notice>
+              </div>
+            )}
+            <WalletGate>{children}</WalletGate>
+          </main>
         </div>
-      </main>
+      </div>
       {guided && (
         <DemoGuide
           onClose={() => {
@@ -192,6 +233,326 @@ function Shell({ children }: { children: React.ReactNode }) {
             setGuided(false);
           }}
         />
+      )}
+    </div>
+  );
+}
+
+function visibleNav(workspace: ReturnType<typeof useSession>["workspace"]): NavItem[] {
+  const role = workspace?.me.role;
+  if (!role) return [];
+  return NAV.filter((n) => (workspace?.me.status === "offboarding" ? ["/", "/wallet"].includes(n.to) : n.roles.includes(role)));
+}
+
+/** The grouped page navigation: full labels in the sidebar and sheet, icons with tooltips in the rail. */
+function SideNav({ compact, onNavigate }: { compact: boolean; onNavigate?: () => void }) {
+  const { workspace } = useSession();
+  const items = visibleNav(workspace);
+  if (items.length === 0) return null;
+  return (
+    <nav aria-label="Pages" className={compact ? "px-3 pt-2" : "px-3 pt-1 pb-3"}>
+      {GROUPS.map((g) => {
+        const group = items.filter((n) => g.paths.includes(n.to));
+        if (group.length === 0) return null;
+        return (
+          <div key={g.label ?? "top"} className={g.label ? (compact ? "mt-3 border-t border-rule pt-3" : "mt-5") : ""}>
+            {g.label && !compact ? <div className="mb-1 px-2.5 text-xs font-medium text-ink-faint">{g.label}</div> : null}
+            <ul className="m-0 flex list-none flex-col gap-px p-0">
+              {group.map((n) => (
+                <li key={n.to} className="group/nav relative">
+                  <NavLink
+                    to={n.to}
+                    end={n.to === "/"}
+                    onClick={onNavigate}
+                    className={({ isActive }) =>
+                      `nav-link relative flex items-center rounded-lg text-sm transition-colors duration-[120ms] ${
+                        compact ? "size-10 justify-center" : "min-h-8 gap-2.5 px-2.5"
+                      } ${isActive ? "bg-lift-2 font-medium text-ink" : "text-ink-soft hover:bg-lift hover:text-ink"}`
+                    }
+                  >
+                    <Icon name={n.to} className="nav-icon size-4 shrink-0" />
+                    <span className={compact ? "sr-only" : ""}>{n.label}</span>
+                  </NavLink>
+                  {compact ? (
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute top-1/2 left-full z-40 ml-2 -translate-y-1/2 rounded-lg border border-edge bg-lift-2 px-2 py-1 text-xs font-medium whitespace-nowrap text-ink opacity-0 transition-opacity duration-[120ms] group-hover/nav:opacity-100 group-has-[:focus-visible]/nav:opacity-100"
+                    >
+                      {n.label}
+                    </span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** Phones: the navigation as a left sheet, opened from the top bar. Mounted only while open. */
+function NavSheet({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const { pathname } = useLocation();
+  const first = useRef(pathname);
+  useEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+  }, []);
+  useEffect(() => {
+    if (pathname !== first.current) onClose();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
+  return (
+    <dialog
+      ref={ref}
+      aria-label="Menu"
+      onClose={onClose}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onMouseDown={(e) => e.target === ref.current && onClose()}
+      className="sheet sheet-left m-0 h-dvh max-h-none w-[min(19rem,calc(100%-3rem))] bg-transparent p-0 text-ink"
+    >
+      <div className="flex h-full flex-col overflow-y-auto border-r border-rule bg-rail">
+        <div className="flex h-14 items-center justify-between px-4">
+          <Wordmark />
+          <button type="button" onClick={onClose} aria-label="Close menu" className="grid size-9 place-items-center rounded-full text-ink-soft hover:bg-veil hover:text-ink">
+            <X className="size-4" aria-hidden />
+          </button>
+        </div>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+/** The company switcher: a button with the company's initials and name, opening a menu of companies plus "New company". */
+function WorkspaceSwitcher({ compact }: { compact: boolean }) {
+  const { workspace, memberships, openWorkspace } = useSession();
+  const nav = useNavigate();
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  useDismiss(open, () => setOpen(false), root, btn);
+  useEffect(() => {
+    if (!open) return;
+    // Start on the open company, as a select would.
+    requestAnimationFrame(() => {
+      const items = menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]');
+      const current = menu.current?.querySelector<HTMLElement>('[aria-checked="true"]');
+      (current ?? items?.[0])?.focus();
+    });
+  }, [open]);
+  if (memberships.length === 0) return compact ? <div className="grid h-10 place-items-center"><Mark size={28} /></div> : <div className="flex h-10 items-center px-1"><Wordmark /></div>;
+  const name = workspace?.name ?? "Choose a company";
+  const pick = async (id: string) => {
+    setOpen(false);
+    btn.current?.focus();
+    if (id === "__new") {
+      await openWorkspace(null);
+      nav("/new");
+    } else if (id !== workspace?.id) {
+      await openWorkspace(id);
+      nav("/");
+    }
+  };
+  return (
+    <div ref={root} className="relative">
+      <button
+        ref={btn}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label={`Workspace: ${name}. Switch company`}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+        className={`flex items-center rounded-[10px] text-left transition-colors duration-[120ms] hover:bg-lift ${open ? "bg-lift" : ""} ${
+          compact ? "size-10 justify-center" : "min-h-10 w-full gap-2.5 px-1.5"
+        }`}
+      >
+        <Initials name={workspace?.name ?? "?"} size={28} square />
+        {!compact && (
+          <>
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{name}</span>
+            <ChevronsUpDown className="size-4 shrink-0 text-ink-faint" aria-hidden />
+          </>
+        )}
+      </button>
+      {open && (
+        <div
+          ref={menu}
+          id={menuId}
+          role="menu"
+          aria-label="Companies"
+          onKeyDown={(e) => {
+            menuKeys(e);
+            if (e.key === "Tab") setOpen(false);
+          }}
+          className="pop absolute top-full left-0 z-50 mt-1.5 w-[17rem] rounded-xl border border-edge bg-lift-2 p-1"
+        >
+          <div className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-faint">Companies</div>
+          {memberships.map((m) => {
+            const on = m.workspace_id === workspace?.id;
+            return (
+              <button
+                key={m.workspace_id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={on}
+                tabIndex={-1}
+                onClick={() => void pick(m.workspace_id)}
+                className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm text-ink outline-none hover:bg-veil focus-visible:bg-veil focus-visible:outline-2 focus-visible:-outline-offset-2"
+              >
+                <Initials name={m.name} size={24} square />
+                <span className="min-w-0 flex-1 truncate">{m.name}</span>
+                <span className="rounded-full bg-veil px-2 py-px text-[11px] font-medium text-ink-soft">{sentence(m.role)}</span>
+                <Check className={`size-3.5 shrink-0 ${on ? "text-ink" : "invisible"}`} aria-hidden />
+              </button>
+            );
+          })}
+          <div className="my-1 border-t border-rule" />
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            onClick={() => void pick("__new")}
+            className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm text-ink-soft outline-none hover:bg-veil hover:text-ink focus-visible:bg-veil focus-visible:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2"
+          >
+            <span className="grid size-6 place-items-center rounded-lg border border-dashed border-edge" aria-hidden>
+              <Plus className="size-3.5" />
+            </span>
+            New company…
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface Notification { id: string; kind: string; message: string; link: string | null; read_at: string | null; created_at: string }
+
+/** The top bar: where you are, the network, updates, and (below 1024px) the person menu. */
+function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: boolean; account: React.ReactNode }) {
+  const { workspace } = useSession();
+  const { pathname } = useLocation();
+  const page = !workspace
+    ? "New company"
+    : (NAV.find((n) => (n.to === "/" ? pathname === "/" : pathname.startsWith(n.to)))?.label ?? EXTRA_TITLES[pathname] ?? "");
+  return (
+    <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b border-rule bg-sheet/90 px-3 backdrop-blur-md md:px-6 lg:rounded-t-2xl lg:px-8 min-[1600px]:px-10">
+      <button
+        type="button"
+        onClick={onMenu}
+        aria-label="Open menu"
+        aria-expanded={menuOpen}
+        className="grid size-9 place-items-center rounded-full text-ink-soft hover:bg-veil hover:text-ink md:hidden"
+      >
+        <Menu className="size-5" aria-hidden />
+      </button>
+      <div className="md:hidden"><Mark size={24} /></div>
+      <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-2 text-sm font-medium md:flex">
+        {workspace ? <span className="truncate text-ink-faint">{workspace.name}</span> : null}
+        {workspace && page ? <span className="text-ink-faint/60" aria-hidden>/</span> : null}
+        {page ? <span className="truncate text-ink" aria-current="page">{page}</span> : null}
+      </nav>
+      <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+        <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-rule px-2.5 text-xs font-medium text-ink-soft" title="Stellar testnet: test funds only">
+          <span className="size-1.5 rounded-full bg-ok" aria-hidden />
+          Testnet
+        </span>
+        {workspace ? <Updates workspaceId={workspace.id} /> : null}
+        {account}
+      </div>
+    </header>
+  );
+}
+
+/** The notifications bell. Updates are marked read when the list is opened. */
+function Updates({ workspaceId }: { workspaceId: string }) {
+  const [notes, setNotes] = useState<Notification[]>([]);
+  const [open, setOpen] = useState(false);
+  const [seen, setSeen] = useState(false);
+  const [fetchTick, setFetchTick] = useState(0);
+  const root = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  useDismiss(open, () => setOpen(false), root, btn);
+  useEffect(() => {
+    let live = true;
+    api<Notification[]>(`/api/workspaces/${workspaceId}/notifications`).then((n) => live && setNotes(n), () => {});
+    return () => {
+      live = false;
+    };
+  }, [workspaceId, fetchTick]);
+  useEffect(() => setSeen(false), [workspaceId]);
+  const unread = !seen && notes.some((n) => !n.read_at);
+  const toggle = () => {
+    if (!open) setFetchTick((t) => t + 1);
+    setOpen((o) => !o);
+    if (!open && notes.some((n) => !n.read_at)) {
+      setSeen(true);
+      void api(`/api/workspaces/${workspaceId}/notifications/read`, { method: "POST" }).catch(() => {});
+    }
+  };
+  return (
+    <div ref={root} className="relative">
+      <button
+        ref={btn}
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        aria-label={unread ? "Updates, new" : "Updates"}
+        className={`relative grid size-9 place-items-center rounded-full text-ink-soft transition-colors duration-[120ms] hover:bg-veil hover:text-ink ${open ? "bg-veil text-ink" : ""}`}
+      >
+        <Bell className="size-[18px]" aria-hidden />
+        {unread ? <span className="absolute top-2 right-2 size-2 rounded-full bg-intaglio ring-2 ring-sheet" aria-hidden /> : null}
+      </button>
+      {open && (
+        <section
+          id={panelId}
+          aria-label="Updates"
+          className="pop fixed top-14 right-2 left-2 z-50 rounded-xl border border-edge bg-lift-2 sm:absolute sm:top-full sm:right-0 sm:left-auto sm:mt-2 sm:w-[23rem]"
+        >
+          <h2 className="border-b border-rule px-4 py-3 text-sm font-medium text-ink">Updates</h2>
+          {notes.length === 0 ? (
+            <p className="px-4 py-6 text-sm text-ink-soft">No updates yet. Payments, claims and invites show up here.</p>
+          ) : (
+            <ul className="m-0 max-h-[min(26rem,70vh)] list-none overflow-y-auto p-1">
+              {notes.slice(0, 20).map((n) => (
+                <li key={n.id}>
+                  <div className="flex gap-2.5 rounded-lg px-3 py-2.5 text-sm hover:bg-veil">
+                    <span className={`mt-[0.45rem] size-1.5 shrink-0 rounded-full ${n.read_at ? "bg-transparent" : "bg-ink"}`} aria-hidden />
+                    <div className="min-w-0">
+                      <div className={n.read_at ? "text-ink-soft" : "text-ink"}>
+                        {n.link ? (
+                          <Link to={n.link} onClick={() => setOpen(false)} className="hover:underline">
+                            {n.message}
+                          </Link>
+                        ) : (
+                          n.message
+                        )}
+                        {n.read_at ? null : <span className="sr-only"> (new)</span>}
+                      </div>
+                      <div className="mt-0.5 text-xs text-ink-faint tabular-nums">{new Date(n.created_at).toLocaleString()}</div>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
     </div>
   );
@@ -225,78 +586,90 @@ function WalletGate({ children }: { children: React.ReactNode }) {
 
 
 /**
- * The person menu at the foot of the sidebar: who you are acting as, a switch
- * between people saved in this browser, and adding another.
+ * The person menu ("Acting as"): at the foot of the sidebar on wide screens,
+ * as the avatar in the top bar below 1024px. Switches between people saved
+ * in this browser and adds another.
  */
-function AccountMenu({ onSwitch, onAdd }: { onSwitch: (pk: string) => Promise<void>; onAdd: () => Promise<void> }) {
+function AccountMenu({
+  onSwitch,
+  onAdd,
+  placement,
+  compact = false,
+  secondary = false,
+}: {
+  onSwitch: (pk: string) => Promise<void>;
+  onAdd: () => Promise<void>;
+  placement: "up" | "down";
+  compact?: boolean;
+  /** The top-bar avatar while the sidebar also shows "Acting as": named differently so the sidebar one stays unique. */
+  secondary?: boolean;
+}) {
   const { identity } = useSession();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  const btn = useRef<HTMLButtonElement>(null);
+  useDismiss(open, () => setOpen(false), ref, btn);
   if (!identity) return null;
   const people = listIdentities();
   const kind = identity.kind === "wallet" ? "Wallet" : "Demo account";
   return (
     <div ref={ref} className="relative">
       {open && (
-        <div role="menu" aria-label="Switch person" className="pop absolute top-full right-0 z-30 mt-2 w-64 overflow-hidden rounded-xl border border-rule bg-sheet p-1.5 shadow-[0_12px_32px_-8px_rgb(20_22_26/0.2)] md:top-auto md:right-auto md:bottom-full md:left-0 md:mt-0 md:mb-2 md:w-full">
+        <div
+          role="menu"
+          aria-label="Switch person"
+          onKeyDown={menuKeys}
+          className={`pop absolute z-50 w-64 overflow-hidden rounded-xl border border-edge bg-lift-2 p-1 ${
+            placement === "up" ? "bottom-full left-0 mb-2 w-full min-w-56" : "top-full right-0 mt-2"
+          }`}
+        >
+          <div className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-faint">People on this device</div>
           {people.map((p) => (
             <button
               key={p.publicKey}
               role="menuitemradio"
               aria-checked={p.publicKey === identity.publicKey}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-lift"
+              className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm text-ink hover:bg-veil"
               onClick={async () => {
                 setOpen(false);
                 if (p.publicKey !== identity.publicKey) await onSwitch(p.publicKey);
               }}
             >
-              <Avatar name={p.name} />
+              <Initials name={p.name} size={24} />
               <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <span className="text-xs text-ink-faint tabular-nums">{p.publicKey.slice(-4)}</span>
-              {p.publicKey === identity.publicKey && <span className="size-1.5 rounded-full bg-seal" aria-hidden />}
+              <span className="font-mono text-xs text-ink-faint">{p.publicKey.slice(-4)}</span>
+              <Check className={`size-3.5 shrink-0 ${p.publicKey === identity.publicKey ? "text-ink" : "invisible"}`} aria-hidden />
             </button>
           ))}
           <div className="my-1 border-t border-rule" />
-          <button role="menuitem" className="w-full rounded-lg px-2.5 py-2 text-left text-sm text-ink-soft hover:bg-lift hover:text-ink" onClick={() => { setOpen(false); void onAdd(); }}>
+          <button role="menuitem" className="flex min-h-10 w-full items-center rounded-lg px-2.5 text-left text-sm text-ink-soft hover:bg-veil hover:text-ink" onClick={() => { setOpen(false); void onAdd(); }}>
             Add or switch person…
           </button>
         </div>
       )}
       <button
+        ref={btn}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Acting as ${identity.name}. Switch person`}
+        aria-label={secondary ? `Account: ${identity.name}` : `Acting as ${identity.name}. Switch person`}
         onClick={() => setOpen((o) => !o)}
-        className="flex min-h-10 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-lift md:w-full"
+        className={`flex items-center rounded-[10px] text-left transition-colors duration-[120ms] hover:bg-lift ${open ? "bg-lift" : ""} ${
+          compact ? "size-9 justify-center rounded-full" : "min-h-11 w-full gap-2.5 px-1.5 py-1"
+        }`}
       >
-        <Avatar name={identity.name} />
-        <span className="min-w-0 flex-1">
-          <span className="block text-[11px] leading-tight text-ink-faint">Acting as</span>
-          <span className="block max-w-28 truncate text-sm font-medium md:max-w-none">{identity.name}</span>
-        </span>
-        <span className="hidden text-right text-[11px] leading-tight text-ink-faint tabular-nums md:inline" title={`${kind} ${identity.publicKey}`}>
-          {shortAddr(identity.publicKey)}
-        </span>
+        <Initials name={identity.name} size={compact ? 30 : 32} />
+        {!compact && (
+          <>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[11px] leading-tight text-ink-faint">Acting as</span>
+              <span className="block truncate text-sm font-medium text-ink">{identity.name}</span>
+            </span>
+            <span className="font-mono text-[11px] leading-tight text-ink-faint" title={`${kind} ${identity.publicKey}`}>
+              {shortAddr(identity.publicKey)}
+            </span>
+          </>
+        )}
       </button>
     </div>
-  );
-}
-
-function Avatar({ name }: { name: string }) {
-  return (
-    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#e3e6ea] text-xs font-semibold text-ink" aria-hidden>
-      {name.trim().charAt(0).toUpperCase()}
-    </span>
   );
 }

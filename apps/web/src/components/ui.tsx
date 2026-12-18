@@ -1,5 +1,18 @@
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
 import { InsufficientBalanceError, TESTNET, formatAmount } from "@ledgerline/core";
+
+/** Pill button classes, shared with links styled as buttons. */
+export type ButtonVariant = "primary" | "quiet" | "danger" | "ghost";
+const BTN_BASE =
+  "inline-flex min-h-9 items-center justify-center gap-2 rounded-full px-3.5 py-1.5 text-sm font-medium whitespace-nowrap transition-colors duration-[120ms] disabled:cursor-not-allowed";
+const BTN_VARIANT: Record<ButtonVariant, string> = {
+  primary:
+    "bg-intaglio text-on-intaglio hover:bg-intaglio-deep active:bg-intaglio-press disabled:bg-veil-2 disabled:text-ink-faint disabled:hover:bg-veil-2",
+  quiet: "bg-veil text-ink hover:bg-veil-2 disabled:opacity-50 disabled:hover:bg-veil",
+  danger: "bg-alert-soft text-alert hover:bg-alert/20 disabled:opacity-50",
+  ghost: "bg-transparent text-ink-soft hover:bg-veil hover:text-ink disabled:opacity-50",
+};
+export const buttonCls = (variant: ButtonVariant = "primary") => `${BTN_BASE} ${BTN_VARIANT[variant]}`;
 
 export function Button({
   variant = "primary",
@@ -7,18 +20,9 @@ export function Button({
   children,
   className = "",
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "quiet" | "danger"; busy?: boolean }) {
-  const styles = {
-    primary: "bg-intaglio text-white shadow-[0_1px_2px_rgb(20_22_26/0.2)] hover:bg-intaglio-deep active:bg-intaglio-press disabled:bg-lift disabled:text-ink-faint disabled:shadow-none disabled:hover:bg-lift",
-    quiet: "border border-[#d5d8dd] bg-sheet text-ink shadow-[0_1px_2px_rgb(20_22_26/0.05)] hover:bg-lift disabled:opacity-50 disabled:hover:bg-sheet",
-    danger: "border border-[#f1c4be] bg-sheet text-alert hover:bg-alert-soft disabled:opacity-50",
-  }[variant];
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; busy?: boolean }) {
   return (
-    <button
-      {...rest}
-      disabled={rest.disabled || busy}
-      className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors duration-150 disabled:cursor-not-allowed ${styles} ${className}`}
-    >
+    <button {...rest} disabled={rest.disabled || busy} className={`${buttonCls(variant)} ${className}`}>
       {busy ? <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden /> : null}
       {children}
     </button>
@@ -36,7 +40,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 }
 
 export const inputCls =
-  "w-full rounded-lg border border-edge bg-sheet px-3 py-2 text-sm text-ink transition-colors hover:border-ink-soft focus:border-seal focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-seal/40 disabled:bg-lift disabled:opacity-70";
+  "min-h-9 w-full rounded-[10px] border border-edge bg-lift px-3 py-1.5 text-sm text-ink transition-colors duration-[120ms] hover:border-ink-faint focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-intaglio disabled:opacity-60";
 export const Input = (p: InputHTMLAttributes<HTMLInputElement>) => <input {...p} className={`${inputCls} ${p.className ?? ""}`} />;
 export const Select = (p: SelectHTMLAttributes<HTMLSelectElement>) => <select {...p} className={`${inputCls} ${p.className ?? ""}`} />;
 
@@ -46,22 +50,98 @@ export function Amount({ units, className = "" }: { units: bigint | string | nul
   return <span className={`tabular-nums ${className}`}>{formatAmount(BigInt(units))}</span>;
 }
 
+/** A headline figure: whole part in ink, cents at 0.6em in ink-faint, tabular. */
+export function Figure({ units, className = "", suffix }: { units: bigint | string; className?: string; suffix?: ReactNode }) {
+  return <FigureText text={formatAmount(BigInt(units))} className={className} suffix={suffix} />;
+}
+
+/** The same, for an already formatted "1,234.56" (used while a figure scrambles or counts up). */
+export function FigureText({ text, className = "", suffix }: { text: string; className?: string; suffix?: ReactNode }) {
+  const [whole, cents] = text.split(".");
+  return (
+    <span className={`figure ${className}`}>
+      {whole}
+      {cents !== undefined ? <span className="cents">.{cents}</span> : null}
+      {suffix ? <span className="ml-1.5 text-[0.4em] font-medium tracking-normal text-ink-faint">{suffix}</span> : null}
+    </span>
+  );
+}
+
+const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
 /**
- * A confidential amount. Sealed (guilloché strip) until decrypted in this
- * browser; then it opens. `units` undefined = not decrypted.
+ * Plays a short digit scramble into `text` when mounted (the decrypt reveal),
+ * then settles. Under reduced motion it renders the text at once (with a fade).
  */
-export function Sealed({ units, label = "sealed on chain", className = "" }: { units?: bigint | null; label?: string; className?: string }) {
-  if (units === undefined || units === null) {
+export function Scramble({
+  text,
+  duration = 500,
+  className = "",
+  render,
+}: { text: string; duration?: number; className?: string; render?: (shown: string) => ReactNode }) {
+  const [shown, setShown] = useState(() => (prefersReducedMotion() ? text : text.replace(/\d/g, "0")));
+  useEffect(() => {
+    if (prefersReducedMotion()) {
+      setShown(text);
+      return;
+    }
+    let raf = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      // Settle left to right: characters before the cursor are final.
+      const settled = Math.floor(t * text.length);
+      setShown(
+        text
+          .split("")
+          .map((ch, i) => (i < settled || !/\d/.test(ch) ? ch : String(Math.floor(Math.random() * 10))))
+          .join(""),
+      );
+      if (t < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [text, duration]);
+  return (
+    <span className={`unseal tabular-nums ${className}`}>
+      <span aria-hidden>{render ? render(shown) : shown}</span>
+      <span className="sr-only">{text}</span>
+    </span>
+  );
+}
+
+/**
+ * A confidential amount. Sealed (lock and •••• USDC in seal violet) until
+ * decrypted in this browser; then it scrambles open. `units` undefined = not
+ * decrypted. `label` replaces "•••• USDC" with a state such as "decrypting…".
+ */
+export function Sealed({ units, label, className = "" }: { units?: bigint | null; label?: string; className?: string }) {
+  const sealed = units === undefined || units === null;
+  // Scramble only on the sealed -> revealed transition, not for values that were already readable when mounted.
+  const wasSealed = useRef(sealed);
+  const reveal = useRef(false);
+  if (!sealed && wasSealed.current) reveal.current = true;
+  wasSealed.current = sealed;
+  if (sealed) {
     return (
-      <span className={`sealed inline-flex min-w-24 items-center justify-center gap-1.5 rounded-md px-2.5 py-0.5 align-middle text-xs font-medium tracking-normal text-seal ${className}`} title="Encrypted on chain. Only the holder and the workspace auditor can read it.">
+      <span
+        className={`inline-flex items-center gap-1.5 rounded-full bg-seal-soft px-2.5 py-0.5 align-middle text-xs font-medium tracking-normal whitespace-nowrap text-seal ${className}`}
+        title="Encrypted on chain. Only the holder and the workspace auditor can read it."
+      >
         <LockIcon className="size-3 shrink-0" />
-        {label}
+        {label ?? (
+          <>
+            <span aria-hidden className="tracking-[0.12em]">••••</span>
+            <span className="sr-only">Sealed amount,</span> USDC
+          </>
+        )}
       </span>
     );
   }
+  const text = formatAmount(units);
   return (
-    <span className="unseal inline-flex items-baseline gap-1.5 tabular-nums" title="Encrypted on chain, decrypted in this browser">
-      {formatAmount(units)}
+    <span className="inline-flex items-baseline gap-1.5 tabular-nums" title="Encrypted on chain, decrypted in this browser">
+      {reveal.current ? <Scramble text={text} /> : text}
       <LockIcon className="size-[max(0.5em,12px)] shrink-0 self-center text-seal" />
     </span>
   );
@@ -70,7 +150,12 @@ export function Sealed({ units, label = "sealed on chain", className = "" }: { u
 export function TxLink({ hash, label }: { hash?: string | null; label?: string }) {
   if (!hash) return null;
   return (
-    <a className="tabular-nums text-ink underline decoration-ink/25 underline-offset-[3px] hover:decoration-ink" href={TESTNET.explorerTx(hash)} target="_blank" rel="noreferrer">
+    <a
+      className={`${label ? "" : "font-mono text-[0.92em]"} tabular-nums text-ink underline decoration-ink/25 underline-offset-[3px] hover:decoration-ink`}
+      href={TESTNET.explorerTx(hash)}
+      target="_blank"
+      rel="noreferrer"
+    >
       {label ?? `${hash.slice(0, 8)}…`}
     </a>
   );
@@ -78,17 +163,17 @@ export function TxLink({ hash, label }: { hash?: string | null; label?: string }
 
 export function Notice({ tone = "info", children }: { tone?: "info" | "error" | "ok"; children: ReactNode }) {
   const styles = {
-    info: "border-rule bg-sheet text-ink-soft",
-    error: "border-[#f6cdc7] bg-alert-soft text-alert",
-    ok: "border-[#bfe6d1] bg-ok-soft text-ok",
+    info: "border-rule bg-card text-ink-soft",
+    error: "border-alert/30 bg-alert-soft text-alert",
+    ok: "border-ok/30 bg-ok-soft text-ok",
   }[tone];
-  return <div role={tone === "error" ? "alert" : "status"} className={`rounded-lg border px-3.5 py-2.5 text-sm ${styles}`}>{children}</div>;
+  return <div role={tone === "error" ? "alert" : "status"} className={`rounded-xl border px-3.5 py-2.5 text-sm ${styles}`}>{children}</div>;
 }
 
 const OK = "bg-ok-soft text-ok before:bg-ok";
-const SEAL = "bg-seal-soft text-seal before:bg-seal";
-const AMBER = "bg-[#fdf3e1] text-[#8a4b00] before:bg-[#c77700]";
+const WARN = "bg-warn-soft text-warn before:bg-warn";
 const BAD = "bg-alert-soft text-alert before:bg-alert";
+const NEUTRAL_STRONG = "bg-veil-2 text-ink before:bg-ink";
 
 export const sentence = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
@@ -102,16 +187,36 @@ export function StatusPill({ status }: { status: string }) {
     ready: OK,
     accepted: OK,
     anchored: OK,
-    approved: SEAL,
-    flagged: AMBER,
+    approved: NEUTRAL_STRONG,
+    flagged: WARN,
+    pending: WARN,
     failed: BAD,
     rejected: BAD,
     partial: BAD,
   };
   const label: Record<string, string> = { flagged: "needs review", in_progress: "in progress", allowlisted: "allowlisted" };
   return (
-    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium before:size-1.5 before:rounded-full before:content-[''] ${tone[status] ?? "bg-lift text-ink-soft before:bg-ink-faint"}`}>
+    <span
+      className={`inline-flex h-5 items-center gap-1.5 rounded-full px-2 text-xs font-medium whitespace-nowrap before:size-1.5 before:rounded-full before:content-[''] ${tone[status] ?? "bg-veil text-ink-soft before:bg-ink-faint"}`}
+    >
       {sentence(label[status] ?? status.replace(/_/g, " "))}
+    </span>
+  );
+}
+
+/** An initials avatar on lift-2, its letter tinted by a hue derived from the name. */
+export function Initials({ name, size = 28, square = false }: { name: string; size?: number; square?: boolean }) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const letters = ((words[0]?.[0] ?? "?") + (words.length > 1 ? (words[words.length - 1]?.[0] ?? "") : "")).toUpperCase();
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return (
+    <span
+      aria-hidden
+      className={`grid shrink-0 place-items-center bg-lift-2 font-medium ${square ? "rounded-lg" : "rounded-full"}`}
+      style={{ width: size, height: size, fontSize: Math.round(size * 0.4), color: `oklch(0.84 0.07 ${h})` }}
+    >
+      {letters}
     </span>
   );
 }
@@ -119,8 +224,8 @@ export function StatusPill({ status }: { status: string }) {
 export function Section({ title, help, aside, children }: { title: string; help?: ReactNode; aside?: ReactNode; children: ReactNode }) {
   return (
     <section className="mt-10 first:mt-0">
-      <div className="mb-3 flex min-h-10 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <h2 className="flex items-center gap-1.5">
+      <div className="mb-3 flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h2 className="flex items-center gap-1.5 text-[15px] font-medium text-ink">
           {title}
           {help ? <Info label={`About ${title}`}>{help}</Info> : null}
         </h2>
@@ -131,19 +236,78 @@ export function Section({ title, help, aside, children }: { title: string; help?
   );
 }
 
-/** Page title, an optional one-line subtitle, an optional "?" explanation, and the page's actions. */
-export function PageHeader({ title, lede, help, actions }: { title: string; lede?: ReactNode; help?: ReactNode; actions?: ReactNode }) {
+/**
+ * Page title, an optional "?" explanation, and the page's actions. `primary` is the one yellow action:
+ * on a phone it sits full width under the title, with the secondary `actions` as a row of smaller pills.
+ */
+export function PageHeader({ title, lede, help, actions, primary }: { title: string; lede?: ReactNode; help?: ReactNode; actions?: ReactNode; primary?: ReactNode }) {
   return (
-    <header className="mb-7 flex flex-wrap items-center justify-between gap-4">
+    <header className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 lg:mb-8">
       <div className="min-w-0 max-w-2xl">
         <h1 className="flex items-center gap-1.5">
           {title}
           {help ? <Info label={`About ${title}`}>{help}</Info> : null}
         </h1>
-        {lede ? <div className="mt-1 text-sm text-ink-soft">{lede}</div> : null}
+        {lede ? <div className="mt-0.5 text-sm text-ink-soft">{lede}</div> : null}
       </div>
-      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      {actions || primary ? (
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          {primary ? <div className="order-first w-full sm:order-last sm:w-auto max-sm:[&>*]:min-h-11! max-sm:[&>*]:w-full">{primary}</div> : null}
+          {actions ? <div className="flex flex-wrap items-center gap-2 max-sm:[&>*]:min-h-8! max-sm:[&>*]:px-3! max-sm:[&>*]:text-[13px]!">{actions}</div> : null}
+        </div>
+      ) : null}
     </header>
+  );
+}
+
+/** A card's title row: 14/500 title, optional "?" and something on the right. */
+export function PanelTitle({ id, title, help, aside }: { id?: string; title: ReactNode; help?: ReactNode; aside?: ReactNode }) {
+  return (
+    <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <h2 id={id} className="flex items-center gap-1.5 text-sm font-medium text-ink">
+        {title}
+        {help ? <Info label={`About ${typeof title === "string" ? title : "this"}`}>{help}</Info> : null}
+      </h2>
+      {aside}
+    </div>
+  );
+}
+
+/** A person in a table row: initials avatar, name, and a second line (role, email or address). */
+export function Person({ name, meta, size = 28 }: { name: string; meta?: ReactNode; size?: number }) {
+  return (
+    <span className="flex min-w-0 items-center gap-3">
+      <Initials name={name} size={size} />
+      <span className="min-w-0">
+        <span className="block truncate font-medium text-ink">{name}</span>
+        {meta ? <span className="block text-xs text-ink-faint">{meta}</span> : null}
+      </span>
+    </span>
+  );
+}
+
+export type LifeStep = { title: string; meta?: ReactNode; state: "done" | "current" | "todo" };
+
+/** A lifecycle as equal 3px segments with a title and a meta line under each (done ink, current yellow, upcoming veil). */
+export function Lifecycle({ steps, label }: { steps: LifeStep[]; label: string }) {
+  const word = { done: "Done", current: "Current step", todo: "Not yet" };
+  return (
+    <ol
+      aria-label={label}
+      className="m-0 grid list-none grid-cols-2 gap-x-2 gap-y-5 p-0 md:[grid-template-columns:repeat(var(--n),minmax(0,1fr))]"
+      style={{ "--n": steps.length } as CSSProperties}
+    >
+      {steps.map((s, i) => (
+        <li key={i} aria-current={s.state === "current" ? "step" : undefined} className="min-w-0">
+          <span aria-hidden className={`block h-[3px] rounded-full ${s.state === "done" ? "bg-ink" : s.state === "current" ? "bg-intaglio" : "bg-veil-2"}`} />
+          <div className={`mt-3 text-[13px] font-medium ${s.state === "todo" ? "text-ink-soft" : "text-ink"}`}>
+            {s.title}
+            <span className="sr-only">, {word[s.state]}</span>
+          </div>
+          {s.meta ? <div className="mt-0.5 text-xs text-ink-faint">{s.meta}</div> : null}
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -198,7 +362,7 @@ export function Info({ label, children, align = "start" }: { label: string; chil
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((o) => !o)}
-        className="grid size-6 place-items-center rounded-full text-ink-faint transition-colors hover:bg-lift hover:text-ink"
+        className="grid size-6 place-items-center rounded-full text-ink-faint transition-colors duration-[120ms] hover:bg-veil hover:text-ink"
       >
         <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
           <circle cx="8" cy="8" r="6.25" />
@@ -211,7 +375,7 @@ export function Info({ label, children, align = "start" }: { label: string; chil
           id={id}
           role="note"
           style={{ top: pos.top, left: pos.left, width: pos.width }}
-          className="pop fixed z-[60] block rounded-xl border border-rule bg-sheet p-4 text-left text-sm leading-relaxed text-ink-soft shadow-[0_12px_32px_-8px_rgb(20_22_26/0.18)]"
+          className="pop fixed z-[60] block rounded-xl border border-edge bg-lift-2 p-4 text-left text-[13px] leading-relaxed text-ink-soft"
         >
           {children}
         </span>
@@ -263,23 +427,23 @@ export function Sheet({
       }}
       onMouseDown={(e) => e.target === ref.current && onClose()}
       aria-labelledby={titleId}
-      className={`sheet m-0 max-h-none bg-transparent p-0 text-ink backdrop:bg-[#14161a]/30 backdrop:backdrop-blur-[1px] ${
+      className={`sheet m-0 max-h-none bg-transparent p-0 text-ink ${
         side ? "sheet-side ml-auto h-dvh w-full max-w-[30rem]" : "sheet-center mx-auto mt-[12vh] w-[calc(100%-2rem)] max-w-lg"
       }`}
     >
       {open ? (
-        <div className={`flex flex-col border border-rule bg-sheet shadow-[0_24px_60px_-16px_rgb(20_22_26/0.28)] ${side ? "h-full border-y-0 border-r-0" : "max-h-[76vh] rounded-xl"}`}>
-          <div className="flex items-start justify-between gap-4 px-6 pt-5 pb-4">
-            <div>
-              <h2 id={titleId} className="text-[1.05rem]">{title}</h2>
+        <div className={`flex flex-col border border-edge bg-sheet ${side ? "h-full border-y-0 border-r-0 border-l-rule" : "max-h-[76vh] rounded-2xl"}`}>
+          <div className={`flex min-h-14 items-start justify-between gap-4 px-6 pt-4 ${side ? "border-b border-rule pb-3.5" : "pb-3"}`}>
+            <div className="pt-1">
+              <h2 id={titleId} className="text-base font-semibold tracking-[-0.01em] text-ink">{title}</h2>
               {description ? <div className="mt-1 text-sm text-ink-soft">{description}</div> : null}
             </div>
-            <button type="button" onClick={onClose} aria-label="Close" className="-mr-2 grid size-9 shrink-0 place-items-center rounded-lg text-ink-soft hover:bg-lift hover:text-ink">
+            <button type="button" onClick={onClose} aria-label="Close" className="-mr-2 grid size-9 shrink-0 place-items-center rounded-full text-ink-soft transition-colors duration-[120ms] hover:bg-veil hover:text-ink">
               <svg viewBox="0 0 16 16" className="size-4" stroke="currentColor" strokeWidth="1.6" aria-hidden><path d="M4 4l8 8M12 4l-8 8" /></svg>
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">{children}</div>
-          {footer ? <div className="flex flex-wrap justify-end gap-2 border-t border-rule bg-rail px-6 py-4">{footer}</div> : null}
+          <div className={`min-h-0 flex-1 overflow-y-auto px-6 pb-6 ${side ? "pt-5" : ""}`}>{children}</div>
+          {footer ? <div className="flex flex-wrap justify-end gap-2 border-t border-rule bg-sheet px-6 py-4">{footer}</div> : null}
         </div>
       ) : null}
     </dialog>
@@ -289,7 +453,7 @@ export function Sheet({
 /** Segmented tabs. Purely visual state: the caller renders the selected panel. */
 export function Tabs<T extends string>({ value, onChange, items, label }: { value: T; onChange: (v: T) => void; items: { id: T; label: string; count?: number }[]; label: string }) {
   return (
-    <div role="tablist" aria-label={label} className="inline-flex rounded-lg bg-[#e7e9ed] p-0.5">
+    <div role="tablist" aria-label={label} className="inline-flex rounded-[10px] bg-lift p-0.5">
       {items.map((it) => {
         const on = it.id === value;
         return (
@@ -299,10 +463,10 @@ export function Tabs<T extends string>({ value, onChange, items, label }: { valu
             role="tab"
             aria-selected={on}
             onClick={() => onChange(it.id)}
-            className={`inline-flex min-h-9 items-center gap-2 rounded-md px-3.5 text-sm transition-colors ${on ? "bg-sheet font-medium text-ink shadow-[0_1px_2px_rgb(20_22_26/0.12)]" : "text-ink-soft hover:text-ink"}`}
+            className={`inline-flex min-h-8 items-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors duration-[120ms] ${on ? "bg-lift-2 text-ink" : "text-ink-soft hover:text-ink"}`}
           >
             {it.label}
-            {it.count ? <span className={`rounded-full px-1.5 text-xs tabular-nums ${on ? "bg-intaglio text-white" : "bg-sheet text-ink-soft"}`}>{it.count}</span> : null}
+            {it.count ? <span className={`rounded-full px-1.5 text-xs tabular-nums ${on ? "bg-veil-2 text-ink" : "bg-veil text-ink-soft"}`}>{it.count}</span> : null}
           </button>
         );
       })}
@@ -310,19 +474,25 @@ export function Tabs<T extends string>({ value, onChange, items, label }: { valu
   );
 }
 
-/** A quiet card surface for grouping, with optional padding off for tables. */
+/** A card one step above the panel: hairline, radius 14, no shadow. `flush` drops the padding for tables. */
 export function Card({ children, className = "", flush = false }: { children: ReactNode; className?: string; flush?: boolean }) {
-  return <div className={`surface rounded-xl ${flush ? "" : "p-5 sm:p-6"} ${className}`}>{children}</div>;
+  return <div className={`surface rounded-[14px] ${flush ? "" : "p-5 min-[1600px]:p-6"} ${className}`}>{children}</div>;
 }
 
-/** Shared table cells for tables that sit flush inside a Card. */
-export const th = "px-4 py-2.5 text-left text-xs font-medium whitespace-nowrap text-ink-faint first:pl-5 last:pr-5 bg-rail";
-export const td = "border-t border-rule px-4 py-3 align-top first:pl-5 last:pr-5";
+/**
+ * Calm tables with no outer card: they sit on the panel, 36px header, 52px rows, hairlines between rows.
+ * Wrap them in `tableWrap` so the first column lines up with the page edge while row hovers reach past it.
+ */
+export const tableWrap = "-mx-3";
+export const tableCls = "w-full border-collapse text-sm";
+export const th = "h-9 border-b border-rule px-3 text-left align-middle text-xs font-medium whitespace-nowrap text-ink-soft";
+export const td = "h-[52px] border-b border-rule px-3 py-2.5 align-middle";
+export const rowHover = "transition-colors duration-[120ms] hover:bg-lift";
 
 /** An empty state: one line and, optionally, one action. */
 export function Empty({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-dashed border-[#cdd1d7] bg-sheet/70 px-5 py-5 text-sm text-ink-soft">
+    <div className="flex flex-wrap items-center justify-between gap-4 rounded-[14px] border border-dashed border-edge px-5 py-5 text-sm text-ink-soft">
       <span>{children}</span>
       {action}
     </div>

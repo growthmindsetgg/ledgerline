@@ -6,7 +6,7 @@ const OPERATOR_SPENDS_30 = "3fdf3090378a3d9606885ae629730e0bec97257da785d249a5c4
 
 function Shot({ caption, children }: { caption: string; children: ReactNode }) {
   return (
-    <figure className="m-0 rounded-xl border border-rule bg-sheet px-5 py-3 text-sm">
+    <figure className="surface m-0 rounded-[14px] px-5 py-3 text-sm">
       <ul className="m-0 list-none p-0">{children}</ul>
       <figcaption className="mt-1 border-t border-rule pt-3 pb-1 text-[13px] text-ink-faint">{caption}</figcaption>
     </figure>

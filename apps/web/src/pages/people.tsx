@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Amount, Button, Card, Field, Input, Notice, PageHeader, Select, Sheet, StatusPill, shortAddr, td, th, useAction } from "../components/ui";
+import { Amount, Button, Field, Input, Notice, PageHeader, PanelTitle, Person, Select, Sheet, StatusPill, rowHover, shortAddr, tableCls, tableWrap, td, th, useAction } from "../components/ui";
 import { api } from "../lib/api";
 import { loadAuditorSecret } from "../lib/identity";
 import { can, useSession } from "../lib/session";
@@ -22,7 +22,6 @@ export function People() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  const [showInvites, setShowInvites] = useState(false);
   const ws = workspace?.id;
   const load = useCallback(async () => {
     if (!ws) return;
@@ -52,18 +51,18 @@ export function People() {
 
   return (
     <div>
-      <PageHeader title="People" actions={canManage ? <Button onClick={() => setDialog({ kind: "invite" })}>Invite someone</Button> : undefined} />
+      <PageHeader title="People" primary={canManage ? <Button onClick={() => setDialog({ kind: "invite" })}>Invite someone</Button> : undefined} />
 
-      <Card flush className="overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm sm:min-w-[40rem]">
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-6">
+        <div className={`${tableWrap} min-w-0 lg:col-span-8`}>
+          <table className={tableCls}>
             <thead>
               <tr>
                 <th className={th}>Name</th>
                 <th className={`${th} hidden sm:table-cell`}>Role</th>
                 <th className={`${th} text-right`}>Pay per period</th>
-                <th className={th}>Status</th>
-                {canManage && <th className={th}><span className="sr-only">Actions</span></th>}
+                <th className={`${th} hidden sm:table-cell`}>Status</th>
+                {canManage && <th className={`${th} hidden sm:table-cell`}><span className="sr-only">Actions</span></th>}
               </tr>
             </thead>
             <tbody>
@@ -72,12 +71,29 @@ export function People() {
                 const active = m.status === "active";
                 // Same eligibility as before: add pay for active members with no pay record, change it for anyone on payroll.
                 const payAction = canManage && active ? (!emp ? "Set pay" : emp.active ? "Change pay" : null) : null;
+                const actions = canManage ? (
+                  <>
+                    {payAction && (
+                      <RowButton onClick={() => setDialog({ kind: "pay", member: m, employee: emp && emp.active ? emp : undefined })}>{payAction}</RowButton>
+                    )}
+                    {isOwner && m.role !== "owner" && active && <RowButton danger onClick={() => setDialog({ kind: "offboard", member: m })}>Offboard</RowButton>}
+                    {isOwner && m.status === "offboarding" && <RowButton onClick={() => setDialog({ kind: "close", member: m })}>Close account</RowButton>}
+                  </>
+                ) : null;
                 return (
-                  <tr key={m.user_id} className={active ? "" : "text-ink-soft"}>
-                    <td className={td}>
-                      <div className="font-medium">{m.display_name}</div>
-                      <div className="text-xs text-ink-soft sm:hidden">{roleName(m.role)}</div>
-                      <CopyAddress address={m.stellar_address} />
+                  <tr key={m.user_id} className={`${rowHover} ${active ? "" : "text-ink-soft"}`}>
+                    <td className={`${td} h-[60px]`}>
+                      <Person
+                        name={m.display_name}
+                        meta={
+                          <>
+                            <span className="sm:hidden">{roleName(m.role)}{emp?.title ? `, ${emp.title}` : ""}</span>
+                            <CopyAddress address={m.stellar_address} />
+                          </>
+                        }
+                      />
+                      {/* On a phone the row's actions sit under the name, still visible. */}
+                      {actions && <div className="mt-2 flex flex-wrap gap-1.5 pl-10 empty:hidden sm:hidden">{actions}</div>}
                     </td>
                     <td className={`${td} hidden sm:table-cell`}>
                       <div>{roleName(m.role)}</div>
@@ -86,24 +102,19 @@ export function People() {
                     <td className={`${td} text-right whitespace-nowrap`}>
                       {emp && emp.active ? (
                         <>
-                          <Amount units={emp.salary} /> <span className="text-xs text-ink-faint">{emp.pay_frequency}</span>
+                          <span className="font-medium tabular-nums"><Amount units={emp.salary} /></span> <span className="text-xs text-ink-faint">{emp.pay_frequency}</span>
                         </>
                       ) : emp ? (
                         <span className="text-xs text-ink-faint">off payroll</span>
                       ) : (
                         <span className="text-ink-faint">–</span>
                       )}
+                      <div className="mt-1 sm:hidden"><MemberStatus member={m} /></div>
                     </td>
-                    <td className={td}><MemberStatus member={m} /></td>
+                    <td className={`${td} hidden sm:table-cell`}><MemberStatus member={m} /></td>
                     {canManage && (
-                      <td className={`${td} text-right`}>
-                        <span className="inline-flex flex-wrap justify-end gap-1.5">
-                          {payAction && (
-                            <RowButton onClick={() => setDialog({ kind: "pay", member: m, employee: emp && emp.active ? emp : undefined })}>{payAction}</RowButton>
-                          )}
-                          {isOwner && m.role !== "owner" && active && <RowButton danger onClick={() => setDialog({ kind: "offboard", member: m })}>Offboard</RowButton>}
-                          {isOwner && m.status === "offboarding" && <RowButton onClick={() => setDialog({ kind: "close", member: m })}>Close account</RowButton>}
-                        </span>
+                      <td className={`${td} hidden text-right sm:table-cell`}>
+                        <span className="inline-flex flex-wrap justify-end gap-1.5">{actions}</span>
                       </td>
                     )}
                   </tr>
@@ -112,34 +123,27 @@ export function People() {
             </tbody>
           </table>
         </div>
-      </Card>
 
-      {canManage && pending.length > 0 && (
-        <section className="mt-10">
-          <button
-            type="button"
-            aria-expanded={showInvites}
-            onClick={() => setShowInvites((s) => !s)}
-            className="flex items-center gap-2 text-sm font-medium text-ink-soft hover:text-ink"
-          >
-            <svg viewBox="0 0 16 16" className={`size-3.5 text-ink-faint transition-transform ${showInvites ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
-              <path d="M6 4l4 4-4 4" />
-            </svg>
-            Pending invites ({pending.length})
-          </button>
-          {showInvites && (
-            <ul className="surface mt-3 divide-y divide-rule rounded-xl">
-              {pending.map((i) => (
-                <li key={i.code} className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-3 text-sm">
-                  <span className="min-w-32 font-medium">{i.label ?? "Unnamed"}</span>
-                  <span className="w-20 text-ink-soft">{roleName(i.role)}</span>
-                  <span className="min-w-0 flex-1"><CopyLink url={inviteLink(i)} /></span>
-                </li>
-              ))}
-            </ul>
+        <div className="flex min-w-0 flex-col gap-4 sm:gap-6 lg:col-span-4">
+          <TeamSummary members={members} employees={employees} />
+          {canManage && pending.length > 0 && (
+            <section className="surface rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="invites-title">
+              <PanelTitle id="invites-title" title={`Pending invites (${pending.length})`} />
+              <ul className="m-0 mt-2 list-none divide-y divide-rule p-0">
+                {pending.map((i) => (
+                  <li key={i.code} className="py-3 text-sm last:pb-0">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-medium">{i.label ?? "Unnamed"}</span>
+                      <span className="text-xs text-ink-soft">{roleName(i.role)}</span>
+                    </div>
+                    <div className="mt-1.5"><CopyLink url={inviteLink(i)} /></div>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
-        </section>
-      )}
+        </div>
+      </div>
 
       <Sheet open={dialog?.kind === "invite"} onClose={close} title="Invite someone">
         <InviteForm ws={workspace.id} isOwner={isOwner} auditorKeyMissing={!auditorSecret} linkFor={inviteLink} onCreated={load} onClose={close} />
@@ -195,12 +199,41 @@ export function People() {
   );
 }
 
+/** Who is in the company, by role, and how many are on payroll with a wallet set up. */
+function TeamSummary({ members, employees }: { members: Member[]; employees: Employee[] }) {
+  const active = members.filter((m) => m.status === "active");
+  const roles = ["owner", "manager", "employee", "auditor"].map((r) => ({ r, n: active.filter((m) => m.role === r).length })).filter((x) => x.n > 0);
+  const onPayroll = employees.filter((e) => e.active).length;
+  const needWallet = active.filter((m) => m.role !== "auditor");
+  const walletReady = needWallet.filter((m) => m.onchain_status === "registered").length;
+  const row = (label: string, value: string) => (
+    <div className="flex min-h-11 items-center justify-between gap-4 border-b border-rule text-sm last:border-b-0">
+      <dt className="text-ink-soft">{label}</dt>
+      <dd className="font-medium tabular-nums">{value}</dd>
+    </div>
+  );
+  return (
+    <section className="surface rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="team-title">
+      <PanelTitle id="team-title" title="Team" />
+      <div className="mt-3 flex items-baseline gap-2">
+        <span className="text-[1.75rem] leading-8 font-medium tracking-[-0.02em] tabular-nums">{active.length}</span>
+        <span className="text-sm text-ink-soft">{active.length === 1 ? "active member" : "active members"}</span>
+      </div>
+      <dl className="mt-3">
+        {roles.map((x) => row(`${roleName(x.r)}${x.n === 1 ? "" : "s"}`, String(x.n)))}
+        {row("On payroll", String(onPayroll))}
+        {row("Wallets set up", `${walletReady} of ${needWallet.length}`)}
+      </dl>
+    </section>
+  );
+}
+
 function RowButton({ danger, onClick, children }: { danger?: boolean; onClick: () => void; children: string }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`min-h-8 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${danger ? "border-transparent text-alert hover:bg-alert-soft" : "border-[#d5d8dd] bg-sheet text-ink hover:bg-lift"}`}
+      className={`min-h-8 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors ${danger ? "border-transparent text-alert hover:bg-alert-soft" : "border-transparent bg-veil text-ink hover:bg-veil-2"}`}
     >
       {children}
     </button>
@@ -228,7 +261,7 @@ function CopyAddress({ address }: { address: string }) {
       title={address}
       aria-label={`Copy address ${address}`}
       onClick={() => navigator.clipboard.writeText(address).then(() => setCopied(true))}
-      className="mt-0.5 hidden text-xs whitespace-nowrap text-ink-faint tabular-nums hover:text-ink sm:block"
+      className="hidden text-xs whitespace-nowrap text-ink-faint tabular-nums hover:text-ink sm:block"
     >
       {copied ? "Copied" : shortAddr(address)}
     </button>
@@ -240,7 +273,7 @@ function CopyLink({ url }: { url: string }) {
   return (
     <span className="flex min-w-0 items-center gap-3">
       <a className="min-w-0 truncate text-ink underline decoration-ink/25 underline-offset-[3px]" href={url}>{url.replace(/#k=.*/, "#k=…")}</a>
-      <button type="button" className="min-h-8 shrink-0 rounded-md border border-[#d5d8dd] bg-sheet px-2.5 text-xs font-medium text-ink hover:bg-lift" onClick={() => navigator.clipboard.writeText(url).then(() => setCopied(true))}>
+      <button type="button" className="min-h-8 shrink-0 rounded-full bg-veil px-3 text-xs font-medium text-ink hover:bg-veil-2" onClick={() => navigator.clipboard.writeText(url).then(() => setCopied(true))}>
         {copied ? "Copied" : "Copy"}
       </button>
     </span>
@@ -279,7 +312,7 @@ function InviteForm({
       <div className="space-y-5">
         <div>
           <p className="text-[13px] font-medium text-ink-soft">Invite link{created.label ? ` for ${created.label}` : ""}</p>
-          <div className="mt-1.5 rounded-lg border border-rule bg-rail px-3 py-2 text-sm"><CopyLink url={created.url} /></div>
+          <div className="mt-1.5 rounded-[10px] border border-rule bg-lift px-3 py-2 text-sm"><CopyLink url={created.url} /></div>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" variant="quiet" onClick={() => setCreated(null)}>Invite another</Button>

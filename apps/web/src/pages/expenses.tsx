@@ -1,5 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { Amount, Button, Card, Empty, Field, Info, Input, Notice, PageHeader, Select, Sheet, StatusPill, Tabs, TxLink, inputCls, td, th, useAction } from "../components/ui";
+import { Link } from "react-router-dom";
+import { CategoryBar } from "../components/charts";
+import { Amount, Button, buttonCls, Empty, Field, Info, Initials, Input, Notice, PageHeader, PanelTitle, Select, Sheet, StatusPill, Tabs, TxLink, inputCls, rowHover, tableCls, tableWrap, td, th, useAction } from "../components/ui";
 import { api } from "../lib/api";
 import { can, useSession } from "../lib/session";
 
@@ -55,14 +57,8 @@ export function Expenses() {
       <PageHeader
         title="Expenses"
         help="Upload a receipt and the assistant fills in the claim. Your company's policy, not the assistant, decides what happens."
-        actions={
-          (isOwner || canClaim) && (
-            <>
-              {isOwner && <Button variant="quiet" onClick={() => setPolicyOpen(true)}>Spending policy</Button>}
-              {canClaim && newClaim}
-            </>
-          )
-        }
+        actions={isOwner ? <Button variant="quiet" onClick={() => setPolicyOpen(true)}>Spending policy</Button> : undefined}
+        primary={canClaim ? newClaim : undefined}
       />
 
       {result && (
@@ -74,59 +70,70 @@ export function Expenses() {
         </div>
       )}
 
-      {reviewer && (
-        <div className="mb-4">
-          <Tabs<TabId>
-            label="Claims"
-            value={tab}
-            onChange={(t) => {
-              setPicked(t);
-              setKeptId(null);
-            }}
-            items={[
-              { id: "review", label: "Needs review", count: queue.length },
-              { id: "all", label: "All claims" },
-            ]}
-          />
-        </div>
-      )}
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-6">
+        <div className="min-w-0 lg:col-span-8">
+          {reviewer && (
+            <div className="mb-4">
+              <Tabs<TabId>
+                label="Claims"
+                value={tab}
+                onChange={(t) => {
+                  setPicked(t);
+                  setKeptId(null);
+                }}
+                items={[
+                  { id: "review", label: "Needs review", count: queue.length },
+                  { id: "all", label: "All claims" },
+                ]}
+              />
+            </div>
+          )}
 
-      {rows.length === 0 ? (
-        reviewer && tab === "review" ? <Empty>Nothing to review.</Empty> : <Empty>No claims yet.</Empty>
-      ) : (
-        <Card flush className="overflow-x-auto">
-          <table className="w-full border-collapse text-sm sm:min-w-[38rem]">
-            <thead>
-              <tr>
-                <th className={th}>Vendor</th>
-                <th className={`${th} hidden sm:table-cell`}>Date</th>
-                <th className={`${th} hidden sm:table-cell`}>Category</th>
-                <th className={`${th} text-right`}>Amount</th>
-                <th className={th}>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((e) => (
-                <ExpenseRow
-                  key={e.id}
-                  e={e}
-                  showEmployee={e.employee_user_id !== user.id}
-                  reviewer={reviewer && e.employee_user_id !== user.id}
-                  open={openId === e.id}
-                  onToggle={() => setOpenId((id) => (id === e.id ? null : e.id))}
-                  onApproved={() => {
-                    setPicked(tab);
-                    setKeptId(e.id);
-                    setOpenId(e.id);
-                  }}
-                  onReject={() => setRejecting(e)}
-                  onDone={load}
-                />
-              ))}
-            </tbody>
-          </table>
-        </Card>
-      )}
+          {rows.length === 0 ? (
+            reviewer && tab === "review" ? (
+              <Empty>Nothing to review.</Empty>
+            ) : !canClaim && workspace.me.role !== "auditor" ? (
+              <Empty action={<Link to="/setup" className={buttonCls("quiet")}>Set up wallet</Link>}>No claims yet. Set up your wallet to submit one.</Empty>
+            ) : (
+              <Empty>No claims yet.</Empty>
+            )
+          ) : (
+            <div className={tableWrap}>
+              <table className={tableCls}>
+                <thead>
+                  <tr>
+                    <th className={th}>Vendor</th>
+                    <th className={`${th} hidden sm:table-cell`}>Date</th>
+                    <th className={`${th} hidden md:table-cell`}>Category</th>
+                    <th className={`${th} text-right`}>Amount</th>
+                    <th className={`${th} hidden sm:table-cell`}>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((e) => (
+                    <ExpenseRow
+                      key={e.id}
+                      e={e}
+                      showEmployee={e.employee_user_id !== user.id}
+                      reviewer={reviewer && e.employee_user_id !== user.id}
+                      open={openId === e.id}
+                      onToggle={() => setOpenId((id) => (id === e.id ? null : e.id))}
+                      onApproved={() => {
+                        setPicked(tab);
+                        setKeptId(e.id);
+                        setOpenId(e.id);
+                      }}
+                      onReject={() => setRejecting(e)}
+                      onDone={load}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+        <ClaimsSummary items={items} />
+      </div>
 
       {canClaim && (
         <SubmitExpense
@@ -160,6 +167,59 @@ export function Expenses() {
         </Sheet>
       )}
     </div>
+  );
+}
+
+/** A side panel: claims by outcome, and what was paid by category, from the claims on this page. */
+function ClaimsSummary({ items }: { items: Expense[] }) {
+  const sum = (xs: Expense[]) => xs.reduce((a, e) => a + BigInt(e.amount), 0n);
+  const waiting = items.filter((e) => e.status === "flagged");
+  const paid = items.filter((e) => e.status === "paid");
+  const rejected = items.filter((e) => e.status === "rejected");
+  const byCategory: Record<string, string> = {};
+  for (const e of paid) byCategory[e.category] = (BigInt(byCategory[e.category] ?? "0") + BigInt(e.amount)).toString();
+  const line = (label: string, xs: Expense[], dot: string) => (
+    <div className="flex min-h-12 items-center gap-3 border-b border-rule text-sm last:border-b-0">
+      <span className={`size-1.5 shrink-0 rounded-full ${dot}`} aria-hidden />
+      <dt className="flex-1 text-ink-soft">{label}</dt>
+      <dd className="text-xs text-ink-faint tabular-nums">{xs.length} {xs.length === 1 ? "claim" : "claims"}</dd>
+      <dd className="w-24 text-right font-medium tabular-nums"><Amount units={sum(xs)} /></dd>
+    </div>
+  );
+  if (items.length === 0) {
+    const steps = [
+      ["Receipt read", "Upload a receipt or paste its text; the fields are filled in for you."],
+      ["Policy checked", "Your spending policy, not the reading, decides: paid, sent to review, or rejected."],
+      ["Paid privately", "The expense operator pays approved claims from its allowance, amount encrypted."],
+    ];
+    return (
+      <section className="surface h-fit min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 lg:col-span-4" aria-labelledby="claims-how">
+        <PanelTitle id="claims-how" title="How a claim is decided" />
+        <ol className="m-0 mt-3 list-none space-y-4 p-0">
+          {steps.map(([t, d], i) => (
+            <li key={t} className="flex gap-3">
+              <span className="grid size-6 shrink-0 place-items-center rounded-full bg-lift-2 text-xs font-medium tabular-nums text-ink-soft" aria-hidden>{i + 1}</span>
+              <span>
+                <span className="block text-sm font-medium">{t}</span>
+                <span className="block text-[13px] leading-relaxed text-ink-soft">{d}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      </section>
+    );
+  }
+  return (
+    <section className="surface h-fit min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 lg:col-span-4" aria-labelledby="claims-sum">
+      <PanelTitle id="claims-sum" title="Claims so far" />
+      <dl className="mt-2">
+        {line("Waiting for review", waiting, "bg-warn")}
+        {line("Paid", paid, "bg-ok")}
+        {line("Rejected", rejected, "bg-alert")}
+      </dl>
+      <h3 className="mt-6 mb-4 text-[13px] font-medium text-ink-soft">Paid by category</h3>
+      <CategoryBar compact data={byCategory} empty={<p className="text-sm text-ink-soft">Paid claims show up here by category.</p>} />
+    </section>
   );
 }
 
@@ -217,7 +277,7 @@ function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: boolean; 
     >
       <form onSubmit={(e) => { e.preventDefault(); void extract.run(); }} className="space-y-4">
         <Field label="Receipt" hint="Image, PDF or text, up to 8 MB">
-          <input type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="block w-full text-sm text-ink-soft file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-[#d5d8dd] file:bg-sheet file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-ink hover:file:bg-lift" />
+          <input type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="block w-full text-sm text-ink-soft file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-veil file:px-3.5 file:py-1.5 file:text-sm file:font-medium file:text-ink hover:file:bg-veil-2" />
         </Field>
         {showPaste ? (
           <Field label="Receipt text">
@@ -305,28 +365,38 @@ function ExpenseRow({
 
   return (
     <Fragment>
-      <tr onClick={onToggle} className={`cursor-pointer transition-colors hover:bg-rail ${open ? "bg-rail" : ""}`}>
-        <td className={td}>
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={detailsId}
-            onClick={(ev) => { ev.stopPropagation(); onToggle(); }}
-            className="text-left font-medium text-ink"
-          >
-            {e.vendor}
-          </button>
-          {showEmployee && <div className="text-xs text-ink-faint">{e.employee_name}</div>}
-          <div className="text-xs text-ink-faint tabular-nums sm:hidden">{e.expense_date}</div>
+      <tr onClick={onToggle} className={`cursor-pointer ${rowHover} ${open ? "bg-lift" : ""}`}>
+        <td className={`${td} h-[60px]`}>
+          <span className="flex min-w-0 items-center gap-3">
+            <Initials name={e.vendor} size={28} square />
+            <span className="min-w-0">
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-controls={detailsId}
+                onClick={(ev) => { ev.stopPropagation(); onToggle(); }}
+                className="block text-left font-medium text-ink"
+              >
+                {e.vendor}
+              </button>
+              <span className="block text-xs text-ink-faint">
+                {showEmployee ? e.employee_name : <span className="capitalize">{e.category}</span>}
+                <span className="tabular-nums sm:hidden">, {e.expense_date}</span>
+              </span>
+            </span>
+          </span>
         </td>
         <td className={`${td} hidden whitespace-nowrap text-ink-soft tabular-nums sm:table-cell`}>{e.expense_date}</td>
-        <td className={`${td} hidden text-ink-soft capitalize sm:table-cell`}>{e.category}</td>
-        <td className={`${td} text-right font-medium`}><Amount units={e.amount} /></td>
-        <td className={td}><StatusPill status={e.status} /></td>
+        <td className={`${td} hidden text-ink-soft capitalize md:table-cell`}>{e.category}</td>
+        <td className={`${td} text-right`}>
+          <div className="font-medium tabular-nums"><Amount units={e.amount} /></div>
+          <div className="mt-1 sm:hidden"><StatusPill status={e.status} /></div>
+        </td>
+        <td className={`${td} hidden sm:table-cell`}><StatusPill status={e.status} /></td>
       </tr>
       {open && (
-        <tr id={detailsId} className="bg-rail">
-          <td colSpan={5} className="px-5 pt-1 pb-5">
+        <tr id={detailsId} className="bg-lift">
+          <td colSpan={5} className="border-b border-rule px-3 pt-1 pb-5">
             <div className="grid gap-5 md:grid-cols-2">
               <div>
                 {e.decision_reason && <p className="text-ink">{e.decision_reason}</p>}
@@ -335,7 +405,7 @@ function ExpenseRow({
                   <ul className="mt-3 space-y-1.5">
                     {e.checks.filter((c) => !c.pass).map((c) => (
                       <li key={c.rule} className="flex gap-2">
-                        <span className={c.severity === "hard" ? "text-alert" : "text-[#8a4b00]"} aria-label="failed">{c.severity === "hard" ? "✕" : "!"}</span>
+                        <span className={c.severity === "hard" ? "text-alert" : "text-warn"} aria-label="failed">{c.severity === "hard" ? "✕" : "!"}</span>
                         <span className="text-ink-soft">{c.detail}</span>
                       </li>
                     ))}

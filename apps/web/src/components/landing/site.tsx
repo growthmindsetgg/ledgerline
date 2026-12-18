@@ -3,19 +3,19 @@ import { Link } from "react-router-dom";
 import { Wordmark } from "../brand";
 import { DOCS, Ext, REPO } from "./evidence";
 
-const btnShape = "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-[0.95rem] font-medium whitespace-nowrap no-underline transition-colors";
-export const btnPrimary = `${btnShape} bg-ink text-white shadow-[0_1px_2px_rgb(20_22_26/0.2)] hover:bg-intaglio-deep`;
-export const btnSecondary = `${btnShape} border border-[#d5d8dd] bg-sheet text-ink hover:bg-lift`;
+const btnShape = "inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-5 text-[0.95rem] font-medium whitespace-nowrap no-underline transition-colors duration-[120ms]";
+export const btnPrimary = `${btnShape} bg-intaglio text-on-intaglio hover:bg-intaglio-deep active:bg-intaglio-press`;
+export const btnSecondary = `${btnShape} bg-veil text-ink hover:bg-veil-2`;
 
 /** The public pages' frame: header, page, slim footer. */
 export function Site({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-screen flex-col bg-sheet text-[16px] leading-[1.55]">
-      <a href="#main" className="sr-only z-50 rounded-lg bg-ink px-4 py-3 font-medium text-white focus:not-sr-only focus:fixed focus:top-3 focus:left-3">
+    <div className="flex min-h-screen flex-col bg-paper text-[16px] leading-[1.55]">
+      <a href="#main" className="sr-only z-50 rounded-lg bg-ink px-4 py-3 font-medium text-paper focus:not-sr-only focus:fixed focus:top-3 focus:left-3">
         Skip to content
       </a>
-      <header className="sticky top-0 z-40 border-b border-rule bg-sheet/90 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-[1120px] items-center gap-3 px-5 sm:px-6">
+      <header className="sticky top-0 z-40 border-b border-rule bg-paper/80 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-[1200px] items-center gap-3 px-5 sm:px-6">
           <Link to="/" className="inline-flex min-h-11 items-center rounded-lg" aria-label="Ledgerline home">
             <Wordmark />
           </Link>
@@ -24,7 +24,7 @@ export function Site({ children }: { children: ReactNode }) {
               <span className="sm:hidden">Proof</span>
               <span className="hidden sm:inline">On-chain proof</span>
             </Link>
-            <Link to="/start" className={`${btnPrimary} min-h-10! px-3.5! text-sm!`}>Launch app</Link>
+            <Link to="/start" className={`${btnSecondary} min-h-10! px-4! text-sm!`}>Launch app</Link>
           </nav>
         </div>
       </header>
@@ -32,7 +32,7 @@ export function Site({ children }: { children: ReactNode }) {
         {children}
       </main>
       <footer className="border-t border-rule text-sm text-ink-soft">
-        <div className="mx-auto flex max-w-[1120px] flex-wrap items-center justify-between gap-x-6 gap-y-2 px-5 py-6 sm:px-6">
+        <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-x-6 gap-y-2 px-5 py-6 sm:px-6">
           <p>Built for Stellar Hacks: Full Orbit. Testnet only, not audited.</p>
           <nav aria-label="Project" className="flex gap-5">
             <Ext href={REPO} className="inline-flex min-h-11 items-center hover:text-ink">GitHub</Ext>

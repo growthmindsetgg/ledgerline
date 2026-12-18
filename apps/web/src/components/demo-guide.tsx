@@ -122,9 +122,10 @@ function readStep(): number {
 }
 
 const btn =
-  "inline-flex min-h-10 items-center justify-center rounded-lg px-4 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45";
-const primary = `${btn} bg-intaglio text-white hover:bg-intaglio-deep`;
-const secondary = `${btn} border border-[#d5d8dd] bg-sheet text-ink hover:bg-lift disabled:hover:bg-sheet`;
+  "inline-flex min-h-10 items-center justify-center rounded-full px-4 text-sm font-medium transition-colors duration-[120ms] disabled:cursor-not-allowed disabled:opacity-45";
+// The page under the guide owns the one yellow action, so the guide's own buttons stay neutral.
+const primary = `${btn} bg-veil-2 text-ink hover:bg-lift-2`;
+const secondary = `${btn} bg-veil text-ink hover:bg-veil-2 disabled:hover:bg-veil`;
 
 /**
  * The guided demo: docs/DEMO.md as a drawer docked bottom-right (a bottom
@@ -217,10 +218,10 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
             setCollapsed(false);
             requestAnimationFrame(() => collapseBtn.current?.focus());
           }}
-          className="inline-flex min-h-11 items-center gap-2.5 rounded-full bg-intaglio px-4 text-sm font-medium text-white shadow-[0_12px_28px_-10px_rgb(20_22_26/0.45)] hover:bg-intaglio-deep"
+          className="inline-flex min-h-11 items-center gap-2.5 rounded-full border border-edge bg-lift-2 px-4 text-sm font-medium text-ink hover:bg-lift"
           aria-label={`Show the guided demo, step ${step + 1} of ${STEPS.length}`}
         >
-          <span className="size-2 rounded-full bg-[#8f86ff]" aria-hidden />
+          <span className="size-2 rounded-full bg-intaglio" aria-hidden />
           Guide {step + 1}/{STEPS.length}
         </button>
       </div>
@@ -235,9 +236,9 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
       aria-describedby="demo-guide-step"
       onKeyDown={onKeyDown}
       onFocusCapture={onFocusCapture}
-      className="fixed inset-x-0 bottom-0 z-50 max-h-[75vh] overflow-y-auto rounded-t-xl border border-b-0 border-rule bg-sheet text-[15px] shadow-[0_-12px_40px_-16px_rgb(20_22_26/0.3)] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[380px] sm:max-h-[min(620px,calc(100vh-2rem))] sm:rounded-xl sm:border-b sm:shadow-[0_24px_60px_-16px_rgb(20_22_26/0.3)]"
+      className="pop fixed inset-x-0 bottom-0 z-50 max-h-[75vh] overflow-y-auto rounded-t-2xl border border-b-0 border-edge bg-lift text-[15px] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[380px] sm:max-h-[min(620px,calc(100vh-2rem))] sm:rounded-2xl sm:border-b"
     >
-      <div className="sticky top-0 z-10 flex items-center gap-1 border-b border-rule bg-sheet py-2 pr-2 pl-5">
+      <div className="sticky top-0 z-10 flex items-center gap-1 border-b border-rule bg-lift py-2 pr-2 pl-5">
         <div className="min-w-0 flex-1">
           <h2 id="demo-guide-title" className="text-base font-semibold text-ink">Guided demo</h2>
           <p className="text-[13px] text-ink-faint">
@@ -251,7 +252,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
             setCollapsed(true);
             requestAnimationFrame(() => expandBtn.current?.focus());
           }}
-          className="grid size-10 place-items-center rounded-lg text-ink-soft hover:bg-lift hover:text-ink"
+          className="grid size-10 place-items-center rounded-full text-ink-soft hover:bg-veil hover:text-ink"
           aria-label="Minimise the guided demo"
         >
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden focusable="false">
@@ -261,7 +262,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
         <button
           type="button"
           onClick={close}
-          className="grid size-10 place-items-center rounded-lg text-ink-soft hover:bg-lift hover:text-ink"
+          className="grid size-10 place-items-center rounded-full text-ink-soft hover:bg-veil hover:text-ink"
           aria-label="Close the guided demo"
         >
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden focusable="false">
@@ -281,7 +282,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
           aria-valuetext={`Step ${step + 1} of ${STEPS.length}: ${s.title}`}
         >
           {STEPS.map((_, i) => (
-            <span key={i} className={`h-1 flex-1 rounded-full ${i < step ? "bg-ink" : i === step ? "bg-seal" : "bg-lift"}`} />
+            <span key={i} className={`h-[3px] flex-1 rounded-full ${i < step ? "bg-ink" : i === step ? "bg-intaglio" : "bg-veil-2"}`} />
           ))}
         </div>
 
@@ -294,7 +295,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
         {s.receipts && (
           <div className="mt-3 space-y-2">
             {RECEIPTS.map((r) => (
-              <details key={r.label} className="rounded-lg border border-rule bg-rail">
+              <details key={r.label} className="rounded-[10px] border border-rule bg-card">
                 <summary className="flex min-h-[44px] cursor-pointer items-center px-3 text-sm text-ink">Show the {r.label}</summary>
                 <pre className="m-0 overflow-x-auto px-3 pb-2 font-mono text-[13px] leading-relaxed text-ink-soft">{r.text}</pre>
                 <div className="px-3 pb-3">
@@ -325,14 +326,14 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
                 type="button"
                 onClick={() => setStep(i)}
                 aria-current={i === step ? "step" : undefined}
-                className={`flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-2 text-left hover:bg-lift ${
+                className={`flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-2 text-left hover:bg-veil ${
                   i === step ? "font-semibold text-ink" : "text-ink-soft"
                 }`}
               >
                 <span
                   aria-hidden
                   className={`grid size-5 flex-none place-items-center rounded-full text-[0.7rem] ${
-                    i < step ? "bg-ink text-white" : i === step ? "border border-seal text-seal" : "border border-edge"
+                    i < step ? "bg-ink text-paper" : i === step ? "border border-intaglio text-intaglio" : "border border-edge"
                   }`}
                 >
                   {i < step ? "✓" : i + 1}

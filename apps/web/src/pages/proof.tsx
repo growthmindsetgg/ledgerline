@@ -11,14 +11,14 @@ import { Site } from "../components/landing/site";
 export function Proof() {
   return (
     <Site>
-      <div className="mx-auto max-w-[1120px] px-5 pt-12 pb-20 sm:px-6 lg:pt-16">
-        <h1 className="text-[clamp(2rem,4vw,2.75rem)] leading-[1.08] font-[660] tracking-[-0.035em]">On-chain proof</h1>
+      <div className="mx-auto max-w-[1200px] px-5 pt-12 pb-20 sm:px-6 lg:pt-16">
+        <h1 className="text-[clamp(2rem,4vw,2.75rem)] leading-[1.08] font-medium tracking-[-0.03em]">On-chain proof</h1>
         <p className="mt-3 max-w-[60ch] text-ink-soft">
           One end-to-end run of <code>pnpm judge</code> on Stellar testnet, 17 Dec 2026. <Ext href={DOCS.judgeRun}>Every hash from the run</Ext>
         </p>
 
         {/* Every figure from README.md or deployments/judge-run.json */}
-        <ul className="m-0 mt-10 grid list-none grid-cols-1 gap-px overflow-hidden rounded-xl border border-rule bg-rule p-0 sm:grid-cols-2 lg:grid-cols-4">
+        <ul className="m-0 mt-10 grid list-none grid-cols-1 gap-px overflow-hidden rounded-[14px] border border-rule bg-rule p-0 sm:grid-cols-2 lg:grid-cols-4">
           <Fact figure="27" text="testnet transactions in one end-to-end run, finished in 234 s" />
           <Fact figure="~15 s" text="to prove and send a confidential payment, in your browser tab" />
           <Fact figure="~10 s" text="to register a private account, with the proof made on your device" />
@@ -42,13 +42,13 @@ export function Proof() {
         </Block>
 
         <Block title="What the chain shows">
-          <div className="table-wrap overflow-hidden rounded-xl border border-rule">
+          <div className="table-wrap surface overflow-hidden rounded-[14px]">
             <table className="w-full min-w-[34rem] border-collapse text-[0.9375rem]">
               <caption className="sr-only">Who can read each kind of information, from docs/SECURITY.md</caption>
               <thead>
                 <tr>
                   {["Information", "On Stellar", "Who can read it"].map((h) => (
-                    <th key={h} scope="col" className="bg-rail px-4 py-2.5 text-left text-xs font-medium text-ink-faint">
+                    <th key={h} scope="col" className="px-4 py-2.5 text-left text-xs font-medium text-ink-soft">
                       {h}
                     </th>
                   ))}
@@ -99,7 +99,7 @@ export function Proof() {
 function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mt-16">
-      <h2 className="mb-5 text-[1.35rem] font-[640] tracking-[-0.02em]">{title}</h2>
+      <h2 className="mb-5 text-[1.35rem] font-semibold tracking-[-0.02em]">{title}</h2>
       {children}
     </section>
   );
@@ -116,8 +116,8 @@ function Shot({ title, children }: { title: string; children: ReactNode }) {
 
 function Fact({ figure, text, small, children }: { figure: string; text: string; small?: boolean; children?: ReactNode }) {
   return (
-    <li className="bg-sheet px-5 py-6">
-      <p className={`font-[640] tracking-[-0.02em] text-ink tabular-nums ${small ? "text-[1.35rem] leading-[2.4rem]" : "text-[1.75rem] leading-[2.4rem]"}`}>{figure}</p>
+    <li className="bg-card px-5 py-6">
+      <p className={`font-medium tracking-[-0.02em] text-ink tabular-nums ${small ? "text-[1.35rem] leading-[2.4rem]" : "text-[1.75rem] leading-[2.4rem]"}`}>{figure}</p>
       <p className="mt-1 text-sm text-ink-soft">{text}</p>
       {children ? <p className="mt-1 text-[13px]">{children}</p> : null}
     </li>

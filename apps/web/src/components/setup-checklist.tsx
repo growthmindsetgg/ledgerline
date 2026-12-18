@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { ArrowRight, Check } from "lucide-react";
 import type { Balances } from "@ledgerline/core";
+import { buttonCls } from "./ui";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 
@@ -15,35 +17,45 @@ interface Task {
 
 interface RunLite { items: { status: string }[] }
 
+export interface SetupState {
+  tasks: Task[];
+  doneCount: number;
+  /** The next step to take, once its state is known. */
+  next: Task | undefined;
+  /** True once some step is known to be undone: setup is incomplete and the progress shows. */
+  incomplete: boolean;
+}
+
 /**
- * Owner's getting-started checklist on Home. Every done-state comes from data
- * the app already has: the membership, decrypted balances, the expense
- * operator's on-chain allowance, members, and pay runs.
+ * Owner's getting-started steps. Every done-state comes from data the app
+ * already has: the membership, decrypted balances, the expense operator's
+ * on-chain allowance, members, and pay runs.
  *
  * Pass `balances` when the page already decrypts them (Home does), so the
- * wallet is not synced twice; without the prop the checklist reads them itself.
+ * wallet is not synced twice; without it the hook reads them itself. Nothing
+ * is fetched unless the person is the owner.
  */
-export function SetupChecklist(props: { balances?: Balances | null }) {
+export function useSetupTasks(props: { balances?: Balances | null } = {}): SetupState | null {
   const { workspace, wallet } = useSession();
   const provided = "balances" in props;
+  const owner = workspace?.me.role === "owner";
   const [ownBalances, setOwnBalances] = useState<Balances | null>(null);
   const [allowanceLive, setAllowanceLive] = useState<boolean | undefined>(undefined);
   const [members, setMembers] = useState<number | undefined>(undefined);
   const [paidRun, setPaidRun] = useState<boolean | undefined>(undefined);
-  const [open, setOpen] = useState(false);
 
-  const wsId = workspace?.id;
+  const wsId = owner ? workspace?.id : undefined;
   const registered = workspace?.me.onchain_status === "registered";
-  const expenseOperator = workspace?.expenseOperator;
+  const expenseOperator = owner ? workspace?.expenseOperator : undefined;
 
   useEffect(() => {
-    if (provided || !wallet || !registered) return;
+    if (provided || !owner || !wallet || !registered) return;
     let live = true;
     wallet.balances().then((b) => live && setOwnBalances(b), () => {});
     return () => {
       live = false;
     };
-  }, [provided, wallet, registered]);
+  }, [provided, owner, wallet, registered]);
 
   useEffect(() => {
     if (!wallet || !expenseOperator) return;
@@ -78,7 +90,7 @@ export function SetupChecklist(props: { balances?: Balances | null }) {
     };
   }, [wsId]);
 
-  if (!workspace || workspace.me.role !== "owner") return null;
+  if (!workspace || !owner) return null;
 
   const balances = provided ? props.balances : ownBalances;
   const confidential = balances ? balances.spendable + balances.receiving : undefined;
@@ -89,60 +101,61 @@ export function SetupChecklist(props: { balances?: Balances | null }) {
   else if (confidential !== undefined) funded = confidential > 0n;
 
   const tasks: Task[] = [
-    {
-      key: "company",
-      title: "Create the company",
-      done: true,
-    },
-    {
-      key: "wallet",
-      title: "Set up your private wallet",
-      done: registered,
-      to: "/setup",
-      cta: "Set up wallet",
-    },
-    {
-      key: "fund",
-      title: "Fund the treasury",
-      done: funded,
-      to: "/treasury",
-      cta: "Fund treasury",
-    },
-    {
-      key: "allowance",
-      title: "Give the expense operator an allowance",
-      done: allowanceLive,
-      to: "/treasury",
-      cta: "Grant allowance",
-    },
-    {
-      key: "team",
-      title: "Invite your team and your auditor",
-      done: members === undefined ? undefined : members > 1,
-      to: "/people",
-      cta: "Invite people",
-    },
-    {
-      key: "payroll",
-      title: "Run your first payroll",
-      done: paidRun,
-      to: "/payroll",
-      cta: "Run payroll",
-    },
+    { key: "company", title: "Create the company", done: true },
+    { key: "wallet", title: "Set up your private wallet", done: registered, to: "/setup", cta: "Set up wallet" },
+    { key: "fund", title: "Fund the treasury", done: funded, to: "/treasury", cta: "Fund treasury" },
+    { key: "allowance", title: "Give the expense operator an allowance", done: allowanceLive, to: "/treasury", cta: "Grant allowance" },
+    { key: "team", title: "Invite your team and your auditor", done: members === undefined ? undefined : members > 1, to: "/people", cta: "Invite people" },
+    { key: "payroll", title: "Run your first payroll", done: paidRun, to: "/payroll", cta: "Run payroll" },
   ];
 
   const doneCount = tasks.filter((t) => t.done === true).length;
-  // The next step to take: the first one not done, once its state is known.
   const firstOpen = tasks.find((t) => t.done !== true);
-  // Shown only once some step is known to be undone, so a set-up owner never sees it flash; nothing once all are done.
-  if (!tasks.some((t) => t.done === false)) return null;
-  const next = firstOpen?.done === false ? firstOpen : undefined;
+  return {
+    tasks,
+    doneCount,
+    next: firstOpen?.done === false ? firstOpen : undefined,
+    // Shown only once some step is known to be undone, so a set-up owner never sees it flash; nothing once all are done.
+    incomplete: tasks.some((t) => t.done === false),
+  };
+}
 
+const SHORT: Record<string, string> = {
+  company: "Company created",
+  wallet: "Private wallet",
+  fund: "Fund treasury",
+  allowance: "Expense allowance",
+  team: "Invite team",
+  payroll: "First payroll",
+};
+
+/**
+ * The setup progress, the hero of a new company's Overview: six segments
+ * (done in ink, the next step in yellow, upcoming faint), "N of 6 done", and
+ * one button for the next step. Every open step's name links to its page.
+ */
+export function SetupProgress({ setup }: { setup: SetupState }) {
+  const { workspace } = useSession();
+  const { tasks, doneCount, next } = setup;
+  if (!workspace) return null;
   return (
-    <section aria-labelledby="setup-title" className="surface mb-8 rounded-xl px-5 py-5 sm:px-6">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 id="setup-title" className="text-base font-semibold text-ink">Set up {workspace.name}</h2>
-        <span className="text-sm text-ink-soft tabular-nums">{doneCount} of {tasks.length} done</span>
+    <section aria-labelledby="setup-title" className="surface rounded-[14px] p-5 sm:p-6 min-[1600px]:p-7">
+      <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
+        <div className="min-w-0">
+          <h2 id="setup-title" className="text-lg leading-7 font-semibold tracking-[-0.015em] text-ink sm:text-xl">
+            Set up {workspace.name}
+          </h2>
+          <p className="mt-1 text-sm text-ink-soft">
+            <span className="font-medium text-ink tabular-nums">{doneCount} of {tasks.length} done.</span>{" "}
+            {next ? <>Next: {next.title.charAt(0).toLowerCase() + next.title.slice(1)}.</> : "Checking your progress…"}
+          </p>
+        </div>
+        {next?.to ? (
+          <Link to={next.to} className={`${buttonCls("primary")} min-h-11 w-full px-5 sm:min-h-10 sm:w-auto`}>
+            {next.cta}
+            <ArrowRight className="size-4" aria-hidden />
+          </Link>
+        ) : null}
       </div>
       <div
         role="progressbar"
@@ -151,71 +164,49 @@ export function SetupChecklist(props: { balances?: Balances | null }) {
         aria-valuemax={tasks.length}
         aria-valuenow={doneCount}
         aria-valuetext={`${doneCount} of ${tasks.length} done`}
-        className="mt-3 h-1 overflow-hidden rounded-full bg-lift"
+        className="mt-6 grid grid-cols-6 gap-2"
       >
-        <span className="block h-full rounded-full bg-seal transition-[width] duration-500" style={{ width: `${(doneCount / tasks.length) * 100}%` }} />
+        {tasks.map((t) => {
+          const isNext = t.key === next?.key;
+          return (
+            <span
+              key={t.key}
+              className={`h-[3px] rounded-full transition-colors duration-500 ${t.done === true ? "bg-ink" : isNext ? "bg-intaglio" : "bg-veil-2"}`}
+            />
+          );
+        })}
       </div>
-      <div className="mt-4 flex min-h-10 flex-wrap items-center justify-between gap-3">
-        <p className="text-[0.95rem] text-ink">
-          <span className="text-ink-soft">Next: </span>
-          {next ? next.title : "Checking…"}
-        </p>
-        {next?.to ? (
-          <Link
-            to={next.to}
-            className="inline-flex min-h-10 items-center justify-center rounded-lg bg-intaglio px-3.5 text-sm font-medium whitespace-nowrap text-white shadow-[0_1px_2px_rgb(20_22_26/0.2)] transition-colors hover:bg-intaglio-deep"
-          >
-            {next.cta}
-          </Link>
-        ) : null}
-      </div>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls="setup-steps"
-        onClick={() => setOpen((o) => !o)}
-        className="mt-2 -ml-1 inline-flex min-h-9 items-center rounded-lg px-1 text-sm text-ink-soft hover:text-ink"
-      >
-        {open ? "Hide steps" : "Show all steps"}
-      </button>
-      {open && (
-        <ol id="setup-steps" className="m-0 mt-2 list-none p-0">
-          {tasks.map((t) => {
-            const isNext = t.key === next?.key;
-            return (
-              <li key={t.key} className="grid grid-cols-[1.5rem_1fr] items-center gap-x-3 gap-y-2 border-t border-rule py-2.5 sm:grid-cols-[1.5rem_1fr_auto]">
-                <span
-                  aria-hidden
-                  className={`mt-0.5 grid size-5 place-items-center rounded-full text-[11px] ${
-                    t.done === true
-                      ? "bg-ok text-white"
-                      : isNext
-                        ? "border-[1.5px] border-seal"
-                        : t.done === undefined
-                          ? "border-[1.5px] border-dashed border-edge"
-                          : "border-[1.5px] border-edge"
-                  }`}
-                >
-                  {t.done === true ? "\u2713" : null}
+      <ol className="m-0 mt-3 hidden list-none grid-cols-6 gap-2 p-0 md:grid">
+        {tasks.map((t) => {
+          const isNext = t.key === next?.key;
+          const state = t.done === true ? "Done" : isNext ? "Next" : t.done === undefined ? "Checking" : "To do";
+          const label = SHORT[t.key] ?? t.title;
+          return (
+            <li key={t.key} className="min-w-0">
+              {t.done === false && t.to ? (
+                <Link to={t.to} className="block truncate text-[13px] font-medium text-ink hover:underline" title={t.title}>
+                  {label}
+                </Link>
+              ) : (
+                <span className={`block truncate text-[13px] font-medium ${t.done ? "text-ink-soft" : "text-ink"}`} title={t.title}>
+                  {label}
                 </span>
-                <div className="min-w-0">
-                  <h3 className={`text-sm font-medium ${t.done ? "text-ink-faint line-through decoration-ink-faint/50" : "text-ink"}`}>
-                    {t.title}
-                    <span className="sr-only">{t.done === true ? ", done" : t.done === undefined ? ", checking" : ", to do"}</span>
-                  </h3>
-                </div>
-                {t.done === false && t.to && !isNext ? (
-                  <div className="col-start-2 sm:col-start-3 sm:row-start-1">
-                    <Link to={t.to} className="inline-flex min-h-9 items-center rounded-lg border border-[#d5d8dd] bg-sheet px-3 text-sm whitespace-nowrap text-ink hover:bg-lift">
-                      {t.cta}
-                    </Link>
-                  </div>
-                ) : null}
-              </li>
-            );
-          })}
-        </ol>
-      )}
+              )}
+              <span className={`mt-0.5 flex items-center gap-1 text-xs ${isNext ? "text-ink" : "text-ink-faint"}`}>
+                {t.done === true ? <Check className="size-3" aria-hidden /> : null}
+                {state}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
     </section>
   );
+}
+
+/** The checklist on its own (kept for any page that shows it without the Overview). */
+export function SetupChecklist(props: { balances?: Balances | null }) {
+  const setup = useSetupTasks(props);
+  if (!setup?.incomplete) return null;
+  return <SetupProgress setup={setup} />;
 }

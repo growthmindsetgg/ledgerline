@@ -15,7 +15,7 @@ const ICONS: Record<string, ReactNode> = {
 /** A 16px line icon, keyed by the page path it stands for. */
 export function Icon({ name, className = "size-4" }: { name: string; className?: string }) {
   return (
-    <svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden focusable="false">
+    <svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden focusable="false">
       {ICONS[name]}
     </svg>
   );

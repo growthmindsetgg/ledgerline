@@ -48,8 +48,8 @@ export function WalletPicker({ onConnected, busyLabel = "Connecting…" }: { onC
 
   return (
     <div>
-      <ul className="surface overflow-hidden rounded-xl">
-        {visible.map((w) => {
+      <ul className="surface overflow-hidden rounded-[14px]">
+        {visible.map((w, i) => {
           const installed = found?.[w.id];
           return (
             <li key={w.id} className="flex items-center gap-3 px-4 py-3 [&+li]:border-t [&+li]:border-rule">
@@ -64,11 +64,11 @@ export function WalletPicker({ onConnected, busyLabel = "Connecting…" }: { onC
               {found === null ? (
                 <span className="text-xs text-ink-soft">Checking…</span>
               ) : installed ? (
-                <Button className="min-h-11" busy={busy === w.id} disabled={!!busy} onClick={() => void connect(w)}>
+                <Button variant={i === 0 ? "primary" : "quiet"} className="min-h-10" busy={busy === w.id} disabled={!!busy} onClick={() => void connect(w)}>
                   {busy === w.id ? busyLabel : "Connect"}
                 </Button>
               ) : w.url ? (
-                <a className="min-h-10 content-center rounded-lg px-3 text-sm text-ink-soft hover:bg-lift hover:text-ink" href={w.url} target="_blank" rel="noreferrer">
+                <a className="min-h-10 content-center rounded-full px-3.5 text-sm text-ink-soft hover:bg-veil hover:text-ink" href={w.url} target="_blank" rel="noreferrer">
                   Install
                 </a>
               ) : null}
