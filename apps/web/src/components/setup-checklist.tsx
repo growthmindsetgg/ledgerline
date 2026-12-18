@@ -7,7 +7,6 @@ import { useSession } from "../lib/session";
 interface Task {
   key: string;
   title: string;
-  detail: string;
   /** undefined while the signal is still loading. */
   done: boolean | undefined;
   to?: string;
@@ -88,19 +87,16 @@ export function SetupChecklist(props: { balances?: Balances | null }) {
   if (!registered) funded = false;
   else if (allowanceLive === true) funded = true;
   else if (confidential !== undefined) funded = confidential > 0n;
-  const publicOnly = !!balances && confidential === 0n && (balances.publicBalance ?? 0n) > 0n;
 
   const tasks: Task[] = [
     {
       key: "company",
       title: "Create the company",
-      detail: "Token and allowlist deployed through the factory; auditor key created in your browser.",
       done: true,
     },
     {
       key: "wallet",
       title: "Set up your private wallet",
-      detail: "Trustline, allowlist, then registration on the company token with a proof made in this tab; the registration takes about 10 seconds.",
       done: registered,
       to: "/setup",
       cta: "Set up wallet",
@@ -108,9 +104,6 @@ export function SetupChecklist(props: { balances?: Balances | null }) {
     {
       key: "fund",
       title: "Fund the treasury",
-      detail: publicOnly
-        ? "You have public tUSDC. Wrap it into the confidential balance to finish this step."
-        : "Get test dollars from the faucet, then wrap them into the confidential balance. The wrapped amount is public; the balance after it is not.",
       done: funded,
       to: "/treasury",
       cta: "Fund treasury",
@@ -118,7 +111,6 @@ export function SetupChecklist(props: { balances?: Balances | null }) {
     {
       key: "allowance",
       title: "Give the expense operator an allowance",
-      detail: "Approved small claims are paid from it automatically, never beyond it. The token contract enforces the cap and the expiry.",
       done: allowanceLive,
       to: "/treasury",
       cta: "Grant allowance",
@@ -126,7 +118,6 @@ export function SetupChecklist(props: { balances?: Balances | null }) {
     {
       key: "team",
       title: "Invite your team and your auditor",
-      detail: "Create an invite link per person. The auditor's link carries their key after the #, which browsers never send to a server.",
       done: members === undefined ? undefined : members > 1,
       to: "/people",
       cta: "Invite people",
@@ -134,7 +125,6 @@ export function SetupChecklist(props: { balances?: Balances | null }) {
     {
       key: "payroll",
       title: "Run your first payroll",
-      detail: "Add someone's salary on People, then prepare a pay run and pay it from the treasury or with the payroll operator.",
       done: paidRun,
       to: "/payroll",
       cta: "Run payroll",
@@ -149,7 +139,7 @@ export function SetupChecklist(props: { balances?: Balances | null }) {
   const next = firstOpen?.done === false ? firstOpen : undefined;
 
   return (
-    <section aria-labelledby="setup-title" className="surface mb-10 rounded-2xl px-5 py-5 sm:px-6">
+    <section aria-labelledby="setup-title" className="surface mb-8 rounded-xl px-5 py-5 sm:px-6">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 id="setup-title" className="text-base font-semibold text-ink">Set up {workspace.name}</h2>
         <span className="text-sm text-ink-soft tabular-nums">{doneCount} of {tasks.length} done</span>
@@ -163,7 +153,7 @@ export function SetupChecklist(props: { balances?: Balances | null }) {
         aria-valuetext={`${doneCount} of ${tasks.length} done`}
         className="mt-3 h-1 overflow-hidden rounded-full bg-lift"
       >
-        <span className="block h-full rounded-full bg-intaglio transition-[width] duration-500" style={{ width: `${(doneCount / tasks.length) * 100}%` }} />
+        <span className="block h-full rounded-full bg-seal transition-[width] duration-500" style={{ width: `${(doneCount / tasks.length) * 100}%` }} />
       </div>
       <div className="mt-4 flex min-h-10 flex-wrap items-center justify-between gap-3">
         <p className="text-[0.95rem] text-ink">
@@ -173,7 +163,7 @@ export function SetupChecklist(props: { balances?: Balances | null }) {
         {next?.to ? (
           <Link
             to={next.to}
-            className="inline-flex min-h-10 items-center justify-center rounded-lg bg-intaglio px-4 text-sm font-semibold whitespace-nowrap text-[#1a1405] transition-colors hover:bg-intaglio-deep"
+            className="inline-flex min-h-10 items-center justify-center rounded-lg bg-intaglio px-3.5 text-sm font-medium whitespace-nowrap text-white shadow-[0_1px_2px_rgb(20_22_26/0.2)] transition-colors hover:bg-intaglio-deep"
           >
             {next.cta}
           </Link>
@@ -193,14 +183,14 @@ export function SetupChecklist(props: { balances?: Balances | null }) {
           {tasks.map((t) => {
             const isNext = t.key === next?.key;
             return (
-              <li key={t.key} className="grid grid-cols-[1.5rem_1fr] items-start gap-x-3 gap-y-2 border-t border-rule/70 py-3.5 sm:grid-cols-[1.5rem_1fr_auto]">
+              <li key={t.key} className="grid grid-cols-[1.5rem_1fr] items-center gap-x-3 gap-y-2 border-t border-rule py-2.5 sm:grid-cols-[1.5rem_1fr_auto]">
                 <span
                   aria-hidden
                   className={`mt-0.5 grid size-5 place-items-center rounded-full text-[11px] ${
                     t.done === true
-                      ? "bg-ok text-paper"
+                      ? "bg-ok text-white"
                       : isNext
-                        ? "border-[1.5px] border-intaglio"
+                        ? "border-[1.5px] border-seal"
                         : t.done === undefined
                           ? "border-[1.5px] border-dashed border-edge"
                           : "border-[1.5px] border-edge"
@@ -209,15 +199,14 @@ export function SetupChecklist(props: { balances?: Balances | null }) {
                   {t.done === true ? "\u2713" : null}
                 </span>
                 <div className="min-w-0">
-                  <h3 className={`text-sm font-medium ${t.done ? "text-ink-soft" : "text-ink"}`}>
+                  <h3 className={`text-sm font-medium ${t.done ? "text-ink-faint line-through decoration-ink-faint/50" : "text-ink"}`}>
                     {t.title}
                     <span className="sr-only">{t.done === true ? ", done" : t.done === undefined ? ", checking" : ", to do"}</span>
                   </h3>
-                  <p className="mt-1 max-w-[62ch] text-sm text-ink-soft">{t.detail}</p>
                 </div>
                 {t.done === false && t.to && !isNext ? (
                   <div className="col-start-2 sm:col-start-3 sm:row-start-1">
-                    <Link to={t.to} className="inline-flex min-h-9 items-center rounded-lg border border-edge px-3 text-sm whitespace-nowrap text-ink hover:border-ink-soft hover:bg-lift">
+                    <Link to={t.to} className="inline-flex min-h-9 items-center rounded-lg border border-[#d5d8dd] bg-sheet px-3 text-sm whitespace-nowrap text-ink hover:bg-lift">
                       {t.cta}
                     </Link>
                   </div>

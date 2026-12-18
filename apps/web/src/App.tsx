@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { Wordmark } from "./components/brand";
 import { DemoGuide } from "./components/demo-guide";
+import { Icon } from "./components/icons";
 import { Button, Info, Notice, shortAddr, useAction } from "./components/ui";
 import { listIdentities } from "./lib/identity";
 import { useSession, type Role } from "./lib/session";
@@ -12,6 +13,7 @@ import { Landing } from "./pages/landing";
 import { Treasury, Wallet } from "./pages/money";
 import { CreateWorkspace, Join, WalletSetup, Welcome } from "./pages/onboarding";
 import { Payroll } from "./pages/payroll";
+import { Proof } from "./pages/proof";
 import { People } from "./pages/people";
 import { Reports } from "./pages/reports";
 
@@ -31,7 +33,7 @@ export function App() {
   if (!ready)
     return (
       <div className="flex min-h-screen items-center justify-center gap-3 text-ink-soft">
-        <span className="size-3 animate-spin rounded-full border-2 border-intaglio border-t-transparent" aria-hidden />
+        <span className="size-3 animate-spin rounded-full border-2 border-ink-soft border-t-transparent" aria-hidden />
         Loading…
       </div>
     );
@@ -43,14 +45,13 @@ export function App() {
           <>
             <h1>Can't reach the Ledgerline server</h1>
             <p className="mt-2 text-ink-soft">
-              The API did not answer ({loadError.message}). If you just started it, it may still be deploying or connecting to Stellar testnet. Start it with{" "}
-              <code>pnpm dev:api</code>, then try again.
+              {loadError.message}. Start it with <code>pnpm dev:api</code> and try again.
             </p>
           </>
         ) : (
           <>
             <h1>Couldn't sign in</h1>
-            <p className="mt-2 text-ink-soft">The server refused the sign-in: {loadError.message}.</p>
+            <p className="mt-2 text-ink-soft">{loadError.message}.</p>
           </>
         )}
         <Button className="mt-6" onClick={() => location.reload()}>Try again</Button>
@@ -60,6 +61,7 @@ export function App() {
     <Routes>
       <Route path="/join/:code" element={<Join />} />
       <Route path="/about" element={<Landing />} />
+      <Route path="/proof" element={<Proof />} />
       {!identity ? (
         <>
           <Route path="/" element={<Landing />} />
@@ -105,7 +107,7 @@ function NoWorkspace() {
 }
 
 const railSelect =
-  "w-full rounded-lg border border-edge bg-[#0d1430] px-2.5 py-1.5 text-ink hover:border-ink-soft focus:border-intaglio focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-intaglio";
+  "w-full rounded-lg border border-edge bg-sheet px-2.5 py-1.5 font-medium text-ink hover:border-ink-soft focus:border-seal focus:outline-none";
 
 function Shell({ children }: { children: React.ReactNode }) {
   const { identity, workspace, memberships, switchIdentity, openWorkspace } = useSession();
@@ -113,14 +115,14 @@ function Shell({ children }: { children: React.ReactNode }) {
   const role = workspace?.me.role;
   const [guided, setGuided] = useState(() => localStorage.getItem("ledgerline.guided") === "1");
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[16rem_1fr]">
-      <aside className="relative flex flex-col border-b border-rule bg-rail md:sticky md:top-0 md:h-screen md:overflow-y-auto md:border-r md:border-b-0">
-        <div className="px-5 pt-5 pb-4">
-          <Wordmark />
+    <div className="min-h-screen md:grid md:grid-cols-[15rem_1fr]">
+      <aside className="relative z-20 flex flex-col border-b border-rule bg-rail md:sticky md:top-0 md:h-screen md:overflow-y-auto md:border-r md:border-b-0">
+        <div className="px-4 pt-4 pb-3 md:px-4 md:pt-5">
+          <div className="flex min-h-10 items-center px-1"><Wordmark /></div>
           {memberships.length > 0 && (
             <select
               aria-label="Workspace"
-              className={`${railSelect} mt-4 text-sm`}
+              className={`${railSelect} mt-3 text-sm md:mt-4`}
               value={workspace?.id ?? ""}
               onChange={async (e) => {
                 if (e.target.value === "__new") {
@@ -132,31 +134,32 @@ function Shell({ children }: { children: React.ReactNode }) {
                 }
               }}
             >
-              {memberships.map((m) => <option key={m.workspace_id} value={m.workspace_id}>{m.name} ({m.role})</option>)}
+              {memberships.map((m) => <option key={m.workspace_id} value={m.workspace_id}>{m.name}</option>)}
               <option value="__new">New company…</option>
             </select>
           )}
         </div>
         {role && (
-          <nav className="nav-track flex gap-1 overflow-x-auto px-3 pb-3 [scrollbar-width:none] md:mt-2 md:flex-col md:gap-0.5 md:overflow-visible">
+          <nav className="flex gap-1 overflow-x-auto px-3 pb-3 [scrollbar-width:none] md:mt-1 md:flex-col md:gap-px md:overflow-visible">
             {NAV.filter((n) => (workspace?.me.status === "offboarding" ? ["/", "/wallet"].includes(n.to) : n.roles.includes(role))).map((n) => (
               <NavLink
                 key={n.to}
                 to={n.to}
                 end={n.to === "/"}
                 className={({ isActive }) =>
-                  `nav-link flex items-center gap-3 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm transition-colors md:py-2 ${
-                    isActive ? "bg-lift/70 font-medium text-ink" : "text-ink-soft hover:bg-lift/40 hover:text-ink"
+                  `nav-link flex min-h-9 items-center gap-2.5 whitespace-nowrap rounded-md px-2.5 text-sm transition-colors ${
+                    isActive ? "bg-[#e9ebef] font-medium text-ink" : "text-ink-soft hover:bg-lift hover:text-ink"
                   }`
                 }
               >
-                <span className="nav-node" aria-hidden />
+                <Icon name={n.to} className="nav-icon size-4 shrink-0 text-ink-faint" />
                 {n.label}
               </NavLink>
             ))}
           </nav>
         )}
-        <div className="mt-auto px-3 py-3">
+        {/* On phones the person menu sits top right, beside the wordmark; on wider screens at the foot of the sidebar. */}
+        <div className="absolute top-4 right-3 md:static md:mt-auto md:border-t md:border-rule md:px-3 md:py-3">
           <AccountMenu
             onSwitch={async (pk) => {
               await switchIdentity(pk);
@@ -170,13 +173,12 @@ function Shell({ children }: { children: React.ReactNode }) {
           />
         </div>
       </aside>
-      <main className="min-w-0 px-5 py-8 md:px-12 md:py-12">
-        <div className="mx-auto max-w-5xl">
+      <main className={`min-w-0 px-5 py-7 md:px-10 md:py-10 ${guided ? "pb-24 md:pb-24" : ""}`}>
+        <div className="mx-auto max-w-[66rem]">
           {workspace?.me.status === "offboarding" && (
             <div className="mb-6">
               <Notice>
-                You were offboarded from {workspace.name}. Your balance is still yours: unwrap it from My wallet before the owner closes your
-                account, after which the token no longer lets this account move funds.
+                You were offboarded from {workspace.name}. Withdraw your balance from My wallet before the owner closes your account.
               </Notice>
             </div>
           )}
@@ -206,7 +208,7 @@ function WalletGate({ children }: { children: React.ReactNode }) {
   const registered = workspace.me.onchain_status === "registered";
   return (
     <div className="max-w-xl">
-      <h1 className="flex items-center gap-2 text-3xl">
+      <h1 className="flex items-center gap-1.5">
         Unlock your private balance
         <Info label="Why sign?">
           Amounts on {workspace.name}'s token are encrypted. Your keys for it are derived from one message signature from your wallet, kept in memory on
@@ -214,7 +216,7 @@ function WalletGate({ children }: { children: React.ReactNode }) {
           {registered ? "" : " This first time your wallet is asked twice, to check it signs consistently before the keys are registered on chain."}
         </Info>
       </h1>
-      <p className="mt-3 text-ink-soft">{registered ? "Approve one message in your wallet." : "Approve the same message twice in your wallet."}</p>
+      <p className="mt-1 text-sm text-ink-soft">{registered ? "Approve one message in your wallet." : "Approve the same message twice in your wallet."}</p>
       <Button className="mt-6 min-h-11" busy={unlock.busy} onClick={() => unlock.run()}>Sign with your wallet</Button>
       {unlock.error && <div className="mt-4"><Notice tone="error">{unlock.error}</Notice></div>}
     </div>
@@ -247,13 +249,13 @@ function AccountMenu({ onSwitch, onAdd }: { onSwitch: (pk: string) => Promise<vo
   return (
     <div ref={ref} className="relative">
       {open && (
-        <div role="menu" aria-label="Switch person" className="pop absolute bottom-full left-0 z-30 mb-2 w-full min-w-56 overflow-hidden rounded-xl border border-rule bg-lift p-1.5 shadow-[0_18px_50px_-12px_rgb(0_0_0/0.7)]">
+        <div role="menu" aria-label="Switch person" className="pop absolute top-full right-0 z-30 mt-2 w-64 overflow-hidden rounded-xl border border-rule bg-sheet p-1.5 shadow-[0_12px_32px_-8px_rgb(20_22_26/0.2)] md:top-auto md:right-auto md:bottom-full md:left-0 md:mt-0 md:mb-2 md:w-full">
           {people.map((p) => (
             <button
               key={p.publicKey}
               role="menuitemradio"
               aria-checked={p.publicKey === identity.publicKey}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-sheet"
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-lift"
               onClick={async () => {
                 setOpen(false);
                 if (p.publicKey !== identity.publicKey) await onSwitch(p.publicKey);
@@ -262,11 +264,11 @@ function AccountMenu({ onSwitch, onAdd }: { onSwitch: (pk: string) => Promise<vo
               <Avatar name={p.name} />
               <span className="min-w-0 flex-1 truncate">{p.name}</span>
               <span className="text-xs text-ink-faint tabular-nums">{p.publicKey.slice(-4)}</span>
-              {p.publicKey === identity.publicKey && <span className="size-1.5 rounded-full bg-intaglio" aria-hidden />}
+              {p.publicKey === identity.publicKey && <span className="size-1.5 rounded-full bg-seal" aria-hidden />}
             </button>
           ))}
           <div className="my-1 border-t border-rule" />
-          <button role="menuitem" className="w-full rounded-lg px-2.5 py-2 text-left text-sm text-ink-soft hover:bg-sheet hover:text-ink" onClick={() => { setOpen(false); void onAdd(); }}>
+          <button role="menuitem" className="w-full rounded-lg px-2.5 py-2 text-left text-sm text-ink-soft hover:bg-lift hover:text-ink" onClick={() => { setOpen(false); void onAdd(); }}>
             Add or switch person…
           </button>
         </div>
@@ -276,16 +278,15 @@ function AccountMenu({ onSwitch, onAdd }: { onSwitch: (pk: string) => Promise<vo
         aria-expanded={open}
         aria-label={`Acting as ${identity.name}. Switch person`}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-lift/60"
+        className="flex min-h-10 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-lift md:w-full"
       >
         <Avatar name={identity.name} />
         <span className="min-w-0 flex-1">
-          <span className="block text-[11px] text-ink-faint">Acting as</span>
-          <span className="block truncate text-sm font-medium">{identity.name}</span>
+          <span className="block text-[11px] leading-tight text-ink-faint">Acting as</span>
+          <span className="block max-w-28 truncate text-sm font-medium md:max-w-none">{identity.name}</span>
         </span>
-        <span className="text-right text-[11px] leading-tight text-ink-faint">
-          {kind}
-          <span className="block tabular-nums">{shortAddr(identity.publicKey)}</span>
+        <span className="hidden text-right text-[11px] leading-tight text-ink-faint tabular-nums md:inline" title={`${kind} ${identity.publicKey}`}>
+          {shortAddr(identity.publicKey)}
         </span>
       </button>
     </div>
@@ -294,7 +295,7 @@ function AccountMenu({ onSwitch, onAdd }: { onSwitch: (pk: string) => Promise<vo
 
 function Avatar({ name }: { name: string }) {
   return (
-    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-seal-soft text-xs font-semibold text-seal" aria-hidden>
+    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#e3e6ea] text-xs font-semibold text-ink" aria-hidden>
       {name.trim().charAt(0).toUpperCase()}
     </span>
   );

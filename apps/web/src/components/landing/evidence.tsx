@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 /**
- * Every hash, ID and figure the landing page shows, in one place, so each can
+ * Every hash, ID and figure the /proof page shows, in one place, so each can
  * be checked against its source:
  *   README.md ("Deployed contracts", "Evidence run", "Try it live")
  *   deployments/judge-run.json (the 17 Dec 2026 run of `pnpm judge`)
@@ -47,7 +47,7 @@ export const TX = {
   anchor: "24a71ec265bb874cae58025c8b22fb53fad3f322102d672087ef64cdba343033",
 } as const;
 
-export const linkCls = "text-intaglio underline decoration-intaglio/40 underline-offset-[3px] hover:decoration-intaglio";
+export const linkCls = "text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink";
 
 /** An external link that opens in a new tab and says so to screen readers. */
 export function Ext({ href, children, className = linkCls }: { href: string; children: ReactNode; className?: string }) {
@@ -66,7 +66,7 @@ export function TxHash({ hash, className = "" }: { hash: string; className?: str
       href={explorerTx(hash)}
       target="_blank"
       rel="noreferrer"
-      className={`-my-[13px] inline-block py-[13px] font-mono text-intaglio underline decoration-intaglio/40 underline-offset-[3px] hover:decoration-intaglio ${className}`}
+      className={`-my-[13px] inline-block py-[13px] font-mono text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink ${className}`}
       aria-label={`Transaction ${hash.slice(0, 8)} on stellar.expert (opens in a new tab)`}
     >
       {hash.slice(0, 8)}…

@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { Amount, Button, Card, Field, Info, Input, Notice, PageHeader, Select, Sheet, StatusPill, Tabs, TxLink, inputCls, useAction } from "../components/ui";
+import { Amount, Button, Card, Empty, Field, Info, Input, Notice, PageHeader, Select, Sheet, StatusPill, Tabs, TxLink, inputCls, td, th, useAction } from "../components/ui";
 import { api } from "../lib/api";
 import { can, useSession } from "../lib/session";
 
@@ -69,7 +69,7 @@ export function Expenses() {
         <div className="mb-6">
           <Notice tone={result.status === "rejected" ? "error" : result.status === "approved" ? "ok" : "info"}>
             {result.summary.replace(/\.?$/, ".")}
-            {result.status === "approved" && " The expense operator is paying it now."}
+            {result.status === "approved" && " Paying now."}
           </Notice>
         </div>
       )}
@@ -92,26 +92,17 @@ export function Expenses() {
       )}
 
       {rows.length === 0 ? (
-        <Card>
-          {reviewer && tab === "review" ? (
-            <p className="text-ink-soft">Nothing to review.</p>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <p className="text-ink-soft">{canClaim ? "No claims yet. Upload a receipt to start one." : "No claims yet."}</p>
-              {canClaim && newClaim}
-            </div>
-          )}
-        </Card>
+        reviewer && tab === "review" ? <Empty>Nothing to review.</Empty> : <Empty>No claims yet.</Empty>
       ) : (
         <Card flush className="overflow-x-auto">
-          <table className="w-full min-w-[38rem] border-collapse text-sm">
+          <table className="w-full border-collapse text-sm sm:min-w-[38rem]">
             <thead>
-              <tr className="text-left text-xs font-medium text-ink-faint">
-                <th className="py-3 pr-4 pl-5 font-medium">Vendor</th>
-                <th className="py-3 pr-4 font-medium">Date</th>
-                <th className="py-3 pr-4 font-medium">Category</th>
-                <th className="py-3 pr-4 text-right font-medium">Amount</th>
-                <th className="py-3 pr-5 font-medium">Status</th>
+              <tr>
+                <th className={th}>Vendor</th>
+                <th className={`${th} hidden sm:table-cell`}>Date</th>
+                <th className={`${th} hidden sm:table-cell`}>Category</th>
+                <th className={`${th} text-right`}>Amount</th>
+                <th className={th}>Status</th>
               </tr>
             </thead>
             <tbody>
@@ -156,16 +147,13 @@ export function Expenses() {
           onClose={() => setPolicyOpen(false)}
           title="Spending policy"
           description={
-            <>
-              Limits per category. Set auto-approve to 0 to review everything.
-              <span className="mt-1 flex items-center gap-1">
-                <Info label="How the spending policy works">
+            <span className="inline-flex items-center gap-1">
+              Limits per category.
+              <Info label="How the spending policy works">
                 Claims over a per-claim or monthly limit are rejected outright. Claims under the auto-approve amount that pass every check are paid by
-                  the expense operator without review, within its on-chain allowance. Set auto-approve to 0 to review everything.
-                </Info>
-                <span className="text-xs">How the policy works</span>
-              </span>
-            </>
+                the expense operator without review, within its on-chain allowance. Set auto-approve to 0 to review everything.
+              </Info>
+            </span>
           }
         >
           <PolicyEditor />
@@ -220,7 +208,6 @@ function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: boolean; 
       open={open}
       onClose={close}
       title="New claim"
-      description="Add a receipt, check the fields, then submit."
       footer={
         <>
           <Button type="button" variant="quiet" onClick={close}>Cancel</Button>
@@ -229,8 +216,8 @@ function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: boolean; 
       }
     >
       <form onSubmit={(e) => { e.preventDefault(); void extract.run(); }} className="space-y-4">
-        <Field label="Receipt" hint="Image, PDF or text file, up to 8 MB">
-          <input type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="block w-full text-sm text-ink-soft file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-edge file:bg-lift file:px-3 file:py-1.5 file:text-sm file:text-ink hover:file:border-ink-soft" />
+        <Field label="Receipt" hint="Image, PDF or text, up to 8 MB">
+          <input type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="block w-full text-sm text-ink-soft file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-[#d5d8dd] file:bg-sheet file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-ink hover:file:bg-lift" />
         </Field>
         {showPaste ? (
           <Field label="Receipt text">
@@ -245,7 +232,7 @@ function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: boolean; 
               if (showPaste) setText("");
               setPasteOpen(!showPaste);
             }}
-            className="text-sm text-intaglio underline decoration-intaglio/35 underline-offset-[3px] hover:decoration-intaglio"
+            className="text-sm text-ink-soft underline decoration-ink/30 underline-offset-[3px] hover:text-ink hover:decoration-ink"
           >
             {showPaste ? "Remove pasted text" : "Paste receipt text instead"}
           </button>
@@ -257,14 +244,14 @@ function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: boolean; 
         {x && (
           <div className="space-y-1.5 text-sm">
             <div className="flex flex-wrap items-center gap-2">
-              <span className={`rounded-full px-2 py-0.5 text-xs font-medium tabular-nums ring-1 ring-inset ${x.confidence >= 0.8 ? "bg-ok-soft text-ok ring-ok/25" : "bg-lift text-ink-soft ring-edge/40"}`}>
+              <span className={`rounded-full px-2 py-0.5 text-xs font-medium tabular-nums ${x.confidence >= 0.8 ? "bg-ok-soft text-ok" : "bg-lift text-ink-soft"}`}>
                 {Math.round(x.confidence * 100)}% confidence
               </span>
-              <span className="text-ink-soft">Changing any field sends the claim to a reviewer.</span>
+              <span className="text-xs text-ink-faint">{source}{x.source === "claude" ? ` (${x.model ?? "model"})` : ""}</span>
+              <Info label="About the reading">
+                Changing any field sends the claim to a reviewer.{x.notes ? ` ${x.notes}.` : ""}
+              </Info>
             </div>
-            <p className="text-xs text-ink-faint">
-              {source}{x.source === "claude" ? ` (${x.model ?? "model"})` : ""}.{x.notes ? ` ${x.notes}.` : ""}
-            </p>
             {proposal?.duplicate && <p className="font-medium text-alert">This receipt was already claimed.</p>}
           </div>
         )}
@@ -318,40 +305,49 @@ function ExpenseRow({
 
   return (
     <Fragment>
-      <tr onClick={onToggle} className={`cursor-pointer border-t border-rule/70 transition-colors hover:bg-lift/40 ${open ? "bg-lift/30" : ""}`}>
-        <td className="py-3 pr-4 pl-5">
+      <tr onClick={onToggle} className={`cursor-pointer transition-colors hover:bg-rail ${open ? "bg-rail" : ""}`}>
+        <td className={td}>
           <button
             type="button"
             aria-expanded={open}
             aria-controls={detailsId}
             onClick={(ev) => { ev.stopPropagation(); onToggle(); }}
-            className="text-left font-medium text-ink focus-visible:outline-2 focus-visible:outline-intaglio"
+            className="text-left font-medium text-ink"
           >
             {e.vendor}
           </button>
           {showEmployee && <div className="text-xs text-ink-faint">{e.employee_name}</div>}
+          <div className="text-xs text-ink-faint tabular-nums sm:hidden">{e.expense_date}</div>
         </td>
-        <td className="py-3 pr-4 whitespace-nowrap text-ink-soft tabular-nums">{e.expense_date}</td>
-        <td className="py-3 pr-4 text-ink-soft capitalize">{e.category}</td>
-        <td className="py-3 pr-4 text-right font-medium"><Amount units={e.amount} /></td>
-        <td className="py-3 pr-5"><StatusPill status={e.status} /></td>
+        <td className={`${td} hidden whitespace-nowrap text-ink-soft tabular-nums sm:table-cell`}>{e.expense_date}</td>
+        <td className={`${td} hidden text-ink-soft capitalize sm:table-cell`}>{e.category}</td>
+        <td className={`${td} text-right font-medium`}><Amount units={e.amount} /></td>
+        <td className={td}><StatusPill status={e.status} /></td>
       </tr>
       {open && (
-        <tr id={detailsId} className="bg-lift/30">
+        <tr id={detailsId} className="bg-rail">
           <td colSpan={5} className="px-5 pt-1 pb-5">
             <div className="grid gap-5 md:grid-cols-2">
               <div>
                 {e.decision_reason && <p className="text-ink">{e.decision_reason}</p>}
                 {e.payment_error && e.status !== "paid" && <p className="mt-1 text-alert">{e.payment_error}</p>}
-                {e.checks.length > 0 && (
+                {e.checks.some((c) => !c.pass) && (
                   <ul className="mt-3 space-y-1.5">
-                    {e.checks.map((c) => (
+                    {e.checks.filter((c) => !c.pass).map((c) => (
                       <li key={c.rule} className="flex gap-2">
-                        <span className={c.pass ? "text-ok" : c.severity === "hard" ? "text-alert" : "text-seal"} aria-label={c.pass ? "passed" : "failed"}>{c.pass ? "✓" : c.severity === "hard" ? "✕" : "!"}</span>
+                        <span className={c.severity === "hard" ? "text-alert" : "text-[#8a4b00]"} aria-label="failed">{c.severity === "hard" ? "✕" : "!"}</span>
                         <span className="text-ink-soft">{c.detail}</span>
                       </li>
                     ))}
                   </ul>
+                )}
+                {e.checks.some((c) => c.pass) && (
+                  <details className="mt-2 text-ink-soft">
+                    <summary className="cursor-pointer list-none text-sm text-ok [&::-webkit-details-marker]:hidden">✓ {e.checks.filter((c) => c.pass).length} checks passed</summary>
+                    <ul className="mt-1.5 space-y-1 pl-4">
+                      {e.checks.filter((c) => c.pass).map((c) => <li key={c.rule}>{c.detail}</li>)}
+                    </ul>
+                  </details>
                 )}
               </div>
               <div className="space-y-3">
@@ -434,7 +430,7 @@ function PolicyEditor() {
   useEffect(() => {
     void load();
   }, [load]);
-  return <div className="divide-y divide-rule/70">{rows.map((p) => <PolicyRow key={p.category} p={p} onDone={load} />)}</div>;
+  return <div className="divide-y divide-rule">{rows.map((p) => <PolicyRow key={p.category} p={p} onDone={load} />)}</div>;
 }
 
 const POLICY_FIELDS = [

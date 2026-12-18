@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { auditWorkspace, type AuditedEntry } from "@ledgerline/core";
-import { Amount, Button, Card, Notice, PageHeader, Section, StatusPill, TxLink, humanError, shortAddr, useAction } from "../components/ui";
+import { Amount, Button, Card, Empty, Notice, PageHeader, Section, StatusPill, TxLink, humanError, sentence, shortAddr, td, th, useAction } from "../components/ui";
 import { api } from "../lib/api";
 import { loadAuditorSecret } from "../lib/identity";
 import { useSession } from "../lib/session";
@@ -8,10 +8,9 @@ import { useSession } from "../lib/session";
 interface AuditRow { seq: number; hash: string; anchoredTx: string | null; body: { actor: string; action: string; subject: string; data: Record<string, unknown>; at: string } }
 interface AuditResp { verify: { ok: boolean; brokenAt: number | null; head: string }; lastAnchored: { seq: number; tx: string; hash: string } | null; rows: AuditRow[] }
 
-/* Table styling for tables that sit flush inside a Card. */
-const TH = "px-5 py-3 text-left text-xs font-medium whitespace-nowrap text-ink-faint sm:px-6";
-const TD = "px-5 py-3 sm:px-6";
-const TR = "border-t border-rule/70";
+const TH = th;
+const TD = td;
+const TR = "";
 const LATEST = 20;
 
 export function Audit() {
@@ -72,7 +71,7 @@ export function Audit() {
         lede={log ? <VerifyLine log={log} /> : undefined}
       />
       <Section
-        title="On-chain payments, decrypted"
+        title="On-chain payments"
         help={
           <>
             Each payment on the company token is decrypted in this browser with the auditor key and matched to its payroll or expense record. The public RPC
@@ -82,7 +81,6 @@ export function Audit() {
         aside={
           secret ? (
             <div className="flex flex-wrap items-center gap-3">
-              {chain === null && <span className="text-xs text-ink-faint">Decrypts here; the key never leaves this browser.</span>}
               <Button onClick={() => decrypt.run()} busy={decrypt.busy}>{chain ? "Decrypt again" : "Decrypt with auditor key"}</Button>
             </div>
           ) : undefined
@@ -91,7 +89,7 @@ export function Audit() {
         {!secret ? (
           <Notice>This browser does not hold the auditor key for {workspace.name}.</Notice>
         ) : chain === null ? null : chain.length === 0 ? (
-          <p className="text-sm text-ink-soft">No payments in the retained event window.</p>
+          <Empty>No payments in the last 7 days of events.</Empty>
         ) : (
           <Card flush className="overflow-hidden">
             <div className="overflow-x-auto">
@@ -105,7 +103,7 @@ export function Audit() {
                     const match = rec ? BigInt(rec.amount) === e.amount : null;
                     return (
                       <tr key={i} className={TR}>
-                        <td className={TD}>{e.type === "spender_transfer" ? `operator payment (${who(e.spender!)})` : e.type}</td>
+                        <td className={TD}>{e.type === "spender_transfer" ? `Operator payment (${who(e.spender!)})` : sentence(e.type)}</td>
                         <td className={TD}>{who(e.from)}</td>
                         <td className={TD}>{who(e.to)}</td>
                         <td className={`${TD} text-right tabular-nums`}><Amount units={e.amount} /></td>
@@ -116,7 +114,7 @@ export function Audit() {
                               {match ? rec.what : `Amount differs: ${rec.what}`}
                             </span>
                           ) : (
-                            <span className="text-ink-faint">{e.type === "deposit" || e.type === "withdraw" ? "treasury movement (public amount)" : "no matching record"}</span>
+                            <span className="text-ink-faint">{e.type === "deposit" || e.type === "withdraw" ? "Treasury movement, public amount" : "No matching record"}</span>
                           )}
                         </td>
                         <td className={TD}><TxLink hash={e.txHash} /></td>
@@ -139,9 +137,9 @@ export function Audit() {
         {anchor.error && <div className="mb-3"><Notice tone="error">{humanError(anchor.error)}</Notice></div>}
         <Card flush className="overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[36rem] text-sm">
+            <table className="w-full text-sm sm:min-w-[36rem]">
               <thead>
-                <tr><th className={TH}>#</th><th className={TH}>When</th><th className={TH}>Who</th><th className={TH}>What</th><th className={TH} aria-label="Details" /></tr>
+                <tr><th className={TH}>#</th><th className={`${TH} hidden sm:table-cell`}>When</th><th className={TH}>Who</th><th className={TH}>What</th><th className={TH} aria-label="Details" /></tr>
               </thead>
               <tbody>
                 {shown.map((r) => {
@@ -152,11 +150,11 @@ export function Audit() {
                   const toggle = () => setOpenSeq(isOpen ? null : r.seq);
                   return (
                     <Fragment key={r.seq}>
-                      <tr className={`${TR} ${expandable ? "cursor-pointer hover:bg-lift/40" : ""} ${isOpen ? "bg-lift/40" : ""}`} onClick={expandable ? toggle : undefined}>
+                      <tr className={`${expandable ? "cursor-pointer hover:bg-rail" : ""} ${isOpen ? "bg-rail" : ""}`} onClick={expandable ? toggle : undefined}>
                         <td className={`${TD} whitespace-nowrap text-ink-faint tabular-nums`}>
                           <span className="inline-flex items-center gap-2.5">
                             <span
-                              className={`size-2 shrink-0 rounded-full ${r.anchoredTx ? "bg-ok shadow-[0_0_8px_rgb(98_214_166/0.6)]" : "border border-edge"}`}
+                              className={`size-2 shrink-0 rounded-full ${r.anchoredTx ? "bg-ok" : "border border-edge"}`}
                               title={r.anchoredTx ? "Anchored on chain" : undefined}
                               role={r.anchoredTx ? "img" : undefined}
                               aria-label={r.anchoredTx ? "Anchored on chain" : undefined}
@@ -165,9 +163,12 @@ export function Audit() {
                             {r.seq}
                           </span>
                         </td>
-                        <td className={`${TD} whitespace-nowrap text-ink-soft tabular-nums`}>{new Date(r.body.at).toLocaleString()}</td>
-                        <td className={TD}>{r.body.actor.replace(/ <G[A-Z0-9]+>$/, "")}</td>
-                        <td className={TD}>{r.body.action.replace(/[._]/g, " ")}</td>
+                        <td className={`${TD} hidden whitespace-nowrap text-ink-soft tabular-nums sm:table-cell`}>{new Date(r.body.at).toLocaleString()}</td>
+                        <td className={TD}>
+                          {r.body.actor.replace(/ <G[A-Z0-9]+>$/, "")}
+                          <div className="text-xs text-ink-faint tabular-nums sm:hidden">{new Date(r.body.at).toLocaleString()}</div>
+                        </td>
+                        <td className={TD}>{sentence(r.body.action.replace(/[._]/g, " "))}</td>
                         <td className={`${TD} w-12 text-right`}>
                           {expandable && (
                             <button
@@ -188,8 +189,8 @@ export function Audit() {
                         </td>
                       </tr>
                       {isOpen && (
-                        <tr className="bg-lift/40">
-                          <td colSpan={5} className="px-5 pt-0 pb-4 sm:px-6">
+                        <tr className="bg-rail">
+                          <td colSpan={5} className="px-5 pt-0 pb-4">
                             <div className="space-y-1.5 border-l border-rule pl-4 text-sm text-ink-soft [overflow-wrap:anywhere]">
                               {details && <p>{details}</p>}
                               {tx && <p>Transaction <TxLink hash={tx} /></p>}
@@ -206,7 +207,7 @@ export function Audit() {
           </div>
         </Card>
         {rows.length > LATEST && (
-          <button type="button" onClick={() => setShowAll((v) => !v)} className="mt-3 text-sm text-intaglio hover:underline">
+          <button type="button" onClick={() => setShowAll((v) => !v)} className="mt-3 min-h-9 text-sm font-medium text-ink-soft hover:text-ink">
             {showAll ? `Show latest ${LATEST}` : `Show all ${rows.length}`}
           </button>
         )}
@@ -219,7 +220,7 @@ export function Audit() {
 function VerifyLine({ log }: { log: AuditResp }) {
   return (
     <span role="status" className="flex items-baseline gap-2 text-sm">
-      <span className={`size-2 shrink-0 translate-y-[-1px] self-center rounded-full ${log.verify.ok ? "bg-ok shadow-[0_0_8px_rgb(98_214_166/0.6)]" : "bg-alert"}`} aria-hidden />
+      <span className={`size-2 shrink-0 translate-y-[-1px] self-center rounded-full ${log.verify.ok ? "bg-ok" : "bg-alert"}`} aria-hidden />
       <span>
         {log.verify.ok ? (
           <span className="text-ink">Log intact across {log.rows.length} events</span>

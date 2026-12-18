@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { Amount, Button, Card, Field, Info, Input, Notice, PageHeader, Section, Sheet, StatusPill, TxLink, humanError, useAction } from "../components/ui";
+import { Amount, Button, Card, Empty, Field, Info, Input, Notice, PageHeader, Section, Sheet, StatusPill, TxLink, humanError, td, th, useAction } from "../components/ui";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 
 interface Item { id: string; recipient_address: string; amount: string; status: string; tx_hash: string | null; error: string | null; display_name: string }
 interface Run { id: string; period_label: string; status: string; method: string | null; created_at: string; completed_at?: string | null; items: Item[]; total: string }
 
-const th = "px-5 py-3 text-left text-xs font-medium whitespace-nowrap text-ink-faint";
-const td = "border-t border-rule/70 px-5 py-3 align-top";
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric" });
 const fmtDateTime = (iso: string) => new Date(iso).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
 const unpaidOf = (r: Run) => r.items.filter((i) => i.status === "pending" || i.status === "failed");
@@ -35,7 +33,7 @@ export function Payroll() {
 
   if (!workspace || !wallet) return null;
   const isOwner = workspace.me.role === "owner";
-  // One gold action per view: the empty state or an unpaid run owns it; otherwise the header button does.
+  // One primary action per view: an unpaid run owns it; otherwise the header button does.
   const runNeedsPaying = runs.some((r) => unpaidOf(r).length > 0);
   const closeSheet = () => setSheet(null);
   // The newest run and anything unfinished stay open; older completed runs collapse to one line each.
@@ -49,22 +47,19 @@ export function Payroll() {
         help="Each payslip is a confidential transfer: the chain records who was paid and when, never how much. Your auditor can decrypt every amount."
         lede={
           workspace.nextPayrollAt
-            ? `Next payday: ${fmtDateTime(workspace.nextPayrollAt)}, paid ${workspace.payrollAuto ? "automatically" : "manually"}`
-            : "No schedule"
+            ? `Next payday ${fmtDateTime(workspace.nextPayrollAt)}${workspace.payrollAuto ? ", automatic" : ""}`
+            : undefined
         }
         actions={
           <>
             {isOwner && <Button variant="quiet" onClick={() => setSheet("schedule")}>Schedule</Button>}
-            <Button variant={runs.length > 0 && !runNeedsPaying ? "primary" : "quiet"} onClick={() => setSheet("prepare")}>Prepare pay run</Button>
+            <Button variant={!runNeedsPaying ? "primary" : "quiet"} onClick={() => setSheet("prepare")}>Prepare pay run</Button>
           </>
         }
       />
 
       {loaded && runs.length === 0 && (
-        <div className="mt-4 flex flex-col items-start gap-4">
-          <p className="text-ink-soft">No pay runs yet. Set pay for your team on People, then prepare a run.</p>
-          <Button onClick={() => setSheet("prepare")}>Prepare pay run</Button>
-        </div>
+        <Empty>No pay runs yet.</Empty>
       )}
 
       <div>
@@ -80,7 +75,7 @@ export function Payroll() {
         )}
       </div>
 
-      <Sheet open={sheet === "prepare"} onClose={closeSheet} title="Prepare pay run" description="Adds everyone on payroll with a registered wallet.">
+      <Sheet open={sheet === "prepare"} onClose={closeSheet} title="Prepare pay run" description="Everyone on payroll with a set-up wallet.">
         <PrepareForm ws={workspace.id} onDone={async () => { await load(); closeSheet(); }} onCancel={closeSheet} />
       </Sheet>
       {isOwner && (
@@ -90,7 +85,7 @@ export function Payroll() {
           title="Payroll schedule"
           description={
             <span className="inline-flex items-center gap-1">
-              Set the next payday and how it is paid.
+              Repeats monthly.
               <Info label="How the schedule works">
                 Without automatic payment, a run is prepared on payday and you are notified to pay it. With it, the operator pays from its allowance and
                 stops if the allowance runs short.
@@ -126,7 +121,7 @@ function PrepareForm({ ws, onDone, onCancel }: { ws: string; onDone: () => Promi
 function RunItems({ items }: { items: Item[] }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[34rem] text-sm">
+      <table className="w-full text-sm sm:min-w-[34rem]">
         <thead>
           <tr><th className={th}>Employee</th><th className={`${th} text-right`}>Amount</th><th className={th}>Status</th><th className={th}>On chain</th></tr>
         </thead>
@@ -149,18 +144,18 @@ function RunItems({ items }: { items: Item[] }) {
 function RunRow({ run }: { run: Run }) {
   const [toggled, setToggled] = useState(false);
   return (
-    <div className="border-t border-rule/70 first:border-t-0">
+    <div className="border-t border-rule first:border-t-0">
       <button
         type="button"
         aria-expanded={toggled}
         onClick={() => setToggled((t) => !t)}
-        className="flex w-full flex-wrap items-center gap-x-6 gap-y-1 px-5 py-3.5 text-left text-sm transition-colors hover:bg-lift/50"
+        className="flex w-full flex-wrap items-center gap-x-6 gap-y-1 px-5 py-3 text-left text-sm transition-colors hover:bg-rail"
       >
         <svg viewBox="0 0 16 16" className={`size-3.5 shrink-0 text-ink-faint transition-transform ${toggled ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
           <path d="M6 4l4 4-4 4" />
         </svg>
         <span className="min-w-36 flex-1 font-medium">{run.period_label}</span>
-        <span className="tabular-nums"><Amount units={run.total} /> <span className="text-ink-faint">tUSDC</span></span>
+        <span className="tabular-nums"><Amount units={run.total} /></span>
         <StatusPill status={run.status} />
         <span className="w-28 text-right text-ink-faint tabular-nums">{fmtDate(run.completed_at ?? run.created_at)}</span>
       </button>
@@ -204,11 +199,11 @@ function RunBlock({ run, isOwner, onChange }: { run: Run; isOwner: boolean; onCh
       aside={
         <span className="flex items-center gap-3 text-sm">
           <StatusPill status={run.status} />
-          <span className="text-ink-soft">Total <span className="text-ink"><Amount units={run.total} /></span> tUSDC</span>
+          <span className="text-ink-soft tabular-nums"><span className="font-medium text-ink"><Amount units={run.total} /></span> tUSDC</span>
         </span>
       }
     >
-      <Card flush><div className="py-1"><RunItems items={run.items} /></div></Card>
+      <Card flush className="overflow-hidden"><RunItems items={run.items} /></Card>
       {unpaid.length > 0 && (
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {isOwner && <Button onClick={() => paySigned.run()} busy={paySigned.busy} disabled={payOperator.busy}>Pay {unpaid.length} now from treasury</Button>}
@@ -233,9 +228,9 @@ function ScheduleForm({ onDone, onCancel }: { onDone: () => void; onCancel: () =
   });
   return (
     <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void save.run(); }}>
-      <Field label="Next payday" hint="Repeats monthly"><Input type="datetime-local" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+      <Field label="Next payday"><Input type="datetime-local" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="size-4 accent-intaglio" />
+        <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="size-4 accent-[#14161a]" />
         Pay automatically with the payroll operator
       </label>
       {save.error && <Notice tone="error">{save.error}</Notice>}

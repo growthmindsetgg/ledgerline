@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { parseAmount, unitsToDecimal, type Allowance, type Balances } from "@ledgerline/core";
-import { Amount, Button, Card, Field, Info, Input, LockIcon, Notice, PageHeader, Sealed, Section, Sheet, StatusPill, TxLink, humanError, shortAddr, useAction } from "../components/ui";
+import { Amount, Button, Card, Empty, Field, Info, Input, Notice, PageHeader, Sealed, Section, Sheet, StatusPill, TxLink, humanError, td, th, useAction } from "../components/ui";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 
@@ -34,28 +34,28 @@ function BalanceCard({ balances, error, children }: { balances: Balances | null;
     <Card>
       <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-5">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-sm text-ink-soft">
+          <div className="flex items-center gap-1.5 text-sm font-medium text-ink-soft">
             Confidential balance
             <Info label="About these balances">
               Encrypted on chain and decrypted in this browser. Anyone can see this account exists; only you and the workspace auditor can read the amount. Public tUSDC is visible to
               anyone on chain.
             </Info>
           </div>
-          <div className="mt-2 text-[2.6rem] leading-none font-[650] tracking-[-0.02em] tabular-nums sm:text-5xl">
+          <div className="mt-2 text-[2.5rem] leading-none font-[620] tracking-[-0.035em] sm:text-[3rem]">
             {balances ? <Sealed units={balances.spendable + balances.receiving} /> : <Sealed label="decrypting…" />}
           </div>
           {balances && balances.receiving > 0n && (
             <div className="mt-2 text-xs text-ink-soft">
-              includes <Amount units={balances.receiving} /> received, merged on your next payment
+              includes <Amount units={balances.receiving} /> just received
             </div>
           )}
         </div>
-        <div className="text-sm">
+        <div className="text-sm sm:text-right">
           <div className="text-ink-soft">Public tUSDC</div>
-          <div className="mt-1 text-lg font-medium"><Amount units={balances?.publicBalance ?? null} /></div>
+          <div className="mt-1 text-lg font-medium tabular-nums"><Amount units={balances?.publicBalance ?? null} /></div>
         </div>
       </div>
-      {children ? <div className="mt-6 flex flex-wrap gap-2">{children}</div> : null}
+      {children ? <div className="mt-6 flex flex-wrap gap-2 border-t border-rule pt-5">{children}</div> : null}
       {error && <div className="mt-5"><Notice tone="error">{error}</Notice></div>}
     </Card>
   );
@@ -74,12 +74,12 @@ function AmountForm({ label, action, cta, hint, primary = false }: { label: stri
         if (Number(v) > 0) void a.run();
       }}
     >
-      <label className="block text-sm font-medium text-ink" htmlFor={`amt-${cta}`}>{label}</label>
+      <label className="block text-[13px] font-medium text-ink-soft" htmlFor={`amt-${cta}`}>{label}</label>
       <div className="mt-1.5 flex gap-2">
         <Input id={`amt-${cta}`} className="min-w-0 flex-1" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value.replace(/[^\d.]/g, ""))} placeholder="0.00" />
         <Button variant={primary ? "primary" : "quiet"} className="whitespace-nowrap" busy={a.busy} disabled={!(Number(v) > 0)}>{cta}</Button>
       </div>
-      {hint && <p className="mt-1 text-xs text-ink-soft">{hint}</p>}
+      {hint && <p className="mt-1 text-xs text-ink-faint">{hint}</p>}
       {a.error && <p className="mt-1 text-sm text-alert">{a.error}</p>}
     </form>
   );
@@ -118,13 +118,13 @@ export function Treasury() {
       </BalanceCard>
       {last && <div className="mt-4"><Notice tone="ok">{last.label}: <TxLink hash={last.tx} label="view transaction" /></Notice></div>}
 
-      <Sheet open={fundOpen} onClose={() => setFundOpen(false)} title="Add funds" description="Get test tUSDC, then wrap it into the confidential balance.">
+      <Sheet open={fundOpen} onClose={() => setFundOpen(false)} title="Add funds">
         <div className="space-y-6">
           <div>
             <AmountForm
               label="1. Get test dollars"
               cta="Request tUSDC"
-              hint="Testnet faucet, up to 10,000"
+              hint="Up to 10,000"
               action={async (u) => {
                 const r = await api<{ tx: string }>("/api/chain/faucet", { body: { address: identity.publicKey, amount: unitsToDecimal(u) } });
                 setFaucetTx(r.tx);
@@ -134,25 +134,25 @@ export function Treasury() {
             />
             {faucetTx && <p className="mt-2 text-sm text-ok">Faucet sent tUSDC: <TxLink hash={faucetTx} label="view transaction" /></p>}
           </div>
-          <div className="border-t border-rule/70 pt-5">
+          <div className="border-t border-rule pt-5">
             <AmountForm
-              label="2. Wrap into confidential"
+              label="2. Wrap into your private balance"
               cta="Wrap"
               primary
-              hint="The wrapped amount is public; later payments are not"
+              hint="The wrapped amount is public"
               action={async (u) => {
                 await done("Wrapped", (await wallet.deposit(u)).depositTx);
                 setFundOpen(false);
               }}
             />
-            <p className="mt-2 text-xs text-ink-soft">Public tUSDC available: <Amount units={balances?.publicBalance ?? null} /></p>
+            <p className="mt-1 text-xs text-ink-faint">Available: <Amount units={balances?.publicBalance ?? null} /></p>
           </div>
         </div>
       </Sheet>
 
-      <Sheet open={withdrawOpen} onClose={() => setWithdrawOpen(false)} title="Withdraw" description="Unwrap confidential tUSDC back to public tUSDC. The unwrapped amount becomes public.">
+      <Sheet open={withdrawOpen} onClose={() => setWithdrawOpen(false)} title="Withdraw">
         <AmountForm
-          label="Unwrap to public"
+          label="Unwrap to public tUSDC"
           cta="Unwrap"
           primary
           hint="The unwrapped amount becomes public"
@@ -167,7 +167,7 @@ export function Treasury() {
         title="Operator allowances"
         help="Payroll and approved expenses can be paid by server operators without you signing each payment. Each operator can only spend from a confidential allowance you grant here, until it runs out or expires. The token contract enforces both limits. Granting sets the amount aside from your balance; revoking returns whatever is left."
       >
-        <Card flush className="divide-y divide-rule/70">
+        <Card flush className="divide-y divide-rule">
           <AllowanceRow label="Payroll operator" spender={workspace.payrollOperator} ready={workspace.operatorsStatus} onChange={done} />
           <AllowanceRow label="Expense operator" spender={workspace.expenseOperator} ready={workspace.operatorsStatus} onChange={done} />
         </Card>
@@ -226,18 +226,17 @@ function AllowanceRow({ label, spender, ready, onChange }: { label: string; spen
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <h3 className="text-[0.95rem] font-medium">{label}</h3>
-            <span className="text-xs text-ink-faint tabular-nums" title={spender}>{shortAddr(spender)}</span>
             {ready !== "ready" ? <StatusPill status={ready} /> : allowance ? <StatusPill status={allowance.status} /> : null}
           </div>
           <div className="mt-1 text-sm text-ink-soft">
             {allowance === undefined ? (
-              "Reading allowance…"
+              "Reading…"
             ) : allowance ? (
               <>
                 <span className="text-ink"><Sealed units={allowance.v} /></span> left, {allowance.status === "expired" ? "expired" : `expires in ~${Math.max(0, Math.round(allowance.ledgersRemaining / LEDGERS_PER_DAY))} days`}
               </>
             ) : (
-              "No allowance. This operator cannot pay anything."
+              "No allowance"
             )}
           </div>
         </div>
@@ -260,7 +259,7 @@ function AllowanceRow({ label, spender, ready, onChange }: { label: string; spen
         open={open}
         onClose={() => !grant.busy && setOpen(false)}
         title={`${label}: ${cta.toLowerCase()}`}
-        description={allowance ? "The current allowance is revoked first, then the new one is granted." : "The amount is set aside from your confidential balance until it is spent or expires."}
+        description={allowance ? "Replaces the current allowance." : "Set aside from your balance until spent or expired."}
       >
         <form
           className="space-y-4"
@@ -305,7 +304,7 @@ export function Wallet() {
         <Button variant="quiet" onClick={() => setWithdrawOpen(true)}>Withdraw</Button>
       </BalanceCard>
       {last && <div className="mt-4"><Notice tone="ok">Unwrapped: <TxLink hash={last} label="view transaction" /></Notice></div>}
-      <Sheet open={withdrawOpen} onClose={() => setWithdrawOpen(false)} title="Withdraw" description="Unwrap confidential tUSDC to public tUSDC. The unwrapped amount becomes public on chain.">
+      <Sheet open={withdrawOpen} onClose={() => setWithdrawOpen(false)} title="Withdraw">
         <AmountForm
           label="Unwrap to public tUSDC"
           cta="Unwrap"
@@ -320,30 +319,28 @@ export function Wallet() {
       </Sheet>
       <Section title="My pay">
         {pay.length === 0 ? (
-          <p className="text-sm text-ink-soft">No pay runs include you yet.</p>
+          <Empty>No pay yet.</Empty>
         ) : (
           <Card flush>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[32rem] border-collapse text-sm">
                 <thead>
-                  <tr className="text-left text-xs font-medium text-ink-faint">
-                    <th className="px-5 py-3 font-medium sm:px-6">Period</th>
-                    <th className="px-5 py-3 text-right font-medium">Amount</th>
-                    <th className="px-5 py-3 font-medium">Status</th>
-                    <th className="px-5 py-3 font-medium sm:pr-6">
-                      <span className="inline-flex items-center gap-1.5" title="The amount is sealed on chain">
-                        On chain <LockIcon className="size-3 text-seal" />
-                      </span>
+                  <tr>
+                    <th className={th}>Period</th>
+                    <th className={`${th} text-right`}>Amount</th>
+                    <th className={th}>Status</th>
+                    <th className={th}>
+On chain
                     </th>
                   </tr>
                 </thead>
                 <tbody>
                   {pay.map((p) => (
-                    <tr key={p.id} className="border-t border-rule/70">
-                      <td className="px-5 py-3 sm:px-6">{p.period_label}</td>
-                      <td className="px-5 py-3 text-right"><Amount units={p.amount} /></td>
-                      <td className="px-5 py-3"><StatusPill status={p.status} /></td>
-                      <td className="px-5 py-3 sm:pr-6">{p.tx_hash ? <TxLink hash={p.tx_hash} /> : <span className="text-ink-faint">–</span>}</td>
+                    <tr key={p.id}>
+                      <td className={td}>{p.period_label}</td>
+                      <td className={`${td} text-right`}><Amount units={p.amount} /></td>
+                      <td className={td}><StatusPill status={p.status} /></td>
+                      <td className={td}>{p.tx_hash ? <TxLink hash={p.tx_hash} /> : <span className="text-ink-faint">–</span>}</td>
                     </tr>
                   ))}
                 </tbody>

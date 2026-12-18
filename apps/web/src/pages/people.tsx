@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Amount, Button, Card, Field, Input, Notice, PageHeader, Select, Sheet, StatusPill, shortAddr, useAction } from "../components/ui";
+import { Amount, Button, Card, Field, Input, Notice, PageHeader, Select, Sheet, StatusPill, shortAddr, td, th, useAction } from "../components/ui";
 import { api } from "../lib/api";
 import { loadAuditorSecret } from "../lib/identity";
 import { can, useSession } from "../lib/session";
@@ -14,8 +14,6 @@ type Dialog =
   | { kind: "offboard"; member: Member }
   | { kind: "close"; member: Member };
 
-const th = "px-5 py-3 text-left text-xs font-medium whitespace-nowrap text-ink-faint";
-const td = "border-t border-rule/70 px-5 py-3 align-top";
 const roleName = (r: string) => r.charAt(0).toUpperCase() + r.slice(1);
 
 export function People() {
@@ -56,13 +54,13 @@ export function People() {
     <div>
       <PageHeader title="People" actions={canManage ? <Button onClick={() => setDialog({ kind: "invite" })}>Invite someone</Button> : undefined} />
 
-      <Card flush>
+      <Card flush className="overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[40rem] text-sm">
+          <table className="w-full text-sm sm:min-w-[40rem]">
             <thead>
               <tr>
                 <th className={th}>Name</th>
-                <th className={th}>Role</th>
+                <th className={`${th} hidden sm:table-cell`}>Role</th>
                 <th className={`${th} text-right`}>Pay per period</th>
                 <th className={th}>Status</th>
                 {canManage && <th className={th}><span className="sr-only">Actions</span></th>}
@@ -78,9 +76,10 @@ export function People() {
                   <tr key={m.user_id} className={active ? "" : "text-ink-soft"}>
                     <td className={td}>
                       <div className="font-medium">{m.display_name}</div>
+                      <div className="text-xs text-ink-soft sm:hidden">{roleName(m.role)}</div>
                       <CopyAddress address={m.stellar_address} />
                     </td>
-                    <td className={td}>
+                    <td className={`${td} hidden sm:table-cell`}>
                       <div>{roleName(m.role)}</div>
                       {emp?.title && <div className="mt-0.5 text-xs text-ink-faint">{emp.title}</div>}
                     </td>
@@ -129,7 +128,7 @@ export function People() {
             Pending invites ({pending.length})
           </button>
           {showInvites && (
-            <ul className="mt-3 divide-y divide-rule/70 rounded-2xl border border-rule/70">
+            <ul className="surface mt-3 divide-y divide-rule rounded-xl">
               {pending.map((i) => (
                 <li key={i.code} className="flex flex-wrap items-center gap-x-6 gap-y-1 px-5 py-3 text-sm">
                   <span className="min-w-32 font-medium">{i.label ?? "Unnamed"}</span>
@@ -142,7 +141,7 @@ export function People() {
         </section>
       )}
 
-      <Sheet open={dialog?.kind === "invite"} onClose={close} title="Invite someone" description="Creates a link they open to join this workspace.">
+      <Sheet open={dialog?.kind === "invite"} onClose={close} title="Invite someone">
         <InviteForm ws={workspace.id} isOwner={isOwner} auditorKeyMissing={!auditorSecret} linkFor={inviteLink} onCreated={load} onClose={close} />
       </Sheet>
 
@@ -151,7 +150,6 @@ export function People() {
         open={dialog?.kind === "pay"}
         onClose={close}
         title={dialog?.kind === "pay" ? `${dialog.employee ? "Change" : "Set"} pay for ${dialog.member.display_name}` : "Pay"}
-        description="Salaries are encrypted at rest and paid confidentially."
       >
         {dialog?.kind === "pay" && <EmployeeForm ws={workspace.id} member={dialog.member} existing={dialog.employee} onDone={afterChange} onCancel={close} />}
       </Sheet>
@@ -160,7 +158,7 @@ export function People() {
         open={dialog?.kind === "offboard"}
         onClose={close}
         title={dialog?.kind === "offboard" ? `Offboard ${dialog.member.display_name}?` : "Offboard"}
-        description={dialog?.kind === "offboard" ? `Takes ${dialog.member.display_name} off payroll and closes their access, except cashing out.` : undefined}
+        description={dialog?.kind === "offboard" ? `Takes ${dialog.member.display_name} off payroll. They can still cash out.` : undefined}
       >
         {dialog?.kind === "offboard" && (
           <ConfirmAction
@@ -179,7 +177,7 @@ export function People() {
         title={dialog?.kind === "close" ? `Close ${dialog.member.display_name}'s account?` : "Close account"}
         description={
           dialog?.kind === "close"
-            ? `Removes ${dialog.member.display_name} from the token allowlist. Anything they have not cashed out stays locked until they are allowed again.`
+            ? `Removes ${dialog.member.display_name} from the token allowlist. Anything not cashed out stays locked.`
             : undefined
         }
       >
@@ -202,7 +200,7 @@ function RowButton({ danger, onClick, children }: { danger?: boolean; onClick: (
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${danger ? "text-alert hover:bg-alert-soft" : "text-ink-soft hover:bg-lift hover:text-ink"}`}
+      className={`min-h-8 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${danger ? "border-transparent text-alert hover:bg-alert-soft" : "border-[#d5d8dd] bg-sheet text-ink hover:bg-lift"}`}
     >
       {children}
     </button>
@@ -215,11 +213,11 @@ function MemberStatus({ member: m }: { member: Member }) {
     return (
       <>
         <StatusPill status={m.status} />
-        {m.onchain_status === "removed" && <div className="mt-1 text-xs text-ink-faint">Off the allowlist</div>}
+        {m.onchain_status === "removed" && <div className="mt-1 text-xs text-ink-faint">Off allowlist</div>}
       </>
     );
   if (m.role !== "auditor" && m.onchain_status !== "registered") return <StatusPill status={m.onchain_status} />;
-  return <span className="text-ink-soft">Active</span>;
+  return <StatusPill status="active" />;
 }
 
 function CopyAddress({ address }: { address: string }) {
@@ -230,7 +228,7 @@ function CopyAddress({ address }: { address: string }) {
       title={address}
       aria-label={`Copy address ${address}`}
       onClick={() => navigator.clipboard.writeText(address).then(() => setCopied(true))}
-      className="mt-0.5 text-xs text-ink-faint tabular-nums hover:text-ink"
+      className="mt-0.5 hidden text-xs whitespace-nowrap text-ink-faint tabular-nums hover:text-ink sm:block"
     >
       {copied ? "Copied" : shortAddr(address)}
     </button>
@@ -241,8 +239,8 @@ function CopyLink({ url }: { url: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <span className="flex min-w-0 items-center gap-3">
-      <a className="min-w-0 truncate text-intaglio underline decoration-intaglio/35 underline-offset-[3px]" href={url}>{url.replace(/#k=.*/, "#k=…")}</a>
-      <button type="button" className="shrink-0 text-xs text-ink-soft hover:text-ink" onClick={() => navigator.clipboard.writeText(url).then(() => setCopied(true))}>
+      <a className="min-w-0 truncate text-ink underline decoration-ink/25 underline-offset-[3px]" href={url}>{url.replace(/#k=.*/, "#k=…")}</a>
+      <button type="button" className="min-h-8 shrink-0 rounded-md border border-[#d5d8dd] bg-sheet px-2.5 text-xs font-medium text-ink hover:bg-lift" onClick={() => navigator.clipboard.writeText(url).then(() => setCopied(true))}>
         {copied ? "Copied" : "Copy"}
       </button>
     </span>
@@ -280,8 +278,8 @@ function InviteForm({
     return (
       <div className="space-y-5">
         <div>
-          <p className="text-sm text-ink-soft">Invite link{created.label ? ` for ${created.label}` : ""}</p>
-          <div className="mt-2 rounded-lg border border-rule bg-rail/60 px-3 py-2.5 text-sm"><CopyLink url={created.url} /></div>
+          <p className="text-[13px] font-medium text-ink-soft">Invite link{created.label ? ` for ${created.label}` : ""}</p>
+          <div className="mt-1.5 rounded-lg border border-rule bg-rail px-3 py-2 text-sm"><CopyLink url={created.url} /></div>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" variant="quiet" onClick={() => setCreated(null)}>Invite another</Button>
@@ -301,7 +299,7 @@ function InviteForm({
           {isOwner && <option value="auditor">Auditor</option>}
         </Select>
       </Field>
-      {role === "auditor" && auditorKeyMissing && <Notice>The auditor key for this workspace is not in this browser, so auditor links will not carry it.</Notice>}
+      {role === "auditor" && auditorKeyMissing && <Notice>The auditor key is not in this browser, so this link will not carry it.</Notice>}
       {a.error && <Notice tone="error">{a.error}</Notice>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="quiet" onClick={onClose} disabled={a.busy}>Cancel</Button>
@@ -324,7 +322,7 @@ function EmployeeForm({ ws, member, existing, onDone, onCancel }: { ws: string; 
     <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void a.run(); }}>
       {existing && (
         <p className="text-sm text-ink-soft">
-          Now <span className="text-ink"><Amount units={existing.salary} /></span> {existing.pay_frequency}. Leave a field empty to keep it.
+          Now <span className="text-ink"><Amount units={existing.salary} /></span> {existing.pay_frequency}. Empty fields stay the same.
         </p>
       )}
       <Field label="Title"><Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={existing?.title ?? "Engineer"} autoFocus /></Field>

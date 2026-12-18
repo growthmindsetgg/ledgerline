@@ -10,7 +10,7 @@ export function WalletIcon({ wallet }: { wallet: WalletOption }) {
   const [broken, setBroken] = useState(false);
   if (!wallet.icon || broken)
     return (
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-edge bg-lift text-sm font-semibold" aria-hidden>
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-rule bg-lift text-sm font-semibold" aria-hidden>
         {wallet.name.charAt(0)}
       </span>
     );
@@ -48,18 +48,18 @@ export function WalletPicker({ onConnected, busyLabel = "Connecting…" }: { onC
 
   return (
     <div>
-      <ul className="overflow-hidden rounded-xl border border-rule bg-sheet">
+      <ul className="surface overflow-hidden rounded-xl">
         {visible.map((w) => {
           const installed = found?.[w.id];
           return (
-            <li key={w.id} className="flex items-center gap-3 px-4 py-3 [&+li]:border-t [&+li]:border-rule/70">
+            <li key={w.id} className="flex items-center gap-3 px-4 py-3 [&+li]:border-t [&+li]:border-rule">
               <WalletIcon wallet={w} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 font-medium">
                   {w.name}
                   {found && installed && <span className="rounded-full bg-ok-soft px-2 py-0.5 text-[11px] font-medium text-ok">Detected</span>}
                 </div>
-                <div className="text-xs text-ink-soft">{w.note}</div>
+                <div className="text-xs text-ink-faint">{w.note}</div>
               </div>
               {found === null ? (
                 <span className="text-xs text-ink-soft">Checking…</span>
@@ -91,7 +91,7 @@ export function DemoAccountForm({
   onCreate,
   cta = "Create demo account",
   defaultName = "",
-  hintText = "Shown to your team. A fresh Stellar testnet key is created and kept in this browser.",
+  hintText = "",
 }: { onCreate: (name: string) => Promise<void>; cta?: string; defaultName?: string; hintText?: string }) {
   const [name, setName] = useState(defaultName);
   const [busy, setBusy] = useState(false);
@@ -112,7 +112,7 @@ export function DemoAccountForm({
         }
       }}
     >
-      <Field label="Your name" hint={hintText}>
+      <Field label="Your name" hint={hintText || undefined}>
         <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Olivia" maxLength={40} required />
       </Field>
       <Button className="mt-4 min-h-11 w-full" busy={busy} disabled={!name.trim()}>{cta}</Button>

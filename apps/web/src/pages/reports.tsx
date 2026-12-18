@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Amount, Button, Card, Field, Input, Notice, PageHeader, Section, Select, Sheet, StatusPill, useAction } from "../components/ui";
+import { Amount, Button, Card, Empty, Field, Input, Notice, PageHeader, Section, Select, Sheet, StatusPill, td, th, useAction } from "../components/ui";
 import { api, getSessionToken } from "../lib/api";
 import { can, useSession } from "../lib/session";
 
@@ -32,8 +32,8 @@ export function Trend({ trend }: { trend: Summary["trend"] }) {
   return (
     <div>
       <div className="mb-4 flex justify-end gap-4 text-xs text-ink-faint">
-        <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-ink-soft" />Payroll</span>
-        <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-edge" />Expenses</span>
+        <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-ink" />Payroll</span>
+        <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-seal" />Expenses</span>
       </div>
       <div className="space-y-3" role="img" aria-label="Monthly payroll and expenses for the last six months">
         {trend.map((t) => {
@@ -42,9 +42,9 @@ export function Trend({ trend }: { trend: Summary["trend"] }) {
           return (
             <div key={t.month} className="grid grid-cols-[4.75rem_1fr_6.5rem] items-center gap-4 text-sm">
               <span className="text-xs text-ink-faint tabular-nums">{monthLabel(t.month)}</span>
-              <span className="flex h-1.5 overflow-hidden rounded-full bg-lift">
-                <span className="bg-ink-soft" style={{ width: `${(p / max) * 100}%` }} />
-                <span className="bg-edge" style={{ width: `${(e / max) * 100}%` }} />
+              <span className="flex h-2 gap-px overflow-hidden rounded-full bg-lift">
+                <span className="bg-ink" style={{ width: `${(p / max) * 100}%` }} />
+                <span className="bg-seal" style={{ width: `${(e / max) * 100}%` }} />
               </span>
               <Amount units={BigInt(t.payroll) + BigInt(t.expenses)} className="text-right text-ink-soft" />
             </div>
@@ -55,16 +55,15 @@ export function Trend({ trend }: { trend: Summary["trend"] }) {
   );
 }
 
-/* Table styling for tables that sit flush inside a Card. */
-const TH = "px-5 py-3 text-left text-xs font-medium whitespace-nowrap text-ink-faint sm:px-6";
-const TD = "px-5 py-3 sm:px-6";
-const TR = "border-t border-rule/70";
+const TH = th;
+const TD = td;
+const TR = "";
 
 function Stat({ label, units, meta }: { label: string; units: string; meta?: string }) {
   return (
     <div className="px-5 py-5 sm:px-6">
-      <dt className="text-xs text-ink-faint">{label}</dt>
-      <dd className="mt-1.5 text-xl font-medium tracking-tight"><Amount units={units} /></dd>
+      <dt className="text-[13px] text-ink-soft">{label}</dt>
+      <dd className="mt-1 text-xl font-[620] tracking-tight"><Amount units={units} /></dd>
       {meta ? <dd className="mt-0.5 text-xs text-ink-faint">{meta}</dd> : null}
     </div>
   );
@@ -87,7 +86,6 @@ export function Reports() {
     <div>
       <PageHeader
         title="Reports"
-        help="Your books in plain numbers. These come from the app's encrypted records; the auditor can check them against the chain."
         actions={
           <>
             <div className="w-40"><Input type="month" aria-label="Month" value={month} onChange={(e) => setMonth(e.target.value)} /></div>
@@ -97,9 +95,9 @@ export function Reports() {
       />
       {s && (
         <>
-          <Section title={`Spending in ${monthLabel(s.month, true)}`}>
+          <Section title={monthLabel(s.month, true)}>
             <Card flush>
-              <dl className="grid grid-cols-2 lg:grid-cols-4 [&>div]:border-rule/70 max-lg:[&>div:nth-child(n+3)]:border-t max-lg:[&>div:nth-child(even)]:border-l lg:[&>div+div]:border-l">
+              <dl className="grid grid-cols-2 lg:grid-cols-4 [&>div]:border-rule max-lg:[&>div:nth-child(n+3)]:border-t max-lg:[&>div:nth-child(even)]:border-l lg:[&>div+div]:border-l">
                 <Stat label="Payroll paid" units={s.payrollPaid} meta={`${s.payrollPeople} ${s.payrollPeople === 1 ? "person" : "people"}`} />
                 <Stat label="Expenses reimbursed" units={s.expensesPaid} />
                 <Stat label="Expenses waiting" units={s.expensesPending} meta={`${s.expensesPendingCount} to review`} />
@@ -110,10 +108,10 @@ export function Reports() {
               <Card flush className="mt-4 overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
-                    <thead><tr><th className={TH}>Expense category</th><th className={`${TH} text-right`}>Reimbursed</th></tr></thead>
+                    <thead><tr><th className={TH}>Category</th><th className={`${TH} text-right`}>Reimbursed</th></tr></thead>
                     <tbody>
                       {categories.map(([k, v]) => (
-                        <tr key={k} className={TR}><td className={TD}>{k}</td><td className={`${TD} text-right tabular-nums`}><Amount units={v} /></td></tr>
+                        <tr key={k} className={TR}><td className={`${TD} capitalize`}>{k}</td><td className={`${TD} text-right tabular-nums`}><Amount units={v} /></td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -158,14 +156,9 @@ function Subscriptions() {
   };
   const addButton = <Button variant="quiet" onClick={openSheet}>Add subscription</Button>;
   return (
-    <Section title="Software subscriptions" help="Tracked here for budgeting and renewals. Vendors are paid outside Ledgerline." aside={subs && subs.length > 0 ? addButton : undefined}>
+    <Section title="Subscriptions" help="Tracked here for budgeting and renewals. Vendors are paid outside Ledgerline." aside={subs && subs.length > 0 ? addButton : undefined}>
       {subs === null ? null : subs.length === 0 ? (
-        <Card>
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <p className="text-sm text-ink-soft">Add the software you pay for to track monthly cost and renewals.</p>
-            {addButton}
-          </div>
-        </Card>
+        <Empty action={addButton}>No subscriptions yet.</Empty>
       ) : (
         <Card flush className="overflow-hidden">
           <div className="overflow-x-auto">
@@ -181,7 +174,7 @@ function Subscriptions() {
                     <td className={`${TD} capitalize text-ink-soft`}>{s.cycle}</td>
                     <td className={`${TD} whitespace-nowrap text-ink-soft tabular-nums`}>{s.next_renewal}</td>
                     <td className={TD}><StatusPill status={s.status} /></td>
-                    <td className={`${TD} text-right`}>{s.status === "active" && <button className="text-xs text-ink-soft hover:text-alert" onClick={() => cancel.run(s.id)}>Mark cancelled</button>}</td>
+                    <td className={`${TD} text-right`}>{s.status === "active" && <button className="min-h-8 rounded-md px-2 text-xs text-ink-soft hover:bg-alert-soft hover:text-alert" onClick={() => cancel.run(s.id)}>Mark cancelled</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -194,7 +187,6 @@ function Subscriptions() {
         open={open}
         onClose={() => setOpen(false)}
         title="Add subscription"
-        description="Tracked for budgeting and renewals. Vendors are paid outside Ledgerline."
         footer={
           <>
             <Button variant="quiet" type="button" onClick={() => setOpen(false)}>Cancel</Button>

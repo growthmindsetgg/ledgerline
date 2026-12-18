@@ -6,9 +6,9 @@ const OPERATOR_SPENDS_30 = "3fdf3090378a3d9606885ae629730e0bec97257da785d249a5c4
 
 function Shot({ caption, children }: { caption: string; children: ReactNode }) {
   return (
-    <figure className="m-0 rounded-2xl border border-rule bg-sheet p-5 text-sm shadow-[inset_0_1px_0_rgb(255_255_255/0.04)]">
+    <figure className="m-0 rounded-xl border border-rule bg-sheet px-5 py-3 text-sm">
       <ul className="m-0 list-none p-0">{children}</ul>
-      <figcaption className="mt-3 border-t border-rule pt-3 text-[13px] text-ink-soft">{caption}</figcaption>
+      <figcaption className="mt-1 border-t border-rule pt-3 pb-1 text-[13px] text-ink-faint">{caption}</figcaption>
     </figure>
   );
 }
@@ -32,7 +32,7 @@ function Row({ label, value, tx }: { label: ReactNode; value?: ReactNode; tx?: s
 const Refused = ({ code }: { code: number }) => <span className="text-[13px] text-alert">refused by the contract ({code})</span>;
 const Check = ({ children }: { children: ReactNode }) => <span className="text-[13px] text-ok">✓ {children}</span>;
 const Pill = ({ tone, children }: { tone: "ok" | "alert"; children: ReactNode }) => (
-  <span className={`rounded-full px-2 py-0.5 text-[13px] ring-1 ring-inset ${tone === "ok" ? "bg-ok-soft text-ok ring-ok/30" : "bg-alert-soft text-alert ring-alert/30"}`}>{children}</span>
+  <span className={`rounded-full px-2 py-0.5 text-[13px] ${tone === "ok" ? "bg-ok-soft text-ok" : "bg-alert-soft text-alert"}`}>{children}</span>
 );
 
 export function PayrollShot() {

@@ -122,9 +122,9 @@ function readStep(): number {
 }
 
 const btn =
-  "inline-flex min-h-[44px] items-center justify-center rounded-xl px-4 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45";
-const primary = `${btn} bg-intaglio text-paper hover:bg-intaglio-deep`;
-const secondary = `${btn} border border-edge text-ink hover:border-ink-soft hover:bg-lift disabled:hover:border-edge disabled:hover:bg-transparent`;
+  "inline-flex min-h-10 items-center justify-center rounded-lg px-4 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45";
+const primary = `${btn} bg-intaglio text-white hover:bg-intaglio-deep`;
+const secondary = `${btn} border border-[#d5d8dd] bg-sheet text-ink hover:bg-lift disabled:hover:bg-sheet`;
 
 /**
  * The guided demo: docs/DEMO.md as a drawer docked bottom-right (a bottom
@@ -217,11 +217,11 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
             setCollapsed(false);
             requestAnimationFrame(() => collapseBtn.current?.focus());
           }}
-          className="inline-flex min-h-[44px] items-center gap-2.5 rounded-full border border-intaglio/45 bg-sheet px-4 text-sm font-medium text-ink shadow-[0_18px_40px_-18px_rgb(0_0_0/0.9)] hover:bg-lift"
+          className="inline-flex min-h-11 items-center gap-2.5 rounded-full bg-intaglio px-4 text-sm font-medium text-white shadow-[0_12px_28px_-10px_rgb(20_22_26/0.45)] hover:bg-intaglio-deep"
           aria-label={`Show the guided demo, step ${step + 1} of ${STEPS.length}`}
         >
-          <span className="size-2 rounded-full bg-intaglio" aria-hidden />
-          Guided demo · step {step + 1} of {STEPS.length}
+          <span className="size-2 rounded-full bg-[#8f86ff]" aria-hidden />
+          Guide {step + 1}/{STEPS.length}
         </button>
       </div>
     );
@@ -235,13 +235,13 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
       aria-describedby="demo-guide-step"
       onKeyDown={onKeyDown}
       onFocusCapture={onFocusCapture}
-      className="fixed inset-x-0 bottom-0 z-50 max-h-[75vh] overflow-y-auto rounded-t-2xl border border-b-0 border-rule bg-sheet text-[15px] shadow-[0_-18px_50px_-20px_rgb(0_0_0/0.9)] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[400px] sm:max-h-[min(640px,calc(100vh-2rem))] sm:rounded-2xl sm:border-b"
+      className="fixed inset-x-0 bottom-0 z-50 max-h-[75vh] overflow-y-auto rounded-t-xl border border-b-0 border-rule bg-sheet text-[15px] shadow-[0_-12px_40px_-16px_rgb(20_22_26/0.3)] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[380px] sm:max-h-[min(620px,calc(100vh-2rem))] sm:rounded-xl sm:border-b sm:shadow-[0_24px_60px_-16px_rgb(20_22_26/0.3)]"
     >
-      <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-rule bg-sheet px-5 pt-4 pb-3">
+      <div className="sticky top-0 z-10 flex items-center gap-1 border-b border-rule bg-sheet py-2 pr-2 pl-5">
         <div className="min-w-0 flex-1">
           <h2 id="demo-guide-title" className="text-base font-semibold text-ink">Guided demo</h2>
-          <p className="text-[13px] text-ink-soft">
-            Step {step + 1} of {STEPS.length} · about 10 minutes on testnet
+          <p className="text-[13px] text-ink-faint">
+            Step {step + 1} of {STEPS.length}
           </p>
         </div>
         <button
@@ -251,7 +251,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
             setCollapsed(true);
             requestAnimationFrame(() => expandBtn.current?.focus());
           }}
-          className="grid size-[44px] place-items-center rounded-xl text-ink-soft hover:bg-lift hover:text-ink"
+          className="grid size-10 place-items-center rounded-lg text-ink-soft hover:bg-lift hover:text-ink"
           aria-label="Minimise the guided demo"
         >
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden focusable="false">
@@ -261,7 +261,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
         <button
           type="button"
           onClick={close}
-          className="grid size-[44px] place-items-center rounded-xl text-ink-soft hover:bg-lift hover:text-ink"
+          className="grid size-10 place-items-center rounded-lg text-ink-soft hover:bg-lift hover:text-ink"
           aria-label="Close the guided demo"
         >
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden focusable="false">
@@ -281,7 +281,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
           aria-valuetext={`Step ${step + 1} of ${STEPS.length}: ${s.title}`}
         >
           {STEPS.map((_, i) => (
-            <span key={i} className={`h-1 flex-1 rounded-full ${i < step ? "bg-ok" : i === step ? "bg-intaglio" : "bg-lift"}`} />
+            <span key={i} className={`h-1 flex-1 rounded-full ${i < step ? "bg-ink" : i === step ? "bg-seal" : "bg-lift"}`} />
           ))}
         </div>
 
@@ -294,7 +294,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
         {s.receipts && (
           <div className="mt-3 space-y-2">
             {RECEIPTS.map((r) => (
-              <details key={r.label} className="rounded-xl border border-rule bg-paper/60">
+              <details key={r.label} className="rounded-lg border border-rule bg-rail">
                 <summary className="flex min-h-[44px] cursor-pointer items-center px-3 text-sm text-ink">Show the {r.label}</summary>
                 <pre className="m-0 overflow-x-auto px-3 pb-2 font-mono text-[13px] leading-relaxed text-ink-soft">{r.text}</pre>
                 <div className="px-3 pb-3">
@@ -312,7 +312,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
-        <Link to={s.to} className="mt-3 inline-flex min-h-[44px] items-center text-sm font-medium text-intaglio underline decoration-intaglio/40 underline-offset-[3px] hover:decoration-intaglio">
+        <Link to={s.to} className="mt-3 inline-flex min-h-10 items-center text-sm font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink">
           {s.go}
         </Link>
 
@@ -332,7 +332,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
                 <span
                   aria-hidden
                   className={`grid size-5 flex-none place-items-center rounded-full text-[0.7rem] ${
-                    i < step ? "bg-ok text-paper" : i === step ? "border border-intaglio text-intaglio" : "border border-edge"
+                    i < step ? "bg-ink text-white" : i === step ? "border border-seal text-seal" : "border border-edge"
                   }`}
                 >
                   {i < step ? "✓" : i + 1}

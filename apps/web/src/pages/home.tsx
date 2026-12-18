@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { OrbitArc } from "../components/brand";
 import { SetupChecklist } from "../components/setup-checklist";
 import { Amount, Info, Notice, PageHeader, Sealed, Section } from "../components/ui";
 import { api } from "../lib/api";
@@ -33,11 +32,11 @@ export function Home() {
 
   const details = (
     <>
-      <span className="block font-medium text-ink">Workspace on chain</span>
+      <span className="block font-medium text-ink">On chain</span>
       <span className="mt-2 block">
         Token{" "}
         <a
-          className="break-all text-intaglio underline decoration-intaglio/35 underline-offset-[3px] hover:decoration-intaglio"
+          className="break-all text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink"
           target="_blank"
           rel="noreferrer"
           href={`https://stellar.expert/explorer/testnet/contract/${workspace.contracts.token}`}
@@ -59,20 +58,20 @@ export function Home() {
       {operatorsPending && (
         <div className="-mt-3 mb-6">
           <Notice tone={workspace.operatorsStatus.startsWith("failed") ? "error" : "info"}>
-            {workspace.operatorsStatus === "pending" ? "Payment operators are being registered on your token (about a minute)." : `Payment operators: ${workspace.operatorsStatus}`}
+            {workspace.operatorsStatus === "pending" ? "Setting up payment operators, about a minute." : `Payment operators: ${workspace.operatorsStatus}`}
           </Notice>
         </div>
       )}
       {role === "owner" && <SetupChecklist balances={balances} />}
       {role !== "owner" && todo.length > 0 && (
-        <ul className="-mt-4 mb-10 flex flex-wrap gap-2">
+        <ul className="-mt-2 mb-8 flex flex-wrap gap-2">
           {todo.map((t) => (
             <li key={t.to + t.text}>
               <Link
-                className="inline-flex items-center gap-2.5 rounded-full border border-intaglio/35 bg-intaglio/[0.07] px-3.5 py-1.5 text-sm text-intaglio transition-colors hover:border-intaglio hover:bg-intaglio/[0.12]"
+                className="inline-flex min-h-10 items-center gap-2.5 rounded-lg border border-rule bg-sheet px-3.5 text-sm font-medium text-ink shadow-[0_1px_2px_rgb(20_22_26/0.04)] transition-colors hover:bg-lift"
                 to={t.to}
               >
-                <span className="size-1.5 rounded-full bg-intaglio shadow-[0_0_8px_var(--color-intaglio)]" aria-hidden />
+                <span className="size-1.5 rounded-full bg-seal" aria-hidden />
                 {t.text}
               </Link>
             </li>
@@ -80,20 +79,16 @@ export function Home() {
         </ul>
       )}
 
-      <div className="grid gap-12 lg:grid-cols-[1fr_18rem]">
+      <div className={`grid gap-10 ${notes.length > 0 ? "lg:grid-cols-[1fr_17rem]" : ""}`}>
         <div className="min-w-0">
           {role !== "auditor" && (
-            <section className="relative mb-12 rounded-2xl border border-rule bg-gradient-to-br from-[#16204a] via-sheet to-[#0f1633] px-6 py-7 shadow-[0_24px_60px_-30px_rgb(0_0_0/0.8)] sm:px-8 sm:py-8">
-              {/* Only the graphic is clipped, so the Info popover can overflow the card. */}
-              <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl" aria-hidden>
-                <OrbitArc className="absolute -top-10 -right-16 hidden h-56 w-[26rem] opacity-50 sm:block" />
-              </div>
-              <div className="relative">
-                <h2 className="flex items-center gap-1.5 text-base font-medium text-ink-soft">
+            <section className="surface mb-10 rounded-xl px-6 py-6 sm:px-7">
+              <div>
+                <h2 className="flex items-center gap-1.5 text-sm font-medium text-ink-soft">
                   {role === "owner" ? "Treasury" : "My balance"}
                   <Info label="About this balance">Confidential tUSDC. Anyone can see this account exists; only you and the workspace auditor can read the amount.</Info>
                 </h2>
-                <div className="mt-3 text-[2.6rem] leading-none font-[650] tracking-[-0.02em] tabular-nums sm:text-5xl">
+                <div className="mt-2 text-[2.5rem] leading-none font-[620] tracking-[-0.035em] sm:text-[3rem]">
                   {balances?.registered ? <Sealed units={balances.spendable + balances.receiving} /> : <Sealed label={needsSetup ? "wallet not set up" : "decrypting…"} />}
                 </div>
               </div>
@@ -101,26 +96,25 @@ export function Home() {
           )}
           {summary && (
             <Section title="This month">
-              <dl className="grid gap-6 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-rule">
-                <div className="sm:pr-6"><dt className="text-sm text-ink-soft">Payroll paid</dt><dd className="mt-1 text-xl font-semibold tracking-tight"><Amount units={summary.payrollPaid} /></dd></div>
-                <div className="sm:px-6"><dt className="text-sm text-ink-soft">Expenses reimbursed</dt><dd className="mt-1 text-xl font-semibold tracking-tight"><Amount units={summary.expensesPaid} /></dd></div>
-                <div className="sm:pl-6"><dt className="text-sm text-ink-soft">Subscriptions</dt><dd className="mt-1 text-xl font-semibold tracking-tight"><Amount units={summary.subscriptionsMonthly} /><span className="text-sm font-normal text-ink-soft"> /mo</span></dd></div>
+              <dl className="surface grid gap-px overflow-hidden rounded-xl bg-rule sm:grid-cols-3">
+                <div className="bg-sheet px-5 py-4"><dt className="text-[13px] text-ink-soft">Payroll paid</dt><dd className="mt-1 text-xl font-[620] tracking-tight"><Amount units={summary.payrollPaid} /></dd></div>
+                <div className="bg-sheet px-5 py-4"><dt className="text-[13px] text-ink-soft">Expenses reimbursed</dt><dd className="mt-1 text-xl font-[620] tracking-tight"><Amount units={summary.expensesPaid} /></dd></div>
+                <div className="bg-sheet px-5 py-4"><dt className="text-[13px] text-ink-soft">Subscriptions</dt><dd className="mt-1 text-xl font-[620] tracking-tight"><Amount units={summary.subscriptionsMonthly} /><span className="text-sm font-normal text-ink-soft"> /mo</span></dd></div>
               </dl>
             </Section>
           )}
         </div>
+        {notes.length > 0 && (
         <aside>
           <Section title="Updates">
-            {notes.length === 0 ? (
-              <p className="text-sm text-ink-soft">Nothing new.</p>
-            ) : (
+            {(
               <ul className="space-y-4 text-sm">
                 {notes.slice(0, 5).map((n) => (
                   <li key={n.id} className="flex gap-2.5">
-                    <span className={`mt-[0.45rem] size-1.5 shrink-0 rounded-full ${n.read_at ? "bg-transparent" : "bg-intaglio"}`} aria-hidden />
+                    <span className={`mt-[0.45rem] size-1.5 shrink-0 rounded-full ${n.read_at ? "bg-transparent" : "bg-seal"}`} aria-hidden />
                     <div className="min-w-0">
                       <div className={n.read_at ? "text-ink-soft" : "text-ink"}>
-                        {n.link ? <Link to={n.link} className="hover:text-intaglio">{n.message}</Link> : n.message}
+                        {n.link ? <Link to={n.link} className="hover:underline">{n.message}</Link> : n.message}
                         {n.read_at ? null : <span className="sr-only"> (new)</span>}
                       </div>
                       <div className="mt-0.5 text-xs text-ink-faint tabular-nums">{new Date(n.created_at).toLocaleString()}</div>
@@ -131,6 +125,7 @@ export function Home() {
             )}
           </Section>
         </aside>
+        )}
       </div>
     </div>
   );

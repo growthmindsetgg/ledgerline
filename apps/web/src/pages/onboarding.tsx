@@ -32,18 +32,12 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
   };
 
   return (
-    <div className="starfield relative min-h-screen">
-      <header className="mx-auto flex max-w-5xl items-center justify-between px-6 py-5">
-        <Link to="/" aria-label="Ledgerline home"><Wordmark /></Link>
-        <Link to="/about" className="text-sm text-ink-soft hover:text-ink">What is Ledgerline?</Link>
+    <div className="relative min-h-screen">
+      <header className="mx-auto flex max-w-5xl items-center px-6 py-5">
+        <Link to="/" aria-label="Ledgerline home" className="inline-flex min-h-11 items-center"><Wordmark /></Link>
       </header>
-      <main className="mx-auto max-w-[30rem] px-6 pt-8 pb-20 sm:pt-14">
-        {demo && (
-          <div className="mb-8 rounded-xl border border-seal/30 bg-seal-soft/60 px-4 py-3 text-sm text-ink">
-            Demo mode. Accounts here are testnet keys kept in this browser, for trying Ledgerline only.
-          </div>
-        )}
-        <h1 className="flex items-center gap-2 text-3xl sm:text-4xl">
+      <main className="mx-auto max-w-[26rem] px-5 pt-6 pb-20 sm:pt-12">
+        <h1 className="flex items-center gap-1.5 text-[1.75rem]">
           {demo ? "Try the demo" : "Sign in"}
           <Info label={demo ? "About demo accounts" : "About signing in with a wallet"}>
             {demo ? (
@@ -56,16 +50,16 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
             )}
           </Info>
         </h1>
-        <p className="mt-2 text-ink-soft">{demo ? "No wallet or install needed." : "Connect a Stellar wallet set to Testnet."}</p>
+        <p className="mt-1 text-ink-soft">{demo ? "No wallet needed." : "Connect a Stellar wallet set to Testnet."}</p>
 
         {mine.length > 0 && !pending && (
           <section className="mt-8" aria-labelledby="continue-h">
             <h2 id="continue-h" className="text-sm font-medium text-ink-soft">Continue as</h2>
-            <ul className="mt-2 divide-y divide-rule/70 overflow-hidden rounded-xl border border-rule bg-sheet">
+            <ul className="surface mt-2 divide-y divide-rule overflow-hidden rounded-xl">
               {mine.map((i) => (
-                <li key={i.publicKey} className="flex items-center justify-between gap-3 px-3 transition-colors hover:bg-lift/50">
+                <li key={i.publicKey} className="flex items-center justify-between gap-3 px-3 transition-colors hover:bg-rail">
                   <button className="flex min-h-14 flex-1 items-center gap-3 text-left" onClick={() => pick.run(i.publicKey).then(() => nav("/"))} disabled={pick.busy}>
-                    <span className="flex size-8 items-center justify-center rounded-full bg-lift text-sm font-semibold text-ink" aria-hidden>{i.name.trim().charAt(0).toUpperCase()}</span>
+                    <span className="flex size-8 items-center justify-center rounded-full bg-[#e3e6ea] text-sm font-semibold text-ink" aria-hidden>{i.name.trim().charAt(0).toUpperCase()}</span>
                     <span className="font-medium">{i.name}</span>
                     <span className="text-sm text-ink-faint tabular-nums">{shortAddr(i.publicKey)}</span>
                   </button>
@@ -93,6 +87,7 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
           {demo ? (
             <div className="surface rounded-xl p-5">
               <DemoAccountForm
+                hintText=""
                 onCreate={async (name) => {
                   const id = createIdentity(name);
                   setIds(listIdentities());
@@ -100,8 +95,8 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
                 }}
               />
               <label className="mt-4 flex min-h-11 cursor-pointer items-center gap-3 text-sm">
-                <input type="checkbox" className="size-4 accent-intaglio" checked={guided} onChange={(e) => setGuided(e.target.checked)} />
-                Show the guided demo (8 steps, about 10 minutes)
+                <input type="checkbox" className="size-4 accent-[#14161a]" checked={guided} onChange={(e) => setGuided(e.target.checked)} />
+                Show the guided demo
               </label>
             </div>
           ) : pending ? (
@@ -112,7 +107,7 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
               <div className="mt-4">
                 <DemoAccountForm
                   cta="Continue"
-                  hintText="Shown to your team. Next, your wallet asks you to sign a sign-in message."
+                  hintText="Next, your wallet asks you to sign in."
                   onCreate={async (name) => {
                     addWalletIdentity(name, pending.address, pending.walletId);
                     setIds(listIdentities());
@@ -135,11 +130,11 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
           )}
         </section>
 
-        <p className="mt-10 text-sm text-ink-soft">
+        <p className="mt-8 text-sm text-ink-soft">
           {demo ? (
-            <>Have a Stellar wallet? <Link className="text-intaglio hover:underline" to="/start">Sign in with it</Link></>
+            <>Have a Stellar wallet? <Link className="font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink" to="/start">Sign in</Link></>
           ) : (
-            <>No wallet? <Link className="text-intaglio hover:underline" to="/demo">Try the demo</Link> with a test account kept in this browser.</>
+            <>No wallet? <Link className="font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink" to="/demo">Try the demo</Link></>
           )}
         </p>
       </main>
@@ -151,18 +146,18 @@ type Step = { label: string; state: "todo" | "doing" | "done" | "error"; tx?: st
 
 function Steps({ steps }: { steps: Step[] }) {
   return (
-    <ol className="relative mt-8 space-y-3.5 before:absolute before:top-3 before:bottom-3 before:left-[11px] before:w-px before:bg-rule">
+    <ol className="surface relative mt-6 space-y-3.5 rounded-xl p-5 before:absolute before:top-8 before:bottom-8 before:left-[31px] before:w-px before:bg-rule">
       {steps.map((s, i) => (
         <li key={i} className="relative flex items-baseline gap-3.5 text-sm">
           <span
             className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums ${
               s.state === "done"
-                ? "bg-ok text-paper"
+                ? "bg-ok text-white"
                 : s.state === "doing"
-                  ? "bg-intaglio text-paper shadow-[0_0_0_4px_rgb(240_195_106/0.18),0_0_14px_rgb(240_195_106/0.6)]"
+                  ? "bg-seal text-white shadow-[0_0_0_4px_rgb(75_63_209/0.15)]"
                   : s.state === "error"
-                    ? "bg-alert text-paper"
-                    : "border border-edge bg-paper text-ink-soft"
+                    ? "bg-alert text-white"
+                    : "border border-edge bg-sheet text-ink-soft"
             }`}
           >
             {i + 1}
@@ -238,7 +233,7 @@ export function CreateWorkspace() {
   return (
     <div className="max-w-xl">
       <PageHeader
-        title="Create a company workspace"
+        title="Create a company"
         lede="You become its owner."
         help="Creating a company deploys its own confidential tUSDC token and allowlist on Stellar testnet. Balances and payment amounts on it are encrypted; only the holder and the company's auditor can read them."
       />
@@ -247,9 +242,9 @@ export function CreateWorkspace() {
           e.preventDefault();
           if (name.trim().length >= 2) void go.run();
         }}
-        className="flex items-end gap-3"
+        className="flex flex-wrap items-end gap-3"
       >
-        <div className="flex-1">
+        <div className="min-w-48 flex-1">
           <Field label="Company name">
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Northwind Studio" maxLength={60} disabled={go.busy} />
           </Field>
@@ -287,8 +282,8 @@ export function WalletSetup() {
   return (
     <div className="max-w-xl">
       <PageHeader
-        title="Set up your private account"
-        lede="One step, about 10 seconds."
+        title="Set up your wallet"
+        lede="About 10 seconds."
         help={`This funds your account with testnet XLM, adds a tUSDC trustline, adds you to ${workspace.name}'s allowlist, and registers your confidential account with a proof made in this browser. Your keys never leave this device.`}
       />
       <Button onClick={() => go.run()} busy={go.busy}>Set up wallet</Button>
@@ -328,20 +323,20 @@ export function Join() {
     await switchIdentity(pk);
     await acceptAs(pk);
   };
-  if (err) return <div className="mx-auto max-w-xl px-6 py-16"><div className="mb-10"><Wordmark /></div><Notice tone="error">{err}</Notice></div>;
+  if (err) return <div className="mx-auto max-w-[26rem] px-5 py-12"><div className="mb-10"><Wordmark /></div><Notice tone="error">{err}</Notice></div>;
   if (!invite) return null;
   return (
-    <div className="mx-auto max-w-xl px-6 py-16">
+    <div className="mx-auto max-w-[26rem] px-5 py-12">
       <div className="mb-10"><Wordmark /></div>
-      <h1>Join {invite.workspace_name}</h1>
-      <p className="mt-2 text-ink-soft">You are invited as {invite.role}{invite.label ? ` (${invite.label})` : ""}.</p>
+      <h1 className="text-[1.75rem]">Join {invite.workspace_name}</h1>
+      <p className="mt-1 text-ink-soft">{invite.label ? `${invite.label}, invited as ${invite.role}.` : `Invited as ${invite.role}.`}</p>
       {invite.accepted_by ? (
         <div className="mt-6"><Notice>This invite has already been used.</Notice></div>
       ) : identity && !asNew ? (
         <div className="mt-6 space-y-4">
           <p>
             Joining as <span className="font-medium">{identity.name}</span>.{" "}
-            <button className="text-intaglio underline decoration-intaglio/35 underline-offset-[3px] hover:decoration-intaglio" onClick={() => setAsNew(true)}>Join as someone new instead</button>
+            <button className="text-ink-soft underline decoration-ink/30 underline-offset-[3px] hover:text-ink hover:decoration-ink" onClick={() => setAsNew(true)}>Join as someone new instead</button>
           </p>
           <Button onClick={() => accept.run()} busy={accept.busy}>Accept invite</Button>
           {accept.error && <Notice tone="error">{accept.error}</Notice>}
@@ -350,14 +345,13 @@ export function Join() {
         <div className="mt-8">
           {demoFirst !== other ? (
             <section aria-labelledby="join-demo-h" className="surface rounded-xl p-5">
-              <h2 id="join-demo-h" className="text-lg">Join with a demo account</h2>
-              <p className="mt-1 mb-4 text-sm text-ink-soft">A testnet key kept in this browser.</p>
-              <DemoAccountForm cta="Accept invite" defaultName={invite.label ?? ""} onCreate={async (n) => joinNew(createIdentity(n).publicKey)} />
+              <h2 id="join-demo-h" className="mb-4">Join with a demo account</h2>
+              <DemoAccountForm cta="Accept invite" hintText="" defaultName={invite.label ?? ""} onCreate={async (n) => joinNew(createIdentity(n).publicKey)} />
             </section>
           ) : (
             <section aria-labelledby="join-wallet-h">
-              <h2 id="join-wallet-h" className="text-lg">Join with your Stellar wallet</h2>
-              <p className="mt-1 mb-4 text-sm text-ink-soft">Set your wallet to Testnet first.</p>
+              <h2 id="join-wallet-h">Join with your Stellar wallet</h2>
+              <p className="mt-1 mb-4 text-sm text-ink-soft">Set it to Testnet first.</p>
               <WalletPicker
                 onConnected={async (address, walletId, walletName) => {
                   const existing = listIdentities().find((i) => i.publicKey === address);
