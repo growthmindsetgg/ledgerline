@@ -24,7 +24,7 @@ export function Site({ children }: { children: ReactNode }) {
               <span className="sm:hidden">Proof</span>
               <span className="hidden sm:inline">On-chain proof</span>
             </Link>
-            <Link to="/start" className={`${btnSecondary} min-h-10! px-4! text-sm!`}>Launch app</Link>
+            <Link to="/start" className={`${btnSecondary} min-h-10! px-4! text-sm!`}>Sign in</Link>
           </nav>
         </div>
       </header>

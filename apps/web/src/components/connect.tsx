@@ -2,9 +2,9 @@
  * The two ways in: connect a Stellar wallet, or create a demo account kept in
  * this browser. Used by the sign-in screen and the invite page.
  */
-import { useEffect, useState } from "react";
-import { Button, Field, Input, Notice } from "./ui";
-import { connectWallet, detectWallets, walletOptions, type WalletOption } from "../lib/wallets";
+import { useEffect, useState, type ReactNode } from "react";
+import { Button, Field, Input, Notice, humanError } from "./ui";
+import { WrongNetworkError, connectWallet, detectWallets, walletOptions, type WalletOption } from "../lib/wallets";
 
 export function WalletIcon({ wallet }: { wallet: WalletOption }) {
   const [broken, setBroken] = useState(false);
@@ -18,11 +18,23 @@ export function WalletIcon({ wallet }: { wallet: WalletOption }) {
   return <img src={wallet.icon} alt="" crossOrigin="anonymous" onError={() => setBroken(true)} className="size-9 shrink-0 rounded-lg bg-lift object-contain p-1" />;
 }
 
-/** Lists Stellar wallets with their install state; resolves with the connected address. */
-export function WalletPicker({ onConnected, busyLabel = "Connecting…" }: { onConnected: (address: string, walletId: string, walletName: string) => Promise<void>; busyLabel?: string }) {
+/**
+ * Lists Stellar wallets with their install state; resolves with the connected address. A wallet on the
+ * wrong network is named right under its row, with how to fix it; `noWallet` is shown when none is installed.
+ */
+export function WalletPicker({
+  onConnected,
+  busyLabel = "Connecting…",
+  noWallet,
+}: {
+  onConnected: (address: string, walletId: string, walletName: string) => Promise<void>;
+  busyLabel?: string;
+  noWallet?: ReactNode;
+}) {
   const [found, setFound] = useState<Record<string, boolean> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [network, setNetwork] = useState<{ walletId: string; message: string } | null>(null);
   useEffect(() => {
     void detectWallets().then(setFound);
   }, []);
@@ -35,12 +47,14 @@ export function WalletPicker({ onConnected, busyLabel = "Connecting…" }: { onC
 
   const connect = async (w: WalletOption) => {
     setError(null);
+    setNetwork(null);
     setBusy(w.id);
     try {
       const address = await connectWallet(w.id);
       await onConnected(address, w.id, w.name);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (e instanceof WrongNetworkError) setNetwork({ walletId: w.id, message: e.message });
+      else setError(humanError(e));
     } finally {
       setBusy(null);
     }
@@ -48,11 +62,12 @@ export function WalletPicker({ onConnected, busyLabel = "Connecting…" }: { onC
 
   return (
     <div>
+      {found && detected === 0 && noWallet ? <div className="mb-3"><Notice>{noWallet}</Notice></div> : null}
       <ul className="surface overflow-hidden rounded-[14px]">
         {visible.map((w, i) => {
           const installed = found?.[w.id];
           return (
-            <li key={w.id} className="flex items-center gap-3 px-4 py-3 [&+li]:border-t [&+li]:border-rule">
+            <li key={w.id} className="flex flex-wrap items-center gap-3 px-4 py-3 [&+li]:border-t [&+li]:border-rule">
               <WalletIcon wallet={w} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 font-medium">
@@ -72,6 +87,12 @@ export function WalletPicker({ onConnected, busyLabel = "Connecting…" }: { onC
                   Install
                 </a>
               ) : null}
+              {network?.walletId === w.id && (
+                <p role="alert" className="w-full rounded-[10px] border border-warn/30 bg-warn-soft px-3 py-2 text-sm text-ink">
+                  <span className="font-medium text-warn">Wrong network. </span>
+                  {network.message}
+                </p>
+              )}
             </li>
           );
         })}

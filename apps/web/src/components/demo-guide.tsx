@@ -1,107 +1,139 @@
 import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
+import { api } from "../lib/api";
+import { listIdentities } from "../lib/identity";
+import { useSession, type Role } from "../lib/session";
+import { humanError } from "./ui";
+
+/** Who a step is done as. Matched to the people of the open company, not to fixed names. */
+type Who = "owner" | "employee" | "auditor";
+const ROLE_LABEL: Record<Who, string> = { owner: "owner", employee: "employee", auditor: "auditor" };
+/** Names the demo actually created (from the company's members), when known. */
+type Cast = Partial<Record<Who, string>> & { company?: string };
+type LinkCtx = { hasCompany: boolean; registered: boolean; here: boolean; found: boolean };
+
+/** A name in bold when the demo has one, otherwise generic words. */
+const nm = (n: string | undefined, fallback: string) => (n ? <b>{n}</b> : fallback);
+const poss = (n: string | undefined, fallback: string) => (n ? <><b>{n}</b>'s</> : fallback);
 
 /** The eight steps of docs/DEMO.md, condensed. Figures are the ones DEMO.md uses. */
-const STEPS: { title: string; as: string; to: string; go: string; body: ReactNode; receipts?: boolean }[] = [
+const STEPS: {
+  title: string;
+  who: Who;
+  /** A second person the step switches to part-way, and where they start. */
+  then?: { who: Who; to: string };
+  link: (c: LinkCtx) => { to: string; go: string };
+  body: (c: Cast) => ReactNode;
+  receipts?: boolean;
+}[] = [
   {
     title: "Create the company",
-    as: "Olivia, owner",
-    to: "/setup",
-    go: "Open wallet setup",
-    body: (
+    who: "owner",
+    link: (c) => (!c.hasCompany ? { to: "/", go: "Open company setup" } : !c.registered ? { to: "/setup", go: "Open wallet setup" } : { to: "/", go: "Open Overview" }),
+    body: (c) => (
       <>
-        Create a demo account named <b>Olivia</b>, then create the workspace <b>Northwind Studio</b>. Your browser deploys the company token and allowlist
-        and creates the auditor key. Then run <b>Set up wallet</b>: trustline, allowlist, and registration with a proof made in this tab.
+        {c.company ? (
+          <>{nm(c.company, "")} is created: your browser deployed its token and allowlist and made the auditor key.</>
+        ) : (
+          <>
+            Name your company (for example <b>Northwind Studio</b>) and choose <b>Create company</b>. Your browser deploys the company token and allowlist and
+            creates the auditor key.
+          </>
+        )}{" "}
+        Then choose <b>Set up wallet</b>: trustline, allowlist, and registration with a proof made in this tab.
       </>
     ),
   },
   {
     title: "Fund the treasury",
-    as: "Olivia, owner",
-    to: "/treasury",
-    go: "Open Treasury",
-    body: (
+    who: "owner",
+    link: () => ({ to: "/treasury", go: "Open Treasury" }),
+    body: () => (
       <>
-        Choose <b>Add funds</b>: request <b>5,000</b> tUSDC from the faucet (public), then wrap <b>4,500</b>. Grant the <b>expense operator</b> an allowance of <b>400</b>{" "}
-        for 30 days; your balance drops by 400 because the token escrows it.
+        Choose <b>Add funds</b>: request <b>5,000</b> tUSDC from the faucet (public), then move <b>4,500</b> into your private balance in the same window. Under{" "}
+        <b>Operator allowances</b>, grant the <b>expense operator</b> <b>400</b> for 30 days; your private balance drops by 400 because the token sets it aside.
       </>
     ),
   },
   {
     title: "Invite people",
-    as: "Olivia, owner",
-    to: "/people",
-    go: "Open People",
-    body: (
+    who: "owner",
+    link: () => ({ to: "/people", go: "Open People" }),
+    body: () => (
       <>
-        Choose <b>Invite someone</b> and create an invite for <b>Ana Ruiz</b> (employee), then <b>Invite another</b> for <b>Priya</b> (auditor). Open Ana's
-        link, choose <b>Join as someone new instead</b>, accept, and run <b>Set up wallet</b>.
+        Choose <b>Invite someone</b> and invite an employee (for example <b>Ana Ruiz</b>), then <b>Invite another</b> for an auditor (for example <b>Priya</b>).
+        Open the employee's link: you're already in the company, so it asks for the new person's name. Choose <b>Accept invite</b>; you're now acting as them.
       </>
     ),
   },
   {
     title: "Claims that pay themselves, and claims that don't",
-    as: "Ana, employee",
-    to: "/expenses",
-    go: "Open Expenses",
+    who: "employee",
+    link: (c) => (c.here && !c.registered ? { to: "/setup", go: "Open wallet setup" } : { to: "/expenses", go: "Open Expenses" }),
     receipts: true,
-    body: (
+    body: (c) => (
       <>
-        Copy the coffee receipt below first. Then choose <b>New claim</b>, <b>Paste receipt text instead</b>, paste it, choose <b>Read receipt</b> and{" "}
+        As {nm(c.employee, "the employee")}, choose <b>Set up wallet</b> first if you haven't yet. Then copy the coffee receipt below. Then choose <b>New claim</b>, <b>Paste receipt text instead</b>, paste it, choose <b>Read receipt</b> and{" "}
         <b>Submit claim</b>: the expense operator pays it from its allowance. Copy the hotel folio and do the same, change any field and submit: it goes to review. A claim of 5,000 in equipment is rejected outright.
       </>
     ),
   },
   {
     title: "Review, and watch the on-chain cap hold",
-    as: "Olivia, owner",
-    to: "/expenses",
-    go: "Open Expenses",
-    body: (
+    who: "owner",
+    link: () => ({ to: "/expenses", go: "Open Expenses" }),
+    body: (c) => (
       <>
-        Switch to Olivia with <b>Acting as</b>. Under <b>Needs review</b>, open the hotel claim and choose <b>Approve and pay</b>: the operator
-        has only 381.60 left, so it is refused before anything is sent. Then choose <b>Pay from treasury now</b>.
+        Under <b>Needs review</b>, open {poss(c.employee, "the employee's")} hotel claim and choose <b>Approve and pay</b>: with the 400 allowance from step 2 the
+        operator has only 381.60 left, so it is refused before anything is sent. Then choose <b>Pay from treasury now</b>.
       </>
     ),
   },
   {
     title: "Payroll, two ways",
-    as: "Olivia, owner",
-    to: "/payroll",
-    go: "Open Payroll",
-    body: (
+    who: "owner",
+    link: () => ({ to: "/people", go: "Open People" }),
+    body: (c) => (
       <>
-        On People, choose <b>Set pay</b> on Ana's row: 1,200 a month. On Payroll, choose <b>Prepare pay run</b> for <b>December 2026</b>. <b>Pay with payroll operator</b> is refused with no
-        allowance; choose <b>Pay 1 now from treasury</b>. Then grant the payroll operator 1,500 on Treasury, prepare <b>January 2027</b> and pay it
-        with the operator.
+        On People, choose <b>Set pay</b> on {poss(c.employee, "the employee's")} row: 1,200 a month. On Payroll, choose <b>Prepare pay run</b> for{" "}
+        <b>December 2026</b>. The payroll operator has no allowance yet, so its review shows it can't cover the run: cancel, choose <b>Pay 1 now from
+        treasury</b>, check the review and confirm with <b>Pay 1,200.00 tUSDC</b>. Then grant the payroll operator 1,500 on Treasury, prepare{" "}
+        <b>January 2027</b> and pay it with <b>Pay with payroll operator</b>.
       </>
     ),
   },
   {
     title: "Check the books against the chain",
-    as: "Priya, auditor",
-    to: "/audit",
-    go: "Open Audit",
-    body: (
+    who: "auditor",
+    link: (c) => (c.here || c.found ? { to: "/audit", go: "Open Audit" } : { to: "/people", go: "Open People" }),
+    body: (c) => (
       <>
-        Open Priya's auditor link from People and join as someone new. On Audit, choose <b>Decrypt with auditor key</b>: each payment is decrypted
-        here and matched to its payroll or expense record. The line under the title shows whether the log's hash chain is intact.
+        {c.auditor ? (
+          <>As {nm(c.auditor, "")}, on</>
+        ) : (
+          <>Open the auditor's invite link from People (under <b>Pending invites</b>) and join as a new person. On</>
+        )}{" "}
+        Audit, choose <b>Decrypt with auditor key</b>: each payment is decrypted here and matched to its payroll or expense record. The line under the title shows
+        whether the log's hash chain is intact.
       </>
     ),
   },
   {
     title: "Cash out, and offboarding",
-    as: "Ana, then Olivia",
-    to: "/wallet",
-    go: "Open My wallet",
-    body: (
+    who: "employee",
+    then: { who: "owner", to: "/people" },
+    link: () => ({ to: "/wallet", go: "Open My wallet" }),
+    body: (c) => (
       <>
-        As Ana, open <b>My wallet</b>, choose <b>Withdraw</b> and unwrap 100; the unwrapped amount becomes public. As Olivia, on People, <b>Offboard</b> Ana, then{" "}
-        <b>Close account</b> to remove her from the allowlist on chain. After that the token refuses any payment involving her account.
+        As {nm(c.employee, "the employee")}, open <b>My wallet</b>, choose <b>Withdraw</b> and move 100 to the public balance; that amount becomes public. Then, as{" "}
+        {nm(c.owner, "the owner")}, on People, <b>Offboard</b> {nm(c.employee, "the employee")}, then <b>Close account</b> to remove them from the allowlist on
+        chain. After that the token refuses any payment involving their account.
       </>
     ),
   },
 ];
+
+type Member = { display_name: string; stellar_address: string; role: Role; status: string };
 
 const RECEIPTS = [
   { label: "coffee receipt", text: "Blue Bottle Coffee\nDate: 2026-12-15\n2x Latte 11.00\nTOTAL $18.40" },
@@ -142,6 +174,66 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
   const expandBtn = useRef<HTMLButtonElement>(null);
   const collapseBtn = useRef<HTMLButtonElement>(null);
   const s = STEPS[step]!;
+
+  // Who you're acting as, and who this step needs: the open company's members, matched to the people saved on this device.
+  const { identity, workspace, switchIdentity, openWorkspace } = useSession();
+  const nav = useNavigate();
+  const [members, setMembers] = useState<Member[] | null>(null);
+  const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
+  const wsId = workspace?.id;
+  useEffect(() => {
+    setSwitchError(null);
+    if (!wsId) return setMembers(null);
+    let live = true;
+    api<Member[]>(`/api/workspaces/${wsId}/members`).then(
+      (m) => live && setMembers(m),
+      () => live && setMembers(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [wsId, identity?.publicKey, step]);
+
+  const onDevice = new Map(listIdentities().map((i) => [i.publicKey, i]));
+  const personFor = (who: Who) => {
+    const all = (members ?? []).filter((m) => m.role === who && (m.status === "active" || m.status === "offboarding"));
+    const m = all.find((x) => x.stellar_address === identity?.publicKey) ?? all.find((x) => onDevice.has(x.stellar_address)) ?? all[0];
+    return m ? { name: onDevice.get(m.stellar_address)?.name ?? m.display_name, pk: onDevice.has(m.stellar_address) ? m.stellar_address : null } : null;
+  };
+  const cast: Cast = { company: workspace?.name };
+  for (const w of ["owner", "employee", "auditor"] as Who[]) cast[w] = personFor(w)?.name;
+  const target = personFor(s.who);
+  // With no company yet, whoever creates it becomes the owner.
+  const roleNow: string | null = workspace ? workspace.me.role : identity ? "owner" : null;
+  const hereMain = roleNow === s.who;
+  const hereThen = !!s.then && roleNow === s.then.who;
+  const here = hereMain || hereThen;
+  // On a two-person step, offer the other person too.
+  const other = hereMain && s.then ? { p: personFor(s.then.who), who: s.then.who, to: s.then.to } : hereThen ? { p: target, who: s.who, to: s.link({ hasCompany: true, registered: true, here: true, found: true }).to } : null;
+  const linkCtx = { hasCompany: !!workspace, registered: workspace?.me.onchain_status === "registered", here, found: !!target };
+  const link = s.link(linkCtx);
+  const missing: Record<Who, string> = {
+    owner: "The company's owner isn't saved in this browser. Switch people with Acting as.",
+    employee: "Nobody has joined as an employee yet. In step 3, invite one and open their link as a new person.",
+    auditor: "Nobody has joined as the auditor yet. Open the auditor's invite link from People and join as a new person.",
+  };
+
+  const switchTo = async (pk: string, to: string) => {
+    setSwitching(true);
+    setSwitchError(null);
+    try {
+      const company = wsId;
+      await switchIdentity(pk);
+      // Stay in this company even if that person last had another one open.
+      if (company) await openWorkspace(company);
+      nav(to);
+    } catch (e) {
+      setSwitchError(humanError(e));
+    } finally {
+      setSwitching(false);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -287,9 +379,42 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
         </div>
 
         <div id="demo-guide-step" aria-live="polite">
-          <p className="mt-4 text-[13px] text-ink-soft">You are {s.as}</p>
-          <h3 className="mt-0.5 text-[1.05rem] leading-snug font-semibold text-ink">{s.title}</h3>
-          <p className="mt-2 text-sm leading-relaxed text-ink-soft [&_b]:font-semibold [&_b]:text-ink">{s.body}</p>
+          <h3 className="mt-4 text-[1.05rem] leading-snug font-semibold text-ink">{s.title}</h3>
+          <div className="mt-2 rounded-[10px] border border-rule bg-card px-3 py-2.5 text-[13px] text-ink-soft [&_b]:font-semibold [&_b]:text-ink">
+            <p>
+              You're acting as <b>{identity?.name ?? "nobody yet"}</b>.
+              {here ? <> This step is for the {ROLE_LABEL[s.who]}{s.then ? <>, then the {ROLE_LABEL[s.then.who]}</> : null}.</> : null}
+            </p>
+            {other?.p?.pk && other.p.pk !== identity?.publicKey ? (
+              <>
+                <p className="mt-1">
+                  {hereMain ? "For the second part" : "For the first part"}, switch to <b>{other.p.name}</b>, the {ROLE_LABEL[other.who]}.
+                </p>
+                <button type="button" className={`${secondary} mt-2`} disabled={switching} onClick={() => void switchTo(other.p!.pk!, other.to)}>
+                  {switching ? `Switching to ${other.p.name}…` : `Switch to ${other.p.name}`}
+                </button>
+              </>
+            ) : null}
+            {!here && target?.pk ? (
+              <>
+                <p className="mt-1">
+                  This step is for <b>{target.name}</b>, the {ROLE_LABEL[s.who]}.
+                </p>
+                <button type="button" className={`${secondary} mt-2`} disabled={switching} onClick={() => void switchTo(target.pk!, s.link({ hasCompany: true, registered: true, here: true, found: true }).to)}>
+                  {switching ? `Switching to ${target.name}…` : `Switch to ${target.name}`}
+                </button>
+              </>
+            ) : !here && target ? (
+              <p className="mt-1">
+                This step is for <b>{target.name}</b>, the {ROLE_LABEL[s.who]}, who isn't saved in this browser. Open their invite link again, or sign in as them on
+                their own device.
+              </p>
+            ) : !here && !switching && (!wsId || members !== null) ? (
+              <p className="mt-1">{missing[s.who]}</p>
+            ) : null}
+            {switchError ? <p role="alert" className="mt-2 text-alert">{switchError}</p> : null}
+          </div>
+          <p className="mt-3 text-sm leading-relaxed text-ink-soft [&_b]:font-semibold [&_b]:text-ink">{s.body(cast)}</p>
         </div>
 
         {s.receipts && (
@@ -313,8 +438,8 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
-        <Link to={s.to} className="mt-3 inline-flex min-h-10 items-center text-sm font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink">
-          {s.go}
+        <Link to={link.to} className="mt-3 inline-flex min-h-10 items-center text-sm font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink">
+          {link.go}
         </Link>
 
         <details className="mt-3 border-t border-rule pt-1">
@@ -354,7 +479,19 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
               Next step
             </button>
           ) : (
-            <button type="button" className={`${primary} flex-1`} onClick={close}>
+            <button
+              type="button"
+              className={`${primary} flex-1`}
+              onClick={() => {
+                // A finished demo is done: the next guided demo starts again at step 1.
+                try {
+                  localStorage.removeItem(KEY);
+                } catch {
+                  /* storage unavailable */
+                }
+                close();
+              }}
+            >
               Finish
             </button>
           )}

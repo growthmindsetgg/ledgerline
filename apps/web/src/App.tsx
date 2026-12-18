@@ -1,23 +1,39 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useId, useRef, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Bell, Check, ChevronsUpDown, Menu, Plus, X } from "lucide-react";
 import { Mark, Wordmark } from "./components/brand";
 import { DemoGuide } from "./components/demo-guide";
 import { Icon } from "./components/icons";
-import { Button, Info, Initials, Notice, sentence, shortAddr, useAction } from "./components/ui";
+import { Button, Info, Initials, Notice, Skeleton, buttonCls, fmtDateTime, sentence, shortAddr, useAction } from "./components/ui";
 import { api } from "./lib/api";
 import { listIdentities } from "./lib/identity";
 import { useSession, type Role } from "./lib/session";
-import { Audit } from "./pages/audit";
-import { Expenses } from "./pages/expenses";
-import { Home } from "./pages/home";
-import { Landing } from "./pages/landing";
-import { Treasury, Wallet } from "./pages/money";
-import { CreateWorkspace, Join, WalletSetup, Welcome } from "./pages/onboarding";
-import { Payroll } from "./pages/payroll";
-import { Proof } from "./pages/proof";
-import { People } from "./pages/people";
-import { Reports } from "./pages/reports";
+// Each page loads its own code on first visit, so the landing page and sign-in do not download the whole app.
+const Audit = lazy(() => import("./pages/audit").then((m) => ({ default: m.Audit })));
+const Expenses = lazy(() => import("./pages/expenses").then((m) => ({ default: m.Expenses })));
+const Home = lazy(() => import("./pages/home").then((m) => ({ default: m.Home })));
+const Landing = lazy(() => import("./pages/landing").then((m) => ({ default: m.Landing })));
+const Treasury = lazy(() => import("./pages/money").then((m) => ({ default: m.Treasury })));
+const Wallet = lazy(() => import("./pages/money").then((m) => ({ default: m.Wallet })));
+const CreateWorkspace = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.CreateWorkspace })));
+const Join = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.Join })));
+const WalletSetup = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.WalletSetup })));
+const Welcome = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.Welcome })));
+const Payroll = lazy(() => import("./pages/payroll").then((m) => ({ default: m.Payroll })));
+const Proof = lazy(() => import("./pages/proof").then((m) => ({ default: m.Proof })));
+const People = lazy(() => import("./pages/people").then((m) => ({ default: m.People })));
+const Reports = lazy(() => import("./pages/reports").then((m) => ({ default: m.Reports })));
+
+/** What shows while a page's code loads: the page's outline, not a spinner. */
+function PageFallback() {
+  return (
+    <div role="status" aria-label="Loading page" className="space-y-6">
+      <Skeleton className="h-8 w-48" />
+      <Skeleton className="h-40 w-full rounded-2xl" />
+      <Skeleton className="h-64 w-full rounded-2xl" />
+    </div>
+  );
+}
 
 const NAV: { to: string; label: string; roles: Role[] }[] = [
   { to: "/", label: "Overview", roles: ["owner", "manager", "employee", "auditor"] },
@@ -47,7 +63,7 @@ export function App() {
           <>
             <h1>Can't reach the Ledgerline server</h1>
             <p className="mt-2 text-ink-soft">
-              {loadError.message}. Start it with <code>pnpm dev:api</code> and try again.
+              {loadError.message}. Check your connection and reload the page.
             </p>
           </>
         ) : (
@@ -60,6 +76,7 @@ export function App() {
       </div>
     );
   return (
+    <Suspense fallback={<div className="mx-auto max-w-5xl px-6 py-10"><PageFallback /></div>}>
     <Routes>
       <Route path="/join/:code" element={<Join />} />
       <Route path="/about" element={<Landing />} />
@@ -79,6 +96,7 @@ export function App() {
         </>
       )}
     </Routes>
+    </Suspense>
   );
 }
 
@@ -87,16 +105,41 @@ function WorkspaceRoutes() {
     <Routes>
       <Route path="/" element={<Home />} />
       <Route path="/setup" element={<WalletSetup />} />
-      <Route path="/treasury" element={<Treasury />} />
-      <Route path="/payroll" element={<Payroll />} />
-      <Route path="/expenses" element={<Expenses />} />
-      <Route path="/people" element={<People />} />
-      <Route path="/wallet" element={<Wallet />} />
-      <Route path="/reports" element={<Reports />} />
-      <Route path="/audit" element={<Audit />} />
+      <Route path="/treasury" element={<RoleRoute path="/treasury"><Treasury /></RoleRoute>} />
+      <Route path="/payroll" element={<RoleRoute path="/payroll"><Payroll /></RoleRoute>} />
+      <Route path="/expenses" element={<RoleRoute path="/expenses"><Expenses /></RoleRoute>} />
+      <Route path="/people" element={<RoleRoute path="/people"><People /></RoleRoute>} />
+      <Route path="/wallet" element={<RoleRoute path="/wallet"><Wallet /></RoleRoute>} />
+      <Route path="/reports" element={<RoleRoute path="/reports"><Reports /></RoleRoute>} />
+      <Route path="/audit" element={<RoleRoute path="/audit"><Audit /></RoleRoute>} />
       <Route path="/new" element={<CreateWorkspace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+  );
+}
+
+const ROLE_WORDS: Record<Role, string> = { owner: "the owner", manager: "managers", employee: "employees", auditor: "auditors" };
+const ROLE_ONE: Record<Role, string> = { owner: "the owner", manager: "a manager", employee: "an employee", auditor: "an auditor" };
+
+/**
+ * Pages open only for the roles the sidebar shows them to. Typing the address is no way around
+ * that: an employee on /treasury would otherwise see the owner's controls and could sign
+ * allowances from their own wallet.
+ */
+function RoleRoute({ path, children }: { path: string; children: React.ReactNode }) {
+  const { workspace } = useSession();
+  const item = NAV.find((n) => n.to === path);
+  if (!item || !workspace || visibleNav(workspace).some((n) => n.to === path)) return <>{children}</>;
+  const who = item.roles.map((r) => ROLE_WORDS[r]);
+  const list = who.length > 1 ? `${who.slice(0, -1).join(", ")} and ${who[who.length - 1]}` : who[0];
+  return (
+    <div className="mx-auto max-w-lg py-16 text-center">
+      <h1 className="text-2xl font-semibold tracking-tight">{item.label} isn't part of your view</h1>
+      <p className="mt-2 text-ink-soft">
+        {item.label} is for {list}. You're in {workspace.name} as {ROLE_ONE[workspace.me.role]}.
+      </p>
+      <Link to="/" className={`${buttonCls("quiet")} mt-6`}>Go to Overview</Link>
+    </div>
   );
 }
 
@@ -184,8 +227,16 @@ function Shell({ children }: { children: React.ReactNode }) {
       nav(demo ? "/demo" : "/start");
     },
   };
+  const closeNav = () => {
+    setNavOpen(false);
+    // Focus goes back to the button that opened the menu.
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-menu-button]")?.focus());
+  };
   return (
     <div className="min-h-screen bg-paper">
+      <a href="#main" className="sr-only rounded-full bg-intaglio px-4 py-2 text-sm font-medium text-on-intaglio focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80]">
+        Skip to content
+      </a>
       {tablet && (
         <aside className="fixed inset-y-0 left-0 z-30 flex w-16 flex-col bg-rail lg:w-[248px]">
           <div className="px-3 pt-3 pb-2 lg:px-3">
@@ -202,19 +253,19 @@ function Shell({ children }: { children: React.ReactNode }) {
         </aside>
       )}
       {!tablet && navOpen && (
-        <NavSheet onClose={() => setNavOpen(false)}>
+        <NavSheet onClose={closeNav}>
           <div className="px-3">
             <WorkspaceSwitcher compact={false} />
           </div>
           <div className="mt-3">
-            <SideNav compact={false} onNavigate={() => setNavOpen(false)} />
+            <SideNav compact={false} onNavigate={closeNav} />
           </div>
         </NavSheet>
       )}
       <div className="md:pl-16 lg:h-screen lg:pl-[248px]">
         <div className="flex min-h-screen flex-col bg-sheet md:border-l md:border-rule lg:m-2 lg:ml-0 lg:h-[calc(100vh-1rem)] lg:min-h-0 lg:overflow-y-auto lg:rounded-2xl lg:border lg:border-rule" id="panel">
           <TopBar onMenu={() => setNavOpen(true)} menuOpen={navOpen} account={<AccountMenu {...accountProps} placement="down" compact secondary={wide} />} />
-          <main className={`page-in mx-auto w-full max-w-[1440px] flex-1 px-4 pt-5 md:px-6 md:pt-6 lg:px-8 lg:pt-7 min-[1600px]:px-10 ${guided ? "pb-28" : "pb-10"}`}>
+          <main id="main" tabIndex={-1} className={`page-in outline-none mx-auto w-full max-w-[1440px] flex-1 px-4 pt-5 md:px-6 md:pt-6 lg:px-8 lg:pt-7 min-[1600px]:px-10 ${guided ? "pb-28" : "pb-10"}`}>
             {workspace?.me.status === "offboarding" && (
               <div className="mb-6">
                 <Notice>
@@ -222,7 +273,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                 </Notice>
               </div>
             )}
-            <WalletGate>{children}</WalletGate>
+            <WalletGate><Suspense fallback={<PageFallback />}>{children}</Suspense></WalletGate>
           </main>
         </div>
       </div>
@@ -369,7 +420,6 @@ function WorkspaceSwitcher({ compact }: { compact: boolean }) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        aria-label={`Workspace: ${name}. Switch company`}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -382,9 +432,13 @@ function WorkspaceSwitcher({ compact }: { compact: boolean }) {
         }`}
       >
         <Initials name={workspace?.name ?? "?"} size={28} square />
+        {compact ? <span className="sr-only">{name}, switch company</span> : null}
         {!compact && (
           <>
-            <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{name}</span>
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
+              {name}
+              <span className="sr-only">, switch company</span>
+            </span>
             <ChevronsUpDown className="size-4 shrink-0 text-ink-faint" aria-hidden />
           </>
         )}
@@ -401,7 +455,7 @@ function WorkspaceSwitcher({ compact }: { compact: boolean }) {
           }}
           className="pop absolute top-full left-0 z-50 mt-1.5 w-[17rem] rounded-xl border border-edge bg-lift-2 p-1"
         >
-          <div className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-faint">Companies</div>
+          <div className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-soft">Companies</div>
           {memberships.map((m) => {
             const on = m.workspace_id === workspace?.id;
             return (
@@ -455,6 +509,7 @@ function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: b
         type="button"
         onClick={onMenu}
         aria-label="Open menu"
+        data-menu-button
         aria-expanded={menuOpen}
         className="grid size-9 place-items-center rounded-full text-ink-soft hover:bg-veil hover:text-ink md:hidden"
       >
@@ -468,7 +523,7 @@ function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: b
       </nav>
       <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
         <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-rule px-2.5 text-xs font-medium text-ink-soft" title="Stellar testnet: test funds only">
-          <span className="size-1.5 rounded-full bg-ok" aria-hidden />
+          <span className="size-1.5 rounded-full bg-warn" aria-hidden />
           Testnet
         </span>
         {workspace ? <Updates workspaceId={workspace.id} /> : null}
@@ -545,7 +600,7 @@ function Updates({ workspaceId }: { workspaceId: string }) {
                         )}
                         {n.read_at ? null : <span className="sr-only"> (new)</span>}
                       </div>
-                      <div className="mt-0.5 text-xs text-ink-faint tabular-nums">{new Date(n.created_at).toLocaleString()}</div>
+                      <div className="mt-0.5 text-xs text-ink-soft tabular-nums">{fmtDateTime(n.created_at)}</div>
                     </div>
                   </div>
                 </li>
@@ -623,7 +678,7 @@ function AccountMenu({
             placement === "up" ? "bottom-full left-0 mb-2 w-full min-w-56" : "top-full right-0 mt-2"
           }`}
         >
-          <div className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-faint">People on this device</div>
+          <div className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-soft">People on this device</div>
           {people.map((p) => (
             <button
               key={p.publicKey}
@@ -637,7 +692,7 @@ function AccountMenu({
             >
               <Initials name={p.name} size={24} />
               <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <span className="font-mono text-xs text-ink-faint">{p.publicKey.slice(-4)}</span>
+              <span className="font-mono text-xs text-ink-soft" aria-hidden>{p.publicKey.slice(-4)}</span>
               <Check className={`size-3.5 shrink-0 ${p.publicKey === identity.publicKey ? "text-ink" : "invisible"}`} aria-hidden />
             </button>
           ))}
@@ -651,20 +706,23 @@ function AccountMenu({
         ref={btn}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={secondary ? `Account: ${identity.name}` : `Acting as ${identity.name}. Switch person`}
         onClick={() => setOpen((o) => !o)}
         className={`flex items-center rounded-[10px] text-left transition-colors duration-[120ms] hover:bg-lift ${open ? "bg-lift" : ""} ${
           compact ? "size-9 justify-center rounded-full" : "min-h-11 w-full gap-2.5 px-1.5 py-1"
         }`}
       >
         <Initials name={identity.name} size={compact ? 30 : 32} />
+        {compact ? <span className="sr-only">{secondary ? `Account: ${identity.name}` : `Acting as ${identity.name}, switch person`}</span> : null}
         {!compact && (
           <>
             <span className="min-w-0 flex-1">
               <span className="block text-[11px] leading-tight text-ink-faint">Acting as</span>
-              <span className="block truncate text-sm font-medium text-ink">{identity.name}</span>
+              <span className="block truncate text-sm font-medium text-ink">
+                {identity.name}
+                <span className="sr-only">, switch person</span>
+              </span>
             </span>
-            <span className="font-mono text-[11px] leading-tight text-ink-faint" title={`${kind} ${identity.publicKey}`}>
+            <span className="font-mono text-[11px] leading-tight text-ink-faint" aria-hidden title={`${kind} ${identity.publicKey}`}>
               {shortAddr(identity.publicKey)}
             </span>
           </>

@@ -24,6 +24,7 @@ interface KitModule {
   getAddress(params?: { path?: string }): Promise<{ address: string }>;
   signTransaction(xdr: string, opts: { networkPassphrase?: string; address?: string }): Promise<{ signedTxXdr: string }>;
   signMessage(message: string, opts: { networkPassphrase?: string; address?: string }): Promise<{ signedMessage: string }>;
+  getNetwork?(): Promise<{ network: string; networkPassphrase: string }>;
 }
 
 export interface WalletOption {
@@ -189,10 +190,31 @@ export async function connectWallet(id: string): Promise<string> {
   try {
     const { address } = await m.getAddress();
     if (!address || !/^G[A-Z2-7]{55}$/.test(address)) throw new Error("the wallet returned no Stellar address");
+    await checkTestnet(m, nameOf(id));
     return address;
   } catch (e) {
+    if (e instanceof WrongNetworkError) throw e;
     throw walletError(e, nameOf(id));
   }
+}
+
+export class WrongNetworkError extends Error {}
+
+/**
+ * Ledgerline runs on Stellar testnet. A wallet set to Mainnet would connect and then fail at the
+ * first signature, so ask the wallet which network it is on and say how to fix it up front.
+ * Wallets that cannot report their network are let through; signing still names the testnet.
+ */
+async function checkTestnet(m: KitModule, walletName: string) {
+  if (!m.getNetwork) return;
+  let passphrase: string | undefined;
+  try {
+    passphrase = (await m.getNetwork()).networkPassphrase;
+  } catch {
+    return;
+  }
+  if (passphrase && passphrase !== Networks.TESTNET)
+    throw new WrongNetworkError(`${walletName} is set to ${passphrase === Networks.PUBLIC ? "Mainnet" : "another network"}. Switch it to Testnet in the wallet's settings, then connect again.`);
 }
 
 /** SEP-53 signMessage, decoded to the raw signature and verified against the address. */

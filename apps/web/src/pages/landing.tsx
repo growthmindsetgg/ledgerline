@@ -19,9 +19,10 @@ export function Landing() {
               Pay salaries and expenses in USDC on Stellar. The chain shows who was paid, never how much.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Link to="/start" className={btnPrimary}>Launch app</Link>
-              <Link to="/demo" className={btnSecondary}>Try the demo</Link>
+              <Link to="/demo" className={btnPrimary}>Try the demo</Link>
+              <Link to="/start" className={btnSecondary}>Sign in with a wallet</Link>
             </div>
+            <p className="mt-3 text-sm text-ink-faint">The demo needs no wallet. It runs on Stellar testnet, with test dollars and proofs made in your browser.</p>
           </div>
           <TwoViews />
         </div>

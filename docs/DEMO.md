@@ -1,17 +1,18 @@
 # Demo: one company, three people, one browser
 
-About 10 minutes on Stellar testnet. Open the demo at https://ledgerline-stellar.vercel.app/demo, or start the app locally (`pnpm dev:api`, `pnpm dev:web`) and open http://localhost:5173/demo. Use **Acting as** at the bottom of the left rail (click it to open the person menu) to switch between people; each person is a separate Stellar key kept in this browser.
+About 10 minutes on Stellar testnet. Open the demo at https://ledgerline-stellar.vercel.app/demo, or start the app locally (`pnpm dev:api`, `pnpm dev:web`) and open http://localhost:5173/demo. Use **Acting as** at the bottom of the sidebar (on small screens, your initials at the top right) to switch between people; each person is a separate Stellar key kept in this browser. With the guided demo on, each step says who you're acting as and offers a **Switch to …** button when the step is for someone else.
 
-Proofs are made in the browser tab. A registration takes about 10 seconds; a payment about 15.
+Proofs are made in the browser tab. A registration proof takes about 10 seconds and a payment about 15; the whole wallet setup takes under a minute.
 
 ## 1. Owner: create the company (2 min)
 
-1. Open **/demo** (on the landing page: **Try the demo**). Enter "Olivia" and choose **Create demo account**. This signs you in with a fresh testnet key. (With a Stellar wallet set to Testnet you can use **Launch app** and **Connect** instead; you will approve a sign-in message, and one more to unlock your private balance.)
-2. **Create workspace:** "Northwind Studio". Watch the steps:
+1. Open **/demo** (on the landing page: **Try the demo**). Enter "Olivia" and choose **Create demo account**. This signs you in with a fresh testnet key. (With a Stellar wallet set to Testnet you can use **Sign in with a wallet** and **Connect** instead. Before you can pay anyone you approve up to six requests: a sign-in message, the company's deployment, the same unlock message twice, a tUSDC trustline and your registration. Joining someone else's company takes up to five.)
+2. **Create company:** "Northwind Studio". Watch the steps:
    - Your account is funded.
-   - The server prepares the workspace agent and two operator keys.
+   - The server prepares the company's agent and two operator keys.
    - **An auditor key is created in your browser and registered on chain.**
    - **Your browser deploys the company's confidential token and allowlist through the factory.**
+   - If a step fails, choose **Try again from step …**: finished steps are kept, so the token is never deployed twice.
 3. **Set up wallet:** trustline, allowlist, then registration with a zero-knowledge proof made in this tab.
 
 ## 2. Owner: fund the treasury (1 min)
@@ -19,7 +20,7 @@ Proofs are made in the browser tab. A registration takes about 10 seconds; a pay
 On **Treasury**:
 
 1. Choose **Add funds**. Request 5,000 tUSDC from the faucet. This is public.
-2. In the same window, wrap 4,500. The wrapped amount is public; the balance shows as a sealed strip and is decrypted only in this browser.
+2. In the same window, move 4,500 into your private balance. The amount you move in is public; the balance shows as a sealed strip and is decrypted only in this browser.
 3. Under **Operator allowances**, choose **Grant allowance** on the **expense operator** and grant 400 for 30 days. The balance drops by 400, because the allowance is escrowed by the token.
 
 ## 3. Owner: invite people (1 min)
@@ -28,7 +29,7 @@ On **People**:
 
 1. Choose **Invite someone** and create an invite for "Ana Ruiz" (employee). Copy the link.
 2. Choose **Invite another** and create one for "Priya" (auditor). The auditor link carries the auditor key after `#k=`; that part of a URL is never sent to the server.
-3. Open Ana's link (also listed under **Pending invites**). Choose **Join as someone new instead**, enter her name and choose **Accept invite**, then run **Set up wallet**.
+3. Open Ana's link (also listed under **Pending invites**). Olivia is already in the company, so the page asks for the invited person's name: keep or enter "Ana Ruiz", choose **Accept invite**, then run **Set up wallet**.
 
 ## 4. Employee: claims that pay themselves, and claims that don't (2 min)
 
@@ -59,28 +60,28 @@ To see a hard limit, submit a claim of 5,000 in "equipment". It is rejected outr
 
 ## 5. Owner: review, and watch the on-chain cap hold (2 min)
 
-Switch to Olivia, then go to **Expenses**, **Needs review**, and open the hotel claim:
+Switch to Olivia with **Acting as** (or the guide's **Switch to Olivia**), then go to **Expenses**, **Needs review**, and open the hotel claim:
 
 1. **Approve and pay** the hotel claim. The expense operator has only 381.60 left, so the payment is refused before anything is sent. The claim stays approved and says why.
 2. **Pay from treasury now.** Your browser makes the proof, and the server checks the transaction on chain before marking the claim paid.
 
 ## 6. Owner: payroll, two ways (2 min)
 
-1. On **People**, choose **Set pay** on Ana's row and add her to payroll at 1,200 per month.
+1. On **People**, choose **Set pay** on Ana's row and add her to payroll at 1,200 per month. (The Overview setup checklist's **Set pay for your team** step links here too.)
 2. On **Payroll**, choose **Prepare pay run** for "December 2026".
-3. First choose **Pay with payroll operator** without an allowance: the run is refused and says to grant one.
-4. Then choose **Pay 1 now from treasury**.
-5. On **Treasury**, grant the payroll operator 1,500; on **Payroll**, prepare "January 2027" and **Pay with payroll operator**. It pays without your signature.
+3. First choose **Pay with payroll operator** without an allowance: its review shows the allowance can't cover the run. Cancel.
+4. Then choose **Pay 1 now from treasury**. A review lists who gets paid, the total and your private balance; confirm with **Pay 1,200.00 tUSDC**.
+5. On **Treasury**, grant the payroll operator 1,500; on **Payroll**, prepare "January 2027", choose **Pay with payroll operator** and confirm. It pays without your signature.
 
 ## 7. Auditor: check the books against the chain (1 min)
 
-Open Priya's auditor link (from **People**, **Pending invites**) and join as someone new. On **Audit**, choose **Decrypt with auditor key**:
+Open Priya's auditor link (from **People**, **Pending invites**); as before, the page asks for the invited person's name, so join as Priya. On **Audit**, choose **Decrypt with auditor key**:
 
 - Every confidential payment on the company token is decrypted in this browser and matched to its payroll or expense record (✓).
 - The line under the page title shows the log's hash chain is intact and where it was last anchored on chain. Open any activity row for its details.
 
 ## 8. Employee: cash out, and offboarding (1 min)
 
-1. As Ana, open **My wallet**. Her balance is decrypted locally. Choose **Withdraw** and unwrap 100; the unwrapped amount becomes public.
+1. As Ana, open **My wallet**. Her balance is decrypted locally. Choose **Withdraw** and move 100 to her public balance; that amount becomes public.
 2. As Olivia, on **People**, choose **Offboard** on Ana's row and confirm. She is taken off payroll and her access is limited to cashing out, while she stays on the allowlist.
 3. **Close account** (confirm again) removes her from the allowlist on chain. After that the token refuses any withdrawal or payment involving her account; `pnpm judge` shows both refusals.

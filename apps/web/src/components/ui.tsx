@@ -1,10 +1,12 @@
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
 import { InsufficientBalanceError, TESTNET, formatAmount } from "@ledgerline/core";
 
 /** Pill button classes, shared with links styled as buttons. */
 export type ButtonVariant = "primary" | "quiet" | "danger" | "ghost";
 const BTN_BASE =
-  "inline-flex min-h-9 items-center justify-center gap-2 rounded-full px-3.5 py-1.5 text-sm font-medium whitespace-nowrap transition-colors duration-[120ms] disabled:cursor-not-allowed";
+  "inline-flex items-center justify-center gap-2 rounded-full font-medium whitespace-nowrap transition-colors duration-[120ms] disabled:cursor-not-allowed";
+const BTN_SIZE = { md: "min-h-9 px-3.5 py-1.5 text-sm", sm: "min-h-8 px-3 py-1 text-[13px]" } as const;
+export type ButtonSize = keyof typeof BTN_SIZE;
 const BTN_VARIANT: Record<ButtonVariant, string> = {
   primary:
     "bg-intaglio text-on-intaglio hover:bg-intaglio-deep active:bg-intaglio-press disabled:bg-veil-2 disabled:text-ink-faint disabled:hover:bg-veil-2",
@@ -12,35 +14,51 @@ const BTN_VARIANT: Record<ButtonVariant, string> = {
   danger: "bg-alert-soft text-alert hover:bg-alert/20 disabled:opacity-50",
   ghost: "bg-transparent text-ink-soft hover:bg-veil hover:text-ink disabled:opacity-50",
 };
-export const buttonCls = (variant: ButtonVariant = "primary") => `${BTN_BASE} ${BTN_VARIANT[variant]}`;
+export const buttonCls = (variant: ButtonVariant = "primary", size: ButtonSize = "md") => `${BTN_BASE} ${BTN_SIZE[size]} ${BTN_VARIANT[variant]}`;
 
 export function Button({
   variant = "primary",
+  size = "md",
   busy,
   children,
   className = "",
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; busy?: boolean }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; size?: ButtonSize; busy?: boolean }) {
   return (
-    <button {...rest} disabled={rest.disabled || busy} className={`${buttonCls(variant)} ${className}`}>
+    <button {...rest} disabled={rest.disabled || busy} aria-busy={busy || undefined} className={`${buttonCls(variant, size)} ${className}`}>
       {busy ? <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden /> : null}
       {children}
     </button>
   );
 }
 
-export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+/**
+ * A labelled form field. `error` is announced and tied to the control with aria-describedby and
+ * aria-invalid (the single child element gets those props), so screen readers hear what to fix.
+ */
+export function Field({ label, hint, error, optional, children }: { label: string; hint?: ReactNode; error?: string | null; optional?: boolean; children: ReactNode }) {
+  const id = useId();
+  const hintId = hint ? `${id}-hint` : undefined;
+  const errId = error ? `${id}-err` : undefined;
+  const describedBy = [errId, hintId].filter(Boolean).join(" ") || undefined;
+  const child = isValidElement<{ "aria-describedby"?: string; "aria-invalid"?: boolean }>(children)
+    ? cloneElement(children, { "aria-describedby": describedBy, "aria-invalid": error ? true : undefined })
+    : children;
   return (
     <label className="block">
-      <span className="text-[13px] font-medium text-ink-soft">{label}</span>
-      <div className="mt-1.5">{children}</div>
-      {hint ? <span className="mt-1 block text-xs text-ink-faint">{hint}</span> : null}
+      <span className="text-[13px] font-medium text-ink-soft">
+        {label}
+        {optional ? <span className="font-normal text-ink-faint"> (optional)</span> : null}
+      </span>
+      <div className="mt-1.5">{child}</div>
+      {error ? <span id={errId} role="alert" className="mt-1 block text-xs text-alert">{error}</span> : null}
+      {hint ? <span id={hintId} className="mt-1 block text-xs text-ink-faint">{hint}</span> : null}
     </label>
   );
 }
 
 export const inputCls =
-  "min-h-9 w-full rounded-[10px] border border-edge bg-lift px-3 py-1.5 text-sm text-ink transition-colors duration-[120ms] hover:border-ink-faint focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-intaglio disabled:opacity-60";
+  "min-h-9 w-full rounded-[10px] border border-field bg-lift px-3 py-1.5 text-sm text-ink transition-colors duration-[120ms] hover:border-ink-faint focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-intaglio aria-invalid:border-alert disabled:opacity-60";
 export const Input = (p: InputHTMLAttributes<HTMLInputElement>) => <input {...p} className={`${inputCls} ${p.className ?? ""}`} />;
 export const Select = (p: SelectHTMLAttributes<HTMLSelectElement>) => <select {...p} className={`${inputCls} ${p.className ?? ""}`} />;
 
@@ -111,9 +129,9 @@ export function Scramble({
 }
 
 /**
- * A confidential amount. Sealed (lock and •••• USDC in seal violet) until
+ * A confidential amount. Sealed (lock and •••• tUSDC in seal violet) until
  * decrypted in this browser; then it scrambles open. `units` undefined = not
- * decrypted. `label` replaces "•••• USDC" with a state such as "decrypting…".
+ * decrypted. `label` replaces "•••• tUSDC" with a state such as "decrypting…".
  */
 export function Sealed({ units, label, className = "" }: { units?: bigint | null; label?: string; className?: string }) {
   const sealed = units === undefined || units === null;
@@ -132,7 +150,7 @@ export function Sealed({ units, label, className = "" }: { units?: bigint | null
         {label ?? (
           <>
             <span aria-hidden className="tracking-[0.12em]">••••</span>
-            <span className="sr-only">Sealed amount,</span> USDC
+            <span className="sr-only">Sealed amount,</span> tUSDC
           </>
         )}
       </span>
@@ -525,11 +543,153 @@ export function humanError(e: unknown): string {
   if (/Error\(Contract, #3504\)|DelegationNotFound/.test(m)) return "No live allowance for this operator. The owner needs to grant one on the Treasury page.";
   if (/Error\(Contract, #3505\)|DelegationExpired/.test(m)) return "The operator's allowance has expired. The owner needs to grant a new one.";
   if (e instanceof InsufficientBalanceError)
-    return `Not enough confidential balance: this needs ${formatAmount(e.needed)} and ${formatAmount(e.available)} is available. Wrap more tUSDC first.`;
-  if (/op_underfunded|underfunded/i.test(m)) return "Not enough public tUSDC in this account.";
+    return `Not enough in the private balance: this needs ${formatAmount(e.needed)} tUSDC and ${formatAmount(e.available)} is available. Add funds on Treasury first.`;
+  if (/op_underfunded|underfunded/i.test(m)) return "Not enough public tUSDC in this account. Request test funds first.";
   if (/op_no_trust|trustline/i.test(m)) return "This account needs a tUSDC trustline first.";
-  if (/Failed to fetch|NetworkError/i.test(m)) return "Could not reach the server or the Stellar network. Check that the API is running and try again.";
+  if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return "Could not reach Ledgerline or the Stellar network. Check your connection and try again.";
+  if (/requires role/i.test(m)) {
+    const need = /requires role: ([a-z ,]+?)(?: \(|$)/i.exec(m)?.[1]?.replace(/,? or /g, " or ").replace(/, /g, ", ");
+    return need ? `Only the ${need} can do this.` : "Your role can't do this.";
+  }
+  if (/no active employees registered/i.test(m)) return "Nobody can be paid yet. Set pay on People for someone who has set up their wallet.";
+  if (/txTooLate|tx_too_late/i.test(m)) return "The approval took too long, so the transaction expired. Nothing was sent. Try again.";
+  if (/NOT_FOUND/.test(m) && /\btx\b|transaction/i.test(m))
+    return "The network hasn't confirmed this transaction yet. It may still go through: check the explorer link before trying again.";
+  if (/faucet amount must be/i.test(m)) return "Request between 1 and 10,000 tUSDC at a time.";
+  if (/user (declined|rejected)|rejected by (the )?user|request (was )?declined/i.test(m)) return "You declined the request in your wallet. Nothing was sent.";
   return m.split("\n")[0]!.slice(0, 240);
+}
+
+/** The tx hash an error message carries, if any, so a failure can still link to the explorer. */
+export const txHashIn = (e: unknown) => /\b[0-9a-f]{64}\b/.exec(e instanceof Error ? e.message : String(e))?.[0] ?? null;
+
+/**
+ * Load data for a page. `data` stays undefined until the first load finishes, so pages can show a
+ * skeleton instead of a false empty state; `error` is a readable sentence; `reload` refetches without
+ * blanking what is already on screen (safe for polling).
+ */
+export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]) {
+  const [data, setData] = useState<T | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  const seq = useRef(0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const reload = useCallback(async () => {
+    const n = ++seq.current;
+    try {
+      const d = await fn();
+      if (n === seq.current) {
+        setData(d);
+        setError(null);
+      }
+      return d;
+    } catch (e) {
+      console.error(e);
+      if (n === seq.current) setError(humanError(e));
+      return undefined;
+    }
+  }, deps);
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+  return { data, error, loading: data === undefined && !error, reload, setData };
+}
+
+/** A failed load: what failed, why, and a retry. */
+export function LoadError({ what, error, onRetry }: { what: string; error: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-alert/30 bg-alert-soft px-3.5 py-2.5 text-sm text-alert">
+      <span>
+        Couldn't load {what}. {error}
+      </span>
+      <Button variant="quiet" size="sm" onClick={onRetry}>Try again</Button>
+    </div>
+  );
+}
+
+/** Placeholder rows while a table or list loads; same row height as real rows, so nothing jumps. */
+export function SkeletonRows({ rows = 3, label = "Loading" }: { rows?: number; label?: string }) {
+  return (
+    <div role="status" aria-label={label} className="divide-y divide-rule">
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="flex h-[52px] items-center gap-4 px-3">
+          <span className="size-7 shrink-0 rounded-full bg-veil motion-safe:animate-pulse" />
+          <span className="h-3 w-40 rounded bg-veil motion-safe:animate-pulse" />
+          <span className="ml-auto h-3 w-20 rounded bg-veil motion-safe:animate-pulse" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** A grey block the size of what is loading. */
+export const Skeleton = ({ className = "" }: { className?: string }) => <span aria-hidden className={`block rounded bg-veil motion-safe:animate-pulse ${className}`} />;
+
+/* Toasts: short confirmations after an action, naming what happened and linking the transaction. */
+type ToastItem = { id: number; text: ReactNode; tx?: string | null; tone: "ok" | "error" | "info" };
+const ToastCtx = createContext<(t: { text: ReactNode; tx?: string | null; tone?: ToastItem["tone"] }) => void>(() => {});
+export const useToast = () => useContext(ToastCtx);
+
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [items, setItems] = useState<ToastItem[]>([]);
+  const next = useRef(1);
+  const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);
+  const push = useCallback(
+    (t: { text: ReactNode; tx?: string | null; tone?: ToastItem["tone"] }) => {
+      const id = next.current++;
+      setItems((xs) => [...xs.slice(-2), { id, text: t.text, tx: t.tx, tone: t.tone ?? "ok" }]);
+      window.setTimeout(() => dismiss(id), t.tone === "error" ? 12000 : 7000);
+    },
+    [dismiss],
+  );
+  return (
+    <ToastCtx.Provider value={push}>
+      {children}
+      <div aria-live="polite" className="pointer-events-none fixed inset-x-3 bottom-3 z-[70] flex flex-col items-end gap-2 sm:inset-x-auto sm:right-5 sm:bottom-5">
+        {items.map((t) => (
+          <div
+            key={t.id}
+            role={t.tone === "error" ? "alert" : "status"}
+            className="toast-in pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border border-edge bg-lift-2 px-4 py-3 text-sm text-ink shadow-[0_8px_30px_rgba(0,0,0,0.45)]"
+          >
+            <span aria-hidden className={`mt-1.5 size-2 shrink-0 rounded-full ${t.tone === "error" ? "bg-alert" : t.tone === "ok" ? "bg-ok" : "bg-ink-soft"}`} />
+            <div className="min-w-0 flex-1">
+              <div>{t.text}</div>
+              {t.tx ? (
+                <div className="mt-1 text-[13px] text-ink-soft">
+                  <TxLink hash={t.tx} label="View transaction" />
+                </div>
+              ) : null}
+            </div>
+            <button type="button" onClick={() => dismiss(t.id)} aria-label="Dismiss" className="-mr-1 grid size-6 place-items-center rounded-full text-ink-soft hover:bg-veil hover:text-ink">
+              <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden><path d="M4 4l8 8M12 4l-8 8" /></svg>
+            </button>
+          </div>
+        ))}
+      </div>
+    </ToastCtx.Provider>
+  );
+}
+
+/* Dates: one format everywhere ("18 Dec 2026", "18 Dec 2026, 21:07", "18 Dec"). */
+const toDate = (d: string | number | Date) => (d instanceof Date ? d : new Date(typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d}T00:00:00` : d));
+const DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const DATETIME = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const DAYMONTH = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
+export const fmtDate = (d: string | number | Date) => DATE.format(toDate(d));
+export const fmtDateTime = (d: string | number | Date) => DATETIME.format(toDate(d));
+export const fmtDayMonth = (d: string | number | Date) => DAYMONTH.format(toDate(d));
+
+/**
+ * Keep what someone types in an amount field honest: digits and one decimal point, at most 7 decimals
+ * (tUSDC precision). Returns null when the text is not a plain positive number, so the caller can show
+ * an error instead of silently rewriting "-5" to "5" or "1e3" to "13".
+ */
+export function parseAmountInput(text: string): { value: string; error: string | null } {
+  const t = text.trim().replace(/,/g, "");
+  if (t === "") return { value: "", error: null };
+  if (!/^\d*\.?\d*$/.test(t)) return { value: text, error: "Enter a plain amount, like 250 or 12.50." };
+  if ((t.split(".")[1] ?? "").length > 7) return { value: text, error: "Use at most 7 decimal places." };
+  return { value: t, error: null };
 }
 
 export const shortAddr = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;

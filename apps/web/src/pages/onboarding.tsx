@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { KeyRound, Lock, ShieldCheck } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, KeyRound, Lock, ShieldCheck } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { TESTNET, createWorkspaceToken, friendbotFund, generateAuditorKey, type Deployments } from "@ledgerline/core";
 import { Wordmark } from "../components/brand";
@@ -43,12 +43,17 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
             ) : (
               <>
                 Your keys stay in your wallet; Ledgerline sees only your address and the signatures you approve. The wallet must be set to Testnet and able to sign messages
-                (SEP-53). You approve one sign-in message, one more per company to unlock your private balance, and each payment's transaction.
+                (SEP-53). Before you can pay anyone, your wallet asks you to approve: one sign-in message; the company's deployment, if you create one; the same unlock
+                message twice, to check your wallet signs it the same way each time; and up to two setup transactions (a tUSDC trustline and your private account's
+                registration). That is up to six approvals to create a company and up to five to join one. After that, each time you open the app you approve one unlock
+                message per company, and every money movement asks again.
               </>
             )}
           </Info>
         </h1>
-        <p className="mt-1 text-ink-soft">{demo ? "No wallet needed." : "Connect a Stellar wallet set to Testnet."}</p>
+        <p className="mt-1 text-ink-soft">
+          {demo ? "No wallet needed." : "Connect a Stellar wallet set to Testnet. Creating a company takes up to six approvals in your wallet; joining one, up to five."}
+        </p>
 
         {mine.length > 0 && !pending && (
           <section className="mt-8" aria-labelledby="continue-h">
@@ -87,6 +92,8 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
               <DemoAccountForm
                 hintText=""
                 onCreate={async (name) => {
+                  // The first person of a new demo starts the guide from step 1.
+                  if (guided && mine.length === 0) localStorage.removeItem("ledgerline.demoStep");
                   const id = createIdentity(name);
                   setIds(listIdentities());
                   await enter(id.publicKey);
@@ -117,6 +124,12 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
             </div>
           ) : (
             <WalletPicker
+              noWallet={
+                <>
+                  No Stellar wallet found in this browser. Install one below and set it to Testnet, or{" "}
+                  <Link className="font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink" to="/demo">try the demo</Link>, which needs no wallet.
+                </>
+              }
               onConnected={async (address, walletId, walletName) => {
                 const existing = listIdentities().find((i) => i.publicKey === address);
                 if (!existing) return setPending({ address, walletId, walletName });
@@ -196,11 +209,18 @@ function Steps({ steps }: { steps: Step[] }) {
                     : "border border-edge bg-card text-ink-soft"
             }`}
           >
-            {i + 1}
+            {s.state === "done" ? (
+              <Check className="size-3.5" strokeWidth={2.5} aria-hidden />
+            ) : s.state === "doing" ? (
+              <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />
+            ) : (
+              i + 1
+            )}
           </span>
           <span className={`pt-0.5 ${s.state === "todo" ? "text-ink-soft" : ""}`}>
             {s.label}
-            {s.state === "doing" && <span className="ml-2 text-ink-soft">working…</span>}
+            <span className="sr-only">{s.state === "done" ? " (done)" : s.state === "doing" ? " (in progress)" : s.state === "error" ? " (failed)" : ""}</span>
+            {s.state === "doing" && <span className="ml-2 text-ink-soft" aria-hidden>working…</span>}
             {s.tx && <span className="ml-2"><TxLink hash={s.tx} /></span>}
             {s.detail && <span className="ml-2 text-ink-soft">{s.detail}</span>}
           </span>
@@ -233,44 +253,62 @@ export function CreateWorkspace() {
   const [name, setName] = useState("");
   const { steps, step } = useSteps([
     "Fund your account with testnet XLM",
-    "Prepare workspace keys on the server",
-    "Register the workspace auditor key",
+    "Prepare company keys on the server",
+    "Register the company auditor key",
     "Deploy your confidential token and allowlist (you sign)",
-    "Record the workspace",
+    "Save the company",
   ]);
+  // What each finished step produced, so a retry after a late failure picks up where it stopped:
+  // no second token deploy, and the auditor key stays the one registered on chain. Memory only.
+  const done = useRef<{
+    owner?: string;
+    funded?: boolean;
+    draft?: { draftId: string; agent: string };
+    auditor?: ReturnType<typeof generateAuditorKey>;
+    reg?: { auditorId: number; tx: string };
+    created?: Awaited<ReturnType<typeof createWorkspaceToken>>;
+    ws?: { id: string };
+  }>({});
   const go = useAction(async () => {
     if (!identity) return;
+    if (done.current.owner !== identity.publicKey) done.current = { owner: identity.publicKey };
+    const d = done.current;
     const { deployments } = await api<{ deployments: Deployments }>("/api/chain/config");
-    await step(0, () => friendbotFund(identity.publicKey, TESTNET));
-    const draft = await step(1, () => api<{ draftId: string; agent: string }>("/api/workspaces/draft", { method: "POST" }));
-    const auditor = generateAuditorKey();
-    const reg = await step(
+    if (!d.funded) {
+      await step(0, () => friendbotFund(identity.publicKey, TESTNET));
+      d.funded = true;
+    }
+    // The draft's agent is baked into the deploy, so the draft is kept together with the token.
+    const draft = (d.draft ??= await step(1, () => api<{ draftId: string; agent: string }>("/api/workspaces/draft", { method: "POST" })));
+    const auditor = (d.auditor ??= generateAuditorKey());
+    const reg = (d.reg ??= await step(
       2,
       () => api<{ auditorId: number; tx: string }>("/api/chain/auditor-keys", { body: { publicKeyHex: toHex(auditor.publicKey) } }),
       (r) => r.tx,
       (r) => `auditor #${r.auditorId}`,
-    );
-    const created = await step(
+    ));
+    const created = (d.created ??= await step(
       3,
       () => createWorkspaceToken(deployments, identitySigner(identity), reg.auditorId, TESTNET, draft.agent),
       undefined,
       (r) => `token ${shortAddr(r.token)}`,
-    );
-    const ws = await step(4, () =>
+    ));
+    const ws = (d.ws ??= await step(4, () =>
       api<{ id: string }>("/api/workspaces", {
         body: { draftId: draft.draftId, name, token: created.token, policy: created.policy, auditorId: reg.auditorId, fromLedger: created.fromLedger },
       }),
-    );
+    ));
     saveAuditorSecret(identity.publicKey, ws.id, auditor.secret.toString(16));
     await refresh();
     await openWorkspace(ws.id);
     nav("/setup");
   });
+  const resumeAt = steps.findIndex((s) => s.state === "error");
   return (
     <div className="max-w-xl">
       <PageHeader
         title="Create a company"
-        lede="You become its owner."
+        lede="You become its owner. Setup runs five steps on Stellar testnet; keep this tab open until it finishes."
         help="Creating a company deploys its own confidential tUSDC token and allowlist on Stellar testnet. Balances and payment amounts on it are encrypted; only the holder and the company's auditor can read them."
       />
       <form
@@ -285,10 +323,17 @@ export function CreateWorkspace() {
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Northwind Studio" maxLength={60} disabled={go.busy} />
           </Field>
         </div>
-        <Button busy={go.busy} disabled={name.trim().length < 2}>Create workspace</Button>
+        <Button busy={go.busy} disabled={name.trim().length < 2}>{go.error && !go.busy ? (resumeAt > 0 ? `Try again from step ${resumeAt + 1}` : "Try again") : "Create company"}</Button>
       </form>
       {steps.some((s) => s.state !== "todo") && <Steps steps={steps} />}
-      {go.error && <div className="mt-4"><Notice tone="error">{go.error}</Notice></div>}
+      {go.error && (
+        <div className="mt-4">
+          <Notice tone="error">
+            {go.error}
+            {resumeAt > 0 ? ` Finished steps are kept; trying again picks up at step ${resumeAt + 1}.` : ""}
+          </Notice>
+        </div>
+      )}
     </div>
   );
 }
@@ -319,10 +364,10 @@ export function WalletSetup() {
     <div className="max-w-xl">
       <PageHeader
         title="Set up your wallet"
-        lede="About 10 seconds."
+        lede="Takes under a minute. Keep this tab open: the proof is made here."
         help={`This funds your account with testnet XLM, adds a tUSDC trustline, adds you to ${workspace.name}'s allowlist, and registers your confidential account with a proof made in this browser. Your keys never leave this device.`}
       />
-      <Button onClick={() => go.run()} busy={go.busy}>Set up wallet</Button>
+      <Button onClick={() => go.run()} busy={go.busy}>{go.error && !go.busy ? "Try again" : "Set up wallet"}</Button>
       {steps.some((s) => s.state !== "todo") && <Steps steps={steps} />}
       {go.error && <div className="mt-4"><Notice tone="error">{go.error}</Notice></div>}
     </div>
@@ -332,10 +377,13 @@ export function WalletSetup() {
 /** Accept an invite link. An auditor link carries the decryption key in the URL fragment, which never reaches the server. */
 export function Join() {
   const { code } = useParams();
-  const { identity, switchIdentity, openWorkspace, refresh } = useSession();
+  const { identity, memberships, switchIdentity, openWorkspace, refresh } = useSession();
   const nav = useNavigate();
   const [invite, setInvite] = useState<{ role: string; label: string | null; workspace_name: string; accepted_by: string | null } | null>(null);
   const [asNew, setAsNew] = useState(false);
+  const [asSelf, setAsSelf] = useState(false);
+  // Once a new person starts joining, keep showing their form: switching people empties memberships mid-submit.
+  const [joining, setJoining] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // Someone already using demo accounts in this browser (the one-browser demo) joins with one first; everyone else with a wallet.
   const demoFirst = identity?.kind === "demo" || listIdentities().some((i) => i.kind === "demo");
@@ -356,28 +404,43 @@ export function Join() {
     if (identity) await acceptAs(identity.publicKey);
   });
   const joinNew = async (pk: string) => {
+    setJoining(true);
     await switchIdentity(pk);
     await acceptAs(pk);
   };
   if (err) return <AuthFrame><Notice tone="error">{err}</Notice></AuthFrame>;
   if (!invite) return null;
+  // The invite names its company but not its id, so membership is matched by company name. Accepting as
+  // someone already in the company changes nothing, so lead with the form for the invited person.
+  const member = !!identity && memberships.some((m) => m.name === invite.workspace_name);
+  const newPerson = asNew || joining || (member && !asSelf);
   return (
     <AuthFrame>
       <h1 className="text-[2rem] leading-10 font-semibold tracking-[-0.025em]">Join {invite.workspace_name}</h1>
       <p className="mt-1 text-ink-soft">{invite.label ? `${invite.label}, invited as ${invite.role}.` : `Invited as ${invite.role}.`}</p>
       {invite.accepted_by ? (
         <div className="mt-6"><Notice>This invite has already been used.</Notice></div>
-      ) : identity && !asNew ? (
+      ) : identity && !newPerson ? (
         <div className="mt-6 space-y-4">
           <p>
             Joining as <span className="font-medium">{identity.name}</span>.{" "}
-            <button className="text-ink-soft underline decoration-ink/30 underline-offset-[3px] hover:text-ink hover:decoration-ink" onClick={() => setAsNew(true)}>Join as someone new instead</button>
+            <button className="text-ink-soft underline decoration-ink/30 underline-offset-[3px] hover:text-ink hover:decoration-ink" onClick={() => setAsNew(true)}>Join as a new person instead</button>
           </p>
+          {member && (
+            <p className="text-sm text-ink-soft">
+              {identity.name} is already in a company named {invite.workspace_name}. Accepting as {identity.name} changes nothing unless this is a different company.
+            </p>
+          )}
           <Button onClick={() => accept.run()} busy={accept.busy}>Accept invite</Button>
           {accept.error && <Notice tone="error">{accept.error}</Notice>}
         </div>
       ) : (
         <div className="mt-8">
+          {identity && member && !joining && (
+            <p className="mb-4">
+              <span className="font-medium">{identity.name}</span> is already in {invite.workspace_name}. Join as the invited person:
+            </p>
+          )}
           {demoFirst !== other ? (
             <section aria-labelledby="join-demo-h" className="surface rounded-[14px] p-5">
               <h2 id="join-demo-h" className="mb-4">Join with a demo account</h2>
@@ -396,9 +459,23 @@ export function Join() {
               />
             </section>
           )}
-          <button type="button" className="mt-6 min-h-10 text-sm text-ink-soft hover:text-ink" onClick={() => setOther((o) => !o)}>
-            {demoFirst !== other ? "Join with a Stellar wallet instead" : "Use a demo account instead"}
-          </button>
+          <div className="mt-6 flex flex-wrap gap-x-6">
+            <button type="button" className="min-h-10 text-sm text-ink-soft hover:text-ink" onClick={() => setOther((o) => !o)}>
+              {demoFirst !== other ? "Join with a Stellar wallet instead" : "Use a demo account instead"}
+            </button>
+            {identity && !joining && (
+              <button
+                type="button"
+                className="min-h-10 text-sm text-ink-soft hover:text-ink"
+                onClick={() => {
+                  setAsNew(false);
+                  setAsSelf(true);
+                }}
+              >
+                Accept as {identity.name} instead
+              </button>
+            )}
+          </div>
         </div>
       )}
     </AuthFrame>

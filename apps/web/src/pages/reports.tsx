@@ -1,7 +1,33 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { formatAmount } from "@ledgerline/core";
 import { CategoryBar, StackedBars, monthShort } from "../components/charts";
-import { Amount, Button, Empty, Field, FigureText, Initials, Input, Notice, PageHeader, PanelTitle, Select, Sheet, StatusPill, rowHover, tableCls, tableWrap, td, th, useAction } from "../components/ui";
+import {
+  Amount,
+  Button,
+  Empty,
+  Field,
+  FigureText,
+  Initials,
+  Input,
+  LoadError,
+  Notice,
+  PageHeader,
+  PanelTitle,
+  Select,
+  Sheet,
+  SkeletonRows,
+  StatusPill,
+  fmtDate,
+  parseAmountInput,
+  rowHover,
+  tableCls,
+  tableWrap,
+  td,
+  th,
+  useAction,
+  useLoad,
+  useToast,
+} from "../components/ui";
 import { api, getSessionToken } from "../lib/api";
 import { can, useSession } from "../lib/session";
 
@@ -11,21 +37,32 @@ export interface Summary {
   upcomingRenewals: { vendor: string; date: string; amount: string }[]; trend: { month: string; payroll: string; expenses: string }[];
 }
 
-export function useSummary(month?: string) {
+/**
+ * The month summary with load state: `data` is undefined while loading, null for roles that can't read
+ * reports, and `error` is set when the request failed (so a failure is never a blank page).
+ */
+export function useSummaryLoad(month?: string) {
   const { workspace } = useSession();
-  const [s, setS] = useState<Summary | null>(null);
-  useEffect(() => {
-    if (workspace && can(workspace, "owner", "manager", "auditor")) {
-      api<Summary>(`/api/workspaces/${workspace.id}/reports/summary${month ? `?month=${month}` : ""}`).then(setS, () => setS(null));
-    }
-  }, [workspace, month]);
-  return s;
+  const allowed = !!workspace && can(workspace, "owner", "manager", "auditor");
+  const ws = workspace?.id;
+  return useLoad<Summary | null>(
+    () => (ws && allowed ? api<Summary>(`/api/workspaces/${ws}/reports/summary${month ? `?month=${month}` : ""}`) : Promise.resolve(null)),
+    [ws, allowed, month],
+  );
 }
+
+/** The month summary, or null while loading, on failure, or for roles that can't read it. */
+export function useSummary(month?: string) {
+  return useSummaryLoad(month).data ?? null;
+}
+
+const MONTH_LONG = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" });
+const MONTH_SHORT = new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric" });
 
 /** "2026-07" -> "Jul 2026" (or "July 2026" with `long`). Falls back to the raw value. */
 function monthLabel(ym: string, long = false) {
   const d = new Date(`${ym}-01T00:00:00`);
-  return Number.isNaN(d.getTime()) ? ym : d.toLocaleString(undefined, { month: long ? "long" : "short", year: "numeric" });
+  return Number.isNaN(d.getTime()) ? ym : (long ? MONTH_LONG : MONTH_SHORT).format(d);
 }
 
 function Stat({ label, units, meta }: { label: string; units: string; meta?: string }) {
@@ -38,27 +75,55 @@ function Stat({ label, units, meta }: { label: string; units: string; meta?: str
   );
 }
 
+function StatSkeleton() {
+  return (
+    <div className="surface rounded-[14px] p-4 sm:p-5 min-[1600px]:p-6" aria-hidden>
+      <span className="skeleton block h-3.5 w-24 rounded" />
+      <span className="skeleton mt-3 block h-7 w-32 rounded" />
+      <span className="skeleton mt-2 block h-3 w-20 rounded" />
+    </div>
+  );
+}
+
 export function Reports() {
   const { workspace } = useSession();
   const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
-  const s = useSummary(month);
-  if (!workspace) return null;
-  const download = async () => {
-    const res = await fetch(`/api/workspaces/${workspace.id}/reports/ledger.csv`, { headers: { authorization: `Bearer ${getSessionToken()}` } });
+  const { data: s, error, reload } = useSummaryLoad(month);
+  const download = useAction(async () => {
+    const res = await fetch(`/api/workspaces/${workspace!.id}/reports/ledger.csv`, { headers: { authorization: `Bearer ${getSessionToken()}` } });
+    if (!res.ok) throw new Error(`The server couldn't build the ledger file (${res.status}). Try again.`);
     const url = URL.createObjectURL(await res.blob());
-    const a = Object.assign(document.createElement("a"), { href: url, download: `ledgerline-${workspace.name}.csv` });
+    const a = Object.assign(document.createElement("a"), { href: url, download: `ledgerline-${workspace!.name}.csv` });
     a.click();
     URL.revokeObjectURL(url);
-  };
+  });
+  if (!workspace) return null;
+  // Changing the month keeps the last figures on screen, dimmed, until the new ones arrive.
+  const stale = !!s && !!month && s.month !== month && !error;
   return (
     <div>
       <PageHeader
         title="Reports"
         actions={<Input type="month" aria-label="Month" className="w-44" value={month} onChange={(e) => setMonth(e.target.value)} />}
-        primary={<Button onClick={download}>Export ledger CSV</Button>}
+        primary={<Button busy={download.busy} onClick={() => void download.run()}>Export ledger CSV</Button>}
       />
-      {s && (
-        <>
+      {download.error && <div className="mb-4"><Notice tone="error">{download.error}</Notice></div>}
+      {error && <div className="mb-4"><LoadError what={month ? `the report for ${monthLabel(month, true)}` : "the report"} error={error} onRetry={() => void reload()} /></div>}
+      {s === undefined && !error ? (
+        <div role="status" aria-label="Loading the report">
+          <div className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-4">
+            <StatSkeleton />
+            <StatSkeleton />
+            <StatSkeleton />
+            <StatSkeleton />
+          </div>
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:mt-6 sm:gap-6 lg:grid-cols-12">
+            <span className="skeleton block h-[280px] rounded-[14px] lg:col-span-8" aria-hidden />
+            <span className="skeleton block h-[280px] rounded-[14px] lg:col-span-4" aria-hidden />
+          </div>
+        </div>
+      ) : s ? (
+        <div className={`transition-opacity duration-150 ${stale ? "opacity-60" : ""}`} aria-busy={stale || undefined}>
           <section aria-labelledby="month-title">
             <h2 id="month-title" className="sr-only">{monthLabel(s.month, true)}</h2>
             <dl className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-4">
@@ -91,8 +156,8 @@ export function Reports() {
               </div>
             </section>
           </div>
-        </>
-      )}
+        </div>
+      ) : null}
       {can(workspace, "owner", "manager") && <Subscriptions />}
     </div>
   );
@@ -100,27 +165,40 @@ export function Reports() {
 
 interface Sub { id: string; vendor: string; amount: string; cycle: string; next_renewal: string; status: string; owner_name: string | null }
 
+const EMPTY_SUB = { vendor: "", amount: "", cycle: "monthly", nextRenewal: "" };
+
 function Subscriptions() {
   const { workspace } = useSession();
-  const [subs, setSubs] = useState<Sub[] | null>(null);
+  const toast = useToast();
+  const ws = workspace!.id;
+  const { data: subs, error, reload } = useLoad(() => api<Sub[]>(`/api/workspaces/${ws}/subscriptions`), [ws]);
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ vendor: "", amount: "", cycle: "monthly", nextRenewal: "" });
-  const load = useCallback(async () => setSubs(await api<Sub[]>(`/api/workspaces/${workspace!.id}/subscriptions`)), [workspace]);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const [f, setF] = useState(EMPTY_SUB);
+  const [tried, setTried] = useState(false);
+  const typed = parseAmountInput(f.amount);
+  const amount = typed.error ? "" : typed.value.replace(/^\./, "0.").replace(/\.$/, "");
+  const errors = {
+    vendor: f.vendor.trim() ? null : "Enter the vendor.",
+    amount: typed.error ?? (amount && Number(amount) > 0 ? null : "Enter the amount, above 0."),
+    nextRenewal: f.nextRenewal ? null : "Enter the next renewal date.",
+  };
+  const show = (k: keyof typeof errors) => (k === "amount" && typed.error ? typed.error : tried ? errors[k] : null);
   const add = useAction(async () => {
-    await api(`/api/workspaces/${workspace!.id}/subscriptions`, { body: f });
-    setF({ vendor: "", amount: "", cycle: "monthly", nextRenewal: "" });
-    await load();
+    await api(`/api/workspaces/${ws}/subscriptions`, { body: { ...f, amount } });
+    toast({ text: `Added ${f.vendor}, ${amount} tUSDC ${f.cycle === "yearly" ? "a year" : "a month"}.` });
+    setF(EMPTY_SUB);
+    setTried(false);
+    await reload();
     return true;
   });
-  const cancel = useAction(async (id: string) => {
-    await api(`/api/workspaces/${workspace!.id}/subscriptions/${id}/cancel`, { method: "POST" });
-    await load();
+  const cancel = useAction(async (s: Sub) => {
+    await api(`/api/workspaces/${ws}/subscriptions/${s.id}/cancel`, { method: "POST" });
+    toast({ text: `${s.vendor} marked as cancelled.` });
+    await reload();
   });
   const openSheet = () => {
     add.setError(null);
+    setTried(false);
     setOpen(true);
   };
   const addButton = <Button variant="quiet" onClick={openSheet}>Add subscription</Button>;
@@ -133,7 +211,10 @@ function Subscriptions() {
         aside={subs && subs.length > 0 ? addButton : undefined}
       />
       <div className="mt-2">
-        {subs === null ? null : subs.length === 0 ? (
+        {error && <div className="mb-3"><LoadError what="subscriptions" error={error} onRetry={() => void reload()} /></div>}
+        {subs === undefined ? (
+          error ? null : <SkeletonRows rows={3} label="Loading subscriptions" />
+        ) : subs.length === 0 ? (
           <Empty action={addButton}>No subscriptions yet.</Empty>
         ) : (
           <div className={tableWrap}>
@@ -152,9 +233,9 @@ function Subscriptions() {
                 {subs.map((s) => {
                   const cancelBtn =
                     s.status === "active" ? (
-                      <button className="min-h-8 rounded-full bg-veil px-3 text-xs font-medium text-ink hover:bg-alert-soft hover:text-alert" onClick={() => cancel.run(s.id)}>
+                      <Button size="sm" variant="quiet" busy={cancel.busy} onClick={() => void cancel.run(s)}>
                         Mark cancelled
-                      </button>
+                      </Button>
                     ) : null;
                   return (
                     <tr key={s.id} className={`${rowHover} ${s.status === "cancelled" ? "text-ink-soft" : ""}`}>
@@ -165,14 +246,14 @@ function Subscriptions() {
                             <span className="block font-medium">{s.vendor}</span>
                             <span className="block text-xs text-ink-faint">
                               {s.owner_name ?? <span className="capitalize">{s.cycle}</span>}
-                              <span className="tabular-nums sm:hidden">, renews {s.next_renewal}</span>
+                              <span className="tabular-nums sm:hidden">, renews {fmtDate(s.next_renewal)}</span>
                             </span>
                           </span>
                         </span>
                         {cancelBtn && <div className="mt-2 pl-10 sm:hidden">{cancelBtn}</div>}
                       </td>
                       <td className={`${td} hidden capitalize text-ink-soft sm:table-cell`}>{s.cycle}</td>
-                      <td className={`${td} hidden whitespace-nowrap text-ink-soft tabular-nums sm:table-cell`}>{s.next_renewal}</td>
+                      <td className={`${td} hidden whitespace-nowrap text-ink-soft tabular-nums sm:table-cell`}>{fmtDate(s.next_renewal)}</td>
                       <td className={`${td} text-right`}>
                         <div className="font-medium tabular-nums"><Amount units={s.amount} /></div>
                         <div className="mt-1 sm:hidden"><StatusPill status={s.status} /></div>
@@ -195,22 +276,25 @@ function Subscriptions() {
         footer={
           <>
             <Button variant="quiet" type="button" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" form="add-subscription" busy={add.busy} disabled={!f.vendor || !f.amount || !f.nextRenewal}>Add subscription</Button>
+            <Button type="submit" form="add-subscription" busy={add.busy}>Add subscription</Button>
           </>
         }
       >
         <form
           id="add-subscription"
+          noValidate
           className="grid gap-4 sm:grid-cols-2"
           onSubmit={async (e) => {
             e.preventDefault();
+            setTried(true);
+            if (errors.vendor || errors.amount || errors.nextRenewal) return;
             if (await add.run()) setOpen(false);
           }}
         >
-          <div className="sm:col-span-2"><Field label="Vendor"><Input value={f.vendor} onChange={(e) => setF({ ...f, vendor: e.target.value })} placeholder="Figma" /></Field></div>
-          <Field label="Amount"><Input inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value.replace(/[^\d.]/g, "") })} /></Field>
+          <div className="sm:col-span-2"><Field label="Vendor" error={show("vendor")}><Input value={f.vendor} onChange={(e) => setF({ ...f, vendor: e.target.value })} placeholder="Figma" /></Field></div>
+          <Field label="Amount (tUSDC)" error={show("amount")}><Input inputMode="decimal" className="text-right" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></Field>
           <Field label="Billed"><Select value={f.cycle} onChange={(e) => setF({ ...f, cycle: e.target.value })}><option value="monthly">Monthly</option><option value="yearly">Yearly</option></Select></Field>
-          <div className="sm:col-span-2"><Field label="Next renewal"><Input type="date" value={f.nextRenewal} onChange={(e) => setF({ ...f, nextRenewal: e.target.value })} /></Field></div>
+          <div className="sm:col-span-2"><Field label="Next renewal" error={show("nextRenewal")}><Input type="date" value={f.nextRenewal} onChange={(e) => setF({ ...f, nextRenewal: e.target.value })} /></Field></div>
           {add.error && <div className="sm:col-span-2"><Notice tone="error">{add.error}</Notice></div>}
         </form>
       </Sheet>

@@ -160,9 +160,9 @@ export function StackedBars({
                   onBlur={() => setHover(null)}
                   tabIndex={isEmpty ? undefined : 0}
                   aria-label={isEmpty ? undefined : `${monthShort(m, true)}: ${segs.map((sg) => `${sg.s.label} ${sg.v.toFixed(2)}`).join(", ")}`}
-                  className="outline-none"
+                  className="chart-col outline-none"
                 >
-                  <rect x={i * colW + 2} y={padTop} width={colW - 4} height={plotH} rx={8} className={hover === i && !isEmpty ? "fill-veil" : "fill-transparent"} />
+                  <rect x={i * colW + 2} y={padTop} width={colW - 4} height={plotH} rx={8} className={`col-bg ${hover === i && !isEmpty ? "fill-veil" : "fill-transparent"}`} />
                   {segs.map((sg, si) => {
                     if (sg.v <= 0) return null;
                     const yTop = y(sg.y0 + sg.v);
@@ -171,7 +171,8 @@ export function StackedBars({
                     return si === topIdx ? (
                       <path key={sg.s.key} d={topRounded(x, yTop, barW, h, 4)} className={`bar-grow ${FILL[sg.s.color]}`} style={{ animationDelay: `${i * 30}ms` }} />
                     ) : (
-                      <rect key={sg.s.key} x={x} y={yTop} width={barW} height={h} className={`bar-grow ${FILL[sg.s.color]}`} style={{ animationDelay: `${i * 30}ms` }} />
+                      // A 2px gap above each lower segment keeps the two series apart.
+                      <rect key={sg.s.key} x={x} y={h > 3 ? yTop + 2 : yTop} width={barW} height={h > 3 ? h - 2 : h} className={`bar-grow ${FILL[sg.s.color]}`} style={{ animationDelay: `${i * 30}ms` }} />
                     );
                   })}
                   <text x={cx} y={H - 6} textAnchor="middle" className={`text-[12px] ${hover === i && !isEmpty ? "fill-ink" : "fill-ink-faint"}`}>

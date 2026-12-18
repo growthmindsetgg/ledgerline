@@ -90,7 +90,7 @@ export function OffboardShot() {
   return (
     <Shot caption="From the evidence run of 17 Dec 2026.">
       <Row label="Ravi removed from the company allowlist" value={<Pill tone="alert">removed on chain</Pill>} tx={TX.removeRavi} />
-      <Row label="Ravi tries to unwrap his balance" value={<Refused code={3602} />} />
+      <Row label="Ravi tries to withdraw his balance" value={<Refused code={3602} />} />
       <Row label="Owner tries to pay Ravi" value={<Refused code={3602} />} />
     </Shot>
   );

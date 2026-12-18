@@ -1,10 +1,10 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { CalendarClock, ChevronRight, CircleCheck, Repeat } from "lucide-react";
 import { formatAmount, type Balances } from "@ledgerline/core";
 import { CategoryBar, StackedBars, monthShort, useCountUp } from "../components/charts";
 import { SetupProgress, useSetupTasks } from "../components/setup-checklist";
-import { Amount, FigureText, Info, LockIcon, PageHeader, Scramble, buttonCls } from "../components/ui";
+import { Amount, FigureText, Info, LockIcon, PageHeader, Scramble, buttonCls, fmtDayMonth } from "../components/ui";
 import { useSession, type WorkspaceInfo } from "../lib/session";
 import { useBalances } from "./money";
 import { useSummary, type Summary } from "./reports";
@@ -36,7 +36,7 @@ export function Home() {
       meta: workspace.operatorsStatus === "pending" ? "About a minute" : undefined,
     });
   }
-  if (needsSetup && role !== "owner") needs.push({ key: "setup", tone: "warn", text: "Set up your confidential wallet", to: "/setup" });
+  if (needsSetup && role !== "owner") needs.push({ key: "setup", tone: "warn", text: "Set up your private wallet", to: "/setup" });
   if ((role === "owner" || role === "manager") && summary && summary.expensesPendingCount > 0)
     needs.push({
       key: "claims",
@@ -47,7 +47,7 @@ export function Home() {
     });
   if ((role === "owner" || role === "manager") && workspace.nextPayrollAt && !workspace.payrollAuto) {
     const days = (new Date(workspace.nextPayrollAt).getTime() - Date.now()) / 86_400_000;
-    if (days <= 7) needs.push({ key: "payday", tone: "neutral", text: `Pay run due ${fmtDay(workspace.nextPayrollAt)}`, meta: "Manual pay run", to: "/payroll" });
+    if (days <= 7) needs.push({ key: "payday", tone: "neutral", text: `Pay run due ${fmtDayMonth(workspace.nextPayrollAt)}`, meta: "Manual pay run", to: "/payroll" });
   }
   if (role === "employee" && !needsSetup) needs.push({ key: "claim", tone: "neutral", text: "Claim an expense", to: "/expenses" });
   if (role === "auditor") needs.push({ key: "audit", tone: "neutral", text: "Check on-chain payments against the books", to: "/audit" });
@@ -72,23 +72,17 @@ export function Home() {
     </>
   );
 
-  const showActions = role === "owner" && !needsSetup;
+  // While setup is open (or still being checked) the setup bar's button is the one action on the page.
+  const setupDone = !!setup && setup.tasks.every((t) => t.done === true);
+  const showActions = role === "owner" && !needsSetup && setupDone;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Overview"
         help={details}
-        actions={
-          showActions ? (
-            <>
-              {setupHero ? <Link to="/payroll" className={buttonCls("quiet")}>Prepare pay run</Link> : null}
-              <Link to="/treasury" className={buttonCls("quiet")}>Add funds</Link>
-              <Link to="/treasury" className={buttonCls("quiet")}>Withdraw</Link>
-            </>
-          ) : undefined
-        }
-        primary={showActions && !setupHero ? <Link to="/payroll" className={buttonCls("primary")}>Prepare pay run</Link> : undefined}
+        actions={showActions ? <Link to="/treasury" className={buttonCls("quiet")}>Add funds</Link> : undefined}
+        primary={showActions ? <Link to="/payroll" className={buttonCls("primary")}>Prepare pay run</Link> : undefined}
       />
 
       {setupHero && setup ? <SetupProgress setup={setup} /> : null}
@@ -148,11 +142,6 @@ export function Home() {
   );
 }
 
-function fmtDay(iso: string) {
-  const d = new Date(iso);
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
 function CardHead({ id, title, meta, info, icon, action }: { id: string; title: string; meta?: ReactNode; info?: ReactNode; icon?: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex min-h-7 items-center justify-between gap-3">
@@ -197,6 +186,25 @@ function BalanceCard({
   const owner = role === "owner";
   const ready = !!balances?.registered && !needsSetup;
   const total = ready ? balances!.spendable + balances!.receiving : null;
+  // The decrypt reveal plays once per workspace per browser session, not on every visit to Overview.
+  const { workspace } = useSession();
+  const revealKey = `ll.revealed.${workspace?.id ?? ""}`;
+  const [reveal] = useState(() => {
+    try {
+      return !sessionStorage.getItem(revealKey);
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    if (total === null || !reveal) return;
+    try {
+      sessionStorage.setItem(revealKey, "1");
+    } catch {
+      /* ignore */
+    }
+  }, [total, reveal, revealKey]);
+  const heroCls = "block text-[32px] leading-[40px] sm:text-[40px] sm:leading-[44px]";
   return (
     <section className={`${cardCls} h-full`} aria-labelledby="balance-title">
       <CardHead
@@ -207,12 +215,12 @@ function BalanceCard({
         action={<ViewLink to={owner ? "/treasury" : "/wallet"}>{owner ? "Open treasury" : "Open my wallet"}</ViewLink>}
       />
       <div className="mt-3 min-h-11">
-        {total !== null ? (
-          <Scramble
-            text={formatAmount(total)}
-            className="block text-[32px] leading-[40px] sm:text-[40px] sm:leading-[44px]"
-            render={(t) => <FigureText text={t} suffix="tUSDC" />}
-          />
+        {total !== null && reveal ? (
+          <Scramble text={formatAmount(total)} className={heroCls} render={(t) => <FigureText text={t} suffix="tUSDC" />} />
+        ) : total !== null ? (
+          <span className={`${heroCls} tabular-nums`}>
+            <FigureText text={formatAmount(total)} suffix="tUSDC" />
+          </span>
         ) : (
           <span className="inline-flex items-center gap-2.5 text-[32px] leading-[40px] font-medium text-seal sm:text-[40px] sm:leading-[44px]">
             <LockIcon className="size-6 sm:size-7" />
@@ -250,13 +258,13 @@ function BalanceContext({ balances, owner }: { balances: Balances; owner: boolea
   const parts: ReactNode[] = [];
   if (balances.receiving > 0n) parts.push(<span key="r">Includes {formatAmount(balances.receiving)} just received.</span>);
   if (balances.publicBalance !== null && balances.publicBalance > 0n)
-    parts.push(<span key="p">{formatAmount(balances.publicBalance)} public tUSDC not yet wrapped.</span>);
+    parts.push(<span key="p">{formatAmount(balances.publicBalance)} public tUSDC not yet in the private balance.</span>);
   if (parts.length === 0)
     parts.push(
       <span key="z">
         {balances.spendable === 0n
           ? owner
-            ? "Nothing wrapped yet. Add funds on Treasury to pay people."
+            ? "Nothing in the private balance yet. Add funds on Treasury to pay people."
             : "Nothing received yet."
           : "Spendable, encrypted on chain and decrypted in this browser."}
       </span>,
@@ -382,7 +390,7 @@ function Kpis({ summary }: { summary: Summary | null }) {
         delta={cur && prev ? deltaLine(BigInt(cur.payroll), BigInt(prev.payroll), prev.month) : null}
       />
       <Kpi
-        label="Expenses reimbursed"
+        label="Reimbursed"
         units={vals[1]!}
         context="This month"
         delta={cur && prev ? deltaLine(BigInt(cur.expenses), BigInt(prev.expenses), prev.month) : null}
@@ -460,7 +468,7 @@ function ComingUp({ workspace, summary, canSchedule }: { workspace: WorkspaceInf
                 <span className="block text-sm text-ink">Payday</span>
                 <span className="block text-xs text-ink-faint">{workspace.payrollAuto ? "Automatic" : "Manual pay run"}</span>
               </span>
-              <span className="text-sm text-ink tabular-nums">{fmtDay(payday)}</span>
+              <span className="text-sm text-ink tabular-nums">{fmtDayMonth(payday)}</span>
             </li>
           ) : null}
           {renewals.map((r) => (
@@ -470,7 +478,7 @@ function ComingUp({ workspace, summary, canSchedule }: { workspace: WorkspaceInf
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm text-ink">{r.vendor}</span>
-                <span className="block text-xs text-ink-faint">Renews {fmtDay(r.date)}</span>
+                <span className="block text-xs text-ink-faint">Renews {fmtDayMonth(r.date)}</span>
               </span>
               <Amount units={r.amount} className="text-sm text-ink" />
             </li>

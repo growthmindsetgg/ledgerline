@@ -1,5 +1,31 @@
-import { useCallback, useEffect, useState } from "react";
-import { Amount, Button, Field, Input, Notice, PageHeader, PanelTitle, Person, Select, Sheet, StatusPill, rowHover, shortAddr, tableCls, tableWrap, td, th, useAction } from "../components/ui";
+import { useEffect, useState } from "react";
+import { formatAmount, parseAmount } from "@ledgerline/core";
+import {
+  Amount,
+  Button,
+  Field,
+  Input,
+  LoadError,
+  Notice,
+  PageHeader,
+  PanelTitle,
+  Person,
+  Select,
+  Sheet,
+  Skeleton,
+  SkeletonRows,
+  StatusPill,
+  parseAmountInput,
+  rowHover,
+  shortAddr,
+  tableCls,
+  tableWrap,
+  td,
+  th,
+  useAction,
+  useLoad,
+  useToast,
+} from "../components/ui";
 import { api } from "../lib/api";
 import { loadAuditorSecret } from "../lib/identity";
 import { can, useSession } from "../lib/session";
@@ -18,40 +44,43 @@ const roleName = (r: string) => r.charAt(0).toUpperCase() + r.slice(1);
 
 export function People() {
   const { workspace, identity } = useSession();
-  const [members, setMembers] = useState<Member[]>([]);
-  const [employees, setEmployees] = useState<Employee[]>([]);
-  const [invites, setInvites] = useState<Invite[]>([]);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const ws = workspace?.id;
-  const load = useCallback(async () => {
-    if (!ws) return;
-    const [m, e, i] = await Promise.all([
+  const team = useLoad(async () => {
+    if (!ws) return new Promise<{ members: Member[]; employees: Employee[]; invites: Invite[] }>(() => {});
+    const [members, employees, invites] = await Promise.all([
       api<Member[]>(`/api/workspaces/${ws}/members`),
       api<Employee[]>(`/api/workspaces/${ws}/employees`),
-      api<Invite[]>(`/api/workspaces/${ws}/invites`).catch(() => []),
+      // Only owners and managers may list invites; everyone else simply has none to see.
+      api<Invite[]>(`/api/workspaces/${ws}/invites`).catch(() => [] as Invite[]),
     ]);
-    setMembers(m);
-    setEmployees(e);
-    setInvites(i);
+    return { members, employees, invites };
   }, [ws]);
-  useEffect(() => {
-    void load();
-  }, [load]);
   if (!workspace || !identity) return null;
+  const { members = [], employees = [], invites = [] } = team.data ?? {};
   const isOwner = workspace.me.role === "owner";
   const canManage = can(workspace, "owner", "manager");
   const auditorSecret = loadAuditorSecret(identity.publicKey, workspace.id);
   const inviteLink = (i: { code: string; role: string }) => `${location.origin}/join/${i.code}${i.role === "auditor" && auditorSecret ? `#k=${auditorSecret}` : ""}`;
   const pending = invites.filter((i) => !i.accepted_by);
   const close = () => setDialog(null);
+  const reload = async () => {
+    await team.reload();
+  };
   const afterChange = async () => {
-    await load();
+    await reload();
     close();
   };
 
   return (
     <div>
       <PageHeader title="People" primary={canManage ? <Button onClick={() => setDialog({ kind: "invite" })}>Invite someone</Button> : undefined} />
+
+      {team.error ? (
+        <div className="mb-6">
+          <LoadError what="the team" error={team.error} onRetry={() => void reload()} />
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-6">
         <div className={`${tableWrap} min-w-0 lg:col-span-8`}>
@@ -69,15 +98,21 @@ export function People() {
               {members.map((m) => {
                 const emp = employees.find((e) => e.user_id === m.user_id);
                 const active = m.status === "active";
-                // Same eligibility as before: add pay for active members with no pay record, change it for anyone on payroll.
-                const payAction = canManage && active ? (!emp ? "Set pay" : emp.active ? "Change pay" : null) : null;
+                // Add pay for active members with no pay record, change it for anyone on payroll. Auditors are never paid (they hold no wallet).
+                const payAction = canManage && active ? (!emp ? (m.role === "auditor" ? null : "Set pay") : emp.active ? "Change pay" : null) : null;
                 const actions = canManage ? (
                   <>
                     {payAction && (
-                      <RowButton onClick={() => setDialog({ kind: "pay", member: m, employee: emp && emp.active ? emp : undefined })}>{payAction}</RowButton>
+                      <Button variant="quiet" size="sm" onClick={() => setDialog({ kind: "pay", member: m, employee: emp && emp.active ? emp : undefined })}>
+                        {payAction}
+                      </Button>
                     )}
-                    {isOwner && m.role !== "owner" && active && <RowButton danger onClick={() => setDialog({ kind: "offboard", member: m })}>Offboard</RowButton>}
-                    {isOwner && m.status === "offboarding" && <RowButton onClick={() => setDialog({ kind: "close", member: m })}>Close account</RowButton>}
+                    {isOwner && m.role !== "owner" && active && (
+                      <Button variant="danger" size="sm" onClick={() => setDialog({ kind: "offboard", member: m })}>Offboard</Button>
+                    )}
+                    {isOwner && m.status === "offboarding" && (
+                      <Button variant="quiet" size="sm" onClick={() => setDialog({ kind: "close", member: m })}>Close account</Button>
+                    )}
                   </>
                 ) : null;
                 return (
@@ -122,10 +157,11 @@ export function People() {
               })}
             </tbody>
           </table>
+          {team.loading ? <SkeletonRows rows={3} label="Loading the team" /> : null}
         </div>
 
         <div className="flex min-w-0 flex-col gap-4 sm:gap-6 lg:col-span-4">
-          <TeamSummary members={members} employees={employees} />
+          <TeamSummary members={team.data ? members : undefined} employees={employees} />
           {canManage && pending.length > 0 && (
             <section className="surface rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="invites-title">
               <PanelTitle id="invites-title" title={`Pending invites (${pending.length})`} />
@@ -146,7 +182,7 @@ export function People() {
       </div>
 
       <Sheet open={dialog?.kind === "invite"} onClose={close} title="Invite someone">
-        <InviteForm ws={workspace.id} isOwner={isOwner} auditorKeyMissing={!auditorSecret} linkFor={inviteLink} onCreated={load} onClose={close} />
+        <InviteForm ws={workspace.id} isOwner={isOwner} auditorKeyMissing={!auditorSecret} linkFor={inviteLink} onCreated={reload} onClose={close} />
       </Sheet>
 
       <Sheet
@@ -169,6 +205,7 @@ export function People() {
             path={`/api/workspaces/${workspace.id}/members/${dialog.member.user_id}/offboard`}
             confirmLabel="Confirm offboarding"
             keepLabel="Keep"
+            doneText={`Offboarded ${dialog.member.display_name}. They're off payroll and can still cash out.`}
             onDone={afterChange}
             onCancel={close}
           />
@@ -190,6 +227,7 @@ export function People() {
             path={`/api/workspaces/${workspace.id}/members/${dialog.member.user_id}/close`}
             confirmLabel="Close account"
             keepLabel="Keep open"
+            doneText={`Closed ${dialog.member.display_name}'s account. It's off the token allowlist.`}
             onDone={afterChange}
             onCancel={close}
           />
@@ -199,8 +237,19 @@ export function People() {
   );
 }
 
-/** Who is in the company, by role, and how many are on payroll with a wallet set up. */
-function TeamSummary({ members, employees }: { members: Member[]; employees: Employee[] }) {
+/** Who is in the company, by role, and how many are on payroll with a wallet set up. `members` undefined = loading. */
+function TeamSummary({ members, employees }: { members: Member[] | undefined; employees: Employee[] }) {
+  if (!members)
+    return (
+      <section className="surface rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="team-title" aria-busy>
+        <PanelTitle id="team-title" title="Team" />
+        <div className="mt-3 space-y-3">
+          <Skeleton className="h-8 w-24" />
+          <Skeleton className="h-3.5 w-full" />
+          <Skeleton className="h-3.5 w-2/3" />
+        </div>
+      </section>
+    );
   const active = members.filter((m) => m.status === "active");
   const roles = ["owner", "manager", "employee", "auditor"].map((r) => ({ r, n: active.filter((m) => m.role === r).length })).filter((x) => x.n > 0);
   const onPayroll = employees.filter((e) => e.active).length;
@@ -228,18 +277,6 @@ function TeamSummary({ members, employees }: { members: Member[]; employees: Emp
   );
 }
 
-function RowButton({ danger, onClick, children }: { danger?: boolean; onClick: () => void; children: string }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`min-h-8 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors ${danger ? "border-transparent text-alert hover:bg-alert-soft" : "border-transparent bg-veil text-ink hover:bg-veil-2"}`}
-    >
-      {children}
-    </button>
-  );
-}
-
 /** One status per person: membership first, then wallet registration (auditors need no wallet). */
 function MemberStatus({ member: m }: { member: Member }) {
   if (m.status !== "active")
@@ -253,29 +290,39 @@ function MemberStatus({ member: m }: { member: Member }) {
   return <StatusPill status="active" />;
 }
 
-function CopyAddress({ address }: { address: string }) {
+/** "Copied" for two seconds after a copy, then back to the label. */
+function useCopied() {
   const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const h = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(h);
+  }, [copied]);
+  return { copied, copy: (text: string) => void navigator.clipboard.writeText(text).then(() => setCopied(true)) };
+}
+
+function CopyAddress({ address }: { address: string }) {
+  const { copied, copy } = useCopied();
   return (
     <button
       type="button"
       title={address}
-      aria-label={`Copy address ${address}`}
-      onClick={() => navigator.clipboard.writeText(address).then(() => setCopied(true))}
+      onClick={() => copy(address)}
       className="hidden text-xs whitespace-nowrap text-ink-faint tabular-nums hover:text-ink sm:block"
     >
-      {copied ? "Copied" : shortAddr(address)}
+      {copied ? "Copied" : <><span className="sr-only">Copy address </span>{shortAddr(address)}</>}
     </button>
   );
 }
 
 function CopyLink({ url }: { url: string }) {
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopied();
   return (
     <span className="flex min-w-0 items-center gap-3">
       <a className="min-w-0 truncate text-ink underline decoration-ink/25 underline-offset-[3px]" href={url}>{url.replace(/#k=.*/, "#k=…")}</a>
-      <button type="button" className="min-h-8 shrink-0 rounded-full bg-veil px-3 text-xs font-medium text-ink hover:bg-veil-2" onClick={() => navigator.clipboard.writeText(url).then(() => setCopied(true))}>
+      <Button type="button" variant="quiet" size="sm" className="shrink-0" onClick={() => copy(url)}>
         {copied ? "Copied" : "Copy"}
-      </button>
+      </Button>
     </span>
   );
 }
@@ -295,6 +342,7 @@ function InviteForm({
   onCreated: () => Promise<void>;
   onClose: () => void;
 }) {
+  const toast = useToast();
   const [role, setRole] = useState("employee");
   const [label, setLabel] = useState("");
   const [created, setCreated] = useState<{ url: string; label: string } | null>(null);
@@ -304,6 +352,7 @@ function InviteForm({
     const { code } = await api<{ code: string }>(`/api/workspaces/${ws}/invites`, { body: { role, label: label || undefined } });
     setLabel("");
     setCreated({ url: linkFor({ code, role: sentRole }), label: sentLabel });
+    toast({ text: `Invite link created${sentLabel ? ` for ${sentLabel}` : ""} (${roleName(sentRole).toLowerCase()}). Copy it and send it to them.` });
     await onCreated();
   });
 
@@ -343,12 +392,23 @@ function InviteForm({
 }
 
 function EmployeeForm({ ws, member, existing, onDone, onCancel }: { ws: string; member: Member; existing?: Employee; onDone: () => Promise<void>; onCancel: () => void }) {
+  const toast = useToast();
   const [title, setTitle] = useState("");
-  const [salary, setSalary] = useState("");
+  const [salaryText, setSalaryText] = useState("");
   const [freq, setFreq] = useState("monthly");
+  const salary = parseAmountInput(salaryText);
   const a = useAction(async () => {
-    if (existing) await api(`/api/workspaces/${ws}/employees/${existing.id}`, { method: "PATCH", body: { title: title || undefined, salary: salary || undefined } });
-    else await api(`/api/workspaces/${ws}/employees`, { body: { userId: member.user_id, title, salary, payFrequency: freq } });
+    if (existing) await api(`/api/workspaces/${ws}/employees/${existing.id}`, { method: "PATCH", body: { title: title || undefined, salary: salary.value || undefined } });
+    else await api(`/api/workspaces/${ws}/employees`, { body: { userId: member.user_id, title, salary: salary.value, payFrequency: freq } });
+    const per = existing ? existing.pay_frequency : freq;
+    const amount = salary.value ? `${formatAmount(parseAmount(salary.value))} tUSDC ${per}` : null;
+    toast({
+      text: existing
+        ? amount
+          ? `Changed ${member.display_name}'s pay to ${amount}.`
+          : `Updated ${member.display_name}'s details. Pay stays the same.`
+        : `Added ${member.display_name} to payroll at ${amount}.`,
+    });
     await onDone();
   });
   return (
@@ -359,7 +419,9 @@ function EmployeeForm({ ws, member, existing, onDone, onCancel }: { ws: string; 
         </p>
       )}
       <Field label="Title"><Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={existing?.title ?? "Engineer"} autoFocus /></Field>
-      <Field label="Pay per period"><Input inputMode="decimal" value={salary} onChange={(e) => setSalary(e.target.value.replace(/[^\d.]/g, ""))} placeholder="0.00" /></Field>
+      <Field label="Pay per period" error={salary.error}>
+        <Input inputMode="decimal" value={salaryText} onChange={(e) => setSalaryText(e.target.value)} placeholder="0.00" />
+      </Field>
       {!existing && (
         <Field label="Frequency">
           <Select value={freq} onChange={(e) => setFreq(e.target.value)}>
@@ -370,15 +432,31 @@ function EmployeeForm({ ws, member, existing, onDone, onCancel }: { ws: string; 
       {a.error && <Notice tone="error">{a.error}</Notice>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="quiet" onClick={onCancel} disabled={a.busy}>Cancel</Button>
-        <Button type="submit" busy={a.busy} disabled={!existing && (!title || !salary)}>{existing ? "Update pay" : "Add to payroll"}</Button>
+        <Button type="submit" busy={a.busy} disabled={!!salary.error || (!existing && (!title || !salary.value))}>{existing ? "Update pay" : "Add to payroll"}</Button>
       </div>
     </form>
   );
 }
 
-function ConfirmAction({ path, confirmLabel, keepLabel, onDone, onCancel }: { path: string; confirmLabel: string; keepLabel: string; onDone: () => Promise<void>; onCancel: () => void }) {
+function ConfirmAction({
+  path,
+  confirmLabel,
+  keepLabel,
+  doneText,
+  onDone,
+  onCancel,
+}: {
+  path: string;
+  confirmLabel: string;
+  keepLabel: string;
+  doneText: string;
+  onDone: () => Promise<void>;
+  onCancel: () => void;
+}) {
+  const toast = useToast();
   const a = useAction(async () => {
     await api(path, { method: "POST" });
+    toast({ text: doneText });
     await onDone();
   });
   return (

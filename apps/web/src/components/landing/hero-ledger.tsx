@@ -11,7 +11,7 @@ type View = "public" | "auditor";
 const ROWS: { who: string; kind: string; tx: string; amount: string; sealed: boolean }[] = [
   { who: "Owner → Ana", kind: "Confidential transfer", tx: TX.payAna, amount: "300.00", sealed: true },
   { who: "Operator → Ana, from the owner's allowance", kind: "Spender transfer", tx: TX.operatorPaysAna, amount: "300.00", sealed: true },
-  { who: "Ana unwraps to public tUSDC", kind: "Withdraw, public by design", tx: TX.anaUnwraps, amount: "100.00", sealed: false },
+  { who: "Ana withdraws to public tUSDC", kind: "Withdraw, public by design", tx: TX.anaUnwraps, amount: "100.00", sealed: false },
 ];
 
 export function HeroLedger() {

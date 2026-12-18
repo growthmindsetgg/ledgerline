@@ -26,6 +26,8 @@
   --color-ink-faint: #808694;
   --color-rule: #ffffff14;
   --color-edge: #ffffff24;
+  /* Form-field outline: at least 3:1 against every surface a field sits on (WCAG 1.4.11). */
+  --color-field: #6b6f7a;
   --color-veil: #ffffff0f;
   --color-veil-2: #ffffff1a;
   --color-intaglio: #fdda24;
@@ -274,6 +276,15 @@ input[inputmode="decimal"] {
 .pop {
   animation: pop-in 160ms ease-out;
 }
+.toast-in {
+  animation: pop-in 180ms ease-out;
+}
+/* Keyboard focus on a chart column: a yellow outline on its hover band. */
+.chart-col:focus-visible .col-bg {
+  fill: var(--color-veil);
+  stroke: var(--color-intaglio);
+  stroke-width: 2;
+}
 @keyframes sheet-in {
   from {
     opacity: 0;
@@ -288,13 +299,13 @@ input[inputmode="decimal"] {
 }
 @keyframes drawer-in {
   from {
-    opacity: 0.4;
+    opacity: 0.9;
     transform: translateX(24px);
   }
 }
 @keyframes drawer-in-left {
   from {
-    opacity: 0.4;
+    opacity: 0.9;
     transform: translateX(-24px);
   }
 }
@@ -333,6 +344,7 @@ input[inputmode="decimal"] {
   .bar-grow-x,
   .page-in,
   .pop,
+  .toast-in,
   .sheet-center[open] > div,
   .sheet-side[open] > div,
   .sheet-left[open] > div {

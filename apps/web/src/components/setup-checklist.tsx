@@ -16,6 +16,8 @@ interface Task {
 }
 
 interface RunLite { items: { status: string }[] }
+interface MemberLite { user_id: string; role: string; status: string; onchain_status: string }
+interface EmployeeLite { user_id: string; active: number }
 
 export interface SetupState {
   tasks: Task[];
@@ -29,7 +31,7 @@ export interface SetupState {
 /**
  * Owner's getting-started steps. Every done-state comes from data the app
  * already has: the membership, decrypted balances, the expense operator's
- * on-chain allowance, members, and pay runs.
+ * on-chain allowance, members, pay records and pay runs.
  *
  * Pass `balances` when the page already decrypts them (Home does), so the
  * wallet is not synced twice; without it the hook reads them itself. Nothing
@@ -41,7 +43,10 @@ export function useSetupTasks(props: { balances?: Balances | null } = {}): Setup
   const owner = workspace?.me.role === "owner";
   const [ownBalances, setOwnBalances] = useState<Balances | null>(null);
   const [allowanceLive, setAllowanceLive] = useState<boolean | undefined>(undefined);
-  const [members, setMembers] = useState<number | undefined>(undefined);
+  // Someone other than the owner and the auditor has joined: an auditor alone is not a team to pay.
+  const [teamJoined, setTeamJoined] = useState<boolean | undefined>(undefined);
+  // Someone can be paid: on payroll, active, wallet registered (what a pay run needs).
+  const [payable, setPayable] = useState<boolean | undefined>(undefined);
   const [paidRun, setPaidRun] = useState<boolean | undefined>(undefined);
 
   const wsId = owner ? workspace?.id : undefined;
@@ -77,9 +82,19 @@ export function useSetupTasks(props: { balances?: Balances | null } = {}): Setup
   useEffect(() => {
     if (!wsId) return;
     let live = true;
-    api<unknown[]>(`/api/workspaces/${wsId}/members`).then(
-      (m) => live && setMembers(m.length),
-      () => live && setMembers(0),
+    Promise.all([api<MemberLite[]>(`/api/workspaces/${wsId}/members`), api<EmployeeLite[]>(`/api/workspaces/${wsId}/employees`)]).then(
+      ([members, employees]) => {
+        if (!live) return;
+        setTeamJoined(members.some((m) => m.role !== "owner" && m.role !== "auditor"));
+        setPayable(
+          employees.some((e) => e.active && members.some((m) => m.user_id === e.user_id && m.status === "active" && m.onchain_status === "registered")),
+        );
+      },
+      () => {
+        if (!live) return;
+        setTeamJoined(false);
+        setPayable(false);
+      },
     );
     api<RunLite[]>(`/api/workspaces/${wsId}/payroll/runs`).then(
       (runs) => live && setPaidRun(runs.some((r) => r.items.some((i) => i.status === "paid"))),
@@ -105,8 +120,9 @@ export function useSetupTasks(props: { balances?: Balances | null } = {}): Setup
     { key: "wallet", title: "Set up your private wallet", done: registered, to: "/setup", cta: "Set up wallet" },
     { key: "fund", title: "Fund the treasury", done: funded, to: "/treasury", cta: "Fund treasury" },
     { key: "allowance", title: "Give the expense operator an allowance", done: allowanceLive, to: "/treasury", cta: "Grant allowance" },
-    { key: "team", title: "Invite your team and your auditor", done: members === undefined ? undefined : members > 1, to: "/people", cta: "Invite people" },
-    { key: "payroll", title: "Run your first payroll", done: paidRun, to: "/payroll", cta: "Run payroll" },
+    { key: "team", title: "Invite your team and your auditor", done: teamJoined, to: "/people", cta: "Invite people" },
+    { key: "pay", title: "Set pay for your team", done: payable === true || paidRun === true ? true : payable, to: "/people", cta: "Set pay on People" },
+    { key: "payroll", title: "Run your first payroll", done: paidRun, to: "/payroll", cta: "Prepare pay run" },
   ];
 
   const doneCount = tasks.filter((t) => t.done === true).length;
@@ -126,12 +142,13 @@ const SHORT: Record<string, string> = {
   fund: "Fund treasury",
   allowance: "Expense allowance",
   team: "Invite team",
+  pay: "Set pay",
   payroll: "First payroll",
 };
 
 /**
- * The setup progress, the hero of a new company's Overview: six segments
- * (done in ink, the next step in yellow, upcoming faint), "N of 6 done", and
+ * The setup progress, the hero of a new company's Overview: one segment per step
+ * (done in ink, the next step in yellow, upcoming faint), "N of 7 done", and
  * one button for the next step. Every open step's name links to its page.
  */
 export function SetupProgress({ setup }: { setup: SetupState }) {
@@ -164,7 +181,7 @@ export function SetupProgress({ setup }: { setup: SetupState }) {
         aria-valuemax={tasks.length}
         aria-valuenow={doneCount}
         aria-valuetext={`${doneCount} of ${tasks.length} done`}
-        className="mt-6 grid grid-cols-6 gap-2"
+        className="mt-6 grid grid-cols-7 gap-2"
       >
         {tasks.map((t) => {
           const isNext = t.key === next?.key;
@@ -176,7 +193,7 @@ export function SetupProgress({ setup }: { setup: SetupState }) {
           );
         })}
       </div>
-      <ol className="m-0 mt-3 hidden list-none grid-cols-6 gap-2 p-0 md:grid">
+      <ol className="m-0 mt-3 hidden list-none grid-cols-7 gap-2 p-0 md:grid">
         {tasks.map((t) => {
           const isNext = t.key === next?.key;
           const state = t.done === true ? "Done" : isNext ? "Next" : t.done === undefined ? "Checking" : "To do";
