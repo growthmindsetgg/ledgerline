@@ -22,6 +22,10 @@ export function Site({ children }: { children: ReactNode }) {
             <Wordmark />
           </Link>
           <nav aria-label="Site" className="ml-auto flex items-center gap-1 sm:gap-2">
+            <Link to="/docs" className="inline-flex min-h-11 items-center rounded-lg px-2 text-sm whitespace-nowrap text-ink-soft hover:text-ink sm:px-3">
+              <span className="sm:hidden">Docs</span>
+              <span className="hidden sm:inline">How it works</span>
+            </Link>
             <Link to="/proof" className="inline-flex min-h-11 items-center rounded-lg px-2 text-sm whitespace-nowrap text-ink-soft hover:text-ink sm:px-3">
               <span className="sm:hidden">Proof</span>
               <span className="hidden sm:inline">On-chain proof</span>
@@ -39,7 +43,8 @@ export function Site({ children }: { children: ReactNode }) {
           <p>Built for Stellar Hacks: Full Orbit. Testnet only, not audited.</p>
           <nav aria-label="Project" className="flex gap-5">
             <Ext href={REPO} className="inline-flex min-h-11 items-center hover:text-ink">GitHub</Ext>
-            <Ext href={DOCS.readme} className="inline-flex min-h-11 items-center hover:text-ink">Docs</Ext>
+            <Link to="/docs" className="inline-flex min-h-11 items-center hover:text-ink">Docs</Link>
+            <Ext href={DOCS.readme} className="inline-flex min-h-11 items-center hover:text-ink">README</Ext>
           </nav>
         </div>
       </footer>

@@ -11,6 +11,7 @@ const ICONS: Record<string, ReactNode> = {
   "/reports": <><path d="M2.5 13.5h11" /><path d="M4.5 11V8M8 11V4.5M11.5 11V6.5" /></>,
   "/audit": <><path d="M8 2 3 4v4c0 3 2.2 5 5 6 2.8-1 5-3 5-6V4z" /><path d="m5.8 8 1.6 1.6L10.4 6.6" /></>,
   "/admin": <><path d="M6.5 2.5h3M7 2.5v3.6L3.4 12.2A1 1 0 0 0 4.3 13.7h7.4a1 1 0 0 0 .9-1.5L9 6.1V2.5" /><path d="M5 10h6" /></>,
+  "/docs": <><path d="M3 3.5h3.5A1.5 1.5 0 0 1 8 5v8a1.5 1.5 0 0 0-1.5-1.5H3z" /><path d="M13 3.5H9.5A1.5 1.5 0 0 0 8 5v8a1.5 1.5 0 0 1 1.5-1.5H13z" /></>,
 };
 
 /** A 16px line icon, keyed by the page path it stands for. */

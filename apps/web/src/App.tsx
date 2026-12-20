@@ -13,6 +13,7 @@ import { deviceMemberships, useSession, type Membership, type Role } from "./lib
 import "./shell.css";
 // Each page loads its own code on first visit, so the landing page and sign-in do not download the whole app.
 const Admin = lazy(() => import("./pages/admin").then((m) => ({ default: m.Admin })));
+const Docs = lazy(() => import("./pages/docs").then((m) => ({ default: m.Docs })));
 const Audit = lazy(() => import("./pages/audit").then((m) => ({ default: m.Audit })));
 const Expenses = lazy(() => import("./pages/expenses").then((m) => ({ default: m.Expenses })));
 const Home = lazy(() => import("./pages/home").then((m) => ({ default: m.Home })));
@@ -51,6 +52,7 @@ const NAV: { to: string; label: string; roles: Role[] }[] = [
   { to: "/reports", label: "Reports", roles: ["owner", "manager", "auditor"] },
   { to: "/audit", label: "Audit", roles: ["owner", "manager", "auditor"] },
   { to: "/admin", label: "Admin", roles: ["owner"] },
+  { to: "/docs", label: "How it works", roles: ["owner", "manager", "employee", "auditor"] },
 ];
 
 export function App() {
@@ -93,6 +95,7 @@ export function App() {
           <Route path="/" element={<Landing />} />
           <Route path="/start" element={<Welcome />} />
           <Route path="/demo" element={<Welcome mode="demo" />} />
+          <Route path="/docs" element={<Docs />} />
           <Route path="/admin" element={<Navigate to="/demo" replace />} />
           <Route path="/join" element={<Navigate to="/start?as=employee" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -125,6 +128,7 @@ function WorkspaceRoutes() {
       <Route path="/reports" element={<RoleRoute path="/reports"><Reports /></RoleRoute>} />
       <Route path="/audit" element={<RoleRoute path="/audit"><Audit /></RoleRoute>} />
       <Route path="/admin" element={<RoleRoute path="/admin"><Admin /></RoleRoute>} />
+      <Route path="/docs" element={<Docs inApp />} />
       <Route path="/new" element={<CreateWorkspace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
@@ -176,6 +180,7 @@ const GROUPS: { label: string | null; paths: string[] }[] = [
   { label: "Company", paths: ["/people"] },
   { label: "Records", paths: ["/reports", "/audit"] },
   { label: "Testing", paths: ["/admin"] },
+  { label: "Help", paths: ["/docs"] },
 ];
 const EXTRA_TITLES: Record<string, string> = { "/setup": "Wallet setup", "/new": "New company", "/join": "Join a company" };
 
@@ -659,8 +664,10 @@ function Updates({ workspaceId }: { workspaceId: string }) {
  */
 function WalletGate({ children }: { children: React.ReactNode }) {
   const { identity, workspace, walletLocked, unlockWallet } = useSession();
+  const { pathname } = useLocation();
   const unlock = useAction(() => unlockWallet());
-  if (!walletLocked || !identity || !workspace || workspace.me.role === "auditor") return <>{children}</>;
+  // Reading the docs uses no balance, so it never asks for a signature.
+  if (!walletLocked || !identity || !workspace || workspace.me.role === "auditor" || pathname === "/docs") return <>{children}</>;
   const registered = workspace.me.onchain_status === "registered";
   return (
     <div className="max-w-xl">
