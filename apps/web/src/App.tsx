@@ -5,12 +5,14 @@ import { Mark, Wordmark } from "./components/brand";
 import { DemoGuide } from "./components/demo-guide";
 import { Icon } from "./components/icons";
 import { ThemeToggle } from "./components/theme-toggle";
+import { TOUR_EVENT, WelcomeTour, resetTour } from "./components/welcome-tour";
 import { Button, Info, Notice, Skeleton, buttonCls, fmtDateTime, humanError, sentence, shortAddr, useAction, useToast } from "./components/ui";
 import { api } from "./lib/api";
 import { listIdentities, loadIntent, saveIntent, type Identity } from "./lib/identity";
 import { deviceMemberships, useSession, type Membership, type Role } from "./lib/session";
 import "./shell.css";
 // Each page loads its own code on first visit, so the landing page and sign-in do not download the whole app.
+const Admin = lazy(() => import("./pages/admin").then((m) => ({ default: m.Admin })));
 const Audit = lazy(() => import("./pages/audit").then((m) => ({ default: m.Audit })));
 const Expenses = lazy(() => import("./pages/expenses").then((m) => ({ default: m.Expenses })));
 const Home = lazy(() => import("./pages/home").then((m) => ({ default: m.Home })));
@@ -48,6 +50,7 @@ const NAV: { to: string; label: string; roles: Role[] }[] = [
   { to: "/wallet", label: "My wallet", roles: ["manager", "employee"] },
   { to: "/reports", label: "Reports", roles: ["owner", "manager", "auditor"] },
   { to: "/audit", label: "Audit", roles: ["owner", "manager", "auditor"] },
+  { to: "/admin", label: "Admin", roles: ["owner"] },
 ];
 
 export function App() {
@@ -90,6 +93,7 @@ export function App() {
           <Route path="/" element={<Landing />} />
           <Route path="/start" element={<Welcome />} />
           <Route path="/demo" element={<Welcome mode="demo" />} />
+          <Route path="/admin" element={<Navigate to="/start" replace />} />
           <Route path="/join" element={<Navigate to="/start?as=employee" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </>
@@ -120,6 +124,7 @@ function WorkspaceRoutes() {
       <Route path="/wallet" element={<RoleRoute path="/wallet"><Wallet /></RoleRoute>} />
       <Route path="/reports" element={<RoleRoute path="/reports"><Reports /></RoleRoute>} />
       <Route path="/audit" element={<RoleRoute path="/audit"><Audit /></RoleRoute>} />
+      <Route path="/admin" element={<RoleRoute path="/admin"><Admin /></RoleRoute>} />
       <Route path="/new" element={<CreateWorkspace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
@@ -170,6 +175,7 @@ const GROUPS: { label: string | null; paths: string[] }[] = [
   { label: "Money", paths: ["/treasury", "/payroll", "/expenses", "/wallet"] },
   { label: "Company", paths: ["/people"] },
   { label: "Records", paths: ["/reports", "/audit"] },
+  { label: "Testing", paths: ["/admin"] },
 ];
 const EXTRA_TITLES: Record<string, string> = { "/setup": "Wallet setup", "/new": "New company", "/join": "Join a company" };
 
@@ -303,7 +309,10 @@ function Shell({ children }: { children: React.ReactNode }) {
                 </Notice>
               </div>
             )}
-            <WalletGate><Suspense fallback={<PageFallback />}>{children}</Suspense></WalletGate>
+            <WalletGate>
+              <Suspense fallback={<PageFallback />}>{children}</Suspense>
+              <WelcomeTour suppressed={guided} />
+            </WalletGate>
           </main>
         </div>
       </div>
@@ -878,6 +887,22 @@ function AccountMenu({
           >
             Add or switch person…
           </button>
+          {workspace && (
+            <button
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              className={`${menuItemCls} px-2.5 text-ink-soft hover:text-ink focus-visible:text-ink`}
+              onClick={() => {
+                setOpen(false);
+                resetTour(identity.publicKey, workspace.id);
+                if (location.pathname !== "/") nav("/");
+                window.dispatchEvent(new Event(TOUR_EVENT));
+              }}
+            >
+              Take the welcome tour
+            </button>
+          )}
         </div>
       )}
       <button

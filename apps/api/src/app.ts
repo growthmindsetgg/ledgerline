@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { kickAlerts } from "./alerts.ts";
 import type { AppEnv } from "./auth.ts";
 import type { DB } from "./db.ts";
+import { adminRoutes } from "./routes/admin.ts";
 import { alertRoutes } from "./routes/alerts.ts";
 import { chainRoutes } from "./routes/chain.ts";
 import { expenseRoutes } from "./routes/expenses.ts";
@@ -37,5 +38,6 @@ export function buildApp(db: DB, extra?: (app: Hono<AppEnv>) => void): Hono<AppE
   app.route("/api", expenseRoutes);
   app.route("/api", miscRoutes);
   app.route("/api", alertRoutes);
+  app.route("/api", adminRoutes);
   return app;
 }

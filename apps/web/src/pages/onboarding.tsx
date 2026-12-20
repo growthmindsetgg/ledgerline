@@ -166,6 +166,8 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
           )}
         </section>
 
+        <NextSteps intent={intent} demo={demo} />
+
         <p className="mt-8 text-sm text-ink-soft">
           {demo ? (
             <>Have a Stellar wallet? <Link className="font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink" to="/start">Sign in</Link></>
@@ -174,6 +176,44 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
           )}
         </p>
     </AuthFrame>
+  );
+}
+
+/** Sign-up guidance: what happens after this screen, for the side just chosen. */
+const STEPS: Record<EntryIntent, { title: string; body: string }[]> = {
+  company: [
+    { title: "Name your company", body: "Ledgerline sets up its private dollar token on Stellar testnet. About a minute." },
+    { title: "Add funds", body: "Move test dollars into the treasury. On testnet they're free." },
+    { title: "Add your team", body: "Send invite links, then approve each person's wallet so only they can be paid." },
+    { title: "Pay and reimburse", body: "Run payroll and let claims check themselves. Amounts stay private on chain." },
+  ],
+  employee: [
+    { title: "Open your invite", body: "Your employer sends a link, or a code to enter on the next screen." },
+    { title: "Wait for approval", body: "The owner approves your wallet address, so nobody else can be paid in your name." },
+    { title: "Set up your wallet", body: "A one-time step, about 30 seconds. Then you land on your Overview." },
+    { title: "Get paid", body: "See your pay, upload invoices and move your money." },
+  ],
+};
+
+function NextSteps({ intent, demo }: { intent: EntryIntent; demo: boolean }) {
+  const steps = STEPS[intent];
+  return (
+    <section className="next-steps mt-6 rounded-[14px] border border-rule px-4 py-3.5" aria-labelledby="next-steps-h">
+      <h2 id="next-steps-h" className="text-[13px] font-medium text-ink-soft">
+        What happens next{demo ? " (with a demo account, no wallet approvals)" : ""}
+      </h2>
+      <ol className="mt-2.5 grid gap-x-5 gap-y-2.5 sm:grid-cols-2">
+        {steps.map((s, n) => (
+          <li key={s.title} className="flex gap-2.5 text-[13px] leading-snug">
+            <span className="step-num grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold tabular-nums" aria-hidden>{n + 1}</span>
+            <span>
+              <span className="block font-medium text-ink">{s.title}</span>
+              <span className="text-ink-soft">{s.body}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 

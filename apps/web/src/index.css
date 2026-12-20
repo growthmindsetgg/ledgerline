@@ -81,6 +81,12 @@
   --surface-border-top: #ffffff2b;
   --surface-border-bottom: #00000066;
   --surface-shadow: inset 0 1px 0 #ffffff0d, 0 1px 2px #00000066, 0 18px 36px -18px #000000c0;
+  --surface-shadow-hover: inset 0 1px 0 #ffffff12, 0 2px 4px #00000073, 0 24px 44px -18px #000000d0;
+  /* The pointer light on plates: at most 2.4% white, so every text colour keeps its ratio. */
+  --surface-spec: #ffffff06;
+  --surface-rim-spec: #ffffff4d;
+  --chip-on-bg: linear-gradient(180deg, #f4f5f8, #d9dce3);
+  --chip-on-ink: #0b0c0f;
 
   --btn-gloss: linear-gradient(180deg, #ffffff40, #ffffff08);
   --btn-sweep: linear-gradient(105deg, #ffffff00 35%, #ffffff59 50%, #ffffff00 65%);
@@ -219,7 +225,12 @@
   --initials-l: 0.46;
   --initials-c: 0.13;
 
-  --surface-bg: linear-gradient(180deg, #ffffff 0, #fafbfc 100%);
+  --surface-bg: linear-gradient(180deg, #ffffff 0, #f8f9fb 100%);
+  --surface-shadow-hover: inset 0 1px 0 #ffffff, 0 2px 4px #0f172a14, 0 4px 10px -2px #0f172a12, 0 26px 44px -20px #0f172a3d;
+  --surface-spec: #ffffff;
+  --surface-rim-spec: #ffffff00; /* white on porcelain would erase the edge; light mode lifts with shadow instead */
+  --chip-on-bg: linear-gradient(180deg, #2a2d35, #12141a);
+  --chip-on-ink: #ffffff;
   --surface-border: #0f172a14;
   --surface-border-top: #0f172a0a;
   --surface-border-bottom: #0f172a2b;
@@ -387,11 +398,34 @@ textarea::placeholder {
 @layer components {
   /* A milled plate: card gradient, bevelled border (lit top, shaded bottom), depth shadow. */
   .surface {
+    /*
+     * Key light (rest: top-left; follows the pointer, see lib/sheen.ts). Faint in the fill, so text keeps
+     * its ratio; strong on the 1px rim, drawn in the border box over the bevel (lit top, shaded bottom).
+     */
+    border: 1px solid transparent;
+    background:
+      radial-gradient(26rem circle at var(--sx) var(--sy), var(--surface-spec), #ffffff00 60%) padding-box,
+      var(--surface-bg) padding-box,
+      radial-gradient(12rem circle at var(--sx) var(--sy), var(--surface-rim-spec), #ffffff00 70%) border-box,
+      linear-gradient(180deg, var(--surface-border-top), var(--surface-border) 35%, var(--surface-border-bottom)) border-box;
     background-color: var(--color-card);
-    background-image: var(--surface-bg);
-    border: 1px solid var(--surface-border);
-    border-top-color: var(--surface-border-top);
-    border-bottom-color: var(--surface-border-bottom);
+    box-shadow: var(--surface-shadow);
+    transition:
+      --sx 260ms ease-out,
+      --sy 260ms ease-out,
+      box-shadow 160ms var(--press-ease),
+      transform 160ms var(--press-ease);
+  }
+  .surface[data-lit] {
+    transition-duration: 70ms, 70ms, 160ms, 160ms;
+  }
+  /* Plates you can press rise a little under the pointer. */
+  .surface:is(a[href], button:not(:disabled), label):hover {
+    transform: translateY(-1px);
+    box-shadow: var(--surface-shadow-hover);
+  }
+  .surface:is(a[href], button:not(:disabled), label):active {
+    transform: translateY(0);
     box-shadow: var(--surface-shadow);
   }
 
@@ -812,7 +846,7 @@ input[inputmode="decimal"] {
 }
 .sheet::backdrop {
   background: var(--color-backdrop);
-  backdrop-filter: blur(2px);
+  backdrop-filter: blur(6px) saturate(115%);
 }
 .sheet-center[open] > div {
   animation: sheet-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -988,6 +1022,80 @@ input[inputmode="decimal"] {
     display: none;
   }
   .btn:hover:not(:disabled) {
+    transform: none;
+  }
+}
+
+/*
+ * Phase 2 pieces (Admin, sign-up guidance, welcome tour). Same machined finish:
+ * light from the top-left, keys that press, plates that rise.
+ */
+@layer components {
+  /* Filter chips: small keys; the chosen one is an inked key (ink on light chrome in dark, white on graphite in light). */
+  .chip-key {
+    background-image: var(--seg-key-bg);
+    box-shadow: var(--seg-key-shadow);
+    transition: transform 120ms var(--press-ease), box-shadow 120ms var(--press-ease), background-color 120ms;
+  }
+  .chip-key:hover {
+    color: var(--color-ink);
+  }
+  .chip-key:active {
+    transform: translateY(1px);
+    box-shadow: var(--well-shadow);
+  }
+  .chip-key[aria-pressed="true"] {
+    background-image: var(--chip-on-bg);
+    color: var(--chip-on-ink);
+    border-color: transparent;
+    box-shadow: inset 0 1px 0 #ffffff40, 0 1px 2px #00000059, 0 4px 10px -4px #00000080;
+  }
+
+  /* Admin verdicts: a capsule with a lit top edge, in the status colours. */
+  .verdict {
+    box-shadow: inset 0 1px 0 var(--pill-hi);
+  }
+  .verdict-ok {
+    background-color: var(--color-ok-soft);
+    color: var(--color-ok);
+  }
+  .verdict-gap {
+    background-color: var(--color-warn-soft);
+    color: var(--color-warn);
+  }
+
+  /* The specimen paper: a recessed sheet so it reads as a document, not app text. */
+  .specimen {
+    box-shadow: var(--well-shadow);
+    background-image: repeating-linear-gradient(180deg, #ffffff00 0 17px, var(--color-rule) 17px 18px);
+    background-position: 0 16px;
+  }
+
+  /* Sign-up steps: numbered keys on a recessed tray. */
+  .next-steps {
+    background-color: var(--color-well);
+    box-shadow: var(--well-shadow);
+  }
+  .step-num {
+    background-image: var(--tile-bg);
+    border: 1px solid var(--tile-border);
+    border-top-color: var(--tile-border-top);
+    border-bottom-color: var(--tile-border-bottom);
+    box-shadow: var(--lift-key);
+    color: var(--color-ink);
+  }
+
+  /* The result strip on Admin: a plate lit along its top edge. */
+  .admin-score {
+    position: relative;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .surface,
+  .chip-key {
+    transition: none;
+  }
+  .surface:is(a[href], button:not(:disabled), label):hover {
     transform: none;
   }
 }

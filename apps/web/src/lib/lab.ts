@@ -1,7 +1,7 @@
 /**
  * In-browser self-test: the judge scenario with every proof made in this tab
  * (bb.js WASM). The only server calls are the tUSDC faucet and auditor-key
- * registration, which need admin keys. Used by the /lab page.
+ * registration, which need admin keys. Used by the owner's Admin page (/admin).
  */
 import { Keypair } from "@stellar/stellar-sdk";
 import {

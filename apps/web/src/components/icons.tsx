@@ -10,6 +10,7 @@ const ICONS: Record<string, ReactNode> = {
   "/wallet": <><rect x="2" y="4" width="12" height="9.5" rx="1.5" /><path d="M2 6.5h9.5a1 1 0 0 1 1 1v0" /><circle cx="11" cy="9.5" r=".7" fill="currentColor" stroke="none" /><path d="M4 4V3a1 1 0 0 1 1.3-1l6.2 2" /></>,
   "/reports": <><path d="M2.5 13.5h11" /><path d="M4.5 11V8M8 11V4.5M11.5 11V6.5" /></>,
   "/audit": <><path d="M8 2 3 4v4c0 3 2.2 5 5 6 2.8-1 5-3 5-6V4z" /><path d="m5.8 8 1.6 1.6L10.4 6.6" /></>,
+  "/admin": <><path d="M6.5 2.5h3M7 2.5v3.6L3.4 12.2A1 1 0 0 0 4.3 13.7h7.4a1 1 0 0 0 .9-1.5L9 6.1V2.5" /><path d="M5 10h6" /></>,
 };
 
 /** A 16px line icon, keyed by the page path it stands for. */

@@ -28,7 +28,7 @@ Packages:
 | --- | --- |
 | `packages/core` | Browser-safe library: network config, amounts, `ConfidentialWallet` (wraps the SDK), workspace helpers, expense policy engine, audit-chain hashing. `core/node` adds deployment and circuit loading. |
 | `apps/api` | Hono API, scheduler, operator payments, audit anchoring. |
-| `apps/web` | React app: onboarding, treasury, payroll, expenses, people, reports, audit. `/lab` is a browser self-test. |
+| `apps/web` | React app: onboarding, treasury, payroll, expenses, people, reports, audit. `/admin` (owner only) holds the testing tools: the specimen invoice checks and the browser self-test. |
 | `contracts/audit-anchor` | Soroban contract, 8 tests. |
 | `contracts/wasm` | Prebuilt wasm for all six contracts, with SHA-256 sums, so nobody needs Rust to run the project. |
 | `scripts/judge.ts` | Headless end-to-end run on testnet. |
@@ -127,7 +127,7 @@ The live site (https://ledgerline-stellar.vercel.app) runs the same API code as 
 | `setInterval` scheduler and anchor job | Vercel crons: payroll every minute, anchor every 5 minutes, guarded by `CRON_SECRET` |
 | bb.js parameters in `~/.bb-crs` | Shipped with the function and copied to `/tmp` on a cold start |
 
-Measured on the live site (17 Dec 2026): a server-side register proof takes about 2.5 s cold and 1.2 s warm on one vCPU (231 MB). The `/lab` browser self-test completed in 106 s. A full company setup, an operator-paid expense, an operator-paid payroll run and cron anchoring were run in a browser against it.
+Measured on the live site (17 Dec 2026): a server-side register proof takes about 2.5 s cold and 1.2 s warm on one vCPU (231 MB). The browser self-test (then at `/lab`, now on `/admin`) completed in 106 s. A full company setup, an operator-paid expense, an operator-paid payroll run and cron anchoring were run in a browser against it.
 
 ## 9. Spike results (17 Dec 2026)
 

@@ -548,3 +548,21 @@ test("wallets: the owner approves each member's exact address before allowlistin
   assert.throws(() => payeeFor(db, ws, "exp_bad", emp.userId), /does not match the wallet the owner approved/);
   db.prepare("UPDATE users SET stellar_address = ? WHERE id = ?").run(empKp.publicKey(), emp.userId);
 });
+
+test("admin: the invoice check is owner-only, writes nothing and matches the command-line suite", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_admin");
+  const code = ((await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "manager" } })).json()) as { code: string }).code;
+  const mgr = await signIn(Keypair.random(), "Manager");
+  await call(`/api/invites/${code}/accept`, { token: mgr.token, method: "POST" });
+  assert.equal((await call(`/api/workspaces/${ws}/admin/invoice-check`, { token: mgr.token, method: "POST" })).status, 403);
+
+  const before = (db.prepare("SELECT COUNT(*) AS n FROM expenses").get() as { n: number }).n;
+  const res = await call(`/api/workspaces/${ws}/admin/invoice-check`, { token: owner.token, method: "POST" });
+  assert.equal(res.status, 200);
+  const out = (await res.json()) as { cases: { verdict: string; text: string | null }[] };
+  assert.equal(out.cases.length, 27);
+  assert.equal(out.cases.filter((k) => k.verdict === "PASS").length, 21);
+  assert.ok(out.cases.every((k) => k.text?.includes("SPECIMEN")));
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM expenses").get() as { n: number }).n, before);
+});

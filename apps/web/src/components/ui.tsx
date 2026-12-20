@@ -266,7 +266,7 @@ export function PageHeader({ title, lede, help, actions, primary }: { title: str
     <header className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 lg:mb-8">
       <div className="min-w-0 max-w-2xl">
         <h1 className="flex items-center gap-1.5">
-          {title}
+          <span className="text-lit">{title}</span>
           {help ? <Info label={`About ${title}`}>{help}</Info> : null}
         </h1>
         {lede ? <div className="mt-0.5 text-sm text-ink-soft">{lede}</div> : null}

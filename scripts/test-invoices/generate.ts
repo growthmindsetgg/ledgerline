@@ -13,36 +13,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { barcodeSvg } from "./code128.ts";
 import { BANNER, CASES, type Case, type Doc } from "./cases.ts";
 
+import { renderTxt } from "./render.ts";
+export { renderTxt };
 export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const OUT = join(ROOT, "docs", "test-invoices", "cases");
 const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
 
 export const fileFor = (c: Case, ext: "txt" | "html" | "png") => join(OUT, `${c.fileFrom ?? c.id}.${ext}`);
 
-export function renderTxt(d: Doc): string {
-  if (d.unreadable) return `${d.ocrNoise ?? ""}\n${BANNER}\n`;
-  const row = (l: string, r: string) => `${l.padEnd(46)}${r.padStart(14)}`;
-  return [
-    d.vendor,
-    BANNER,
-    d.address,
-    d.title,
-    `Invoice ID: ${d.invoiceId}`,
-    ...(d.dateLine ? [d.dateLine] : []),
-    ...(d.headerExtra ?? []),
-    `Bill to: ${d.billTo}`,
-    "",
-    row("Item", "Amount"),
-    ...d.items.map((i) => row(i.desc, i.amount)),
-    "",
-    ...d.totals.map(([l, v]) => row(l, v)),
-    ...(d.footer?.length ? ["", ...d.footer] : []),
-    "",
-    `[Code 128 barcode: ${d.invoiceId}]`,
-    BANNER,
-    "",
-  ].join("\n");
-}
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 

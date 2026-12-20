@@ -99,11 +99,11 @@ export function Proof() {
           </p>
           <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3">
             <Link to="/demo" className={btnPrimary}>Try the demo</Link>
-            <Link to="/lab" className={`inline-flex min-h-11 items-center ${linkCls}`}>Run the testnet self-test</Link>
+            <Link to="/admin" className={`inline-flex min-h-11 items-center ${linkCls}`}>Run the testnet self-test</Link>
           </div>
           <p className="mt-3 max-w-[60ch] text-sm text-ink-soft">
             The self-test creates a throwaway company on testnet and runs registration, a deposit, a private payment and a withdrawal, with every proof made in
-            your tab, then decrypts the history as the auditor. It takes about two minutes and needs no sign-in.
+            your tab, then decrypts the history as the auditor. It takes about two minutes. It lives on the Admin page with the other testing tools, for company owners: a demo company takes one click to make.
           </p>
         </Block>
       </div>
