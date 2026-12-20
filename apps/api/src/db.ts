@@ -248,6 +248,14 @@ CREATE TABLE IF NOT EXISTS expense_payees (
   pinned_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS alert_outbox_workspace ON alert_outbox (workspace_id, created_at);
+
+-- Test-dollar faucet calls per client IP per hour (routes/chain.ts). The IP is stored only as a keyed hash.
+CREATE TABLE IF NOT EXISTS faucet_ip_windows (
+  ip_hash TEXT NOT NULL,
+  window_start INTEGER NOT NULL,
+  calls INTEGER NOT NULL,
+  PRIMARY KEY (ip_hash, window_start)
+);
 `;
 
 /** The subset of node:sqlite's API the app uses; also implemented over a remote libSQL (Turso) database. */
