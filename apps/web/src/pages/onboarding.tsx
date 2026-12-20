@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { TESTNET, createWorkspaceToken, friendbotFund, generateAuditorKey, type Deployments } from "@ledgerline/core";
 import { Wordmark } from "../components/brand";
 import { ThemeToggle } from "../components/theme-toggle";
+import { QuickDemo } from "../components/quick-demo";
 import { DemoAccountForm, WalletPicker } from "../components/connect";
 import { Button, Field, Info, Initials, Input, Notice, PageHeader, TxLink, sentence, shortAddr, useAction } from "../components/ui";
 import { ApiError, api } from "../lib/api";
@@ -70,6 +71,8 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
         <p className="mt-1 text-ink-soft">
           {demo ? "No wallet needed." : "Connect a Stellar wallet set to Testnet. Creating a company takes up to six approvals in your wallet; joining one, up to five."}
         </p>
+
+        {demo && <QuickDemo />}
 
         <EntryChoice value={intent} onChange={setIntent} />
 
