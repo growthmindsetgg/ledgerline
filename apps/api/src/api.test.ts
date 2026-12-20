@@ -324,3 +324,21 @@ test("stale-payment recovery (Vercel cron) leaves payments another instance is s
   assert.equal(status("it_old"), "failed", "abandoned by a dead instance: marked for review");
   assert.equal(status("it_new"), "paying", "still in progress elsewhere: untouched");
 });
+
+test("payroll runs never cross workspaces: another owner gets 404 for a foreign run id", async () => {
+  const a = await signIn(Keypair.random(), "Owner A");
+  const b = await signIn(Keypair.random(), "Owner B");
+  const wsA = fakeWorkspace(a.userId, "ws_tenant_a");
+  const wsB = fakeWorkspace(b.userId, "ws_tenant_b");
+  const runId = "run_tenant_a";
+  db.prepare("INSERT INTO payroll_runs (id, workspace_id, period_label, status, created_by, created_at) VALUES (?, ?, 'January 2027', 'draft', ?, ?)").run(
+    runId,
+    wsA,
+    a.userId,
+    now(),
+  );
+  assert.equal((await call(`/api/workspaces/${wsA}/payroll/runs/${runId}`, { token: a.token })).status, 200);
+  assert.equal((await call(`/api/workspaces/${wsB}/payroll/runs/${runId}`, { token: b.token })).status, 404);
+  assert.equal((await call(`/api/workspaces/${wsB}/payroll/runs/${runId}/execute-operator`, { token: b.token, method: "POST" })).status, 404);
+  assert.equal((await call(`/api/workspaces/${wsB}/payroll/runs/${runId}/items/x/start`, { token: b.token, method: "POST" })).status, 404);
+});

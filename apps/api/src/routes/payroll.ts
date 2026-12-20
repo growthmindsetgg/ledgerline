@@ -12,7 +12,7 @@
  *   allowance (set_spender). The chain refuses anything past that allowance
  *   or after its expiry, whatever the server does.
  */
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { parseAmount } from "@ledgerline/core";
@@ -25,6 +25,16 @@ import { background, body, errMsg, membersWithRole, newId, notify, operatorPayme
 import { getWorkspace, operatorWallet, ownerAddress, verifyTx } from "../workspace-service.ts";
 
 export const payrollRoutes = new Hono<AppEnv>();
+
+/** A run is only reachable through the workspace that owns it: run ids never cross tenants. */
+const runBelongsToWorkspace: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const owns = c.get("db").prepare("SELECT 1 FROM payroll_runs WHERE id = ? AND workspace_id = ?").get(c.req.param("run") ?? "", c.req.param("ws") ?? "");
+  if (!owns) throw new HTTPException(404, { message: "run not found" });
+  await next();
+};
+payrollRoutes.use("/workspaces/:ws/payroll/runs/:run", runBelongsToWorkspace);
+payrollRoutes.use("/workspaces/:ws/payroll/runs/:run/*", runBelongsToWorkspace);
+
 const amount = z.string().regex(/^\d+(\.\d{1,7})?$/, "amount like 1234.56");
 
 // ----- employees -------------------------------------------------------------
