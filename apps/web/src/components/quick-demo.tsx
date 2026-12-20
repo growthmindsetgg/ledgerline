@@ -88,7 +88,7 @@ export function QuickDemo() {
       await openWorkspace(result.wsId);
       nav("/");
     } catch (e) {
-      setOpenError(humanError(e));
+      setOpenError(explainStepError(e));
       setOpening(false);
     }
   };
