@@ -143,7 +143,9 @@ export function stepProgress(key: StepKey, sig: Signals, emp: MemberRow | undefi
       const flagged = mine.filter((e) => e.status === "flagged").length;
       if (key === "claims")
         return paid >= 1 && (flagged >= 1 || paid >= 2) ? { done: true, note: "One claim was paid by the rules and one went to review." } : { done: false };
-      return paid >= 2 && flagged === 0 ? { done: true, note: "The hotel claim is paid." } : { done: false };
+      // A refused operator payment leaves the claim "approved": only "paid" means Pay from treasury now went through.
+      const settled = mine.filter((e) => e.status === "paid").length;
+      return settled >= 2 && flagged === 0 ? { done: true, note: "The hotel claim is paid." } : { done: false };
     }
     case "payroll": {
       if (!runs) return {};

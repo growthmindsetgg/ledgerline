@@ -549,7 +549,9 @@ function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: b
   const { workspace } = useSession();
   const { pathname } = useLocation();
   const page = !workspace
-    ? pathname === "/join" || (pathname !== "/new" && loadIntent() === "employee")
+    ? pathname === "/docs"
+      ? "How it works"
+      : pathname === "/join" || (pathname !== "/new" && loadIntent() === "employee")
       ? "Join a company"
       : "New company"
     : (NAV.find((n) => (n.to === "/" ? pathname === "/" : pathname.startsWith(n.to)))?.label ?? EXTRA_TITLES[pathname] ?? "");

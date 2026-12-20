@@ -273,8 +273,9 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
   // For progress, any employee counts, offboarded ones too (the last step ends with one).
   const emp = pick((members ?? []).filter((x) => x.role === "employee"));
   const progress = STEPS.map((x) => (wsId ? stepProgress(x.key, sig, emp) : { done: false as boolean | undefined, note: undefined }));
-  // A step with nothing to check (the auditor's) counts as done once passed.
-  const doneAt = (i: number) => progress[i]!.done === true || (STEPS[i]!.key === "audit" && i < step);
+  // A step that can't be checked from here (nothing to read, like the auditor's, or data this person
+  // can't see, or not read since a reload) counts as done once passed. A step known to be open never does.
+  const doneAt = (i: number) => progress[i]!.done === true || (progress[i]!.done === undefined && i < step);
   const now = progress[step]!;
   const isDone = now.done === true;
   useEffect(() => setCurrentDone(isDone), [isDone]);
@@ -475,7 +476,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
               {here && !isDone ? <> This step is for the {ROLE_LABEL[s.who]}{s.then ? <>, then the {ROLE_LABEL[s.then.who]}</> : null}.</> : null}
             </p>
             {/* Once a step is done, the next one says who to switch to; asking here would send people backwards. */}
-            {isDone ? null : other?.p?.pk && other.p.pk !== identity?.publicKey ? (
+            {isDone || members === null ? null : other?.p?.pk && other.p.pk !== identity?.publicKey ? (
               <>
                 <p className="mt-1">
                   {hereMain ? "For the second part" : "For the first part"}, switch to <b>{other.p.name}</b>, the {ROLE_LABEL[other.who]}.
@@ -485,7 +486,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
                 </button>
               </>
             ) : null}
-            {isDone ? null : !here && target?.pk ? (
+            {isDone || (wsId && members === null) ? null : !here && target?.pk ? (
               <>
                 <p className="mt-1">
                   This step is for <b>{target.name}</b>, the {ROLE_LABEL[s.who]}.
