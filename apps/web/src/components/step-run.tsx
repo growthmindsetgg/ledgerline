@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
-import { TxLink } from "./ui";
+import { TxLink, humanError, sentence } from "./ui";
 
 /**
  * A live list of on-chain steps: what each does in plain words, how long it took, and an
@@ -89,4 +89,12 @@ export function StepRun({ steps, now, label }: { steps: RunStep[]; now: number; 
       ))}
     </ol>
   );
+}
+
+/** A step's error as a sentence that says what to do (humanError, plus a server that didn't answer). */
+export function explainStepError(e: unknown): string {
+  const m = humanError(e);
+  if (/^5\d\d\b|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out/i.test(m))
+    return "The Ledgerline server didn't answer. Check your connection, wait a moment and try again.";
+  return /[.!?]$/.test(m) ? m : `${sentence(m)}.`;
 }

@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { LAB_STEPS, type LabEvent } from "../lib/lab-steps";
-import { StepRun, freshSteps, secs, useTicker, type RunStep } from "./step-run";
-import { Button, Notice, humanError } from "./ui";
+import { StepRun, explainStepError, freshSteps, secs, useTicker, type RunStep } from "./step-run";
+import { Button, Notice } from "./ui";
 
 /**
  * "Watch it run": the full scenario on Stellar testnet with throwaway accounts, every proof made in
@@ -44,7 +44,7 @@ export function LiveTest({ cta = "Run a live test on Stellar testnet" }: { cta?:
       const cause = (e as { reason?: unknown }).reason ?? e;
       console.error(e);
       patch(step, (s) => ({ ...s, state: "error", endedAt: Date.now() }));
-      setError({ step: LAB_STEPS.find((s) => s.id === step)?.label ?? step, message: humanError(cause) });
+      setError({ step: LAB_STEPS.find((s) => s.id === step)?.label ?? step, message: explainStepError(cause) });
       setPhase("failed");
     } finally {
       setEndedAt(Date.now());

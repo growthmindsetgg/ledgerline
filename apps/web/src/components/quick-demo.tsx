@@ -3,8 +3,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { saveIntent } from "../lib/identity";
 import { QUICK_STEPS, clearQuickState, loadQuickState, runQuickDemo, type QuickEvent } from "../lib/quick-demo";
 import { useSession } from "../lib/session";
-import { StepRun, freshSteps, secs, useTicker, type RunStep } from "./step-run";
-import { Button, Notice, humanError } from "./ui";
+import { StepRun, explainStepError, freshSteps, secs, useTicker, type RunStep } from "./step-run";
+import { Button, Notice } from "./ui";
 
 const linkCls = "font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink";
 
@@ -58,7 +58,7 @@ export function QuickDemo() {
       const step = (e as { step?: string }).step;
       const cause = (e as { reason?: unknown }).reason ?? e;
       if (step) patch(step, (s) => ({ ...s, state: "error", endedAt: Date.now() }));
-      setError({ label: QUICK_STEPS.find((s) => s.id === step)?.label ?? "Setup", message: humanError(cause) });
+      setError({ label: QUICK_STEPS.find((s) => s.id === step)?.label ?? "Setup", message: explainStepError(cause) });
       setPhase("failed");
     } finally {
       setEndedAt(Date.now());
