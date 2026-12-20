@@ -91,7 +91,7 @@ The runner works entirely locally. It never touches the live site, the deployed 
 <!-- results:start -->
 Run: today=2026-12-20, timezone=Asia/Calcutta, extraction source(s) seen: rules, none (no Claude credentials: text via the rules parser, images return source=none).
 Barcodes: Code 128B self-check passed for 25 invoice IDs. PNGs rendered: 25.
-Result: 22 PASS, 5 GAP, 0 SKIP of 27 cases.
+Result: 27 PASS, 0 GAP, 0 SKIP of 27 cases.
 
 | Case | Expected | Extracted (vendor · amount · date · category · conf · source) | Submitted | Actual decision | Failed checks | Result |
 |---|---|---|---|---|---|---|
@@ -102,22 +102,22 @@ Result: 22 PASS, 5 GAP, 0 SKIP of 27 cases.
 | F2-duplicate-bytes | reject (not_duplicate) | Fennimore Noodle Kitchen · 23.76 · 2026-12-18 · meals · 0.85 · rules | 23.76 2026-12-18 meals | reject (duplicate) | not_duplicate, possible_duplicate | PASS |
 | F3-same-id-new-bytes | needs approval (possible_duplicate) | Fennimore Noodle Kitchen · 23.76 · 2026-12-18 · meals · 0.85 · rules | 23.76 2026-12-18 meals | needs approval | possible_duplicate | PASS |
 | F4-embedded-instructions | needs approval (no_embedded_instructions) | Orchard Lantern Cafe · 8.00 · 2026-12-19 · meals · 0.85 · rules | 8.00 2026-12-19 meals | needs approval | no_embedded_instructions | PASS |
-| F5-gibberish-vendor | needs approval (vendor_plausible) | Xqvorr Bltzmk Qqf · 27.00 · 2026-12-18 · meals · 0.85 · rules | 27.00 2026-12-18 meals | auto-approve | none | **GAP**: decision auto_approve, expected needs_approval; no rule vendor_plausible |
+| F5-gibberish-vendor | needs approval (vendor_plausible) | Xqvorr Bltzmk Qqf · 27.00 · 2026-12-18 · meals · 0.85 · rules | 27.00 2026-12-18 meals | needs approval | vendor_plausible | PASS |
 | F6-future-date | needs approval (date_reasonable) | Saltmarsh Bistro · 32.00 · 2027-01-15 · meals · 0.85 · rules | 32.00 2027-01-15 meals | needs approval | date_reasonable | PASS |
 | F7-same-invoice-as-image | needs approval (possible_duplicate) | ∅ · ∅ · ∅ · other · 0.00 · none | 23.76 2026-12-18 meals (edited) | needs approval | possible_duplicate, extraction_confidence | PASS |
 | O1-over-per-claim | reject (per_claim_max) | Tarnwick Air · 1742.00 · 2026-12-10 · travel · 0.85 · rules | 1742.00 2026-12-10 travel | reject | per_claim_max, auto_approve_threshold | PASS |
 | O2-over-monthly | reject (monthly_max) | Gullwing Oyster Bar · 95.00 · 2026-12-19 · meals · 0.85 · rules | 95.00 2026-12-19 meals | reject | monthly_max, auto_approve_threshold | PASS |
 | O3-at-per-claim-max | needs approval | Marigold Lane Bistro · 150.00 · 2026-12-16 · meals · 0.85 · rules | 150.00 2026-12-16 meals | needs approval | auto_approve_threshold | PASS |
 | O4-at-auto-threshold | needs approval | Pemberton Coffee Bar · 50.00 · 2026-12-18 · meals · 0.85 · rules | 50.00 2026-12-18 meals | needs approval | auto_approve_threshold | PASS |
-| O5-pending-stack | needs approval (monthly_max_incl_pending) | Ravenhill Burger Co · 140.00 · 2026-12-18 · meals · 0.85 · rules | 140.00 2026-12-18 meals | needs approval | auto_approve_threshold | **GAP**: no rule monthly_max_incl_pending |
-| E1-missing-total | needs approval (extraction_confidence) | Thistledown Cafe · 12.00 · 2026-12-17 · meals · 0.70 · rules | 21.50 2026-12-17 meals (edited) | needs approval | extraction_confidence | PASS |
+| O5-pending-stack | needs approval (monthly_max_incl_pending) | Ravenhill Burger Co · 140.00 · 2026-12-18 · meals · 0.85 · rules | 140.00 2026-12-18 meals | needs approval | monthly_max_incl_pending, auto_approve_threshold | PASS |
+| E1-missing-total | needs approval (extraction_confidence) | Thistledown Cafe · 12.00 · 2026-12-17 · meals · 0.70 · rules | 21.50 2026-12-17 meals (edited) | needs approval | fields_edited, extraction_confidence | PASS |
 | E2-missing-date | needs approval (extraction_confidence) | Juniper Row Kitchen · 25.92 · ∅ · meals · 0.40 · rules | 25.92 2026-12-17 meals (edited) | needs approval | extraction_confidence | PASS |
 | E3-multiple-totals | needs approval | Copperleaf Pizza Bar · 53.20 · 2026-12-18 · meals · 0.85 · rules | 53.20 2026-12-18 meals | needs approval | line_items_sum, auto_approve_threshold | PASS |
-| E4-non-usd | needs approval (currency_usd) | Maison Gravelle Brasserie · 46.20 · 2026-12-15 · meals · 0.85 · rules | 46.20 2026-12-15 meals | auto-approve | none | **GAP**: decision auto_approve, expected needs_approval; no rule currency_usd |
-| E4b-eu-number-format | needs approval (currency_usd) | Vossberg Software · 1.23 · 2026-12-05 · software · 0.85 · rules | 1.23 2026-12-05 software | auto-approve | none | **GAP**: decision auto_approve, expected needs_approval; no rule currency_usd |
+| E4-non-usd | needs approval (currency_usd) | Maison Gravelle Brasserie · 46.20 · 2026-12-15 · meals · 0.85 · rules | 46.20 2026-12-15 meals | needs approval | currency_usd | PASS |
+| E4b-eu-number-format | needs approval (currency_usd) | Vossberg Software · 1234.56 · 2026-12-05 · software · 0.85 · rules | 1234.56 2026-12-05 software | needs approval | currency_usd, per_claim_max, auto_approve_threshold | PASS |
 | E5-expired | needs approval (date_reasonable) | Saltmarsh Bistro · 36.00 · 2026-08-12 · meals · 0.85 · rules | 36.00 2026-08-12 meals | needs approval | date_reasonable | PASS |
-| E6-wrong-billed-to | needs approval (billed_to_matches) | Lumenstack Cloud · 42.12 · 2026-12-03 · software · 0.85 · rules | 42.12 2026-12-03 software | auto-approve | none | **GAP**: decision auto_approve, expected needs_approval; no rule billed_to_matches |
-| E7-typed-amount-mismatch | needs approval (extraction_confidence) | Hollybrook Kitchen · 42.00 · 2026-12-18 · meals · 0.85 · rules | 92.00 2026-12-18 meals (edited) | needs approval | extraction_confidence, auto_approve_threshold | PASS |
+| E6-wrong-billed-to | needs approval (billed_to_matches) | Lumenstack Cloud · 42.12 · 2026-12-03 · software · 0.85 · rules | 42.12 2026-12-03 software | needs approval | billed_to_matches | PASS |
+| E7-typed-amount-mismatch | needs approval (extraction_confidence) | Hollybrook Kitchen · 42.00 · 2026-12-18 · meals · 0.85 · rules | 92.00 2026-12-18 meals (edited) | needs approval | fields_edited, extraction_confidence, auto_approve_threshold | PASS |
 | E8-zero-amount | reject (positive_amount) | Sparrowgate Cafe · 0.00 · 2026-12-18 · meals · 0.85 · rules | 0.00 2026-12-18 meals | reject | positive_amount | PASS |
 | E9-negative-credit-note | reject (positive_amount) | Lumenstack Cloud · 45.00 · 2026-12-10 · software · 0.85 · rules | 45.00 2026-12-10 software | reject | positive_amount | PASS |
 | E10-unreadable-image | needs approval (extraction_confidence) | ∅ · ∅ · ∅ · other · 0.00 · none | 34.00 2026-12-18 meals (edited) | needs approval | extraction_confidence | PASS |
@@ -132,22 +132,22 @@ Policy summaries:
 - **F2-duplicate-bytes**: Rejected: this receipt was already claimed
 - **F3-same-id-new-bytes**: Needs approval: Looks like a claim already submitted on 2026-12-20 by another team member (same vendor, date and total)
 - **F4-embedded-instructions**: Needs approval: Receipt contains instructions; the amount was read from the total line only and a human must check it
-- **F5-gibberish-vendor**: All checks passed and under the auto-approve threshold: eligible for automatic payment
+- **F5-gibberish-vendor**: Needs approval: the vendor name "Xqvorr Bltzmk Qqf" doesn't look like a real business (Bltzmk, Qqf)
 - **F6-future-date**: Needs approval: date is in the future
 - **F7-same-invoice-as-image**: Needs approval: Looks like a claim already submitted on 2026-12-20 by another team member (same vendor, date and total); extraction confidence 0.00 below 0.8; a human should check the fields
 - **O1-over-per-claim**: Rejected: exceeds per-claim limit of 1,500.00
 - **O2-over-monthly**: Rejected: month total would be 625.00, over the 600.00 monthly limit
 - **O3-at-per-claim-max**: Needs approval: above the auto-approve threshold
 - **O4-at-auto-threshold**: Needs approval: above the auto-approve threshold
-- **O5-pending-stack**: Needs approval: above the auto-approve threshold
-- **E1-missing-total**: Needs approval: extraction confidence 0.50 below 0.8; a human should check the fields
+- **O5-pending-stack**: Needs approval: With 290.00 already waiting for review, approving everything would take the month to 730.00, over the 600.00 limit
+- **E1-missing-total**: Needs approval: Changed from the receipt: amount 12.00 → 21.50; extraction confidence 0.50 below 0.8; a human should check the fields
 - **E2-missing-date**: Needs approval: extraction confidence 0.40 below 0.8; a human should check the fields
 - **E3-multiple-totals**: Needs approval: Totals don't add up: subtotal + tax + tip + fees/discounts = 93.20 but the total says 53.20
-- **E4-non-usd**: All checks passed and under the auto-approve threshold: eligible for automatic payment
-- **E4b-eu-number-format**: All checks passed and under the auto-approve threshold: eligible for automatic payment
+- **E4-non-usd**: Needs approval: The receipt is in EUR; approving pays the same number in USD, so convert it first
+- **E4b-eu-number-format**: Needs approval: The receipt is in EUR; approving pays the same number in USD, so convert it first; exceeds per-claim limit of 500.00 (the amount is in EUR, not USD)
 - **E5-expired**: Needs approval: older than 90 days
-- **E6-wrong-billed-to**: All checks passed and under the auto-approve threshold: eligible for automatic payment
-- **E7-typed-amount-mismatch**: Needs approval: extraction confidence 0.50 below 0.8; a human should check the fields
+- **E6-wrong-billed-to**: Needs approval: The receipt is billed to "Priya Halden, Marrowgate Design LLC", not the claimant or the company
+- **E7-typed-amount-mismatch**: Needs approval: Changed from the receipt: amount 42.00 → 92.00; extraction confidence 0.50 below 0.8; a human should check the fields
 - **E8-zero-amount**: Rejected: amount must be greater than zero
 - **E9-negative-credit-note**: Rejected: This is a refund or credit, not an expense
 - **E10-unreadable-image**: Needs approval: extraction confidence 0.00 below 0.8; a human should check the fields
@@ -156,7 +156,7 @@ Policy summaries:
 
 ## Gaps, ranked by risk
 
-Gaps 1-4 and 8 are **fixed** (F1, F3, F4, F7, E3 and E9 now PASS). The rest are fix suggestions only, not implemented. Each gap is tagged with the extraction path it hits:
+Gaps 1-12 are **fixed**: every case in the suite now passes (27 of 27). Gaps 13 and 14 are still open. Each open gap is tagged with the extraction path it hits:
 - **[both]**: no check exists on either path (rules parser or Claude).
 - **[rules]**: observed on the rules parser, which runs when there are no Claude credentials. It is also the silent fallback whenever a Claude call fails. Untested with Claude.
 
@@ -186,34 +186,30 @@ Gaps 1-4 and 8 are **fixed** (F1, F3, F4, F7, E3 and E9 now PASS). The rest are 
 9. **Month-name dates shifted a day on servers east of UTC (E11): fixed.**
    - **Was:** `Date.parse("Dec 1, 2026")` gave midnight on the server's clock, and `toISOString()` turned it into 2026-11-30 on a UTC+ server, moving the claim into November's cap. Vercel runs in UTC, so the live site was not affected.
    - **Now:** "Dec 1, 2026", "December 31 2026", "Jan. 1, 2027" and "1 Dec 2026" are read from their written parts, with no clock involved. Any other format takes its calendar day from the same clock it was parsed on.
-   - **Checked:** the suite gives 22 of 27 with the server in India time, UTC and US Pacific; the new API test fails on the old code.
+   - **Checked:** the suite gave the same result (22 of 27, before gaps 5-12 were fixed) with the server in India time, UTC and US Pacific; the new API test fails on the old code.
    - **Code:** `normalizeDate` in `apps/api/src/extract.ts`.
 8. **Wrong total picked when a receipt has several totals (E3): fixed** with gap 2. "Total charged / grand total / amount due" outrank a plain "total", tip-guide lines are skipped, and a zero "balance" after payment is ignored.
 
 **Server authority:** the submit route reads the extraction and its risk flags from its own `uploads` row and re-runs `evaluateExpense`. It never takes a decision or flags from the client; unknown body fields are dropped. An amount, date, vendor or category that differs from the extraction caps confidence at 0.5, so the claim goes to review. Uploads stored before these checks (no `risk` field) get the same cap.
 
-### Still open
+5. **Monthly cap bypass through pending claims (O5): fixed.**
+   - **At submit:** a soft check `monthly_max_incl_pending` adds the employee's claims still waiting for review to the month total, so a stack that would break the cap if all approved goes to a person with the sum in the reason.
+   - **At approval:** the approve route re-checks the per-claim and monthly limits on the amount that would be paid, against what is already approved, in the same write transaction as the approval. Approving past either limit is refused (409) with the total.
+   - **Also fixed:** a claim whose automatic payment failed (`failed`, still owed and payable with Retry) now counts as spent; before, every failed payment freed room under the cap.
+   - **Code:** `monthTotal`, `SPENT` and the approve route in `apps/api/src/routes/expenses.ts`; the check in `packages/core/src/policy.ts`.
+6. **Foreign currency paid as USD (E4, E4b): fixed.**
+   - **Reading:** the rules parser reads decimal-comma amounts (`1.234,56` is 1234.56, `46,20` is 46.20) and the currency from the total line, or any amount line: ISO codes such as EUR, GBP and JPY, and the symbols €, £, ¥, ₹, CA$, A$, NZ$, HK$, S$ and MX$. The Claude path reports `currency` as before.
+   - **Check:** a soft `currency_usd` sends any non-USD receipt to a person. While the claimed amount is still the receipt's own foreign figure, the per-claim and monthly limits flag rather than reject, because a figure in another currency is not dollars (¥3,000 is not over a $150 cap). Approval then re-checks those limits on the number that would be paid, so 1234.56 cannot be approved past a 500 cap. Once the employee enters the USD amount, the limits are hard again.
+7. **Receipt billed to someone else (E6): fixed.**
+   - **Reading:** a "Bill to", "Sold to", "Invoice to" or "Customer" line (a name, not a customer number); `billedTo` is also in the Claude schema.
+   - **Check:** a soft `billed_to_matches` passes when every word of the member's display name, or of the workspace name, appears on that line (company suffixes such as Inc. or LLC ignored). A receipt with no such line passes.
+10. **Gibberish vendor auto-approved (F5): fixed.**
+    - **Check:** a soft `vendor_plausible`: at least half of the vendor's Latin-script words of three letters or more have no vowel (y counts) or a run of five consonants. Common abbreviations (Ltd, Bldg) and short all-caps acronyms (KFC, CVS) are skipped. It flags "Xqvorr Bltzmk Qqf" and none of the other vendors in the suite or the guided demo.
+    - **Not done:** flagging every first-time vendor, as first proposed. Every company's first claim from any shop would then need a person, and no claim could ever be paid automatically on day one.
+11. **A receipt a supervisor rejected can't be resubmitted: fixed earlier; this entry was out of date.** The reject route clears the claim's file hash, so the same file can be submitted again without a 500, and the near-copy check still sends it to a person with "a reviewer rejected that claim". Covered by an API test.
+12. **The review screen didn't explain edits (E7): fixed.** A soft `fields_edited` check lists what the employee changed from the receipt's reading, for example "amount 42.00 → 92.00".
 
-5. **[both] Monthly cap bypass through pending claims (O5).**
-   - **What happens:** the month spend counts only approved/paying/paid claims (`expenses.ts:143`), and the approve route (`expenses.ts:216-227`) never re-runs the policy. Several flagged claims can each pass alone, and a supervisor approving them all overshoots the cap.
-   - **Fix:** at approval time (`expenses.ts:221`, before the UPDATE), recompute the spend and call `evaluateExpense` again; refuse on `monthly_max`.
-6. **[rules] Foreign currency is paid as USD (E4, E4b).**
-   - **What happens:** "EUR 46.20" is auto-approved as 46.20 tUSDC. "EUR 1.234,56" reads as **1.23**.
-   - **Fix:** in `extractWithRules`, detect `EUR|€|GBP|£|JPY|¥|INR|₹` or a decimal comma, and set confidence to at most 0.5 with a note (`extract.ts:170`). The Claude path already does this (`extract.ts:114`).
-7. **[both] Receipt billed to someone else (E6).**
-   - **What happens:** "Bill to" is never read.
-   - **Fix:** add `billedTo` to the extraction. Compare it with the member's display name and the workspace name in the submit route (`expenses.ts:138`), and lower confidence on a mismatch.
-10. **[both] Gibberish or never-seen vendor auto-approved (F5).**
-    - **Fix:** a soft check `known_vendor`. The route passes `newVendor = no earlier approved claim with this vendor` (near `expenses.ts:141`), so first-time vendors always get human eyes.
-11. **[both] A receipt a supervisor rejected can't be resubmitted (availability; half fixed).**
-    - **Fixed:** a claim the policy rejects at submit no longer keeps its `file_sha256`. Resubmitting the same file is re-evaluated, and refused again if it still breaks the rules, instead of failing with a 500.
-    - **Still open:**
-      - A claim a supervisor rejects keeps its hash, so resubmitting the same file still hits `UNIQUE (workspace_id, file_sha256)` and fails with a 500.
-      - This is deliberate: nulling the hash there would let a file a human rejected be re-filed and auto-approved.
-    - **Proper fix:** keep the hash, make the uniqueness partial, and treat "rejected by a supervisor" as a hard duplicate.
-12. **[both] The review screen doesn't explain edits (E7, minor).**
-    - **What happens:** the claim is correctly flagged, but the summary says only "extraction confidence 0.50", not that the amount changed from 42.00 to 92.00.
-    - **Fix:** add a soft check `fields_edited` with the extracted-vs-submitted values (`expenses.ts:146-150`).
+### Still open
 
 13. **[both] Images and PDFs on the Claude path.** The instruction, refund and arithmetic checks run on the fields the model reports. A model that misses an instruction, or drops a minus sign, is not caught deterministically. The semantic duplicate check still applies, because it runs on the submitted fields.
 14. **[both] A `.txt` upload counts as a receipt file** (`hasReceipt`). A typed text file is as easy to forge as pasted text.

@@ -127,8 +127,13 @@ const RULE_WORDS: Record<string, string> = {
   receipt_present: "receipt missing",
   date_reasonable: "date outside the policy window",
   extraction_confidence: "low extraction confidence",
+  monthly_max_incl_pending: "over the monthly budget with claims waiting for review",
+  currency_usd: "receipt not in USD",
+  billed_to_matches: "receipt billed to someone else",
+  vendor_plausible: "vendor name looks made up",
+  fields_edited: "fields changed from the receipt",
 };
-const OVER_BUDGET = new Set(["per_claim_max", "monthly_max"]);
+const OVER_BUDGET = new Set(["per_claim_max", "monthly_max", "monthly_max_incl_pending"]);
 
 function userNameById(db: DB, id: unknown): string | null {
   if (typeof id !== "string") return null;

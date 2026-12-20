@@ -103,7 +103,15 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
               <span className="mr-1.5 text-2xl font-semibold tracking-tight text-ink tabular-nums">{pass} of {cases.length}</span>
               handled as expected
             </p>
-            <p className="text-sm text-ink-soft"><span className="font-medium text-ink tabular-nums">{cases.length - pass}</span> gaps to fix</p>
+            <p className="text-sm text-ink-soft">
+              {cases.length === pass ? (
+                "No gaps to fix"
+              ) : (
+                <>
+                  <span className="font-medium text-ink tabular-nums">{cases.length - pass}</span> {cases.length - pass === 1 ? "gap" : "gaps"} to fix
+                </>
+              )}
+            </p>
             <p className="text-sm text-ink-soft">Took {data.ms < 1000 ? `${data.ms} ms` : `${(data.ms / 1000).toFixed(1)} s`}</p>
           </div>
           <div role="group" aria-label="Show cases" className="mb-3 flex flex-wrap gap-1.5">
@@ -130,6 +138,13 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
                 </tr>
               </thead>
               <tbody>
+                {shown.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className={`${td} text-ink-soft`}>
+                      {filter === "gaps" ? "No gaps: every case was handled as expected." : "No cases of this kind."}
+                    </td>
+                  </tr>
+                )}
                 {shown.map((k) => {
                   const isOpen = open === k.id;
                   return (

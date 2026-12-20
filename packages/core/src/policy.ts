@@ -43,12 +43,25 @@ export interface ExpenseClaim {
   receiptInstructions?: boolean;
   /** The receipt is a refund, credit note or has a negative total: money received, not spent. */
   refund?: boolean;
+  /** Vendor name as submitted; checked for being a plausible business name. */
+  vendor?: string;
+  /**
+   * The receipt's currency when it is not USD (null: USD or not stated). `amountIsForeign` is true while the
+   * claimed amount is still the receipt's own figure: then it is not dollars, and the dollar limits can only flag it.
+   */
+  currency?: { code: string; amountIsForeign: boolean } | null;
+  /** Who the receipt is billed to, when it says, and whether that is the claimant or the company. */
+  billedTo?: { printed: string; matches: boolean } | null;
+  /** Fields the employee changed from what was read off the receipt, e.g. "amount 42.00 → 92.00". */
+  edits?: string[];
 }
 
 export interface PolicyContext {
   policy: CategoryPolicy | null;
   /** This employee's already approved/paid total in this category this calendar month. */
   spentThisMonth: bigint;
+  /** This employee's claims in this category this month still waiting for a reviewer (flagged). */
+  pendingThisMonth?: bigint;
   /** Today, ISO date (injected for determinism). */
   today: string;
 }
@@ -83,6 +96,55 @@ export function vendorKey(v: string): string {
 }
 const MAX_AGE_DAYS = 90;
 
+/** Name words, lower case, accents and company suffixes dropped: "Ledgerline Demo Co." → ["ledgerline", "demo"]. */
+function nameWords(s: string): string[] {
+  return s
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length >= 2 && !COMPANY_SUFFIX.has(w));
+}
+const COMPANY_SUFFIX = new Set(["the", "inc", "llc", "ltd", "limited", "co", "corp", "corporation", "company", "gmbh", "plc", "pty", "sa", "srl", "bv", "and"]);
+
+/** True when every word of one of `names` (the claimant, the company) appears in the "Bill to" text. */
+export function billedToMatches(printed: string, names: string[]): boolean {
+  const have = new Set(nameWords(printed));
+  return names.some((n) => {
+    const want = nameWords(n);
+    return want.length > 0 && want.every((w) => have.has(w));
+  });
+}
+
+// Common abbreviations with no vowel, and short all-caps acronyms (KFC, CVS), are not suspicious.
+const NO_VOWEL_OK = new Set(["ltd", "pty", "bldg", "ctr", "hwy", "pkwy", "grp", "mfg", "svc", "svcs", "intl", "dept", "st", "rd", "dr", "mr", "mrs", "ms", "jr", "sr", "llc", "bbq", "nyc", "hq", "pc", "tv", "dvd", "cd", "mkt", "whs", "dlx", "xl", "xxl", "plz"]);
+/**
+ * A narrow check for made-up vendor names ("Xqvorr Bltzmk Qqf"): at least half of the Latin-script words
+ * of three letters or more have no vowel (y counts) or a run of five consonants. Returns null when plausible.
+ */
+export function implausibleVendor(v: string): string | null {
+  const words = v.split(/[^\p{L}]+/u).filter((w) => w.length >= 3 && /^[a-z\u00c0-\u024f]+$/i.test(w));
+  const considered = words.filter((w) => !NO_VOWEL_OK.has(w.toLowerCase()) && !(w.length <= 4 && w === w.toUpperCase()));
+  const odd = considered.filter((w) => {
+    const l = w.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    return !/[aeiouy]/.test(l) || /[^aeiouy]{5}/.test(l);
+  });
+  return odd.length && odd.length * 2 >= considered.length ? `the vendor name "${v}" doesn't look like a real business (${odd.join(", ")})` : null;
+}
+
+/** What the employee changed from the receipt's reading, field by field (only fields that were read). */
+export function describeEdits(
+  read: { vendor: string | null; amount: string | null; date: string | null; category: string },
+  sent: { vendor: string; amount: string; date: string; category: string },
+): string[] {
+  const out: string[] = [];
+  if (read.vendor && read.vendor.trim().toLowerCase() !== sent.vendor.trim().toLowerCase()) out.push(`vendor "${read.vendor}" → "${sent.vendor}"`);
+  if (read.amount && Number(read.amount) !== Number(sent.amount)) out.push(`amount ${read.amount} → ${sent.amount}`);
+  if (read.date && read.date !== sent.date) out.push(`date ${read.date} → ${sent.date}`);
+  if (read.amount && read.category !== sent.category) out.push(`category ${read.category} → ${sent.category}`);
+  return out;
+}
+
 export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v: bigint) => string = String): PolicyResult {
   const checks: PolicyCheck[] = [];
   const add = (rule: string, pass: boolean, severity: "hard" | "soft", detail: string) =>
@@ -109,6 +171,35 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
   if (claim.totalsIssue !== undefined) {
     add("line_items_sum", !claim.totalsIssue, "soft", claim.totalsIssue ? `Totals don't add up: ${claim.totalsIssue}` : "line items, tax and total agree");
   }
+  if (claim.vendor !== undefined) {
+    const odd = implausibleVendor(claim.vendor);
+    add("vendor_plausible", !odd, "soft", odd ?? "vendor name looks like a business");
+  }
+  if (claim.billedTo !== undefined) {
+    const b = claim.billedTo;
+    add(
+      "billed_to_matches",
+      !b || b.matches,
+      "soft",
+      !b ? "no \"Bill to\" line on the receipt" : b.matches ? `billed to ${b.printed}` : `The receipt is billed to "${b.printed}", not the claimant or the company`,
+    );
+  }
+  if (claim.currency !== undefined) {
+    const cur = claim.currency;
+    add(
+      "currency_usd",
+      !cur,
+      "soft",
+      !cur
+        ? "receipt amounts are in USD"
+        : cur.amountIsForeign
+          ? `The receipt is in ${cur.code}; approving pays the same number in USD, so convert it first`
+          : `The receipt is in ${cur.code}; check the USD amount the employee entered`,
+    );
+  }
+  if (claim.edits !== undefined) {
+    add("fields_edited", claim.edits.length === 0, "soft", claim.edits.length ? `Changed from the receipt: ${claim.edits.join("; ")}` : "fields as read from the receipt");
+  }
   if (claim.receiptInstructions !== undefined) {
     add(
       "no_embedded_instructions",
@@ -122,23 +213,39 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
   if (!p) {
     add("category_has_policy", false, "soft", `no policy for "${claim.category}"; a supervisor must review`);
   } else {
+    // A figure in another currency is not dollars: the dollar limits flag it for a person instead of rejecting.
+    // Approval re-checks them on the number that would actually be paid (expenses.ts approve route).
+    const foreign = claim.currency?.amountIsForeign ? claim.currency.code : null;
+    const limit: "hard" | "soft" = foreign ? "soft" : "hard";
+    const inCur = foreign ? ` (the amount is in ${foreign}, not USD)` : "";
     add(
       "per_claim_max",
       claim.amount <= p.perClaimMax,
-      "hard",
+      limit,
       claim.amount <= p.perClaimMax
         ? `within per-claim limit of ${fmt(p.perClaimMax)}`
-        : `exceeds per-claim limit of ${fmt(p.perClaimMax)}`,
+        : `exceeds per-claim limit of ${fmt(p.perClaimMax)}${inCur}`,
     );
     const after = ctx.spentThisMonth + claim.amount;
     add(
       "monthly_max",
       after <= p.monthlyMax,
-      "hard",
+      limit,
       after <= p.monthlyMax
         ? `month total ${fmt(after)} within ${fmt(p.monthlyMax)}`
-        : `month total would be ${fmt(after)}, over the ${fmt(p.monthlyMax)} monthly limit`,
+        : `month total would be ${fmt(after)}, over the ${fmt(p.monthlyMax)} monthly limit${inCur}`,
     );
+    if (ctx.pendingThisMonth !== undefined && ctx.pendingThisMonth > 0n) {
+      const all = after + ctx.pendingThisMonth;
+      add(
+        "monthly_max_incl_pending",
+        all <= p.monthlyMax,
+        "soft",
+        all <= p.monthlyMax
+          ? `with ${fmt(ctx.pendingThisMonth)} waiting for review, the month total ${fmt(all)} is within ${fmt(p.monthlyMax)}`
+          : `With ${fmt(ctx.pendingThisMonth)} already waiting for review, approving everything would take the month to ${fmt(all)}, over the ${fmt(p.monthlyMax)} limit`,
+      );
+    }
     const needsReceipt = claim.amount > p.receiptRequiredOver;
     add(
       "receipt_present",

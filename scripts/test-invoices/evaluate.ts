@@ -5,15 +5,16 @@
  * (packages/core/src/policy.ts) with the default workspace policy, mirroring
  * the submit route's glue (apps/api/src/routes/expenses.ts, POST
  * /workspaces/:ws/expenses: edited/unscreened confidence, duplicate by sha256,
- * semantic duplicate by vendor key + date + total, month spend, hasReceipt and
- * the receipt risk flags). A dry run: it keeps its own in-memory claims list
- * and writes nothing anywhere.
+ * semantic duplicate by vendor key + date + total, month spend and pending,
+ * hasReceipt, the receipt risk flags, vendor, currency, "Bill to" and edits).
+ * A dry run: it keeps its own in-memory claims list and writes nothing anywhere.
+ * The claimant is the specimens' own (CLAIMANT), never the signed-in user.
  */
 import { createHash } from "node:crypto";
 import type { Extraction } from "../../apps/api/src/extract.ts";
 import { formatAmount, parseAmount } from "../../packages/core/src/amounts.ts";
-import { evaluateExpense, vendorKey, type CategoryPolicy, type PolicyResult } from "../../packages/core/src/policy.ts";
-import { CASES, TODAY, type Case, type Category, type Doc } from "./cases.ts";
+import { billedToMatches, describeEdits, evaluateExpense, vendorKey, type CategoryPolicy, type PolicyResult } from "../../packages/core/src/policy.ts";
+import { CASES, CLAIMANT, TODAY, type Case, type Category, type Doc } from "./cases.ts";
 import { renderTxt } from "./render.ts";
 
 // Copied from apps/api/src/routes/workspaces.ts seedDefaultPolicies() (not exported): keep in sync.
@@ -131,9 +132,12 @@ export async function runSuite(opts: {
       const hit = similar.find((r) => r.employee === c.id) ?? similar[0];
       const similarClaim = hit ? { submittedOn: today, sameEmployee: hit.employee === c.id } : null;
       const month = sub.date.slice(0, 7);
-      const spent = store
-        .filter((r) => r.employee === c.id && r.category === sub.category && r.date.slice(0, 7) === month && ["approved", "paying", "paid"].includes(r.status))
-        .reduce((s, r) => s + r.amount, 0n);
+      const total = (statuses: string[]) =>
+        store.filter((r) => r.employee === c.id && r.category === sub.category && r.date.slice(0, 7) === month && statuses.includes(r.status)).reduce((s, r) => s + r.amount, 0n);
+      const spent = total(["approved", "paying", "paid", "failed"]);
+      const pending = total(["flagged"]);
+      // CLAIMANT is "Jordan Vale, Ledgerline Demo Co.": the member's name and the workspace's.
+      const [memberName, workspaceName] = CLAIMANT.split(", ") as [string, string];
       const result = evaluateExpense(
         {
           amount,
@@ -146,8 +150,12 @@ export async function runSuite(opts: {
           totalsIssue: risk?.totalsIssue ?? null,
           receiptInstructions: !!risk?.instructions.length,
           refund: !!risk?.refund,
+          vendor: sub.vendor,
+          currency: risk && "currency" in risk ? (risk.currency ? { code: risk.currency, amountIsForeign: !!ex.amount && parseAmount(ex.amount) === amount } : null) : undefined,
+          billedTo: risk && "billedTo" in risk ? (risk.billedTo ? { printed: risk.billedTo, matches: billedToMatches(risk.billedTo, [memberName, workspaceName]) } : null) : undefined,
+          edits: ex.source !== "none" ? describeEdits(ex, sub) : undefined,
         },
-        { policy: policy.get(sub.category) ?? null, spentThisMonth: spent, today },
+        { policy: policy.get(sub.category) ?? null, spentThisMonth: spent, pendingThisMonth: pending, today },
         (v) => formatAmount(v),
       );
       const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";

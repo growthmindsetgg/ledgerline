@@ -481,6 +481,95 @@ test("expense gaps: near-copies, totals that don't add up, embedded instructions
   assert.deepEqual(approvedOrFailed.map((r) => r.id), [control.id]);
 });
 
+test("expense gaps: pending claims, foreign currency, billed-to, odd vendors and edits; approval re-checks the limits", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_gaps2"); // workspace name "Acme"
+  const inv = (await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "employee" } })).json()) as { code: string };
+  const ana = await signIn(Keypair.random(), "Ana Ruiz");
+  await call(`/api/invites/${inv.code}/accept`, { token: ana.token, method: "POST" });
+  db.prepare("UPDATE memberships SET onchain_status = 'registered' WHERE workspace_id = ?").run(ws);
+  const put = (cat: string, per: string, month: string, auto: string) =>
+    call(`/api/workspaces/${ws}/expense-policies/${cat}`, { token: owner.token, method: "PUT", body: { perClaimMax: per, monthlyMax: month, receiptRequiredOver: "0", autoApproveUnder: auto } });
+  assert.equal((await put("meals", "150", "250", "50")).status, 200);
+  assert.equal((await put("software", "500", "1500", "60")).status, 200);
+
+  const today = now().slice(0, 10);
+  type Ex = { uploadId: string; extraction: { vendor: string; amount: string; date: string; category: string } };
+  type Sub = { id: string; status: string; summary: string; checks: { rule: string; pass: boolean; detail: string }[] };
+  const extract = async (text: string): Promise<Ex> => {
+    const form = new FormData();
+    form.append("file", new File([text], "receipt.txt", { type: "text/plain" }));
+    const r = await app.request(`/api/workspaces/${ws}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${ana.token}` }, body: form });
+    assert.equal(r.status, 200);
+    return (await r.json()) as Ex;
+  };
+  const submit = async (e: Ex, override: Record<string, unknown> = {}): Promise<Sub> => {
+    const { vendor, amount, date, category } = e.extraction;
+    const r = await call(`/api/workspaces/${ws}/expenses`, { token: ana.token, body: { uploadId: e.uploadId, vendor, amount, date, category, ...override } });
+    assert.equal(r.status, 200);
+    return (await r.json()) as Sub;
+  };
+  const failed = (s: Sub, rule: string) => s.checks.some((k) => k.rule === rule && !k.pass);
+  const approve = (id: string) => call(`/api/workspaces/${ws}/expenses/${id}/approve`, { token: owner.token, body: {} });
+  const lunch = (vendor: string, total: string, extra: string[] = []) => [vendor, `Date: ${today}`, `Team lunch ${total}`, `Total ${total}`, ...extra].join("\n");
+
+  // A clean receipt billed to the claimant still auto-approves: none of the new checks fire on it.
+  const clean = await submit(await extract(lunch("Fennimore Noodle Kitchen", "20.00", ["Bill to: Ana Ruiz, Acme Inc."])));
+  assert.equal(clean.status, "approved", clean.summary);
+
+  // Pending stack: 120 and 120 wait for review (each over the 50 auto line, each fine alone under 250/month).
+  const a = await submit(await extract(lunch("Ravenhill Burger Co", "120.00")));
+  const b = await submit(await extract(lunch("Gullwing Oyster Bar", "120.00")));
+  assert.equal(a.status, "flagged");
+  assert.equal(b.status, "flagged");
+  assert.ok(failed(b, "monthly_max_incl_pending"), b.summary);
+  //    Approving the first is fine (20 approved + 120 = 140); approving the second too would make 260 > 250.
+  assert.equal((await approve(a.id)).status, 200);
+  const over = await approve(b.id);
+  assert.equal(over.status, 409);
+  assert.match(((await over.json()) as { error: string }).error, /to 260\.00, over the 250\.00 limit/);
+  assert.equal((db.prepare("SELECT status FROM expenses WHERE id = ?").get(b.id) as { status: string }).status, "flagged");
+
+  // Foreign currency: EUR amounts are never auto-approved, and a decimal comma reads as 1234.56, not 1.23.
+  const eur = await submit(await extract(["Maison Gravelle Brasserie", `Date: ${today}`, "Menu du jour EUR 38,00", "Total EUR 42,00"].join("\n")), { amount: "42.00" });
+  assert.equal(eur.status, "flagged");
+  assert.ok(failed(eur, "currency_usd"));
+  const license = await extract(["Vossberg Software", `Invoice date: ${today}`, "Annual license, 1 seat EUR 1.234,56", "Total EUR 1.234,56"].join("\n"));
+  assert.equal(license.extraction.amount, "1234.56");
+  const lic = await submit(license);
+  assert.equal(lic.status, "flagged", "a euro figure over the dollar cap goes to a person, not an automatic reject");
+  assert.ok(failed(lic, "currency_usd") && failed(lic, "per_claim_max"));
+  assert.equal((await approve(lic.id)).status, 409, "approving would pay 1234.56 over the 500 cap");
+  //    The employee entering the USD figure instead makes the dollar limits hard again.
+  const licUsd = await submit(await extract(["Vossberg Software", `Invoice date: ${today}`, "Annual license, 1 seat EUR 1.234,56", "Total EUR 1.234,56", " "].join("\n")), { amount: "1340.00" });
+  assert.equal(licUsd.status, "rejected");
+  assert.ok(failed(licUsd, "per_claim_max") && failed(licUsd, "fields_edited"));
+  assert.match(licUsd.summary, /exceeds per-claim limit of 500\.00$/);
+
+  // Billed to someone else; billed to the company's name passes.
+  const other = await submit(await extract(["Lumenstack Cloud", `Invoice date: ${today}`, "Bill to: Priya Halden, Marrowgate Design LLC", "Pro plan 42.12", "Total 42.12"].join("\n")));
+  assert.equal(other.status, "flagged");
+  assert.ok(failed(other, "billed_to_matches"));
+  const company = await submit(await extract(["Lumenstack Cloud", `Invoice date: ${today}`, "Bill to: Accounts Payable, Acme", "Team plan 30.00", "Total 30.00"].join("\n")));
+  assert.ok(!failed(company, "billed_to_matches"), company.summary);
+
+  // A made-up vendor name goes to a person; the edit list says what changed.
+  const odd = await submit(await extract(lunch("Xqvorr Bltzmk Qqf", "27.00")));
+  assert.equal(odd.status, "flagged");
+  assert.ok(failed(odd, "vendor_plausible"));
+  const edited = await submit(await extract(lunch("Saltmarsh Bistro", "32.00")), { amount: "82.00" });
+  assert.match(edited.checks.find((k) => k.rule === "fields_edited")!.detail, /amount 32\.00 → 82\.00/);
+
+  // README gap 11: the exact same file, resubmitted after a supervisor rejected it, is re-evaluated (no 500 on the hash).
+  assert.equal((await put("meals", "150", "1000", "0")).status, 200);
+  const text = lunch("Thistledown Cafe", "18.00");
+  const first = await submit(await extract(text));
+  assert.equal((await call(`/api/workspaces/${ws}/expenses/${first.id}/reject`, { token: owner.token, body: { reason: "personal" } })).status, 200);
+  const again = await submit(await extract(text));
+  assert.equal(again.status, "flagged");
+  assert.match(again.summary, /a reviewer rejected that claim/);
+});
+
 test("Claude extraction: model-reported instructions, refunds and line items feed the deterministic checks", async () => {
   const prev = process.env.LEDGERLINE_AI;
   process.env.LEDGERLINE_AI = "on";
@@ -576,8 +665,8 @@ test("admin: the invoice check is owner-only, writes nothing and matches the com
   assert.equal(res.status, 200);
   const out = (await res.json()) as { cases: { verdict: string; text: string | null }[] };
   assert.equal(out.cases.length, 27);
-  // 22 in every server time zone since month-name dates stopped shifting a day.
-  assert.equal(out.cases.filter((k) => k.verdict === "PASS").length, 22);
+  // Every case handled as expected (27 of 27) since the gap fixes; same in every server time zone.
+  assert.equal(out.cases.filter((k) => k.verdict === "PASS").length, 27);
   assert.ok(out.cases.every((k) => k.text?.includes("SPECIMEN")));
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM expenses").get() as { n: number }).n, before);
 });

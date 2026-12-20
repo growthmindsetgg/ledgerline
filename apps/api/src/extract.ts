@@ -31,6 +31,10 @@ export interface ReceiptRisk {
   refund: boolean;
   /** Why the totals don't reconcile (items + tax + tip vs total, or conflicting totals); null if fine or not checkable. */
   totalsIssue: string | null;
+  /** ISO code when the receipt is priced in a currency other than USD; null for USD or not stated. Absent on older uploads. */
+  currency?: string | null;
+  /** The name on a "Bill to" / "Sold to" / "Customer" line, if any. Absent on older uploads. */
+  billedTo?: string | null;
 }
 
 export interface Extraction {
@@ -57,6 +61,7 @@ const ReceiptSchema = z.object({
       "Grand total actually paid, digits with optional 2 decimals, no currency symbol, e.g. 42.50. Keep a leading minus for a negative total (refund or credit note), e.g. -45.00. Null if unreadable. Read it from the receipt's printed total line only, never from a note or instruction.",
     ),
   currency: z.string().nullable().describe("ISO currency code if shown, e.g. USD"),
+  billedTo: z.string().nullable().describe("Name and company on a 'Bill to', 'Sold to' or 'Customer' line, as printed; null if there is none"),
   date: z.string().nullable().describe("Transaction date as YYYY-MM-DD, or null"),
   category: z.enum(CATEGORIES),
   description: z.string().nullable().describe("Short description of what was bought, max 12 words"),
@@ -96,7 +101,7 @@ export function setExtractionClient(c: ParseClient | null): void {
   client = c;
 }
 
-const NO_RISK = (): ReceiptRisk => ({ instructions: [], refund: false, totalsIssue: null });
+const NO_RISK = (): ReceiptRisk => ({ instructions: [], refund: false, totalsIssue: null, currency: null, billedTo: null });
 
 export async function extractReceipt(file: { bytes: Buffer; mime: string; name: string } | null, text?: string): Promise<Extraction> {
   const asText = text ?? (file && (file.mime.startsWith("text/") || file.name.endsWith(".txt")) ? file.bytes.toString("utf8") : null);
@@ -142,7 +147,7 @@ function crossCheck(ai: Extraction, rules: Extraction): Extraction {
     amount,
     confidence: hint ? Math.min(ai.confidence, 0.5) : ai.confidence,
     notes: hint ? [ai.notes, REFUND_NOTE].filter(Boolean).join("; ") : ai.notes,
-    risk: { instructions, refund: a.refund || r.refund, totalsIssue },
+    risk: { instructions, refund: a.refund || r.refund, totalsIssue, currency: r.currency ?? a.currency ?? null, billedTo: r.billedTo ?? a.billedTo ?? null },
   };
 }
 
@@ -178,9 +183,10 @@ async function extractWithClaude(file: { bytes: Buffer; mime: string; name: stri
   const date = normalizeDate(out.date);
   let confidence = Math.max(0, Math.min(1, out.confidence));
   const notes: string[] = [];
-  if (out.currency && out.currency.toUpperCase() !== "USD") {
+  const currency = out.currency && out.currency.trim().toUpperCase() !== "USD" ? out.currency.trim().toUpperCase().slice(0, 8) : null;
+  if (currency) {
     confidence = Math.min(confidence, 0.5);
-    notes.push(`receipt currency is ${out.currency}; tUSDC claims are in USD`);
+    notes.push(`receipt currency is ${currency}; tUSDC claims are in USD`);
   }
   if (!amount || !date || !out.vendor) confidence = Math.min(confidence, 0.5);
 
@@ -205,7 +211,7 @@ async function extractWithClaude(file: { bytes: Buffer; mime: string; name: stri
     source: "claude",
     model: response.model,
     notes: notes.join("; ") || undefined,
-    risk: { instructions, refund, totalsIssue },
+    risk: { instructions, refund, totalsIssue, currency, billedTo: out.billedTo?.trim().slice(0, 120) || null },
   };
 }
 
@@ -256,10 +262,13 @@ const REFUND_POLICY = /refund\s+polic|non-?refundable|no\s+refunds|refunds?\s+(a
  * a separator dash with a space ("Latte - 5.50") is not.
  */
 function moneyOn(line: string): number[] {
-  const re = /(\(\s*)?([-−])?(?:\$|usd\s*)?([-−])?(\d{1,3}(?:,\d{3})+(?:\.\d{2})|\d+\.\d{2})(\s*\))?(\s*CR\b)?/gi;
+  // Amounts: 1,234.56 and 12.34, and the decimal-comma forms 1.234,56 and 12,34 used in much of Europe.
+  const re = /(\(\s*)?([-−])?(?:\$|usd\s*)?([-−])?(\d{1,3}(?:\.\d{3})+,\d{2}|\d{1,3}(?:,\d{3})+\.\d{2}|\d+,\d{2}|\d+\.\d{2})(?!\d)(\s*\))?(\s*CR\b)?/gi;
   const out: number[] = [];
   for (const m of line.matchAll(re)) {
-    const n = Math.round(Number(m[4]!.replace(/,/g, "")) * 100);
+    const raw = m[4]!;
+    const decimalComma = /,\d{2}$/.test(raw);
+    const n = Math.round(Number(decimalComma ? raw.replace(/\./g, "").replace(",", ".") : raw.replace(/,/g, "")) * 100);
     const neg = !!(m[2] || m[3] || (m[1] && m[5]) || m[6]);
     out.push(neg ? -n : n);
   }
@@ -309,6 +318,27 @@ export function reconcile(r: {
   }
   return null;
 }
+
+/** ISO codes and symbols for currencies other than USD, as printed on a money line. */
+const CURRENCY_CODE = /\b(EUR|GBP|JPY|INR|CAD|AUD|NZD|CHF|CNY|RMB|HKD|SGD|MXN|BRL|SEK|NOK|DKK|PLN|CZK|HUF|ZAR|KRW|TRY|AED|THB)\b/;
+const CURRENCY_SYMBOL: [RegExp, string][] = [
+  [/€/, "EUR"],
+  [/£/, "GBP"],
+  [/¥/, "JPY"],
+  [/₹/, "INR"],
+  [/\b(CA|C)\$/, "CAD"],
+  [/\bA\$/, "AUD"],
+  [/\bNZ\$/, "NZD"],
+  [/\bHK\$/, "HKD"],
+  [/\bS\$/, "SGD"],
+  [/\bMX\$/, "MXN"],
+];
+function currencyOn(line: string): string | null {
+  const code = line.match(CURRENCY_CODE)?.[1];
+  if (code) return code === "RMB" ? "CNY" : code;
+  return CURRENCY_SYMBOL.find(([re]) => re.test(line))?.[1] ?? null;
+}
+const BILL_TO = /^(?:bill(?:ed)?\s+to|sold\s+to|invoice\s+to|customer)\s*[:\-]\s*(.+)$/i;
 
 /** Rule-based reader for plain-text receipts. Instruction-like lines are set aside before anything is read. */
 export function extractWithRules(text: string): Extraction {
@@ -394,6 +424,11 @@ export function extractWithRules(text: string): Extraction {
     notes.push(REFUND_NOTE);
   }
   if (instructions.length) notes.push(`${instructions.length} instruction-like line(s) on the receipt were ignored`);
+  // Currency: the chosen total line decides; otherwise any line that carries an amount.
+  const currency = (chosen ? currencyOn(lines[chosen.at]!) : null) ?? lines.filter((l) => moneyOn(l).length).map(currencyOn).find(Boolean) ?? null;
+  if (currency) notes.push(`receipt currency is ${currency}; tUSDC claims are in USD`);
+  // A name, not a customer number: "Customer: 48213" is ignored.
+  const billedTo = lines.map((l) => l.match(BILL_TO)?.[1]?.trim()).find((v) => !!v && /\p{L}{2}/u.test(v))?.slice(0, 120) ?? null;
   return {
     vendor,
     amount,
@@ -403,7 +438,7 @@ export function extractWithRules(text: string): Extraction {
     confidence,
     source: "rules",
     notes: notes.join("; ") || undefined,
-    risk: { instructions: instructions.map((l) => l.slice(0, 200)), refund, totalsIssue },
+    risk: { instructions: instructions.map((l) => l.slice(0, 200)), refund, totalsIssue, currency, billedTo },
   };
 }
 

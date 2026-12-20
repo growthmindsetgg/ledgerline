@@ -10,7 +10,8 @@
  * - Edited or hand-typed claims are never auto-approved (confidence forced low).
  * - Near-copies (same vendor, date and total) and receipts whose totals don't add
  *   up, that carry instructions, or that are refunds never auto-approve.
- * - Hard-limit failures are rejected and cannot be approved in-app.
+ * - Hard-limit failures are rejected and cannot be approved in-app; approval re-checks the
+ *   per-claim and monthly limits, so claims waiting together cannot overshoot the month.
  * - Nobody approves their own claim.
  * - Payment goes through the expense operator's confidential allowance, which
  *   the owner sets on chain; the contract refuses anything beyond it.
@@ -19,7 +20,7 @@ import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { evaluateExpense, formatAmount, parseAmount, vendorKey, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
+import { billedToMatches, describeEdits, evaluateExpense, formatAmount, parseAmount, vendorKey, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
 import { appendAudit } from "../audit.ts";
 import { payeeFor, pinPayee } from "../approvals.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
@@ -172,10 +173,10 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, requireMember("owner
     const duplicate = !!upload && !!db.prepare("SELECT 1 FROM expenses WHERE workspace_id = ? AND file_sha256 = ? AND status != 'rejected'").get(wsId, upload.sha256);
     const similarClaim = findSimilarClaim(db, wsId, user.id, b.vendor, b.date, amount);
 
-    const month = b.date.slice(0, 7);
-    const spent = (db
-      .prepare("SELECT amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND category = ? AND substr(expense_date, 1, 7) = ? AND status IN ('approved','paying','paid')")
-      .all(wsId, user.id, b.category, month) as { amount_enc: string }[]).reduce((s, r) => s + decAmount(r.amount_enc), 0n);
+    // "failed" is approved but not yet paid (Retry pays it), so it counts as spent.
+    const spent = monthTotal(db, wsId, user.id, b.category, b.date, SPENT);
+    const pending = monthTotal(db, wsId, user.id, b.category, b.date, ["flagged"]);
+    const read = ex && ex.source !== "none" ? ex : null;
 
     const result = evaluateExpense(
       {
@@ -190,8 +191,18 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, requireMember("owner
         totalsIssue: risk?.totalsIssue ?? null,
         receiptInstructions: !!risk?.instructions?.length,
         refund: !!risk?.refund,
+        vendor: b.vendor,
+        // Missing on uploads stored before these checks: the check is left out rather than guessed.
+        currency: risk && "currency" in risk ? (risk.currency ? { code: risk.currency, amountIsForeign: !!ex?.amount && parseAmount(ex.amount) === amount } : null) : undefined,
+        billedTo:
+          risk && "billedTo" in risk
+            ? risk.billedTo
+              ? { printed: risk.billedTo, matches: billedToMatches(risk.billedTo, [user.display_name, getWorkspace(db, wsId).name]) }
+              : null
+            : undefined,
+        edits: read ? describeEdits(read, { vendor: b.vendor, amount: b.amount, date: b.date, category: b.category }) : undefined,
       },
-      { policy: loadPolicy(db, wsId, b.category), spentThisMonth: spent, today: now().slice(0, 10) },
+      { policy: loadPolicy(db, wsId, b.category), spentThisMonth: spent, pendingThisMonth: pending, today: now().slice(0, 10) },
       (v) => formatAmount(v),
     );
     const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
@@ -253,9 +264,23 @@ expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) 
   return c.json(rows.map(({ amount_enc, policy_json, ...r }) => ({ ...r, amount: decAmount(amount_enc).toString(), checks: JSON.parse(policy_json) })));
 });
 
+/** Statuses that count against the monthly limit: approved and owed, being paid, or paid. */
+const SPENT = ["approved", "paying", "paid", "failed"];
+
+/** An employee's claims in one category and calendar month (of `date`) with one of `statuses`, summed. */
+function monthTotal(db: DB, wsId: string, userId: string, category: string, date: string, statuses: string[], exceptId?: string): bigint {
+  const rows = db
+    .prepare(
+      `SELECT amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND category = ? AND substr(expense_date, 1, 7) = ?
+       AND status IN (${statuses.map(() => "?").join(",")}) AND id != ?`,
+    )
+    .all(wsId, userId, category, date.slice(0, 7), ...statuses, exceptId ?? "") as { amount_enc: string }[];
+  return rows.reduce((s, r) => s + decAmount(r.amount_enc), 0n);
+}
+
 function loadExpense(db: DB, wsId: string, id: string) {
   const e = db.prepare("SELECT * FROM expenses WHERE id = ? AND workspace_id = ?").get(id, wsId) as
-    | { id: string; status: string; employee_user_id: string; policy_decision: string; amount_enc: string }
+    | { id: string; status: string; employee_user_id: string; policy_decision: string; amount_enc: string; category: string; expense_date: string }
     | undefined;
   if (!e) throw new HTTPException(404, { message: "expense not found" });
   return e;
@@ -268,8 +293,24 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireM
   if (e.policy_decision === "reject") throw new HTTPException(409, { message: "this claim broke a hard policy limit; change the policy first if it should be allowed" });
   if (e.status !== "flagged") throw new HTTPException(409, { message: `expense is ${e.status}` });
   const { note } = await body(c, z.object({ note: z.string().max(200).optional() }));
-  db.prepare("UPDATE expenses SET status = 'approved', decided_by = ?, decision_reason = ? WHERE id = ?").run(c.get("user").id, note ?? "approved by supervisor", e.id);
-  appendAudit(db, c.req.param("ws"), actorOf(c), "expense.approved", e.id, { note: note ?? null });
+  const wsId = c.req.param("ws");
+  // Re-check the limits on the number that will be paid, against what is approved now, in the same write
+  // transaction as the approval: claims that each passed at submit cannot together overshoot the month.
+  tx(db, () => {
+    const cur = loadExpense(db, wsId, e.id);
+    if (cur.status !== "flagged") throw new HTTPException(409, { message: `expense is ${cur.status}` });
+    const p = loadPolicy(db, wsId, cur.category);
+    if (p) {
+      const amount = decAmount(cur.amount_enc);
+      if (amount > p.perClaimMax)
+        throw new HTTPException(409, { message: `approving would pay ${formatAmount(amount)}, over the ${formatAmount(p.perClaimMax)} per-claim limit; reject it, or change the policy first` });
+      const after = monthTotal(db, wsId, cur.employee_user_id, cur.category, cur.expense_date, SPENT, cur.id) + amount;
+      if (after > p.monthlyMax)
+        throw new HTTPException(409, { message: `approving would take this person's ${cur.category} for the month to ${formatAmount(after)}, over the ${formatAmount(p.monthlyMax)} limit` });
+    }
+    db.prepare("UPDATE expenses SET status = 'approved', decided_by = ?, decision_reason = ? WHERE id = ?").run(c.get("user").id, note ?? "approved by supervisor", e.id);
+    appendAudit(db, wsId, actorOf(c), "expense.approved", e.id, { note: note ?? null });
+  });
   background(payExpense(db, c.req.param("ws"), e.id, actorOf(c)));
   return c.json({ ok: true });
 });
