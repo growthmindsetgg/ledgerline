@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { FileUp, PiggyBank, TrendingUp } from "lucide-react";
+import { ChevronRight, FileUp, PiggyBank, TrendingUp } from "lucide-react";
 import { Amount, Button, LoadError, PageHeader, PanelTitle, Sheet, SkeletonRows, StatusPill, TxLink, buttonCls, fmtDate, useAction, useLoad, useToast } from "../components/ui";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
@@ -236,8 +236,13 @@ export function EmployeeHome() {
         </section>
       </div>
 
-      <section aria-labelledby="planned-title">
-        <h2 id="planned-title" className="text-sm font-medium text-ink-soft">Coming to Ledgerline</h2>
+      {/* Ideas for later, folded away so a first visit is about pay and claims, not features that don't exist yet. */}
+      <details className="group">
+        <summary className="inline-flex min-h-10 cursor-pointer list-none items-center gap-1.5 rounded-lg text-sm font-medium text-ink-soft hover:text-ink [&::-webkit-details-marker]:hidden">
+          <ChevronRight className="size-4 transition-transform duration-[120ms] group-open:rotate-90" aria-hidden />
+          What's planned
+        </summary>
+        <p className="mt-1 text-[13px] text-ink-faint">Not built yet, and not on testnet.</p>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:gap-6 md:grid-cols-2">
           <Planned icon={<TrendingUp className="size-4" strokeWidth={1.6} />} title="Recurring buys of tokenized stocks">
             You'll pick an amount and a schedule, and Ledgerline will buy tokenized stocks from your private balance each time, like a SIP. Not available on testnet yet.
@@ -246,7 +251,7 @@ export function EmployeeHome() {
             You'll be able to put idle USDC from your balance into a lending pool to earn interest, and take it back whenever you like. Not available on testnet yet.
           </Planned>
         </div>
-      </section>
+      </details>
 
       {canClaim && (
         <SubmitExpense
