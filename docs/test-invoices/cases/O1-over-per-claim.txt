@@ -1,0 +1,16 @@
+Tarnwick Air
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+1 Aerodrome Way, Specimen City
+E-TICKET RECEIPT
+Invoice ID: LL-TEST-09-FLIGHT
+Date: 2026-12-10
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Return flight, economy flex                         1,612.00
+Taxes and carrier fees                                130.00
+
+Total                                               1,742.00
+
+[Code 128 barcode: LL-TEST-09-FLIGHT]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

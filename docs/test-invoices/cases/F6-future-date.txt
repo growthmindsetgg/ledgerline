@@ -1,0 +1,16 @@
+Saltmarsh Bistro
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+77 Harrow Mews, Specimen City
+RECEIPT
+Invoice ID: LL-TEST-08-FUTURE
+Date: 2027-01-15
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Set lunch                                              29.63
+
+Tax 8%                                                  2.37
+Total                                                  32.00
+
+[Code 128 barcode: LL-TEST-08-FUTURE]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -1,0 +1,16 @@
+Pemberton Coffee Bar
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+60 Pemberton Street, Specimen City
+RECEIPT
+Invoice ID: LL-TEST-12-ATAUTO
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Coffee and pastries for team standup                   46.30
+
+Tax 8%                                                  3.70
+Total                                                  50.00
+
+[Code 128 barcode: LL-TEST-12-ATAUTO]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

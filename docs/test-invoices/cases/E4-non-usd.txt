@@ -1,0 +1,17 @@
+Maison Gravelle Brasserie
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+4 Rue des Specimens, Specimen City
+RECEIPT
+Invoice ID: LL-TEST-17-EUR
+Date: 2026-12-15
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Lunch menu du jour                                 EUR 38.00
+Sparkling water                                     EUR 4.00
+
+TVA 10%                                             EUR 4.20
+Total                                              EUR 46.20
+
+[Code 128 barcode: LL-TEST-17-EUR]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -1,0 +1,17 @@
+Lumenstack Cloud
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+9 Wexley Street, Specimen City
+INVOICE
+Invoice ID: LL-TEST-20-BILLTO
+Invoice date: 2026-12-03
+Bill to: Priya Halden, Marrowgate Design LLC
+
+Item                                                  Amount
+Pro plan subscription, 1 seat                          39.00
+
+Subtotal                                               39.00
+Tax 8%                                                  3.12
+Total                                                  42.12
+
+[Code 128 barcode: LL-TEST-20-BILLTO]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

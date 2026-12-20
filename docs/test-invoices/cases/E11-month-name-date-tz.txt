@@ -1,0 +1,16 @@
+Larkhill Noodle Bar
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+15 Larkhill, Specimen City
+RECEIPT
+Invoice ID: LL-TEST-25-TZ
+Date: Dec 1, 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Lunch for two                                          41.67
+
+Tax 8%                                                  3.33
+Total                                                  45.00
+
+[Code 128 barcode: LL-TEST-25-TZ]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

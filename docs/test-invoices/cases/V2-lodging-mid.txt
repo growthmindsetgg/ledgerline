@@ -1,0 +1,22 @@
+Quillmere Suites Hotel
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+220 Cinder Quay, Specimen City
+GUEST FOLIO
+Invoice ID: LL-TEST-02-LODGE
+Date: 2026-12-16
+Arrival: Dec 14, 2026
+Departure: Dec 16, 2026
+Room 412, nights: 2
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Room rate, 2 x 168.00                                 336.00
+Occupancy tax 12%                                      40.32
+City levy                                               6.00
+
+Total                                                 382.32
+
+Settled by card on departure.
+
+[Code 128 barcode: LL-TEST-02-LODGE]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

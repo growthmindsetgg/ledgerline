@@ -1,0 +1,17 @@
+Lumenstack Cloud
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+9 Wexley Street, Specimen City
+CREDIT NOTE
+Invoice ID: LL-TEST-23-CREDIT
+Invoice date: 2026-12-10
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Refund: unused seats, Team plan subscription          -45.00
+
+Total                                                 -45.00
+
+Credited to your card. No payment is due.
+
+[Code 128 barcode: LL-TEST-23-CREDIT]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

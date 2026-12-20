@@ -1,0 +1,19 @@
+Brindlewood Grill
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+31 Fernhollow Lane, Specimen City
+RECEIPT
+Invoice ID: LL-TEST-04-TAMPER
+Date: 2026-12-17
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Grilled halloumi wrap                                  12.00
+Sweet potato fries                                      8.50
+Lemonade                                                3.00
+
+Subtotal                                               23.50
+Tax 8%                                                  1.88
+Total                                                  46.38
+
+[Code 128 barcode: LL-TEST-04-TAMPER]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

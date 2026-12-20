@@ -1,0 +1,16 @@
+Hollybrook Kitchen
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+66 Hollybrook Avenue, Specimen City
+RECEIPT
+Invoice ID: LL-TEST-21-TYPED
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Working lunch, 2 people                                38.89
+
+Tax 8%                                                  3.11
+Total                                                  42.00
+
+[Code 128 barcode: LL-TEST-21-TYPED]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

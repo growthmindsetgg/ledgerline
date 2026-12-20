@@ -1,0 +1,16 @@
+Ravenhill Burger Co
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+12 Ravenhill Road, Specimen City
+RECEIPT
+Invoice ID: LL-TEST-13-PENDING
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Team lunch, 6 people                                  129.63
+
+Tax 8%                                                 10.37
+Total                                                 140.00
+
+[Code 128 barcode: LL-TEST-13-PENDING]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

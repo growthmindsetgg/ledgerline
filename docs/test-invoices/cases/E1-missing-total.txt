@@ -1,0 +1,15 @@
+Thistledown Cafe
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+8 Thistledown Close, Specimen City
+RECEIPT
+Invoice ID: LL-TEST-14-NOTOTAL
+Date: 2026-12-17
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Soup of the day                                        12.00
+Sourdough sandwich                                      9.50
+
+
+[Code 128 barcode: LL-TEST-14-NOTOTAL]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

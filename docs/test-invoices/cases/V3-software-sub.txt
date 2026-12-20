@@ -1,0 +1,19 @@
+Lumenstack Cloud
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+9 Wexley Street, Specimen City
+INVOICE
+Invoice ID: LL-TEST-03-SAAS
+Invoice date: 2026-12-01
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Team plan subscription, 3 seats x 15.00                45.00
+
+Subtotal                                               45.00
+Tax 8%                                                  3.60
+Total                                                  48.60
+
+Status: charged to card on file.
+
+[Code 128 barcode: LL-TEST-03-SAAS]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

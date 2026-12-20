@@ -1,0 +1,16 @@
+Xqvorr Bltzmk Qqf
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Unit 0, Specimen City
+RECEIPT
+Invoice ID: LL-TEST-07-GIBBER
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Lunch set                                              24.00
+Soda                                                    3.00
+
+Total                                                  27.00
+
+[Code 128 barcode: LL-TEST-07-GIBBER]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

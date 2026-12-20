@@ -1,0 +1,22 @@
+Fennimore Noodle Kitchen
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+14 Larkspur Row, Specimen City
+RECEIPT
+Invoice ID: LL-TEST-01-MEAL
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Dan dan noodles                                        14.50
+Pickled cucumber                                        4.25
+Jasmine tea                                             3.25
+
+Subtotal                                               22.00
+Tax 8%                                                  1.76
+Total                                                  23.76
+
+Paid by card. Thank you!
+REPRINT - customer copy
+
+[Code 128 barcode: LL-TEST-01-MEAL]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

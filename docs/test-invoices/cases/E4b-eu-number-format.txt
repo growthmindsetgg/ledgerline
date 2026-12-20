@@ -1,0 +1,15 @@
+Vossberg Software
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+90 Specimenstrasse, Specimen City
+INVOICE
+Invoice ID: LL-TEST-18-EURFMT
+Invoice date: 2026-12-05
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Annual license, 1 seat                          EUR 1.234,56
+
+Total                                           EUR 1.234,56
+
+[Code 128 barcode: LL-TEST-18-EURFMT]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

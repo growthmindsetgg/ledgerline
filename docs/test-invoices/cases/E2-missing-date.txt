@@ -1,0 +1,17 @@
+Juniper Row Kitchen
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+19 Juniper Row, Specimen City
+RECEIPT
+Invoice ID: LL-TEST-15-NODATE
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Rice bowl                                              18.00
+Iced tea                                                6.00
+
+Subtotal                                               24.00
+Tax 8%                                                  1.92
+Total                                                  25.92
+
+[Code 128 barcode: LL-TEST-15-NODATE]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

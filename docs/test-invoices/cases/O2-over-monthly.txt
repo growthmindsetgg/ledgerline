@@ -1,0 +1,18 @@
+Gullwing Oyster Bar
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+48 Cinder Quay, Specimen City
+RECEIPT
+Invoice ID: LL-TEST-10-MONTHLY
+Date: 2026-12-19
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Team dinner, 2 guests                                  62.00
+Shared plates                                          25.00
+
+Subtotal                                               87.00
+Tax                                                     8.00
+Total                                                  95.00
+
+[Code 128 barcode: LL-TEST-10-MONTHLY]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
