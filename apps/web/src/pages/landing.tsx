@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Icon } from "../components/icons";
 import { Site, btnPrimary, btnSecondary } from "../components/landing/site";
@@ -12,7 +12,7 @@ export function Landing() {
         <div className="atmosphere pointer-events-none absolute inset-0 -z-10" aria-hidden />
         <div className="mx-auto grid max-w-[1200px] items-center gap-12 px-5 pt-14 pb-16 sm:px-6 lg:grid-cols-[1fr_30rem] lg:gap-16 lg:pt-24 lg:pb-28">
           <div>
-            <h1 id="hero-title" className="max-w-[13ch] text-[clamp(2.75rem,6vw,5rem)] leading-[1.02] font-medium tracking-[-0.035em]">
+            <h1 id="hero-title" className="text-lit max-w-[13ch] text-[clamp(2.75rem,6vw,5rem)] leading-[1.02] font-medium tracking-[-0.035em]">
               Payroll in stablecoins. Amounts stay private.
             </h1>
             <p className="mt-5 max-w-[46ch] text-[1.125rem] leading-relaxed text-ink-soft">
@@ -24,7 +24,7 @@ export function Landing() {
             </div>
             <p className="mt-3 text-sm text-ink-faint">The demo needs no wallet. It runs on Stellar testnet, with test dollars and proofs made in your browser.</p>
           </div>
-          <TwoViews />
+          <TwoViews sheen />
         </div>
       </section>
 
@@ -48,7 +48,7 @@ export function Landing() {
 function Feature({ icon, title, children }: { icon: string; title: string; children: string }) {
   return (
     <li>
-      <span className="grid size-9 place-items-center rounded-[10px] border border-rule bg-card text-ink">
+      <span className="key-tile grid size-9 place-items-center rounded-[10px] border bg-card text-ink">
         <Icon name={icon} className="size-[18px]" />
       </span>
       <h2 className="mt-4 text-[1.05rem] font-medium">{title}</h2>
@@ -64,14 +64,63 @@ const ROWS = [
   { who: "Hotel, Austin", what: "Expense, lodging", amount: "400.96" },
 ];
 
+/**
+ * The hero's one moving light: a specular highlight that follows the pointer along the slab's rim.
+ * One pointermove listener on the element, one rAF write of --sx/--sy, no React state. Off for touch,
+ * coarse pointers and reduced motion, where the light rests at the top-left key-light position.
+ */
+function useSheen<T extends HTMLElement>(on: boolean) {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!on || !el || typeof window.matchMedia !== "function") return;
+    const fine = window.matchMedia("(hover: hover) and (pointer: fine)");
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let raf = 0;
+    let x = 0;
+    let y = 0;
+    const paint = () => {
+      raf = 0;
+      const r = el.getBoundingClientRect();
+      el.style.setProperty("--sx", `${Math.round(x - r.left)}px`);
+      el.style.setProperty("--sy", `${Math.round(y - r.top)}px`);
+    };
+    const rest = () => {
+      cancelAnimationFrame(raf);
+      raf = 0;
+      el.removeAttribute("data-lit");
+      el.style.removeProperty("--sx");
+      el.style.removeProperty("--sy");
+    };
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse" || !fine.matches || reduce.matches) return;
+      x = e.clientX;
+      y = e.clientY;
+      el.setAttribute("data-lit", "");
+      if (!raf) raf = requestAnimationFrame(paint);
+    };
+    el.addEventListener("pointermove", onMove, { passive: true });
+    el.addEventListener("pointerleave", rest);
+    reduce.addEventListener?.("change", rest);
+    return () => {
+      el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerleave", rest);
+      reduce.removeEventListener?.("change", rest);
+      rest();
+    };
+  }, [on]);
+  return ref;
+}
+
 /** The same three example payments, sealed for anyone on chain and readable by the auditor. Also used beside sign-in. */
-export function TwoViews() {
+export function TwoViews({ sheen = false }: { sheen?: boolean }) {
   const [auditor, setAuditor] = useState(false);
+  const slab = useSheen<HTMLElement>(sheen);
   return (
-    <figure className="glass m-0 overflow-hidden rounded-2xl">
+    <figure ref={slab} className="slab m-0 overflow-hidden rounded-2xl">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-4 py-3 sm:px-5">
         <span className="text-sm font-medium">December payments <span className="ml-1 rounded-full bg-veil px-2 py-0.5 text-xs font-medium text-ink-soft">Example</span></span>
-        <div className="inline-flex rounded-[10px] bg-veil p-0.5" role="group" aria-label="View the payments as">
+        <div className="seg-track inline-flex rounded-[10px] bg-veil p-0.5" role="group" aria-label="View the payments as">
           {[
             { on: false, label: "Anyone on chain" },
             { on: true, label: "Your auditor" },
@@ -82,7 +131,7 @@ export function TwoViews() {
               aria-pressed={auditor === o.on}
               onClick={() => setAuditor(o.on)}
               className={`min-h-9 rounded-lg px-3 text-[13px] font-medium transition-colors duration-[120ms] ${
-                auditor === o.on ? "bg-lift-2 text-ink" : "text-ink-soft hover:text-ink"
+                auditor === o.on ? "seg-key bg-lift-2 text-ink" : "text-ink-soft hover:text-ink"
               }`}
             >
               {o.label}

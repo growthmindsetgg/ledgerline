@@ -1,18 +1,20 @@
 import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
 import { InsufficientBalanceError, TESTNET, formatAmount } from "@ledgerline/core";
 
-/** Pill button classes, shared with links styled as buttons. */
+/**
+ * Pill button classes, shared with links styled as buttons. The 3D finish (bevel, depth,
+ * press-down, disabled and forced-colours states) lives in `.btn` / `.btn-*` in index.css,
+ * in the components layer, so sizing utilities a caller adds still win.
+ */
 export type ButtonVariant = "primary" | "quiet" | "danger" | "ghost";
-const BTN_BASE =
-  "inline-flex items-center justify-center gap-2 rounded-full font-medium whitespace-nowrap transition-colors duration-[120ms] disabled:cursor-not-allowed";
+const BTN_BASE = "btn inline-flex items-center justify-center gap-2 rounded-full font-medium whitespace-nowrap disabled:cursor-not-allowed";
 const BTN_SIZE = { md: "min-h-9 px-3.5 py-1.5 text-sm", sm: "min-h-8 px-3 py-1 text-[13px]" } as const;
 export type ButtonSize = keyof typeof BTN_SIZE;
 const BTN_VARIANT: Record<ButtonVariant, string> = {
-  primary:
-    "bg-intaglio text-on-intaglio hover:bg-intaglio-deep active:bg-intaglio-press disabled:bg-veil-2 disabled:text-ink-faint disabled:hover:bg-veil-2",
-  quiet: "bg-veil text-ink hover:bg-veil-2 disabled:opacity-50 disabled:hover:bg-veil",
-  danger: "bg-alert-soft text-alert hover:bg-alert/20 disabled:opacity-50",
-  ghost: "bg-transparent text-ink-soft hover:bg-veil hover:text-ink disabled:opacity-50",
+  primary: "btn-primary",
+  quiet: "btn-quiet",
+  danger: "btn-danger",
+  ghost: "btn-ghost",
 };
 export const buttonCls = (variant: ButtonVariant = "primary", size: ButtonSize = "md") => `${BTN_BASE} ${BTN_SIZE[size]} ${BTN_VARIANT[variant]}`;
 
@@ -58,7 +60,7 @@ export function Field({ label, hint, error, optional, children }: { label: strin
 }
 
 export const inputCls =
-  "min-h-9 w-full rounded-[10px] border border-field bg-lift px-3 py-1.5 text-sm text-ink transition-colors duration-[120ms] hover:border-ink-faint focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-intaglio aria-invalid:border-alert disabled:opacity-60";
+  "well min-h-9 w-full rounded-[10px] border border-field bg-well px-3 py-1.5 text-sm text-ink transition-colors duration-[120ms] hover:border-ink-faint focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-intaglio aria-invalid:border-alert disabled:opacity-60";
 export const Input = (p: InputHTMLAttributes<HTMLInputElement>) => <input {...p} className={`${inputCls} ${p.className ?? ""}`} />;
 export const Select = (p: SelectHTMLAttributes<HTMLSelectElement>) => <select {...p} className={`${inputCls} ${p.className ?? ""}`} />;
 
@@ -143,7 +145,7 @@ export function Sealed({ units, label, className = "" }: { units?: bigint | null
   if (sealed) {
     return (
       <span
-        className={`inline-flex items-center gap-1.5 rounded-full bg-seal-soft px-2.5 py-0.5 align-middle text-xs font-medium tracking-normal whitespace-nowrap text-seal ${className}`}
+        className={`seal-capsule inline-flex items-center gap-1.5 rounded-full bg-seal-soft px-2.5 py-0.5 align-middle text-xs font-medium tracking-normal whitespace-nowrap text-seal ${className}`}
         title="Encrypted on chain. Only the holder and the workspace auditor can read it."
       >
         <LockIcon className="size-3 shrink-0" />
@@ -215,7 +217,7 @@ export function StatusPill({ status }: { status: string }) {
   const label: Record<string, string> = { flagged: "needs review", in_progress: "in progress", allowlisted: "allowlisted" };
   return (
     <span
-      className={`inline-flex h-5 items-center gap-1.5 rounded-full px-2 text-xs font-medium whitespace-nowrap before:size-1.5 before:rounded-full before:content-[''] ${tone[status] ?? "bg-veil text-ink-soft before:bg-ink-faint"}`}
+      className={`inline-flex h-5 items-center gap-1.5 rounded-full px-2 text-xs font-medium whitespace-nowrap shadow-[inset_0_1px_0_#ffffff0f] before:size-1.5 before:rounded-full before:content-[''] ${tone[status] ?? "bg-veil text-ink-soft before:bg-ink-faint"}`}
     >
       {sentence(label[status] ?? status.replace(/_/g, " "))}
     </span>
@@ -471,7 +473,7 @@ export function Sheet({
 /** Segmented tabs. Purely visual state: the caller renders the selected panel. */
 export function Tabs<T extends string>({ value, onChange, items, label }: { value: T; onChange: (v: T) => void; items: { id: T; label: string; count?: number }[]; label: string }) {
   return (
-    <div role="tablist" aria-label={label} className="inline-flex rounded-[10px] bg-lift p-0.5">
+    <div role="tablist" aria-label={label} className="seg-track inline-flex rounded-[10px] bg-lift p-0.5">
       {items.map((it) => {
         const on = it.id === value;
         return (
@@ -481,7 +483,7 @@ export function Tabs<T extends string>({ value, onChange, items, label }: { valu
             role="tab"
             aria-selected={on}
             onClick={() => onChange(it.id)}
-            className={`inline-flex min-h-8 items-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors duration-[120ms] ${on ? "bg-lift-2 text-ink" : "text-ink-soft hover:text-ink"}`}
+            className={`inline-flex min-h-8 items-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors duration-[120ms] ${on ? "seg-key bg-lift-2 text-ink" : "text-ink-soft hover:text-ink"}`}
           >
             {it.label}
             {it.count ? <span className={`rounded-full px-1.5 text-xs tabular-nums ${on ? "bg-veil-2 text-ink" : "bg-veil text-ink-soft"}`}>{it.count}</span> : null}
@@ -492,7 +494,7 @@ export function Tabs<T extends string>({ value, onChange, items, label }: { valu
   );
 }
 
-/** A card one step above the panel: hairline, radius 14, no shadow. `flush` drops the padding for tables. */
+/** A card one step above the panel: a bevelled plate (see .surface), radius 14. `flush` drops the padding for tables. */
 export function Card({ children, className = "", flush = false }: { children: ReactNode; className?: string; flush?: boolean }) {
   return <div className={`surface rounded-[14px] ${flush ? "" : "p-5 min-[1600px]:p-6"} ${className}`}>{children}</div>;
 }

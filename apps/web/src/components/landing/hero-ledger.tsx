@@ -23,7 +23,7 @@ export function HeroLedger() {
   return (
     <figure className="surface m-0 overflow-hidden rounded-[14px]">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-5">
-        <div className="flex gap-0.5 rounded-[10px] bg-lift p-0.5" role="group" aria-label="View the payments as">
+        <div className="seg-track flex gap-0.5 rounded-[10px] bg-lift p-0.5" role="group" aria-label="View the payments as">
           {opts.map((o) => (
             <button
               key={o.v}
@@ -31,7 +31,7 @@ export function HeroLedger() {
               aria-pressed={view === o.v}
               onClick={() => setView(o.v)}
               className={`min-h-9 cursor-pointer rounded-lg px-3.5 text-sm font-medium transition-colors duration-[120ms] ${
-                view === o.v ? "bg-lift-2 text-ink" : "text-ink-soft hover:text-ink"
+                view === o.v ? "seg-key bg-lift-2 text-ink" : "text-ink-soft hover:text-ink"
               }`}
             >
               {o.label}

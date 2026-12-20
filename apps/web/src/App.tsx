@@ -506,7 +506,7 @@ function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: b
     ? "New company"
     : (NAV.find((n) => (n.to === "/" ? pathname === "/" : pathname.startsWith(n.to)))?.label ?? EXTRA_TITLES[pathname] ?? "");
   return (
-    <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b border-rule bg-sheet/90 px-3 backdrop-blur-md md:px-6 lg:rounded-t-2xl lg:px-8 min-[1600px]:px-10">
+    <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b border-rule bg-sheet/90 px-3 shadow-[inset_0_1px_0_#ffffff0a,0_1px_0_#0000004d] backdrop-blur-md md:px-6 lg:rounded-t-2xl lg:px-8 min-[1600px]:px-10">
       <button
         type="button"
         onClick={onMenu}

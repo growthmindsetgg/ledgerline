@@ -3,9 +3,10 @@ import { Link } from "react-router-dom";
 import { Wordmark } from "../brand";
 import { DOCS, Ext, REPO } from "./evidence";
 
-const btnShape = "inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-5 text-[0.95rem] font-medium whitespace-nowrap no-underline transition-colors duration-[120ms]";
-export const btnPrimary = `${btnShape} bg-intaglio text-on-intaglio hover:bg-intaglio-deep active:bg-intaglio-press`;
-export const btnSecondary = `${btnShape} bg-veil text-ink hover:bg-veil-2`;
+/* Same machined keys as the app's buttonCls (.btn recipes in index.css), at the landing's larger size. */
+const btnShape = "btn inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-5 text-[0.95rem] font-medium whitespace-nowrap no-underline";
+export const btnPrimary = `${btnShape} btn-primary`;
+export const btnSecondary = `${btnShape} btn-quiet`;
 
 /** The public pages' frame: header, page, slim footer. */
 export function Site({ children }: { children: ReactNode }) {
