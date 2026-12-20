@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { saveIntent } from "../lib/identity";
-import { QUICK_STEPS, clearQuickState, loadQuickState, type QuickEvent } from "../lib/quick-demo";
+import { QUICK_STEPS, clearQuickState, loadQuickState, runQuickDemo, type QuickEvent } from "../lib/quick-demo";
 import { useSession } from "../lib/session";
 import { StepRun, freshSteps, secs, useTicker, type RunStep } from "./step-run";
 import { Button, Notice, humanError } from "./ui";
@@ -51,7 +51,6 @@ export function QuickDemo() {
     setStartedAt(Date.now());
     setPhase("running");
     try {
-      const { runQuickDemo } = await import("../lib/quick-demo");
       setResult(await runQuickDemo(onEvent));
       setPhase("done");
     } catch (e) {
@@ -151,7 +150,7 @@ export function QuickDemo() {
 
       {phase === "done" && result && (
         <div className="mt-4 space-y-3">
-          <Notice tone="ok">{companyName ?? "Your test company"} is ready: 1,000 test dollars in the treasury and Ana's first pay sent privately.</Notice>
+          <Notice tone="ok">{companyName ?? "Your test company"} is ready: 1,000 test dollars went into the treasury and Ana's first pay of 250 was sent privately.</Notice>
           <p className="text-[13px] leading-snug text-ink-soft">
             You'll be Olivia, the owner. Switch to Ana or Avery any time with <span className="font-medium text-ink">Acting as</span> in the sidebar to see the same
             payment as the employee and the auditor. <Link to="/docs" className={linkCls}>How it works</Link> explains what you see, in plain or technical words; to
