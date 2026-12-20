@@ -1,0 +1,391 @@
+/**
+ * "Set up a test company for me": the real onboarding flows, run back to back in this browser with
+ * demo people (testnet keys kept here, like the demo accounts on /demo). It calls the same API
+ * endpoints and SDK functions as the manual screens (Create a company, Set up your wallet, Team,
+ * Treasury, Payroll), so what it leaves behind is an ordinary company the visitor can keep using.
+ *
+ * It never touches the session context while it runs (the /demo screen only exists while nobody is
+ * signed in): each demo person signs in with their own token here, and the caller switches to the
+ * owner at the end. Progress is kept in localStorage so a retry, or a reload, resumes where it stopped.
+ */
+import {
+  ConfidentialWallet,
+  LocalStorageStore,
+  TESTNET,
+  createWorkspaceToken,
+  friendbotFund,
+  generateAuditorKey,
+  parseAmount,
+  type Deployments,
+} from "@ledgerline/core";
+import { ApiError } from "./api";
+import { createIdentity, identitySigner, listIdentities, loadToken, saveAuditorSecret, saveToken, signMessage, type DemoIdentity } from "./identity";
+import { browserProvers } from "./prover";
+import type { WorkspaceInfo } from "./session";
+
+export const QUICK_STEPS = [
+  {
+    id: "people",
+    label: "Create three demo people",
+    what: "Olivia (owner), Ana (employee) and Avery (auditor): fresh Stellar testnet keys kept in this browser, each signed in to Ledgerline. Olivia and Ana get free test XLM for fees.",
+  },
+  {
+    id: "company",
+    label: "Create the test company",
+    what: "Olivia registers the company's auditor key and deploys the company's own private dollar token and allowlist on Stellar testnet.",
+  },
+  {
+    id: "owner-wallet",
+    label: "Set up Olivia's private account",
+    what: "Her wallet can now hold test dollars, she is on the company allowlist, and her private account is registered with a proof made in this tab.",
+  },
+  {
+    id: "treasury",
+    label: "Add 1,000 test dollars to the treasury",
+    what: "The faucet sends 1,000 tUSDC to Olivia, then she moves them into her private balance. This one amount is public on chain.",
+  },
+  {
+    id: "invite",
+    label: "Invite Ana and approve her wallet",
+    what: "Ana accepts an invite, Olivia approves Ana's exact wallet address so nobody else can be paid in her name, and adds her to payroll at 250 a month.",
+  },
+  {
+    id: "ana-wallet",
+    label: "Set up Ana's private account",
+    what: "The same setup for Ana: test dollars allowed, on the allowlist, registered with a proof made in this tab.",
+  },
+  {
+    id: "pay",
+    label: "Pay Ana privately",
+    what: "A payroll run with one payslip of 250, signed by Olivia with a proof made in this tab. The chain shows that Olivia paid Ana, not how much.",
+  },
+  {
+    id: "auditor",
+    label: "Add Avery as the auditor",
+    what: "Avery joins with the company's auditor key, so she can decrypt every amount and match it to the books.",
+  },
+] as const;
+
+export type QuickStepId = (typeof QUICK_STEPS)[number]["id"];
+export type QuickEvent =
+  | { kind: "start"; step: QuickStepId }
+  | { kind: "tx"; step: QuickStepId; label: string; tx: string }
+  | { kind: "done"; step: QuickStepId; detail?: string };
+
+export class QuickDemoError extends Error {
+  constructor(
+    readonly step: QuickStepId,
+    readonly reason: unknown,
+  ) {
+    super(reason instanceof Error ? reason.message : String(reason));
+  }
+}
+
+/** Everything a finished step produced, so a retry picks up where it stopped. */
+export interface QuickState {
+  v: 1;
+  ownerPk?: string;
+  employeePk?: string;
+  auditorPk?: string;
+  users?: { owner: string; employee: string; auditor: string };
+  funded?: boolean;
+  draft?: { draftId: string; agent: string };
+  auditorKey?: { publicHex: string; secretHex: string };
+  reg?: { auditorId: number; tx: string };
+  created?: { token: string; policy: string; fromLedger: number };
+  companyName?: string;
+  wsId?: string;
+  doneSteps: QuickStepId[];
+  faucetTx?: string;
+  invite?: string;
+  accepted?: boolean;
+  approved?: boolean;
+  onPayroll?: boolean;
+  run?: { runId: string; itemId: string };
+  payTx?: string;
+  auditorInvite?: string;
+  finishedAt?: number;
+}
+
+const KEY = "ledgerline:quickdemo";
+export function loadQuickState(): QuickState | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) ?? "null") as QuickState | null;
+    return s?.v === 1 ? s : null;
+  } catch {
+    return null;
+  }
+}
+const saveState = (s: QuickState) => localStorage.setItem(KEY, JSON.stringify(s));
+export const clearQuickState = () => localStorage.removeItem(KEY);
+
+const SALARY = "250";
+const TREASURY = "1000";
+
+/** The API as one demo person, with their own token (never the app's session). Re-signs in once on 401. */
+async function as<T>(id: DemoIdentity, path: string, body?: unknown, method?: string): Promise<T> {
+  const send = async (token: string | null) => {
+    const res = await fetch(path, {
+      method: method ?? (body === undefined ? "GET" : "POST"),
+      headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await res.text();
+    const data = text ? JSON.parse(text) : null;
+    return { res, data };
+  };
+  let { res, data } = await send(loadToken(id.publicKey) ?? (await signIn(id)));
+  if (res.status === 401) ({ res, data } = await send(await signIn(id)));
+  if (!res.ok) throw new ApiError(data?.error ?? `${res.status} ${res.statusText}`, res.status);
+  return data as T;
+}
+
+async function signIn(id: DemoIdentity): Promise<string> {
+  const post = async <T,>(path: string, body: unknown): Promise<T> => {
+    const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(data?.error ?? `${res.status} ${res.statusText}`, res.status);
+    return data as T;
+  };
+  const ch = await post<{ message: string }>("/api/auth/challenge", { address: id.publicKey });
+  const r = await post<{ token: string }>("/api/auth/verify", { address: id.publicKey, signature: await signMessage(id, ch.message), displayName: id.name });
+  saveToken(id.publicKey, r.token);
+  return r.token;
+}
+
+const demoId = (pk: string | undefined): DemoIdentity => {
+  const id = listIdentities().find((i) => i.publicKey === pk);
+  if (!id || id.kind !== "demo") throw new Error("A demo person this setup made is no longer in this browser. Choose Start over.");
+  return id;
+};
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+
+/** The person's confidential wallet, built exactly as session.tsx builds it, so the app later reads the same local state. */
+function walletOf(id: DemoIdentity, ws: WorkspaceInfo): ConfidentialWallet {
+  return new ConfidentialWallet({
+    workspace: ws.contracts,
+    deployments: ws.deployments,
+    provers: browserProvers,
+    fromLedger: ws.fromLedger,
+    store: new LocalStorageStore(`ledgerline:state:${ws.contracts.token}:`),
+    secret: id.secret,
+  });
+}
+
+/** Run (or resume) the whole setup. Resolves with the owner's public key and the company id. */
+export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ ownerPk: string; wsId: string }> {
+  const st: QuickState = loadQuickState() ?? { v: 1, doneSteps: [] };
+  const save = () => saveState(st);
+  save();
+
+  const step = async (id: QuickStepId, fn: (tx: (label: string, hash: string | null | undefined) => void) => Promise<string | void>) => {
+    if (st.doneSteps.includes(id)) {
+      emit({ kind: "done", step: id });
+      return;
+    }
+    emit({ kind: "start", step: id });
+    try {
+      const detail = await fn((label, hash) => {
+        if (hash) emit({ kind: "tx", step: id, label, tx: hash });
+      });
+      st.doneSteps.push(id);
+      save();
+      emit({ kind: "done", step: id, detail: detail || undefined });
+    } catch (e) {
+      save();
+      throw new QuickDemoError(id, e);
+    }
+  };
+
+  if (!globalThis.crossOriginIsolated)
+    throw new QuickDemoError("people", new Error("This tab can't make proofs because it isn't cross-origin isolated. Reload the page; if that doesn't help, use a recent Chrome, Edge, Firefox or Safari."));
+
+  // 1. People: three demo identities in this browser, signed in; the two who hold funds get test XLM.
+  await step("people", async () => {
+    st.ownerPk ??= createIdentity("Olivia (demo owner)").publicKey;
+    st.employeePk ??= createIdentity("Ana (demo employee)").publicKey;
+    st.auditorPk ??= createIdentity("Avery (demo auditor)").publicKey;
+    save();
+    if (!st.users) {
+      const me = async (pk: string) => (await as<{ user: { id: string } }>(demoId(pk), "/api/me")).user.id;
+      st.users = { owner: await me(st.ownerPk), employee: await me(st.employeePk), auditor: await me(st.auditorPk) };
+      save();
+    }
+    if (!st.funded) {
+      await Promise.all([friendbotFund(st.ownerPk, TESTNET), friendbotFund(st.employeePk, TESTNET)]);
+      st.funded = true;
+    }
+  });
+  const owner = demoId(st.ownerPk);
+  const ana = demoId(st.employeePk);
+  const avery = demoId(st.auditorPk);
+
+  // 2. Company: as on Create a company (pages/onboarding.tsx CreateWorkspace).
+  await step("company", async (tx) => {
+    const { deployments } = await as<{ deployments: Deployments }>(owner, "/api/chain/config");
+    const draft = (st.draft ??= await as<{ draftId: string; agent: string }>(owner, "/api/workspaces/draft", undefined, "POST"));
+    save();
+    if (!st.auditorKey) {
+      const k = generateAuditorKey();
+      st.auditorKey = { publicHex: toHex(k.publicKey), secretHex: k.secret.toString(16) };
+      save();
+    }
+    if (!st.reg) {
+      st.reg = await as<{ auditorId: number; tx: string }>(owner, "/api/chain/auditor-keys", { publicKeyHex: st.auditorKey.publicHex });
+      save();
+    }
+    tx("Auditor key", st.reg.tx);
+    if (!st.created) {
+      const c = await createWorkspaceToken(deployments, identitySigner(owner), st.reg.auditorId, TESTNET, draft.agent);
+      st.created = { token: c.token, policy: c.policy, fromLedger: c.fromLedger };
+      save();
+    }
+    st.companyName ??= `Test company · ${owner.publicKey.slice(-4)}`;
+    if (!st.wsId) {
+      const ws = await as<{ id: string }>(owner, "/api/workspaces", {
+        draftId: draft.draftId,
+        name: st.companyName,
+        token: st.created.token,
+        policy: st.created.policy,
+        auditorId: st.reg.auditorId,
+        fromLedger: st.created.fromLedger,
+      });
+      st.wsId = ws.id;
+      save();
+    }
+    saveAuditorSecret(owner.publicKey, st.wsId, st.auditorKey.secretHex);
+    return `${st.companyName}, token ${st.created.token.slice(0, 4)}…${st.created.token.slice(-4)}`;
+  });
+  const wsId = st.wsId!;
+  const ws = await as<WorkspaceInfo>(owner, `/api/workspaces/${wsId}`);
+  const ownerWallet = walletOf(owner, ws);
+  const anaWallet = walletOf(ana, ws);
+
+  /** As on Set up your wallet (WalletSetup): trustline, allowlist (the server's agent), registration proof here, confirm. */
+  const setUp = async (who: DemoIdentity, w: ConfidentialWallet, tx: (label: string, hash: string | null | undefined) => void) => {
+    tx("Trustline", await w.ensureTrustline());
+    tx("Allowlist", (await as<{ tx: string | null }>(who, `/api/workspaces/${wsId}/members/me/allowlist`, undefined, "POST")).tx);
+    const reg = await w.register();
+    tx("Registration", reg);
+    await as(who, `/api/workspaces/${wsId}/members/me/registered`, { tx: reg });
+  };
+
+  // 3. The owner's wallet.
+  await step("owner-wallet", (tx) => setUp(owner, ownerWallet, tx));
+
+  // 4. Treasury: as on Treasury, Add funds (faucet, then into the private balance).
+  await step("treasury", async (tx) => {
+    const need = parseAmount(TREASURY);
+    const b = await ownerWallet.balances();
+    if (b.spendable + b.receiving >= parseAmount(SALARY)) return "already funded";
+    if (!st.faucetTx && (b.publicBalance ?? 0n) < need) {
+      st.faucetTx = (await as<{ tx: string }>(owner, "/api/chain/faucet", { address: owner.publicKey, amount: TREASURY })).tx;
+      save();
+    }
+    tx("Faucet", st.faucetTx);
+    // Horizon trails the ledger by a few seconds, and deposit() reads the public balance from it.
+    let pub = 0n;
+    for (let i = 0; i < 15; i++) {
+      pub = (await ownerWallet.publicBalance()) ?? 0n;
+      if (pub >= need) break;
+      await sleep(2000);
+    }
+    if (pub <= 0n) throw new Error("The test dollars haven't shown up in Olivia's public balance yet. Wait a few seconds and choose Retry.");
+    const r = await ownerWallet.deposit(pub < need ? pub : need);
+    tx("Deposit", r.depositTx);
+    tx("Merge", r.mergeTx);
+  });
+
+  // 5. Ana joins: invite, accept, the owner approves her exact address (as on Team), then a pay record.
+  await step("invite", async () => {
+    st.invite ??= (await as<{ code: string }>(owner, `/api/workspaces/${wsId}/invites`, { role: "employee", label: ana.name })).code;
+    save();
+    if (!st.accepted) {
+      await as(ana, `/api/invites/${st.invite}/accept`, undefined, "POST");
+      st.accepted = true;
+      save();
+    }
+    if (!st.approved) {
+      await as(owner, `/api/workspaces/${wsId}/members/${st.users!.employee}/approve`, { address: ana.publicKey });
+      st.approved = true;
+      save();
+    }
+    if (!st.onPayroll) {
+      try {
+        await as(owner, `/api/workspaces/${wsId}/employees`, { userId: st.users!.employee, title: "Designer", salary: SALARY, payFrequency: "monthly" });
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 409)) throw e; // already on payroll
+      }
+      st.onPayroll = true;
+      save();
+    }
+  });
+
+  // 6. Ana's wallet.
+  await step("ana-wallet", (tx) => setUp(ana, anaWallet, tx));
+
+  // 7. One private payment, through payroll so it shows in the app (owner-signed, as on Payroll).
+  await step("pay", async (tx) => {
+    if (!st.run) {
+      const month = new Date().toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+      const run = await as<{ id: string; items: { id: string }[] }>(owner, `/api/workspaces/${wsId}/payroll/runs`, { periodLabel: `${month} (test)` });
+      st.run = { runId: run.id, itemId: run.items[0]!.id };
+      save();
+    }
+    const base = `/api/workspaces/${wsId}/payroll/runs/${st.run.runId}/items/${st.run.itemId}`;
+    if (!st.payTx) {
+      try {
+        await as(owner, `${base}/start`, undefined, "POST");
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 409)) throw e;
+        const run = await as<{ items: { id: string; status: string }[] }>(owner, `/api/workspaces/${wsId}/payroll/runs/${st.run.runId}`);
+        const status = run.items.find((i) => i.id === st.run!.itemId)?.status;
+        if (status === "paid") return "already paid";
+        // 'paying' from an attempt that never sent anything (no hash was kept): set it aside, then claim it again.
+        await as(owner, `${base}/result`, { error: "interrupted before sending; retried" });
+        await as(owner, `${base}/start`, undefined, "POST");
+      }
+      try {
+        st.payTx = await ownerWallet.pay(ana.publicKey, parseAmount(SALARY));
+      } catch (e) {
+        // Sent, outcome unknown: keep the hash and let the server check it on chain, as Payroll does. Never pay twice.
+        const sent = /\b[0-9a-f]{64}\b/.exec(e instanceof Error ? e.message : String(e))?.[0];
+        if (!sent) {
+          // Nothing reached the chain, so the payslip can safely be paid again on Retry.
+          await as(owner, `${base}/result`, { error: String((e as Error).message).slice(0, 300) }).catch(() => {});
+          throw e;
+        }
+        st.payTx = sent;
+      }
+      save();
+    }
+    tx("Private payment", st.payTx);
+    // Recorded and checked on chain by the server; Horizon/RPC may lag, so retry a few times. Never pay again once a hash exists.
+    let last: unknown = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (attempt) await sleep(2000 * attempt);
+      try {
+        await as(owner, `${base}/result`, { tx: st.payTx });
+        return;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409 && /item is paid/i.test(e.message)) return;
+        last = e;
+      }
+    }
+    throw last;
+  });
+
+  // 8. The auditor: an auditor invite; the key travels as on the invite link (#k=), straight into Avery's storage here.
+  await step("auditor", async () => {
+    st.auditorInvite ??= (await as<{ code: string }>(owner, `/api/workspaces/${wsId}/invites`, { role: "auditor", label: avery.name })).code;
+    save();
+    await as(avery, `/api/invites/${st.auditorInvite}/accept`, undefined, "POST");
+    saveAuditorSecret(avery.publicKey, wsId, st.auditorKey!.secretHex);
+  });
+
+  st.finishedAt ??= Date.now();
+  save();
+  return { ownerPk: owner.publicKey, wsId };
+}

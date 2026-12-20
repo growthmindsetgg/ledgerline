@@ -17,7 +17,7 @@ const { appendAudit, verifyAudit } = await import("./audit.ts");
 const { extractWithRules, extractReceipt, setExtractionClient } = await import("./extract.ts");
 const { textPdf } = await import("./pdf.ts");
 /** A receipt as a digital PDF (text layer = the given text): typed .txt uploads no longer count as receipt files. */
-const pdfFile = (text: string, name = "receipt.pdf") => new File([textPdf(text.split("\n"))], name.replace(/\.txt$/, ".pdf"), { type: "application/pdf" });
+const pdfFile = (text: string, name = "receipt.pdf") => new File([new Uint8Array(textPdf(text.split("\n")))], name.replace(/\.txt$/, ".pdf"), { type: "application/pdf" });
 const { encrypt } = await import("./crypto.ts");
 const { useLeases, withLock } = await import("./chain.ts");
 const { recoverInterruptedPayments } = await import("./routes/payroll.ts");
@@ -754,4 +754,50 @@ test("admin: the invoice check is owner-only, writes nothing and matches the com
   assert.equal(out.cases.filter((k) => k.verdict === "PASS").length, 28);
   assert.ok(out.cases.every((k) => k.text?.includes("SPECIMEN")));
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM expenses").get() as { n: number }).n, before);
+});
+
+const { takeFaucetSlot, returnFaucetSlot, hashIp, FAUCET_PER_IP_PER_HOUR } = await import("./routes/chain.ts");
+
+test("faucet: a per-IP hourly limit stops fresh throwaway keys; other IPs and the next hour are unaffected", () => {
+  const ip = hashIp("198.51.100.7");
+  const other = hashIp("198.51.100.8");
+  const t = Date.UTC(2026, 11, 20, 10, 5);
+  for (let i = 0; i < FAUCET_PER_IP_PER_HOUR; i++) assert.equal(takeFaucetSlot(db, ip, t).ok, true, `call ${i + 1}`);
+  const refused = takeFaucetSlot(db, ip, t + 60_000);
+  assert.equal(refused.ok, false);
+  assert.equal(!refused.ok && refused.retryAt, Date.UTC(2026, 11, 20, 11, 0));
+  assert.equal(takeFaucetSlot(db, other, t).ok, true);
+  // A call refused before any chain work (the address cooldown) gives its slot back.
+  returnFaucetSlot(db, ip, t);
+  assert.equal(takeFaucetSlot(db, ip, t).ok, true);
+  assert.equal(takeFaucetSlot(db, ip, t).ok, false);
+  // The next hour starts fresh, and old windows are pruned.
+  assert.equal(takeFaucetSlot(db, ip, Date.UTC(2026, 11, 20, 11, 1)).ok, true);
+  takeFaucetSlot(db, ip, Date.UTC(2026, 11, 20, 13, 0));
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM faucet_ip_windows WHERE window_start < ?").get(Date.UTC(2026, 11, 20, 12, 0)) as { n: number }).n, 0);
+  // Only a keyed hash is stored, never the address itself.
+  assert.match(ip, /^[0-9a-f]{64}$/);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM faucet_ip_windows WHERE ip_hash LIKE '%198.51%'").get() as { n: number }).n, 0);
+});
+
+test("faucet route: refuses with 429 and a clear message once the caller's IP is at its limit (before any chain call)", async () => {
+  const ip = "203.0.113.9";
+  const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+  db.prepare("INSERT INTO faucet_ip_windows (ip_hash, window_start, calls) VALUES (?, ?, ?)").run(hashIp(ip), hour, FAUCET_PER_IP_PER_HOUR);
+  const res = await app.request("/api/chain/faucet", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-forwarded-for": `${ip}, 10.0.0.1` },
+    body: JSON.stringify({ address: Keypair.random().publicKey(), amount: "100" }),
+  });
+  assert.equal(res.status, 429);
+  assert.ok(Number(res.headers.get("retry-after")) > 0);
+  const { error } = (await res.json()) as { error: string };
+  assert.match(error, /30 requests an hour from one network.*Try again in \d+ minutes?\./);
+  // x-real-ip is used when there is no x-forwarded-for.
+  const res2 = await app.request("/api/chain/faucet", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-real-ip": ip },
+    body: JSON.stringify({ address: Keypair.random().publicKey(), amount: "100" }),
+  });
+  assert.equal(res2.status, 429);
 });

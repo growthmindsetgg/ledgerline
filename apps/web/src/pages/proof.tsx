@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 import { CONTRACTS, DOCS, Ext, RUN_TOKEN, explorerContract, linkCls } from "../components/landing/evidence";
 import { AuditLogShot, AuditorShot, ExpenseShot, OffboardShot, PayrollShot } from "../components/landing/feature-shots";
 import { HeroLedger } from "../components/landing/hero-ledger";
-import { Site, btnPrimary } from "../components/landing/site";
+import { Site, btnSecondary } from "../components/landing/site";
+import { LiveTest } from "../components/live-test";
 
 /**
  * /proof: the on-chain evidence behind the product. Every figure and hash is
@@ -27,6 +28,14 @@ export function Proof() {
             <Ext href={DOCS.security}>Read the key model</Ext>
           </Fact>
         </ul>
+
+        <Block title="Watch it run" id="watch-it-run">
+          <p className="mb-4 max-w-[62ch] text-ink-soft">
+            Don't take the run above on trust: run the same scenario yourself, now, on Stellar testnet. Every transaction appears with a link to the public explorer as
+            it lands.
+          </p>
+          <LiveTest cta="Run a live test on Stellar testnet (about 2 minutes, throwaway test accounts)" />
+        </Block>
 
         <Block title="The same payments, two views">
           <div className="max-w-[40rem]"><HeroLedger /></div>
@@ -89,7 +98,7 @@ export function Proof() {
           <dl className="m-0 max-w-[70ch] divide-y divide-rule border-y border-rule text-[0.95rem]">
             <Qa q="Is any of this real money?">No. Stellar testnet and tUSDC, a test dollar we issue.</Qa>
             <Qa q="Has it been audited?">No. It is a hackathon build, and the confidential token contracts are developer previews.</Qa>
-            <Qa q="How do I check it myself?">Clone the repository and run <code>pnpm judge</code>. It exits non-zero if any step fails or any expected refusal gets through.</Qa>
+            <Qa q="How do I check it myself?">Press <a href="#watch-it-run" className={linkCls}>Run a live test</a> above, or clone the repository and run <code>pnpm judge</code>. It exits non-zero if any step fails or any expected refusal gets through.</Qa>
           </dl>
         </Block>
 
@@ -98,12 +107,11 @@ export function Proof() {
             The demo runs the real flow on testnet: you create a company, pay people and audit the books, playing each person in this browser. No wallet needed.
           </p>
           <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3">
-            <Link to="/demo" className={btnPrimary}>Try the demo</Link>
-            <Link to="/admin" className={`inline-flex min-h-11 items-center ${linkCls}`}>Run the testnet self-test</Link>
+            <Link to="/demo" className={btnSecondary}>Try the demo</Link>
+            <Link to="/docs" className={`inline-flex min-h-11 items-center ${linkCls}`}>How it works</Link>
           </div>
           <p className="mt-3 max-w-[60ch] text-sm text-ink-soft">
-            The self-test creates a throwaway company on testnet and runs registration, a deposit, a private payment and a withdrawal, with every proof made in
-            your tab, then decrypts the history as the auditor. It takes about two minutes. It lives on the Admin page with the other testing tools, for company owners: make a demo company to reach it.
+            On the demo page, "Set up a test company for me" builds a funded test company with one private payment already made, then signs you in as its owner.
           </p>
         </Block>
       </div>
@@ -111,9 +119,9 @@ export function Proof() {
   );
 }
 
-function Block({ title, children }: { title: string; children: ReactNode }) {
+function Block({ title, id, children }: { title: string; id?: string; children: ReactNode }) {
   return (
-    <section className="mt-16">
+    <section id={id} className="mt-16 scroll-mt-20">
       <h2 className="mb-5 text-[1.35rem] font-semibold tracking-[-0.02em]">{title}</h2>
       {children}
     </section>
