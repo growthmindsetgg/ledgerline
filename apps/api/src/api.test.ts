@@ -17,7 +17,7 @@ const { appendAudit, verifyAudit } = await import("./audit.ts");
 const { extractWithRules, extractReceipt, setExtractionClient } = await import("./extract.ts");
 const { textPdf } = await import("./pdf.ts");
 /** A receipt as a digital PDF (text layer = the given text): typed .txt uploads no longer count as receipt files. */
-const pdfFile = (text: string, name = "receipt.pdf") => new File([textPdf(text.split("\n"))], name.replace(/\.txt$/, ".pdf"), { type: "application/pdf" });
+const pdfFile = (text: string, name = "receipt.pdf") => new File([new Uint8Array(textPdf(text.split("\n")))], name.replace(/\.txt$/, ".pdf"), { type: "application/pdf" });
 const { encrypt } = await import("./crypto.ts");
 const { useLeases, withLock } = await import("./chain.ts");
 const { recoverInterruptedPayments } = await import("./routes/payroll.ts");
