@@ -46,7 +46,7 @@ const STEPS: {
             Name your company (for example <b>Northwind Studio</b>) and choose <b>Create company</b>.
           </>
         )}{" "}
-        Then set up your wallet: choose <b>Set up wallet</b> if it doesn't start by itself, and keep this tab open while the proof is made.
+        Your wallet is then set up in the same run, with no extra click: keep this tab open while the proof is made.
       </>
     ),
   },

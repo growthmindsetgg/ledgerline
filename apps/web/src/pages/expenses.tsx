@@ -36,6 +36,7 @@ import {
   useLoad,
   useToast,
 } from "../components/ui";
+import { PROOF_WHY } from "../lib/proof-text";
 import { api } from "../lib/api";
 import { can, useSession } from "../lib/session";
 
@@ -734,8 +735,8 @@ function ExpenseRow({
                 {payDirect.busy && (
                   <p role="status" className="text-xs text-ink-soft">
                     {identity?.kind === "wallet"
-                      ? "Approve in your wallet when it asks (up to 2 times: a merge of received funds, then the payment). Waiting for the ledger after each. A private proof is made in this browser along the way."
-                      : "Sending up to 2 transactions with the demo key (a merge of received funds, then the payment) and waiting for the ledger. A private proof is made in this browser along the way."}
+                      ? "Approve in your wallet when it asks (up to 2 times: a merge of received funds, then the payment). Waiting for the ledger after each. " + PROOF_WHY.payment
+                      : "Sending up to 2 transactions with the demo key (a merge of received funds, then the payment) and waiting for the ledger. " + PROOF_WHY.payment}
                   </p>
                 )}
                 {err && <Notice tone="error">{err}</Notice>}
