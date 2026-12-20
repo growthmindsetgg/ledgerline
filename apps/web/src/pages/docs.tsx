@@ -383,13 +383,14 @@ function Start() {
           plain={
             <>
               You need either a Stellar wallet set to Testnet, or nothing at all: a <b>demo account</b> creates a test key in your browser, and the guided demo
-              walks you through every role in one browser.
+              walks you through every role in one browser. In a hurry? <b>Set up a test company for me</b> on the demo page builds a funded test company with
+              an owner, an employee and an auditor, and pays the employee once, in about two minutes.
             </>
           }
           tech={
             <>
               Wallet accounts sign in through the Stellar Wallets Kit and need a wallet that signs SEP-53 messages. Demo accounts keep a fresh testnet key in{" "}
-              <code>localStorage</code> so one browser can play every role. Creating a company with a wallet takes up to six approvals.
+              <code>localStorage</code> so one browser can play every role. Creating a company with a wallet takes up to six approvals. The one-click test company runs the same calls with three fresh demo keys.
             </>
           }
         />
@@ -397,7 +398,7 @@ function Start() {
       <Figure
         caption={
           <Say
-            plain="Five steps from nothing to a company that can pay people. Steps 2 and 3 happen on Stellar; your browser does the heavy lifting."
+            plain="Five steps from nothing to a company that can pay people. Steps 2 and 3 run as one, in about a minute, on Stellar; your browser does the heavy lifting."
             tech="Steps 2 to 4 are on-chain transactions signed in the browser. Registration needs a proof (about 10 s); the auditor key never reaches the server."
           />
         }
@@ -705,8 +706,8 @@ function Testing() {
     <Section id="testing" title="Testing tools">
       <P>
         <Say
-          plain="Company owners get an Admin page with tools to see the app working for themselves."
-          tech="/admin is owner-only (requireMember('owner')). Neither tool changes the company's payroll, claims or balances."
+          plain="Anyone can watch the whole money flow run on the proof page, without signing in. Company owners also get an Admin page with the invoice checks."
+          tech="The live test runs on /proof for anyone and on /admin for owners; the invoice checks are owner-only (requireMember('owner')). Neither changes a company's payroll, claims or balances. The test-dollar faucet is limited per network (30 calls an hour, stored as a keyed hash of the IP)."
         />
       </P>
       <div className="grid gap-3 @3xl:grid-cols-3">
@@ -716,16 +717,16 @@ function Testing() {
             tech="scripts/test-invoices through the real extractor (AI off: PDFs by text layer) and the real policy engine; 28 of 28 as expected."
           />
         </Box>
-        <Box title="Testnet self-test">
+        <Box title="Live test on testnet">
           <Say
-            plain="Creates a throwaway company on Stellar testnet and runs sign-up, a deposit, a private payment and a withdrawal, then reads it back as the auditor. About two minutes."
-            tech="Every proof made in the browser; about 106 s measured on the live site. Uses throwaway keys."
+            plain="Creates a throwaway company on Stellar testnet and runs sign-up, a deposit, a private payment and a withdrawal, then reads it back as the auditor. About two minutes, with a link to every transaction as it lands."
+            tech="Every proof made in the browser; about 2 minutes measured. Uses throwaway keys; open on /proof without an account."
           />
         </Box>
         <Box title="Guides">
           <Say
-            plain="The welcome tour explains each part of the app. The guided demo walks through a full payroll and expense run, playing owner and employee."
-            tech="Welcome tour per role; guided demo with copyable specimen receipts and identity switching between demo accounts."
+            plain="The quick tour (three cards, from the top bar) explains your view and what stays private. The guided demo walks through a full payroll and expense run, playing owner and employee, and ticks each step off when it sees it done."
+            tech="Tour per role, opened on request; guided demo with 11 steps checked against live data, copyable specimen receipts and identity switching between demo accounts."
           />
         </Box>
       </div>
