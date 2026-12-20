@@ -349,7 +349,7 @@ function policyHint(p: Policy | undefined) {
 
 const EMPTY_FORM = { vendor: "", amount: "", date: "", category: "other", description: "" };
 
-function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: boolean; onClose: () => void; onSubmitted: () => void; onDone: () => Promise<void> }) {
+export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: boolean; onClose: () => void; onSubmitted: () => void; onDone: () => Promise<void> }) {
   const { workspace } = useSession();
   const toast = useToast();
   const [file, setFile] = useState<File | null>(null);

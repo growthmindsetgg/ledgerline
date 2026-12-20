@@ -182,11 +182,50 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-warn) 22%, transparent);
 }
 
+/* ---------- Choice cards and keys built on radio buttons ----------
+ * Unscoped: the sign-in page sits outside .shell. These are unlayered, so on these elements they
+ * replace .surface's border colours and the focus ring that a hidden radio can't show itself.
+ */
+
+/* Sign-in "Log in as" cards: the chosen plate is edged in brass and its check shows. */
+.entry-card {
+  transition:
+    border-color 120ms var(--press-ease),
+    box-shadow 140ms var(--press-ease),
+    transform 140ms var(--press-ease);
+  -webkit-tap-highlight-color: transparent;
+}
+.entry-card:has(input:checked) {
+  border-color: var(--color-intaglio);
+  box-shadow:
+    inset 0 0 0 1px var(--color-intaglio),
+    var(--surface-shadow);
+}
+.entry-card:active {
+  transform: translateY(1px);
+  transition-duration: 90ms;
+}
+.entry-card .entry-check {
+  color: var(--color-intaglio);
+  visibility: hidden;
+}
+.entry-card:has(input:checked) .entry-check {
+  visibility: visible;
+}
+
+/* A hidden radio's focus ring, drawn on the card or key that labels it. */
+.entry-card:has(input:focus-visible),
+.choice-key:has(input:focus-visible) {
+  outline: 2px solid var(--color-intaglio);
+  outline-offset: 2px;
+}
+
 /* ---------- Reduced motion, forced colours ---------- */
 
 @media (prefers-reduced-motion: reduce) {
   .shell .shell-press:active,
-  .shell .shell-row:active {
+  .shell .shell-row:active,
+  .entry-card:active {
     transform: none;
   }
 }
@@ -201,5 +240,10 @@
   .shell .shell-row:is(:hover, [aria-expanded="true"]),
   .shell .shell-press:is(:hover, [aria-expanded="true"]) {
     border-color: Highlight;
+  }
+  .entry-card:has(input:checked),
+  .choice-key:has(input:checked) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

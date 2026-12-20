@@ -83,3 +83,12 @@ export const saveToken = (pk: string, t: string | null) => (t ? localStorage.set
 const auditorKey = (pk: string, ws: string) => `ledgerline:auditor:${pk}:${ws}`;
 export const loadAuditorSecret = (pk: string, ws: string) => localStorage.getItem(auditorKey(pk, ws));
 export const saveAuditorSecret = (pk: string, ws: string, hex: string) => localStorage.setItem(auditorKey(pk, ws), hex);
+
+/**
+ * Which way someone came in on this device: as a company (create or open one) or as an
+ * employee (join with an invite). Only routes the first screens; roles still come from memberships.
+ */
+export type EntryIntent = "company" | "employee";
+const INTENT = "ledgerline:intent";
+export const loadIntent = (): EntryIntent => (localStorage.getItem(INTENT) === "employee" ? "employee" : "company");
+export const saveIntent = (i: EntryIntent) => localStorage.setItem(INTENT, i);

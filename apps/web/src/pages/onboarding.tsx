@@ -1,15 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, KeyRound, Lock, ShieldCheck } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Building2, Check, KeyRound, Lock, ShieldCheck, UserRound } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { TESTNET, createWorkspaceToken, friendbotFund, generateAuditorKey, type Deployments } from "@ledgerline/core";
 import { Wordmark } from "../components/brand";
 import { ThemeToggle } from "../components/theme-toggle";
 import { DemoAccountForm, WalletPicker } from "../components/connect";
-import { Button, Field, Info, Initials, Input, Notice, PageHeader, TxLink, shortAddr, useAction } from "../components/ui";
-import { api } from "../lib/api";
+import { Button, Field, Info, Initials, Input, Notice, PageHeader, TxLink, sentence, shortAddr, useAction } from "../components/ui";
+import { ApiError, api } from "../lib/api";
 import { TwoViews } from "./landing";
-import { addWalletIdentity, createIdentity, identitySigner, listIdentities, removeIdentity, saveAuditorSecret } from "../lib/identity";
-import { useSession } from "../lib/session";
+import { addWalletIdentity, createIdentity, identitySigner, listIdentities, removeIdentity, saveAuditorSecret, saveIntent, type EntryIntent } from "../lib/identity";
+import { useSession, type Membership } from "../lib/session";
 
 /**
  * Sign in. `/start` is the default and is wallet-first; `/demo` is the separate
@@ -17,21 +17,36 @@ import { useSession } from "../lib/session";
  * the same kind are listed first.
  */
 export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
-  const { switchIdentity } = useSession();
+  const { switchIdentity, openWorkspace } = useSession();
   const nav = useNavigate();
   const [search] = useSearchParams();
   const demo = mode === "demo";
   const [ids, setIds] = useState(listIdentities());
+  // Company is the default, so the landing page's two buttons (and DEMO.md step 1) work unchanged.
+  const [intent, setIntent] = useState<EntryIntent>(search.get("as") === "employee" ? "employee" : "company");
   const [guided, setGuided] = useState(demo && search.get("guided") !== "0");
   const [pending, setPending] = useState<{ address: string; walletId: string; walletName: string } | null>(null);
-  const pick = useAction((pk: string) => switchIdentity(pk));
   const mine = ids.filter((i) => (demo ? i.kind === "demo" : i.kind === "wallet"));
 
+  /** After sign-in, open the side of Ledgerline that was chosen: a company this person runs, or one they work for. */
+  const land = async (ms: Membership[]) => {
+    const match = intent === "employee" ? ms.find((m) => m.role === "employee") : ms.find((m) => m.role === "owner" || m.role === "manager");
+    if (match) {
+      await openWorkspace(match.workspace_id);
+      nav("/");
+    } else if (intent === "employee") nav("/join");
+    else nav(ms.length ? "/new" : "/");
+  };
+  const signIn = async (pk: string) => {
+    saveIntent(intent);
+    await land(await switchIdentity(pk));
+  };
+  const pick = useAction(signIn);
+
   const enter = async (pk: string) => {
-    if (demo && guided) localStorage.setItem("ledgerline.guided", "1");
+    if (demo && guided && intent === "company") localStorage.setItem("ledgerline.guided", "1");
     if (!demo) localStorage.removeItem("ledgerline.guided");
-    await switchIdentity(pk);
-    nav("/");
+    await signIn(pk);
   };
 
   return (
@@ -56,13 +71,15 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
           {demo ? "No wallet needed." : "Connect a Stellar wallet set to Testnet. Creating a company takes up to six approvals in your wallet; joining one, up to five."}
         </p>
 
+        <EntryChoice value={intent} onChange={setIntent} />
+
         {mine.length > 0 && !pending && (
           <section className="mt-8" aria-labelledby="continue-h">
             <h2 id="continue-h" className="text-sm font-medium text-ink-soft">Continue as</h2>
             <ul className="surface mt-2 divide-y divide-rule overflow-hidden rounded-[14px]">
               {mine.map((i) => (
                 <li key={i.publicKey} className="flex items-center justify-between gap-3 px-3 transition-colors duration-[120ms] hover:bg-lift">
-                  <button className="flex min-h-14 flex-1 items-center gap-3 text-left" onClick={() => pick.run(i.publicKey).then(() => nav("/"))} disabled={pick.busy}>
+                  <button className="flex min-h-14 flex-1 items-center gap-3 text-left" onClick={() => void pick.run(i.publicKey)} disabled={pick.busy}>
                     <Initials name={i.name} size={32} />
                     <span className="font-medium">{i.name}</span>
                     <span className="text-sm text-ink-faint tabular-nums">{shortAddr(i.publicKey)}</span>
@@ -100,10 +117,17 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
                   await enter(id.publicKey);
                 }}
               />
-              <label className="mt-4 flex min-h-11 cursor-pointer items-center gap-3 text-sm">
-                <input type="checkbox" className="size-4" checked={guided} onChange={(e) => setGuided(e.target.checked)} />
-                Show the guided demo
-              </label>
+              {intent === "company" ? (
+                <label className="mt-4 flex min-h-11 cursor-pointer items-center gap-3 text-sm">
+                  <input type="checkbox" className="size-4" checked={guided} onChange={(e) => setGuided(e.target.checked)} />
+                  Show the guided demo
+                </label>
+              ) : (
+                <p className="mt-4 text-sm text-ink-soft">
+                  Trying Ledgerline on your own? Choose <span className="font-medium text-ink">Login as Company</span>: the guided demo has you add a team member and then
+                  act as them, so you see both sides.
+                </p>
+              )}
             </div>
           ) : pending ? (
             <div className="surface rounded-[14px] p-5">
@@ -150,6 +174,41 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
           )}
         </p>
     </AuthFrame>
+  );
+}
+
+const ENTRY: { id: EntryIntent; title: string; body: string; icon: typeof Building2 }[] = [
+  { id: "company", title: "Login as Company", body: "Run payroll, pay expense claims and add your team.", icon: Building2 },
+  { id: "employee", title: "Login as Employee", body: "See your pay, upload invoices and move your money. Join with an invite.", icon: UserRound },
+];
+
+/** The first choice on sign-in: two cards backed by real radio buttons (arrow keys move between them). */
+function EntryChoice({ value, onChange }: { value: EntryIntent; onChange: (v: EntryIntent) => void }) {
+  const name = useId();
+  return (
+    <fieldset className="mt-8">
+      <legend className="text-sm font-medium text-ink-soft">How are you using Ledgerline?</legend>
+      <div className="mt-2 grid gap-2.5 sm:grid-cols-2">
+        {ENTRY.map((o) => (
+          <label key={o.id} className="entry-card surface flex cursor-pointer gap-3 rounded-[14px] p-4">
+            <input type="radio" name={name} value={o.id} checked={value === o.id} onChange={() => onChange(o.id)} className="sr-only" />
+            <span className="key-tile grid size-9 shrink-0 place-items-center rounded-[10px] border bg-card text-ink-soft" aria-hidden>
+              <o.icon className="size-4" strokeWidth={1.6} />
+            </span>
+            <span className="min-w-0">
+              <span className="flex items-center gap-2 text-[15px] font-medium text-ink">
+                {o.title}
+                <Check className="entry-check size-4 shrink-0" strokeWidth={2.25} aria-hidden />
+              </span>
+              <span className="mt-0.5 block text-[13px] leading-snug text-ink-soft">{o.body}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <p className="mt-2.5 text-[13px] text-ink-soft" aria-live="polite">
+        {value === "company" ? "Next you create your company, or open one you run." : "Next you paste your invite link, or open the company you work for."}
+      </p>
+    </fieldset>
   );
 }
 
@@ -338,6 +397,120 @@ export function CreateWorkspace() {
           </Notice>
         </div>
       )}
+      {!go.busy && !steps.some((s) => s.state !== "todo") && (
+        <p className="mt-8 text-sm text-ink-soft">
+          Joining a company you work for?{" "}
+          <Link to="/join" onClick={() => saveIntent("employee")} className="font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink">
+            Use your invite link
+          </Link>
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** An invite link or bare code as typed or pasted; the auditor key fragment (#k=) is kept so it still reaches Join. */
+export function parseInvite(text: string): { code: string; hash: string } | null {
+  const t = text.trim();
+  if (!t) return null;
+  let path = t;
+  let hash = "";
+  try {
+    const u = new URL(t);
+    path = u.pathname;
+    hash = u.hash;
+  } catch {
+    const i = t.indexOf("#");
+    if (i >= 0) {
+      hash = t.slice(i);
+      path = t.slice(0, i);
+    }
+  }
+  const m = /(?:^|\/)join\/([A-Za-z0-9_-]{6,64})\/?$/.exec(path) ?? /^([A-Za-z0-9_-]{6,64})$/.exec(path);
+  if (!m) return null;
+  return { code: m[1]!, hash: /^#k=[0-9a-fA-F]+$/.test(hash) ? hash : "" };
+}
+
+/**
+ * Employee entry: paste the invite link (or its code) the company sent, or open a company this
+ * person is already in. Accepting goes through the usual invite page, so nothing about joining changes.
+ */
+export function JoinWithCode() {
+  const { identity, memberships, workspace, openWorkspace } = useSession();
+  const nav = useNavigate();
+  const [text, setText] = useState("");
+  const [tried, setTried] = useState(false);
+  const parsed = parseInvite(text);
+  const fieldError = tried && !parsed ? (text.trim() ? "That isn't an invite link or code. Paste the whole link you were sent." : "Paste your invite link or code.") : null;
+  const go = useAction(async () => {
+    if (!parsed) return;
+    try {
+      await api(`/api/invites/${parsed.code}`);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) throw new Error("No invite matches that link or code. Check it, or ask your company for a new one.");
+      throw e;
+    }
+    nav(`/join/${parsed.code}${parsed.hash}`);
+  });
+  const open = useAction(async (id: string) => {
+    await openWorkspace(id);
+    nav("/");
+  });
+  if (!identity) return null;
+  return (
+    <div className="max-w-xl">
+      <PageHeader
+        title="Join your company"
+        lede={`Signed in as ${identity.name}. Paste the invite link your company sent you.`}
+        help="Your company adds you from its Team page and sends you a link. Opening it, or pasting it here, adds you to the company; your pay and reimbursements then arrive in your private balance."
+      />
+      <form
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          setTried(true);
+          if (parsed) void go.run();
+        }}
+        className="surface rounded-[14px] p-5"
+      >
+        <Field label="Invite link or code" error={fieldError} hint="It looks like https://…/join/3f9c… An auditor's link also carries a key after #k=; paste it whole.">
+          <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste your invite link" autoComplete="off" spellCheck={false} disabled={go.busy} />
+        </Field>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <Button busy={go.busy}>Continue</Button>
+        </div>
+        {go.error && <div className="mt-4"><Notice tone="error">{go.error}</Notice></div>}
+      </form>
+
+      {memberships.length > 0 && (
+        <section className="mt-8" aria-labelledby="your-companies-h">
+          <h2 id="your-companies-h" className="text-sm font-medium text-ink-soft">Or open a company you're in</h2>
+          <ul className="surface mt-2 divide-y divide-rule overflow-hidden rounded-[14px]">
+            {memberships.map((m) => (
+              <li key={m.workspace_id}>
+                <button
+                  type="button"
+                  disabled={open.busy}
+                  onClick={() => void open.run(m.workspace_id)}
+                  className="flex min-h-14 w-full items-center gap-3 px-3 text-left transition-colors duration-[120ms] hover:bg-lift"
+                >
+                  <Initials name={m.name} size={32} square />
+                  <span className="min-w-0 flex-1 truncate font-medium">{m.name}</span>
+                  <span className="text-sm text-ink-soft">{m.workspace_id === workspace?.id ? `${sentence(m.role)}, open now` : sentence(m.role)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {open.error && <div className="mt-3"><Notice tone="error">{open.error}</Notice></div>}
+        </section>
+      )}
+
+      <p className="mt-8 text-sm text-ink-soft">
+        Running a company instead?{" "}
+        <Link to="/new" onClick={() => saveIntent("company")} className="font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink">
+          Create a company
+        </Link>
+      </p>
     </div>
   );
 }

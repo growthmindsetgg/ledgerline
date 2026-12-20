@@ -5,20 +5,22 @@ import { Mark, Wordmark } from "./components/brand";
 import { DemoGuide } from "./components/demo-guide";
 import { Icon } from "./components/icons";
 import { ThemeToggle } from "./components/theme-toggle";
-import { Button, Info, Notice, Skeleton, buttonCls, fmtDateTime, sentence, shortAddr, useAction } from "./components/ui";
+import { Button, Info, Notice, Skeleton, buttonCls, fmtDateTime, humanError, sentence, shortAddr, useAction, useToast } from "./components/ui";
 import { api } from "./lib/api";
-import { listIdentities } from "./lib/identity";
-import { useSession, type Role } from "./lib/session";
+import { listIdentities, loadIntent, saveIntent, type Identity } from "./lib/identity";
+import { deviceMemberships, useSession, type Membership, type Role } from "./lib/session";
 import "./shell.css";
 // Each page loads its own code on first visit, so the landing page and sign-in do not download the whole app.
 const Audit = lazy(() => import("./pages/audit").then((m) => ({ default: m.Audit })));
 const Expenses = lazy(() => import("./pages/expenses").then((m) => ({ default: m.Expenses })));
 const Home = lazy(() => import("./pages/home").then((m) => ({ default: m.Home })));
+const EmployeeHome = lazy(() => import("./pages/employee").then((m) => ({ default: m.EmployeeHome })));
 const Landing = lazy(() => import("./pages/landing").then((m) => ({ default: m.Landing })));
 const Treasury = lazy(() => import("./pages/money").then((m) => ({ default: m.Treasury })));
 const Wallet = lazy(() => import("./pages/money").then((m) => ({ default: m.Wallet })));
 const CreateWorkspace = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.CreateWorkspace })));
 const Join = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.Join })));
+const JoinWithCode = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.JoinWithCode })));
 const WalletSetup = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.WalletSetup })));
 const Welcome = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.Welcome })));
 const Payroll = lazy(() => import("./pages/payroll").then((m) => ({ default: m.Payroll })));
@@ -42,7 +44,7 @@ const NAV: { to: string; label: string; roles: Role[] }[] = [
   { to: "/treasury", label: "Treasury", roles: ["owner"] },
   { to: "/payroll", label: "Payroll", roles: ["owner", "manager"] },
   { to: "/expenses", label: "Expenses", roles: ["owner", "manager", "employee", "auditor"] },
-  { to: "/people", label: "People", roles: ["owner", "manager", "employee", "auditor"] },
+  { to: "/people", label: "Team", roles: ["owner", "manager", "employee", "auditor"] },
   { to: "/wallet", label: "My wallet", roles: ["manager", "employee"] },
   { to: "/reports", label: "Reports", roles: ["owner", "manager", "auditor"] },
   { to: "/audit", label: "Audit", roles: ["owner", "manager", "auditor"] },
@@ -88,6 +90,7 @@ export function App() {
           <Route path="/" element={<Landing />} />
           <Route path="/start" element={<Welcome />} />
           <Route path="/demo" element={<Welcome mode="demo" />} />
+          <Route path="/join" element={<Navigate to="/start?as=employee" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </>
       ) : (
@@ -103,9 +106,12 @@ export function App() {
 }
 
 function WorkspaceRoutes() {
+  const { workspace } = useSession();
   return (
     <Routes>
-      <Route path="/" element={<Home />} />
+      {/* Employees get their own Overview: pay, pending claims, transfers. Everyone else keeps the company Overview. */}
+      <Route path="/" element={workspace?.me.role === "employee" ? <EmployeeHome /> : <Home />} />
+      <Route path="/join" element={<JoinWithCode />} />
       <Route path="/setup" element={<WalletSetup />} />
       <Route path="/treasury" element={<RoleRoute path="/treasury"><Treasury /></RoleRoute>} />
       <Route path="/payroll" element={<RoleRoute path="/payroll"><Payroll /></RoleRoute>} />
@@ -147,10 +153,13 @@ function RoleRoute({ path, children }: { path: string; children: React.ReactNode
   );
 }
 
+/** Signed in but in no company yet: someone who came in as an employee joins with an invite; anyone else creates a company. */
 function NoWorkspace() {
   return (
     <Routes>
-      <Route path="*" element={<CreateWorkspace />} />
+      <Route path="/join" element={<JoinWithCode />} />
+      <Route path="/new" element={<CreateWorkspace />} />
+      <Route path="*" element={loadIntent() === "employee" ? <JoinWithCode /> : <CreateWorkspace />} />
     </Routes>
   );
 }
@@ -158,11 +167,11 @@ function NoWorkspace() {
 type NavItem = (typeof NAV)[number];
 const GROUPS: { label: string | null; paths: string[] }[] = [
   { label: null, paths: ["/"] },
-  { label: "Money", paths: ["/treasury", "/payroll", "/expenses"] },
-  { label: "Team", paths: ["/people", "/wallet"] },
+  { label: "Money", paths: ["/treasury", "/payroll", "/expenses", "/wallet"] },
+  { label: "Company", paths: ["/people"] },
   { label: "Records", paths: ["/reports", "/audit"] },
 ];
-const EXTRA_TITLES: Record<string, string> = { "/setup": "Wallet setup", "/new": "New company" };
+const EXTRA_TITLES: Record<string, string> = { "/setup": "Wallet setup", "/new": "New company", "/join": "Join a company" };
 
 /** True while the media query matches; read synchronously so the first render is right. */
 function useMedia(query: string) {
@@ -521,7 +530,9 @@ function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: b
   const { workspace } = useSession();
   const { pathname } = useLocation();
   const page = !workspace
-    ? "New company"
+    ? pathname === "/join" || (pathname !== "/new" && loadIntent() === "employee")
+      ? "Join a company"
+      : "New company"
     : (NAV.find((n) => (n.to === "/" ? pathname === "/" : pathname.startsWith(n.to)))?.label ?? EXTRA_TITLES[pathname] ?? "");
   return (
     <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b border-rule bg-sheet/90 px-3 shell-topbar backdrop-blur-md md:px-6 lg:rounded-t-2xl lg:px-8 min-[1600px]:px-10">
@@ -687,11 +698,22 @@ function KeyInitials({ name, size, shape }: { name: string; size: number; shape:
   );
 }
 
+/** One company seen as one person: a row of the Business/Employee switcher. */
+interface ViewRow { key: string; pk: string; person: string; wsId: string; company: string; role: Role }
+
+const menuItemCls =
+  "flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm text-ink outline-none hover:bg-veil focus-visible:bg-veil focus-visible:outline-2 focus-visible:-outline-offset-2";
+const menuHeadCls = "px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-soft";
+
 /**
  * The person menu ("Acting as"). Wide screens: a plate at the foot of the sidebar, the theme
  * switch beside it. The compact rail (768–1023px): the avatar disc at the rail's foot, opening
- * sideways. Phones: the avatar in the top bar. Switches between people saved in this browser
- * and adds another.
+ * sideways. Phones: the avatar in the top bar.
+ *
+ * It is also the Business/Employee switcher: every company each person on this device belongs to,
+ * grouped by side (Business = owner or manager, Employee = employee), one click to open it as that
+ * person. Other people's companies come from sessions already saved here; nobody is asked to sign.
+ * Auditor seats stay in the company switcher above.
  */
 function AccountMenu({
   onSwitch,
@@ -708,46 +730,152 @@ function AccountMenu({
   /** Shown inside the plate after the person (the theme switch); wide variant only. */
   trailing?: React.ReactNode;
 }) {
-  const { identity } = useSession();
+  const { identity, workspace, memberships, switchIdentity, openWorkspace } = useSession();
+  const nav = useNavigate();
+  const toast = useToast();
   const [open, setOpen] = useState(false);
+  const [directory, setDirectory] = useState<{ identity: Identity; memberships: Membership[] | null }[] | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const menuId = useId();
   useDismiss(open, () => setOpen(false), ref, btn);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    deviceMemberships().then((d) => live && setDirectory(d), () => {});
+    // Start on the view that is open now, as a select would.
+    requestAnimationFrame(() => {
+      const current = menu.current?.querySelector<HTMLElement>('[aria-checked="true"]');
+      (current ?? menu.current?.querySelector<HTMLElement>('[role^="menuitem"]'))?.focus();
+    });
+    return () => {
+      live = false;
+    };
+  }, [open]);
   if (!identity) return null;
   const people = listIdentities();
   const kind = identity.kind === "wallet" ? "Wallet" : "Demo account";
+  const role = workspace?.me.role;
+  const viewLabel = !role ? shortAddr(identity.publicKey) : role === "owner" || role === "manager" ? "Business view" : role === "employee" ? "Employee view" : "Auditor view";
+
+  // The active person's companies come from the live session; everyone else's from their saved session.
+  const rows: ViewRow[] = [];
+  const everyone = directory ?? [{ identity, memberships }];
+  for (const d of everyone) {
+    const ms = d.identity.publicKey === identity.publicKey ? memberships : (d.memberships ?? []);
+    for (const m of ms) rows.push({ key: `${d.identity.publicKey}:${m.workspace_id}`, pk: d.identity.publicKey, person: d.identity.name, wsId: m.workspace_id, company: m.name, role: m.role });
+  }
+  const business = rows.filter((r) => r.role === "owner" || r.role === "manager");
+  const employee = rows.filter((r) => r.role === "employee");
+  const isOn = (r: ViewRow) => r.pk === identity.publicKey && r.wsId === workspace?.id;
+
+  const openView = async (r: ViewRow) => {
+    setOpen(false);
+    btn.current?.focus();
+    if (isOn(r)) return;
+    try {
+      if (r.pk !== identity.publicKey) await switchIdentity(r.pk);
+      await openWorkspace(r.wsId);
+      nav("/");
+    } catch (e) {
+      toast({ tone: "error", text: `Couldn't open ${r.company} as ${r.person}. ${humanError(e)}` });
+    }
+  };
+  const goTo = (path: string, intent?: "company" | "employee") => {
+    setOpen(false);
+    if (intent) saveIntent(intent);
+    nav(path);
+  };
   const where =
-    placement === "up" ? "bottom-full left-0 mb-2 w-full min-w-56" : placement === "side" ? "bottom-0 left-full ml-3 w-64" : "top-full right-0 mt-2 w-64";
+    placement === "up" ? "bottom-full left-0 mb-2 w-[17rem]" : placement === "side" ? "bottom-0 left-full ml-3 w-[17rem]" : "top-full right-0 mt-2 w-[17rem]";
+
+  const viewItem = (r: ViewRow) => (
+    <button
+      key={r.key}
+      type="button"
+      role="menuitemradio"
+      aria-checked={isOn(r)}
+      aria-label={`${r.company}, as ${r.person}, ${r.role}`}
+      tabIndex={-1}
+      className={menuItemCls}
+      onClick={() => void openView(r)}
+    >
+      <KeyInitials name={r.company} size={24} shape="tile" />
+      <span className="min-w-0 flex-1" aria-hidden>
+        <span className="block truncate leading-tight">{r.company}</span>
+        <span className="mt-0.5 block truncate text-xs leading-tight text-ink-soft">
+          {r.person}, {r.role}
+        </span>
+      </span>
+      <Check className={`size-3.5 shrink-0 ${isOn(r) ? "text-ink" : "invisible"}`} aria-hidden />
+    </button>
+  );
+  const emptyItem = (label: string, onClick: () => void) => (
+    <button type="button" role="menuitem" tabIndex={-1} className={`${menuItemCls} text-ink-soft hover:text-ink focus-visible:text-ink`} onClick={onClick}>
+      <span className="grid size-6 place-items-center rounded-lg border border-dashed border-edge" aria-hidden>
+        <Plus className="size-3.5" />
+      </span>
+      {label}
+    </button>
+  );
+
   return (
     <div ref={ref} className={compact ? "relative" : "shell-card relative flex items-center gap-1 rounded-xl p-1"}>
       {open && (
         <div
+          ref={menu}
+          id={menuId}
           role="menu"
-          aria-label="Switch person"
-          onKeyDown={menuKeys}
-          className={`pop shell-menu absolute z-50 overflow-hidden rounded-xl border border-edge bg-lift-2 p-1.5 ${where}`}
+          aria-label="Switch view or person"
+          onKeyDown={(e) => {
+            menuKeys(e);
+            if (e.key === "Tab") setOpen(false);
+          }}
+          className={`pop shell-menu absolute z-50 max-h-[min(34rem,calc(100dvh-5rem))] overflow-y-auto rounded-xl border border-edge bg-lift-2 p-1.5 ${where}`}
         >
-          <div className="px-2.5 pt-1 pb-1.5 text-xs font-medium text-ink-soft">People on this device</div>
-          {people.map((p) => (
-            <button
-              key={p.publicKey}
-              type="button"
-              role="menuitemradio"
-              aria-checked={p.publicKey === identity.publicKey}
-              className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm text-ink hover:bg-veil"
-              onClick={async () => {
-                setOpen(false);
-                if (p.publicKey !== identity.publicKey) await onSwitch(p.publicKey);
-              }}
-            >
-              <KeyInitials name={p.name} size={24} shape="disc" />
-              <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <span className="font-mono text-xs text-ink-soft" aria-hidden title={p.publicKey}>{p.publicKey.slice(-4)}</span>
-              <Check className={`size-3.5 shrink-0 ${p.publicKey === identity.publicKey ? "text-ink" : "invisible"}`} aria-hidden />
-            </button>
-          ))}
+          <div role="group" aria-labelledby={`${menuId}-biz`}>
+            <div id={`${menuId}-biz`} className={menuHeadCls}>Business</div>
+            {business.length ? business.map(viewItem) : emptyItem("Create a company…", () => goTo("/new", "company"))}
+          </div>
+          <div role="group" aria-labelledby={`${menuId}-emp`} className="mt-1">
+            <div id={`${menuId}-emp`} className={menuHeadCls}>Employee</div>
+            {employee.length ? employee.map(viewItem) : emptyItem("Join with an invite…", () => goTo("/join", "employee"))}
+          </div>
           <div className="mx-1 my-1.5 border-t border-rule" />
-          <button type="button" role="menuitem" className="flex min-h-10 w-full items-center rounded-lg px-2.5 text-left text-sm text-ink-soft hover:bg-veil hover:text-ink" onClick={() => { setOpen(false); void onAdd(); }}>
+          <div role="group" aria-labelledby={`${menuId}-ppl`}>
+            <div id={`${menuId}-ppl`} className={menuHeadCls}>People on this device</div>
+            {people.map((p) => (
+              <button
+                key={p.publicKey}
+                type="button"
+                role="menuitemradio"
+                aria-checked={p.publicKey === identity.publicKey}
+                tabIndex={-1}
+                className={menuItemCls}
+                onClick={async () => {
+                  setOpen(false);
+                  if (p.publicKey !== identity.publicKey) await onSwitch(p.publicKey);
+                }}
+              >
+                <KeyInitials name={p.name} size={24} shape="disc" />
+                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                <span className="font-mono text-xs text-ink-soft" aria-hidden title={p.publicKey}>{p.publicKey.slice(-4)}</span>
+                <Check className={`size-3.5 shrink-0 ${p.publicKey === identity.publicKey ? "text-ink" : "invisible"}`} aria-hidden />
+              </button>
+            ))}
+          </div>
+          <div className="mx-1 my-1.5 border-t border-rule" />
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className={`${menuItemCls} px-2.5 text-ink-soft hover:text-ink focus-visible:text-ink`}
+            onClick={() => {
+              setOpen(false);
+              void onAdd();
+            }}
+          >
             Add or switch person…
           </button>
         </div>
@@ -757,7 +885,14 @@ function AccountMenu({
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
         className={`shell-press group/acct flex items-center text-left ${compact ? "size-10 justify-center rounded-full" : "min-h-11 min-w-0 flex-1 gap-2.5 rounded-lg px-1.5 py-1"}`}
       >
         <KeyInitials name={identity.name} size={compact ? 30 : 32} shape="disc" />
@@ -765,8 +900,8 @@ function AccountMenu({
         {!compact && (
           <span className="min-w-0 flex-1" aria-hidden>
             <span className="block truncate text-sm leading-tight font-medium text-ink">{identity.name}</span>
-            <span className="mt-0.5 block truncate font-mono text-[11px] leading-tight text-ink-faint group-hover/acct:text-ink-soft group-aria-expanded/acct:text-ink-soft" title={`${kind} ${identity.publicKey}`}>
-              {shortAddr(identity.publicKey)}
+            <span className="mt-0.5 block truncate text-xs leading-tight text-ink-faint group-hover/acct:text-ink-soft group-aria-expanded/acct:text-ink-soft" title={`${kind} ${identity.publicKey}`}>
+              {viewLabel}
             </span>
           </span>
         )}

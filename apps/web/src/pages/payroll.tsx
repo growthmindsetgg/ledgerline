@@ -203,7 +203,7 @@ export function Payroll() {
   const current = open[0];
   const others = open.slice(1);
   const prepare = <Button variant={prepareIsPrimary ? "primary" : "quiet"} onClick={() => setSheet("prepare")}>Prepare pay run</Button>;
-  const setPay = <Link to="/people" className={buttonCls("primary")}>Set pay on People</Link>;
+  const setPay = <Link to="/people" className={buttonCls("primary")}>Set pay on Team</Link>;
   const primary = runs === undefined || moving ? undefined : prepareIsPrimary ? prepare : nobodyToPay && !runNeedsPaying ? setPay : undefined;
 
   // Paid per month, from the payslips the page already has.
@@ -254,7 +254,7 @@ export function Payroll() {
                 </div>
               ) : (
                 <p className="mt-2 text-sm text-ink-soft">
-                  {nobodyToPay ? "No pay runs yet. Set pay on People for someone whose wallet is set up, then prepare a run here." : "No pay runs yet. Prepare the first one when payday comes."}
+                  {nobodyToPay ? "No pay runs yet. Set pay on Team for someone whose wallet is set up, then prepare a run here." : "No pay runs yet. Prepare the first one when payday comes."}
                 </p>
               )}
               <div className="mt-6 border-t border-rule pt-5">
@@ -366,7 +366,7 @@ function RunLifecycle({ run, workspace, team }: { run: Run | undefined; workspac
   const allPaid = !!run && n > 0 && paid === n;
   const completed = run?.status === "completed";
   const payday = workspace.nextPayrollAt ? `${fmtDateTime(workspace.nextPayrollAt)}, ${workspace.payrollAuto ? "automatic" : "manual"}` : "Not scheduled";
-  const peopleLink = <Link to="/people" className="underline decoration-ink/30 underline-offset-2 hover:text-ink">People</Link>;
+  const peopleLink = <Link to="/people" className="underline decoration-ink/30 underline-offset-2 hover:text-ink">Team</Link>;
   const steps: Step[] = [
     {
       title: "Prepared",
@@ -542,7 +542,7 @@ function PrepareForm({
         ) : !team ? (
           <SkeletonRows rows={2} label="Loading who is on payroll" />
         ) : nobody ? (
-          <Empty action={<Link to="/people" className={buttonCls("quiet", "sm")}>Open People</Link>}>No one can be paid yet. Set pay on People for someone whose wallet is set up.</Empty>
+          <Empty action={<Link to="/people" className={buttonCls("quiet", "sm")}>Open Team</Link>}>No one can be paid yet. Set pay on Team for someone whose wallet is set up.</Empty>
         ) : (
           <>
             <h3 className="text-[13px] font-medium text-ink-soft">Included ({team.included.length})</h3>

@@ -48,7 +48,8 @@ interface SessionValue {
   /** Set when the API could not be reached while loading the person's session. */
   /** Set when the start-up load failed; `unreachable` means no answer or a server error (not a refusal). */
   loadError: { message: string; unreachable: boolean } | null;
-  switchIdentity: (pk: string | null) => Promise<void>;
+  /** Switch the active person; resolves with their memberships (empty when signing out). */
+  switchIdentity: (pk: string | null) => Promise<Membership[]>;
   openWorkspace: (id: string | null) => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -128,7 +129,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const switchIdentity = useCallback(
-    async (pk: string | null) => {
+    async (pk: string | null): Promise<Membership[]> => {
       setLoadError(null);
       setActiveKey(pk);
       workspaceRef.current = null;
@@ -139,7 +140,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const id = pk ? (listIdentities().find((i) => i.publicKey === pk) ?? null) : null;
       identityRef.current = id;
       setIdentity(id);
-      if (!id) return;
+      if (!id) return [];
       let ms: Membership[];
       try {
         ms = await loadMe(id);
@@ -155,6 +156,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         workspaceRef.current = info;
         setWorkspace(info);
       }
+      return ms;
     },
     [loadMe],
   );
@@ -248,3 +250,25 @@ export function useSession(): SessionValue {
 }
 
 export const can = (ws: WorkspaceInfo | null, ...roles: Role[]) => !!ws && roles.includes(ws.me.role);
+
+/**
+ * Every person saved on this device with their companies and roles, for the Business/Employee
+ * switcher. Uses only sessions already saved here: nobody is asked to sign anything, and a person
+ * whose session has expired is listed without companies (null) until they are switched to.
+ */
+export async function deviceMemberships(): Promise<{ identity: Identity; memberships: Membership[] | null }[]> {
+  return Promise.all(
+    listIdentities().map(async (identity) => {
+      const token = loadToken(identity.publicKey);
+      if (!token) return { identity, memberships: null };
+      try {
+        const res = await fetch("/api/me", { headers: { authorization: `Bearer ${token}` } });
+        if (!res.ok) return { identity, memberships: null };
+        const me = (await res.json()) as { memberships: Membership[] };
+        return { identity, memberships: me.memberships };
+      } catch {
+        return { identity, memberships: null };
+      }
+    }),
+  );
+}

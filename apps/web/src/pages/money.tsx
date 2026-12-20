@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { InsufficientBalanceError, formatAmount, parseAmount, unitsToDecimal, type Allowance, type Balances } from "@ledgerline/core";
+import { Asset, Operation, StrKey } from "@stellar/stellar-sdk";
+import { InsufficientBalanceError, formatAmount, horizonUrl, parseAmount, submitOperations, unitsToDecimal, type Allowance, type Balances } from "@ledgerline/core";
 import { StackedBars, monthShort } from "../components/charts";
 import {
   Amount,
@@ -13,6 +14,7 @@ import {
   PageHeader,
   PanelTitle,
   Sealed,
+  Select,
   Sheet,
   SkeletonRows,
   StatusPill,
@@ -50,7 +52,7 @@ function unitsOf(text: string): bigint | null {
  * What the person waits through while a money action runs. Counts are the wallet prompts in
  * packages/core/src/wallet.ts (one per transaction); demo keys sign without asking.
  */
-function signingText(kind: string | undefined, { proof, n, upTo, steps }: { proof: boolean; n: number; upTo: boolean; steps: string }) {
+export function signingText(kind: string | undefined, { proof, n, upTo, steps }: { proof: boolean; n: number; upTo: boolean; steps: string }) {
   const count = `${upTo ? "up to " : ""}${n}`;
   const body =
     kind === "wallet"
@@ -85,7 +87,7 @@ export function useBalances() {
 const LEGEND_BG = ["bg-seal", "bg-series-2", "bg-cat-2", "bg-cat-5"];
 
 /** The hero: confidential balance, then where the company's tUSDC sits (balance, operator allowances, public). */
-function BalanceHero({
+export function BalanceHero({
   title,
   balances,
   error,
@@ -270,8 +272,8 @@ function AmountForm({
 
 const privateTotal = (b: Balances | null) => (b?.registered ? b.spendable + b.receiving : null);
 
-/** The withdraw sheet body, shared by Treasury and My wallet. */
-function WithdrawForm({ balances, onDone, onBusy, hint }: { balances: Balances | null; onDone: () => Promise<void>; onBusy: (b: boolean) => void; hint: string }) {
+/** The withdraw sheet body, shared by Treasury, My wallet and the employee Overview. */
+export function WithdrawForm({ balances, onDone, onBusy, hint }: { balances: Balances | null; onDone: () => Promise<void>; onBusy: (b: boolean) => void; hint: string }) {
   const { wallet, identity } = useSession();
   const toast = useToast();
   const avail = privateTotal(balances);
@@ -290,6 +292,182 @@ function WithdrawForm({ balances, onDone, onBusy, hint }: { balances: Balances |
         await onDone();
       }}
     />
+  );
+}
+
+interface TeamMember { user_id: string; display_name: string; stellar_address: string; role: string; status: string; onchain_status: string }
+type SendMode = "teammate" | "address";
+
+/** A tUSDC trustline on an account, read from Horizon: undefined = no account, null = no trustline. */
+async function trustlineOf(address: string, asset: Asset, net: Parameters<typeof horizonUrl>[0]): Promise<{ authorized: boolean } | null | undefined> {
+  const res = await fetch(`${horizonUrl(net)}/accounts/${address}`);
+  if (res.status === 404) return undefined;
+  if (!res.ok) throw new Error(`Couldn't check that account (${res.status}). Try again.`);
+  const acct = (await res.json()) as { balances: { asset_code?: string; asset_issuer?: string; is_authorized?: boolean }[] };
+  const line = acct.balances.find((b) => b.asset_code === asset.getCode() && b.asset_issuer === asset.getIssuer());
+  return line ? { authorized: line.is_authorized !== false } : null;
+}
+
+/**
+ * Send money, two ways, both real on testnet:
+ * - to a teammate: a confidential transfer on the company token (wallet.pay). The chain shows who
+ *   paid whom and when; the amount stays encrypted (readable by both people and the auditor).
+ * - to any Stellar address: a plain tUSDC payment from the public balance. Amount and both
+ *   addresses are public. Money moves from private to public only through Withdraw, on purpose:
+ *   two separate steps, so a failed send never leaves funds half-moved.
+ */
+export function TransferForm({
+  balances,
+  onDone,
+  onBusy,
+  onWithdraw,
+}: {
+  balances: Balances | null;
+  onDone: () => Promise<void>;
+  onBusy: (b: boolean) => void;
+  /** Open the Withdraw sheet, for moving private funds to the public balance first. */
+  onWithdraw?: () => void;
+}) {
+  const { wallet, identity, workspace } = useSession();
+  const toast = useToast();
+  const modeName = useId();
+  const [mode, setMode] = useState<SendMode>("teammate");
+  // While a send runs, nothing else in this form may start another transaction from the same account.
+  const [busy, setBusy] = useState(false);
+  const busyNow = (b: boolean) => {
+    setBusy(b);
+    onBusy(b);
+  };
+  const [to, setTo] = useState("");
+  const [address, setAddress] = useState("");
+  const ws = workspace?.id;
+  const team = useLoad(() => (ws ? api<TeamMember[]>(`/api/workspaces/${ws}/members`) : Promise.resolve([] as TeamMember[])), [ws]);
+  if (!workspace || !wallet || !identity) return null;
+  const mates = (team.data ?? []).filter(
+    (m) => m.stellar_address !== identity.publicKey && m.status === "active" && m.role !== "auditor" && m.onchain_status === "registered",
+  );
+  const mate = mates.find((m) => m.stellar_address === to);
+  const avail = privateTotal(balances);
+  const pub = balances?.publicBalance ?? null;
+  const addr = address.trim();
+  const addrError = !addr
+    ? null
+    : !StrKey.isValidEd25519PublicKey(addr)
+      ? "Enter a Stellar address: 56 characters starting with G."
+      : addr === identity.publicKey
+        ? "That's your own address."
+        : null;
+  const [code, issuer] = workspace.deployments.underlying.asset.split(":") as [string, string];
+  const asset = new Asset(code, issuer);
+  const modes: { id: SendMode; label: string }[] = [
+    { id: "teammate", label: "To a teammate, private" },
+    { id: "address", label: "To any Stellar address, public" },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <fieldset>
+        <legend className="text-[13px] font-medium text-ink-soft">Send</legend>
+        <div className="seg-track mt-1.5 inline-flex flex-wrap rounded-[10px] bg-lift p-0.5">
+          {modes.map((m) => (
+            <label
+              key={m.id}
+              className={`choice-key inline-flex min-h-9 cursor-pointer items-center rounded-lg px-3 text-sm font-medium transition-colors duration-[120ms] ${
+                mode === m.id ? "seg-key bg-lift-2 text-ink" : "text-ink-soft hover:text-ink"
+              }`}
+            >
+              <input type="radio" name={modeName} className="sr-only" checked={mode === m.id} disabled={busy} onChange={() => setMode(m.id)} />
+              {m.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      {mode === "teammate" ? (
+        <>
+          <Field label="Teammate" hint={team.data && mates.length === 0 ? "Nobody else here has set up a private wallet yet." : undefined}>
+            <Select value={to} onChange={(e) => setTo(e.target.value)} disabled={!team.data || busy}>
+              <option value="">{team.data ? "Choose a teammate" : "Loading the team…"}</option>
+              {mates.map((m) => (
+                <option key={m.user_id} value={m.stellar_address}>
+                  {m.display_name} ({m.stellar_address.slice(0, 4)}…{m.stellar_address.slice(-4)})
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {team.error && <LoadError what="the team" error={team.error} onRetry={() => void team.reload()} />}
+          <AmountForm
+            label="Amount"
+            cta="Send privately"
+            primary
+            hint={
+              <>
+                From your private balance (<Amount units={avail} />). The chain shows that you paid {mate?.display_name ?? "them"} and when, never how much; you,{" "}
+                {mate?.display_name ?? "they"} and the company auditor can read it. It's not a company payment, so Audit lists it outside the books.
+              </>
+            }
+            check={(u) =>
+              !mate ? "Choose a teammate first." : avail !== null && u > avail ? `You have ${fmt(avail)} tUSDC in the private balance. Enter that or less.` : null
+            }
+            busyText={signingText(identity.kind, { proof: true, n: 2, upTo: true, steps: "a merge of received funds if needed, the transfer" })}
+            onBusy={busyNow}
+            action={async (u) => {
+              const name = mate!.display_name;
+              const tx = await wallet.pay(mate!.stellar_address, u);
+              toast({ text: `Sent ${fmt(u)} tUSDC to ${name}. The amount stays private on chain.`, tx });
+              await onDone();
+            }}
+          />
+        </>
+      ) : (
+        <>
+          <Field label="Stellar address" error={addrError}>
+            <Input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="G…" autoComplete="off" spellCheck={false} disabled={busy} className="font-mono text-[13px]" />
+          </Field>
+          <AmountForm
+            label="Amount"
+            cta="Send publicly"
+            primary
+            hint={
+              <>
+                From your public tUSDC (<Amount units={pub} />). The amount and both addresses are public on chain. The address needs a tUSDC trustline.
+                {onWithdraw ? (
+                  <>
+                    {" "}
+                    Money in your private balance moves here only with{" "}
+                    <button type="button" disabled={busy} onClick={() => !busy && onWithdraw()} className="font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink">
+                      Withdraw
+                    </button>
+                    , which makes that amount public.
+                  </>
+                ) : null}
+              </>
+            }
+            check={(u) =>
+              !addr || addrError
+                ? "Enter the Stellar address to send to."
+                : pub === null || pub === 0n
+                  ? "You have no public tUSDC. Withdraw from your private balance first."
+                  : u > pub
+                    ? `You have ${fmt(pub)} public tUSDC. Enter that or less, or withdraw more first.`
+                    : null
+            }
+            busyText={signingText(identity.kind, { proof: false, n: 1, upTo: false, steps: "the payment" })}
+            onBusy={busyNow}
+            action={async (u) => {
+              const line = await trustlineOf(addr, asset, wallet.net);
+              if (line === undefined) throw new Error("That account doesn't exist on testnet yet. It needs XLM and a tUSDC trustline before it can receive tUSDC.");
+              if (line === null) throw new Error("That account has no tUSDC trustline, so it can't receive tUSDC. Ask them to add one, then send again.");
+              if (!line.authorized) throw new Error("That account's tUSDC trustline isn't authorised by the issuer, so it can't receive tUSDC.");
+              const r = await submitOperations(wallet.signer, [Operation.payment({ destination: addr, asset, amount: unitsToDecimal(u) })], wallet.net);
+              toast({ text: `Sent ${fmt(u)} tUSDC to ${addr.slice(0, 4)}…${addr.slice(-4)}. The amount and both addresses are public on chain.`, tx: r.hash });
+              setAddress("");
+              await onDone();
+            }}
+          />
+        </>
+      )}
+    </div>
   );
 }
 
@@ -683,7 +861,7 @@ function lastSixMonths(now = new Date()): string[] {
   });
 }
 
-type Payslip = { id: string; amount: string; status: string; tx_hash: string | null; period_label: string; created_at: string };
+export type Payslip = { id: string; amount: string; status: string; tx_hash: string | null; period_label: string; created_at: string };
 
 /** Everyone: my confidential wallet, my pay, withdraw. */
 export function Wallet() {
@@ -693,6 +871,8 @@ export function Wallet() {
   const payLoad = useLoad(() => (ws ? api<Payslip[]>(`/api/workspaces/${ws}/payroll/mine`) : Promise.resolve([] as Payslip[])), [ws]);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [withdrawBusy, setWithdrawBusy] = useState(false);
+  const [sendOpen, setSendOpen] = useState(false);
+  const [sendBusy, setSendBusy] = useState(false);
   const refreshing = useAction(async () => {
     await Promise.all([reload(), payLoad.reload()]);
   });
@@ -710,6 +890,7 @@ export function Wallet() {
         help="Your balance is decrypted here with keys derived from your Stellar key. On chain, others see that you were paid, not how much."
         actions={
           <>
+            <Button variant="quiet" onClick={() => setSendOpen(true)} disabled={!balances?.registered}>Transfer</Button>
             <Button variant="quiet" onClick={() => setWithdrawOpen(true)}>Withdraw</Button>
             <Button variant="ghost" busy={refreshing.busy} onClick={() => void refreshing.run()}>Refresh</Button>
           </>
@@ -823,6 +1004,26 @@ export function Wallet() {
           onDone={async () => {
             await reload();
             setWithdrawOpen(false);
+          }}
+        />
+      </Sheet>
+
+      <Sheet
+        open={sendOpen}
+        onClose={() => !sendBusy && setSendOpen(false)}
+        title="Transfer"
+        description={sendBusy ? "Working… keep this open until it finishes." : undefined}
+      >
+        <TransferForm
+          balances={balances}
+          onBusy={setSendBusy}
+          onWithdraw={() => {
+            setSendOpen(false);
+            setWithdrawOpen(true);
+          }}
+          onDone={async () => {
+            await reload();
+            setSendOpen(false);
           }}
         />
       </Sheet>

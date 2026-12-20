@@ -1,12 +1,12 @@
 # Demo: one company, three people, one browser
 
-About 10 minutes on Stellar testnet. Open the demo at https://ledgerline-stellar.vercel.app/demo, or start the app locally (`pnpm dev:api`, `pnpm dev:web`) and open http://localhost:5173/demo. Use **Acting as** at the bottom of the sidebar (on small screens, your initials at the top right) to switch between people; each person is a separate Stellar key kept in this browser. With the guided demo on, each step says who you're acting as and offers a **Switch to …** button when the step is for someone else.
+About 10 minutes on Stellar testnet. Open the demo at https://ledgerline-stellar.vercel.app/demo, or start the app locally (`pnpm dev:api`, `pnpm dev:web`) and open http://localhost:5173/demo. Use **Acting as** at the bottom of the sidebar (on small screens, your initials at the top right) to switch between people; each person is a separate Stellar key kept in this browser. Its menu lists every company under **Business** (where the person is owner or manager) and **Employee**, so one click opens the business view or the employee view. With the guided demo on, each step says who you're acting as and offers a **Switch to …** button when the step is for someone else.
 
 Proofs are made in the browser tab. A registration proof takes about 10 seconds and a payment about 15; the whole wallet setup takes under a minute.
 
 ## 1. Owner: create the company (2 min)
 
-1. Open **/demo** (on the landing page: **Try the demo**). Enter "Olivia" and choose **Create demo account**. This signs you in with a fresh testnet key. (With a Stellar wallet set to Testnet you can use **Sign in with a wallet** and **Connect** instead. Before you can pay anyone you approve up to six requests: a sign-in message, the company's deployment, the same unlock message twice, a tUSDC trustline and your registration. Joining someone else's company takes up to five.)
+1. Open **/demo** (on the landing page: **Try the demo**). Keep **Login as Company** selected, enter "Olivia" and choose **Create demo account**. This signs you in with a fresh testnet key. (With a Stellar wallet set to Testnet you can use **Sign in with a wallet** and **Connect** instead. Before you can pay anyone you approve up to six requests: a sign-in message, the company's deployment, the same unlock message twice, a tUSDC trustline and your registration. Joining someone else's company takes up to five.)
 2. **Create company:** "Northwind Studio". Watch the steps:
    - Your account is funded.
    - The server prepares the company's agent and two operator keys.
@@ -23,17 +23,19 @@ On **Treasury**:
 2. In the same window, move 4,500 into your private balance. The amount you move in is public; the balance shows as a sealed strip and is decrypted only in this browser.
 3. Under **Operator allowances**, choose **Grant allowance** on the **expense operator** and grant 400 for 30 days. The balance drops by 400, because the allowance is escrowed by the token.
 
-## 3. Owner: invite people (1 min)
+## 3. Owner: add your team (1 min)
 
-On **People**:
+On **Team**:
 
-1. Choose **Invite someone** and create an invite for "Ana Ruiz" (employee). Copy the link.
-2. Choose **Invite another** and create one for "Priya" (auditor). The auditor link carries the auditor key after `#k=`; that part of a URL is never sent to the server.
-3. Open Ana's link (also listed under **Pending invites**). Olivia is already in the company, so the page asks for the invited person's name: keep or enter "Ana Ruiz", choose **Accept invite**, then run **Set up wallet**.
+1. Choose **Add team member** and create an invite for "Ana Ruiz" (employee). Copy the link.
+2. Choose **Add another** and create one for "Priya" (auditor). The auditor link carries the auditor key after `#k=`; that part of a URL is never sent to the server.
+3. Open Ana's link (also listed under **Pending invites**). Olivia is already in the company, so the page asks for the invited person's name: keep or enter "Ana Ruiz", choose **Accept invite**, then run **Set up wallet**. Ana lands on her employee **Overview**: her balance, latest payslip, pending bill payments and history.
+
+Someone joining on their own device chooses **Login as Employee** on the sign-in page instead, then pastes the invite link (or its code).
 
 ## 4. Employee: claims that pay themselves, and claims that don't (2 min)
 
-As Ana, on **Expenses**, choose **New claim**, then **Paste receipt text instead**, paste this receipt and choose **Read receipt**, then **Submit claim**:
+As Ana, on her **Overview** choose **Upload invoice** (or on **Expenses**, **New claim**), then **Paste receipt text instead**, paste this receipt and choose **Read receipt**, then **Submit claim**:
 
 ```
 Blue Bottle Coffee
@@ -44,7 +46,7 @@ TOTAL $18.40
 
 All checks pass and the claim is under the meals auto-approve amount, so the **expense operator pays it from its allowance**. Its status goes from `paying` to `paid`.
 
-Then open **New claim** again and paste a hotel folio:
+Then open **Upload invoice** again and paste a hotel folio:
 
 ```
 Hilton Garden Inn Austin Downtown
@@ -54,20 +56,20 @@ Date: 2026-12-11
 TOTAL DUE $400.96
 ```
 
-Change any field and submit. It goes to review: lodging is never auto-approved, there is no receipt file, and edited fields lower confidence. The expanded claim lists each check.
+Change any field and submit. It goes to review, and shows under **Pending bill payments** on her Overview: lodging is never auto-approved, there is no receipt file, and edited fields lower confidence. The expanded claim lists each check.
 
 To see a hard limit, submit a claim of 5,000 in "equipment". It is rejected outright.
 
 ## 5. Owner: review, and watch the on-chain cap hold (2 min)
 
-Switch to Olivia with **Acting as** (or the guide's **Switch to Olivia**), then go to **Expenses**, **Needs review**, and open the hotel claim:
+Switch to Olivia with **Acting as**, under **Business** (or the guide's **Switch to Olivia**), then go to **Expenses**, **Needs review**, and open the hotel claim:
 
 1. **Approve and pay** the hotel claim. The expense operator has only 381.60 left, so the payment is refused before anything is sent. The claim stays approved and says why.
 2. **Pay from treasury now.** Your browser makes the proof, and the server checks the transaction on chain before marking the claim paid.
 
 ## 6. Owner: payroll, two ways (2 min)
 
-1. On **People**, choose **Set pay** on Ana's row and add her to payroll at 1,200 per month. (The Overview setup checklist's **Set pay for your team** step links here too.)
+1. On **Team**, choose **Set pay** on Ana's row and add her to payroll at 1,200 per month. (The Overview setup checklist's **Set pay for your team** step links here too.)
 2. On **Payroll**, choose **Prepare pay run** for "December 2026".
 3. First choose **Pay with payroll operator** without an allowance: its review shows the allowance can't cover the run. Cancel.
 4. Then choose **Pay 1 now from treasury**. A review lists who gets paid, the total and your private balance; confirm with **Pay 1,200.00 tUSDC**.
@@ -75,13 +77,14 @@ Switch to Olivia with **Acting as** (or the guide's **Switch to Olivia**), then 
 
 ## 7. Auditor: check the books against the chain (1 min)
 
-Open Priya's auditor link (from **People**, **Pending invites**); as before, the page asks for the invited person's name, so join as Priya. On **Audit**, choose **Decrypt with auditor key**:
+Open Priya's auditor link (from **Team**, **Pending invites**); as before, the page asks for the invited person's name, so join as Priya. On **Audit**, choose **Decrypt with auditor key**:
 
 - Every confidential payment on the company token is decrypted in this browser and matched to its payroll or expense record (✓).
 - The line under the page title shows the log's hash chain is intact and where it was last anchored on chain. Open any activity row for its details.
 
 ## 8. Employee: cash out, and offboarding (1 min)
 
-1. As Ana, open **My wallet**. Her balance is decrypted locally. Choose **Withdraw** and move 100 to her public balance; that amount becomes public.
-2. As Olivia, on **People**, choose **Offboard** on Ana's row and confirm. She is taken off payroll and her access is limited to cashing out, while she stays on the allowlist.
+1. As Ana, on her **Overview** (or **My wallet**), her balance is decrypted locally. Choose **Withdraw** and move 100 to her public balance; that amount becomes public.
+   - Optional: **Transfer**, **To a teammate, private** sends from her private balance to another member with a set-up wallet; the chain shows who paid whom, not how much. **To any Stellar address, public** sends public tUSDC (the 100 just withdrawn) to any testnet address with a tUSDC trustline; amount and addresses are public.
+2. As Olivia, on **Team**, choose **Offboard** on Ana's row and confirm. She is taken off payroll and her access is limited to cashing out, while she stays on the allowlist.
 3. **Close account** (confirm again) removes her from the allowlist on chain. After that the token refuses any withdrawal or payment involving her account; `pnpm judge` shows both refusals.

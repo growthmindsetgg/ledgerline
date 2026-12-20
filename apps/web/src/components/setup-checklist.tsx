@@ -121,7 +121,7 @@ export function useSetupTasks(props: { balances?: Balances | null } = {}): Setup
     { key: "fund", title: "Fund the treasury", done: funded, to: "/treasury", cta: "Fund treasury" },
     { key: "allowance", title: "Give the expense operator an allowance", done: allowanceLive, to: "/treasury", cta: "Grant allowance" },
     { key: "team", title: "Invite your team and your auditor", done: teamJoined, to: "/people", cta: "Invite people" },
-    { key: "pay", title: "Set pay for your team", done: payable === true || paidRun === true ? true : payable, to: "/people", cta: "Set pay on People" },
+    { key: "pay", title: "Set pay for your team", done: payable === true || paidRun === true ? true : payable, to: "/people", cta: "Set pay on Team" },
     { key: "payroll", title: "Run your first payroll", done: paidRun, to: "/payroll", cta: "Prepare pay run" },
   ];
 

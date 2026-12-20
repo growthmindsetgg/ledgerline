@@ -56,24 +56,25 @@ const STEPS: {
     ),
   },
   {
-    title: "Invite people",
+    title: "Add your team",
     who: "owner",
-    link: () => ({ to: "/people", go: "Open People" }),
+    link: () => ({ to: "/people", go: "Open Team" }),
     body: () => (
       <>
-        Choose <b>Invite someone</b> and invite an employee (for example <b>Ana Ruiz</b>), then <b>Invite another</b> for an auditor (for example <b>Priya</b>).
-        Open the employee's link: you're already in the company, so it asks for the new person's name. Choose <b>Accept invite</b>; you're now acting as them.
+        On Team, choose <b>Add team member</b> and add an employee (for example <b>Ana Ruiz</b>), then <b>Add another</b> for an auditor (for example <b>Priya</b>).
+        Open the employee's link: you're already in the company, so it asks for the new person's name. Choose <b>Accept invite</b>; you're now acting as them. After{" "}
+        <b>Set up wallet</b> they land on their employee Overview.
       </>
     ),
   },
   {
     title: "Claims that pay themselves, and claims that don't",
     who: "employee",
-    link: (c) => (c.here && !c.registered ? { to: "/setup", go: "Open wallet setup" } : { to: "/expenses", go: "Open Expenses" }),
+    link: (c) => (c.here && !c.registered ? { to: "/setup", go: "Open wallet setup" } : { to: "/", go: "Open your Overview" }),
     receipts: true,
     body: (c) => (
       <>
-        As {nm(c.employee, "the employee")}, choose <b>Set up wallet</b> first if you haven't yet. Then copy the coffee receipt below. Then choose <b>New claim</b>, <b>Paste receipt text instead</b>, paste it, choose <b>Read receipt</b> and{" "}
+        As {nm(c.employee, "the employee")}, choose <b>Set up wallet</b> first if you haven't yet. Then copy the coffee receipt below. On the Overview, choose <b>Upload invoice</b> (or <b>New claim</b> on Expenses), <b>Paste receipt text instead</b>, paste it, choose <b>Read receipt</b> and{" "}
         <b>Submit claim</b>: the expense operator pays it from its allowance. Copy the hotel folio and do the same, change any field and submit: it goes to review. A claim of 5,000 in equipment is rejected outright.
       </>
     ),
@@ -92,10 +93,10 @@ const STEPS: {
   {
     title: "Payroll, two ways",
     who: "owner",
-    link: () => ({ to: "/people", go: "Open People" }),
+    link: () => ({ to: "/people", go: "Open Team" }),
     body: (c) => (
       <>
-        On People, choose <b>Set pay</b> on {poss(c.employee, "the employee's")} row: 1,200 a month. On Payroll, choose <b>Prepare pay run</b> for{" "}
+        On Team, choose <b>Set pay</b> on {poss(c.employee, "the employee's")} row: 1,200 a month. On Payroll, choose <b>Prepare pay run</b> for{" "}
         <b>December 2026</b>. The payroll operator has no allowance yet, so its review shows it can't cover the run: cancel, choose <b>Pay 1 now from
         treasury</b>, check the review and confirm with <b>Pay 1,200.00 tUSDC</b>. Then grant the payroll operator 1,500 on Treasury, prepare{" "}
         <b>January 2027</b> and pay it with <b>Pay with payroll operator</b>.
@@ -105,13 +106,13 @@ const STEPS: {
   {
     title: "Check the books against the chain",
     who: "auditor",
-    link: (c) => (c.here || c.found ? { to: "/audit", go: "Open Audit" } : { to: "/people", go: "Open People" }),
+    link: (c) => (c.here || c.found ? { to: "/audit", go: "Open Audit" } : { to: "/people", go: "Open Team" }),
     body: (c) => (
       <>
         {c.auditor ? (
           <>As {nm(c.auditor, "")}, on</>
         ) : (
-          <>Open the auditor's invite link from People (under <b>Pending invites</b>) and join as a new person. On</>
+          <>Open the auditor's invite link from Team (under <b>Pending invites</b>) and join as a new person. On</>
         )}{" "}
         Audit, choose <b>Decrypt with auditor key</b>: each payment is decrypted here and matched to its payroll or expense record. The line under the title shows
         whether the log's hash chain is intact.
@@ -122,11 +123,11 @@ const STEPS: {
     title: "Cash out, and offboarding",
     who: "employee",
     then: { who: "owner", to: "/people" },
-    link: () => ({ to: "/wallet", go: "Open My wallet" }),
+    link: () => ({ to: "/", go: "Open your Overview" }),
     body: (c) => (
       <>
-        As {nm(c.employee, "the employee")}, open <b>My wallet</b>, choose <b>Withdraw</b> and move 100 to the public balance; that amount becomes public. Then, as{" "}
-        {nm(c.owner, "the owner")}, on People, <b>Offboard</b> {nm(c.employee, "the employee")}, then <b>Close account</b> to remove them from the allowlist on
+        As {nm(c.employee, "the employee")}, on the Overview, choose <b>Withdraw</b> and move 100 to the public balance; that amount becomes public. Then, as{" "}
+        {nm(c.owner, "the owner")}, on Team, <b>Offboard</b> {nm(c.employee, "the employee")}, then <b>Close account</b> to remove them from the allowlist on
         chain. After that the token refuses any payment involving their account.
       </>
     ),
@@ -215,8 +216,8 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
   const link = s.link(linkCtx);
   const missing: Record<Who, string> = {
     owner: "The company's owner isn't saved in this browser. Switch people with Acting as.",
-    employee: "Nobody has joined as an employee yet. In step 3, invite one and open their link as a new person.",
-    auditor: "Nobody has joined as the auditor yet. Open the auditor's invite link from People and join as a new person.",
+    employee: "Nobody has joined as an employee yet. In step 3, add one on Team and open their link as a new person.",
+    auditor: "Nobody has joined as the auditor yet. Open the auditor's invite link from Team and join as a new person.",
   };
 
   const switchTo = async (pk: string, to: string) => {

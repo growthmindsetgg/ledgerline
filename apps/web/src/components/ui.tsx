@@ -553,7 +553,7 @@ export function humanError(e: unknown): string {
     const need = /requires role: ([a-z ,]+?)(?: \(|$)/i.exec(m)?.[1]?.replace(/,? or /g, " or ").replace(/, /g, ", ");
     return need ? `Only the ${need} can do this.` : "Your role can't do this.";
   }
-  if (/no active employees registered/i.test(m)) return "Nobody can be paid yet. Set pay on People for someone who has set up their wallet.";
+  if (/no active employees registered/i.test(m)) return "Nobody can be paid yet. Set pay on Team for someone who has set up their wallet.";
   if (/txTooLate|tx_too_late/i.test(m)) return "The approval took too long, so the transaction expired. Nothing was sent. Try again.";
   if (/NOT_FOUND/.test(m) && /\btx\b|transaction/i.test(m))
     return "The network hasn't confirmed this transaction yet. It may still go through: check the explorer link before trying again.";

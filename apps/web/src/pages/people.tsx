@@ -74,7 +74,11 @@ export function People() {
 
   return (
     <div>
-      <PageHeader title="People" primary={canManage ? <Button onClick={() => setDialog({ kind: "invite" })}>Invite someone</Button> : undefined} />
+      <PageHeader
+        title="Team"
+        lede={canManage ? `Everyone at ${workspace.name}. Add team members with an invite link, then set their pay.` : `Everyone at ${workspace.name}.`}
+        primary={canManage ? <Button onClick={() => setDialog({ kind: "invite" })}>Add team member</Button> : undefined}
+      />
 
       {team.error ? (
         <div className="mb-6">
@@ -181,7 +185,7 @@ export function People() {
         </div>
       </div>
 
-      <Sheet open={dialog?.kind === "invite"} onClose={close} title="Invite someone">
+      <Sheet open={dialog?.kind === "invite"} onClose={close} title="Add team member" description="Creates an invite link. Send it to them; they join with a wallet or a demo account.">
         <InviteForm ws={workspace.id} isOwner={isOwner} auditorKeyMissing={!auditorSecret} linkFor={inviteLink} onCreated={reload} onClose={close} />
       </Sheet>
 
@@ -242,7 +246,7 @@ function TeamSummary({ members, employees }: { members: Member[] | undefined; em
   if (!members)
     return (
       <section className="surface rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="team-title" aria-busy>
-        <PanelTitle id="team-title" title="Team" />
+        <PanelTitle id="team-title" title="At a glance" />
         <div className="mt-3 space-y-3">
           <Skeleton className="h-8 w-24" />
           <Skeleton className="h-3.5 w-full" />
@@ -263,7 +267,7 @@ function TeamSummary({ members, employees }: { members: Member[] | undefined; em
   );
   return (
     <section className="surface rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="team-title">
-      <PanelTitle id="team-title" title="Team" />
+      <PanelTitle id="team-title" title="At a glance" />
       <div className="mt-3 flex items-baseline gap-2">
         <span className="text-[1.75rem] leading-8 font-medium tracking-[-0.02em] tabular-nums">{active.length}</span>
         <span className="text-sm text-ink-soft">{active.length === 1 ? "active member" : "active members"}</span>
@@ -364,7 +368,7 @@ function InviteForm({
           <div className="mt-1.5 rounded-[10px] border border-rule bg-lift px-3 py-2 text-sm"><CopyLink url={created.url} /></div>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="quiet" onClick={() => setCreated(null)}>Invite another</Button>
+          <Button type="button" variant="quiet" onClick={() => setCreated(null)}>Add another</Button>
           <Button type="button" onClick={onClose}>Done</Button>
         </div>
       </div>
