@@ -3,6 +3,7 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from
 import { Bell, Check, ChevronsUpDown, Menu, Plus, X } from "lucide-react";
 import { Mark, Wordmark } from "./components/brand";
 import { DemoGuide } from "./components/demo-guide";
+import { GuidedContext } from "./components/guide-mode";
 import { Icon } from "./components/icons";
 import { ThemeToggle } from "./components/theme-toggle";
 import { TOUR_EVENT, WelcomeTour, resetTour } from "./components/welcome-tour";
@@ -257,6 +258,7 @@ function Shell({ children }: { children: React.ReactNode }) {
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-menu-button]")?.focus());
   };
   return (
+    <GuidedContext.Provider value={guided}>
     <div className="shell min-h-screen bg-paper">
       <a href="#main" className="sr-only rounded-full bg-intaglio px-4 py-2 text-sm font-medium text-on-intaglio focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80]">
         Skip to content
@@ -330,6 +332,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         />
       )}
     </div>
+    </GuidedContext.Provider>
   );
 }
 

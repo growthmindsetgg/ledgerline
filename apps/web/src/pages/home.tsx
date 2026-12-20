@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { CalendarClock, ChevronRight, CircleCheck, Repeat } from "lucide-react";
 import { formatAmount, type Balances } from "@ledgerline/core";
 import { CategoryBar, StackedBars, monthShort, useCountUp } from "../components/charts";
+import { useGuided } from "../components/guide-mode";
 import { SetupProgress, useSetupTasks } from "../components/setup-checklist";
 import { Amount, FigureText, Info, LockIcon, PageHeader, Scramble, buttonCls, fmtDayMonth } from "../components/ui";
 import { useSession, type WorkspaceInfo } from "../lib/session";
@@ -19,12 +20,15 @@ export function Home() {
   const summary = useSummary();
   const { balances } = useBalances();
   const setup = useSetupTasks({ balances });
+  // During the guided demo the guide is the one progress tracker, so the setup bar stays hidden.
+  const guided = useGuided();
   if (!workspace || !user) return null;
   const role = workspace.me.role;
   const needsSetup = role !== "auditor" && workspace.me.onchain_status !== "registered";
   // Employees never get the company summary; for everyone else null means it is still loading.
   const expectsSummary = role !== "employee";
-  const setupHero = role === "owner" && !!setup?.incomplete;
+  const setupOpen = role === "owner" && !!setup?.incomplete;
+  const setupHero = setupOpen && !guided;
 
   const needs: Need[] = [];
   if (role === "owner" && workspace.operatorsStatus !== "ready") {
@@ -106,7 +110,7 @@ export function Home() {
           )}
         </div>
         <div className={`order-1 min-w-0 lg:order-none lg:col-span-4 ${expectsSummary ? "" : "lg:row-span-2"}`}>
-          <NeedsYou needs={needs} loading={expectsSummary && !summary && role !== "auditor"} setupFirst={setupHero && !paidOnce} />
+          <NeedsYou needs={needs} loading={expectsSummary && !summary && role !== "auditor"} setupFirst={setupOpen && !paidOnce} />
         </div>
         {expectsSummary ? (
           <div className="order-4 min-w-0 lg:order-none lg:col-span-4 lg:self-start">

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { api } from "../lib/api";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Check } from "lucide-react";
 import { listIdentities } from "../lib/identity";
-import { useSession, type Role } from "../lib/session";
+import { useSession } from "../lib/session";
+import { stepProgress, useGuideSignals, type MemberRow, type StepKey } from "./guide-progress";
 import { humanError } from "./ui";
 
 /** Who a step is done as. Matched to the people of the open company, not to fixed names. */
@@ -16,8 +17,13 @@ type LinkCtx = { hasCompany: boolean; registered: boolean; here: boolean; found:
 const nm = (n: string | undefined, fallback: string) => (n ? <b>{n}</b> : fallback);
 const poss = (n: string | undefined, fallback: string) => (n ? <><b>{n}</b>'s</> : fallback);
 
-/** The eight steps of docs/DEMO.md, condensed. Figures are the ones DEMO.md uses. */
+/**
+ * The steps of docs/DEMO.md, one or two actions each. Figures are the ones DEMO.md uses.
+ * Joining the team is four steps because the order matters: the employee accepts, the
+ * owner approves that exact wallet, and only then can the employee's wallet be set up.
+ */
 const STEPS: {
+  key: StepKey;
   title: string;
   who: Who;
   /** A second person the step switches to part-way, and where they start. */
@@ -27,24 +33,25 @@ const STEPS: {
   receipts?: boolean;
 }[] = [
   {
+    key: "company",
     title: "Create the company",
     who: "owner",
     link: (c) => (!c.hasCompany ? { to: "/", go: "Open company setup" } : !c.registered ? { to: "/setup", go: "Open wallet setup" } : { to: "/", go: "Open Overview" }),
     body: (c) => (
       <>
         {c.company ? (
-          <>{nm(c.company, "")} is created: your browser deployed its token and allowlist and made the auditor key.</>
+          <>{nm(c.company, "")} is created.</>
         ) : (
           <>
-            Name your company (for example <b>Northwind Studio</b>) and choose <b>Create company</b>. Your browser deploys the company token and allowlist and
-            creates the auditor key.
+            Name your company (for example <b>Northwind Studio</b>) and choose <b>Create company</b>.
           </>
         )}{" "}
-        Then choose <b>Set up wallet</b>: trustline, allowlist, and registration with a proof made in this tab.
+        Then set up your wallet: choose <b>Set up wallet</b> if it doesn't start by itself, and keep this tab open while the proof is made.
       </>
     ),
   },
   {
+    key: "fund",
     title: "Fund the treasury",
     who: "owner",
     link: () => ({ to: "/treasury", go: "Open Treasury" }),
@@ -56,42 +63,81 @@ const STEPS: {
     ),
   },
   {
-    title: "Add your team",
+    key: "invite",
+    title: "Invite an employee and an auditor",
     who: "owner",
     link: () => ({ to: "/people", go: "Open Team" }),
     body: () => (
       <>
-        On Team, choose <b>Add team member</b> and add an employee (for example <b>Ana Ruiz</b>), then <b>Add another</b> for an auditor (for example <b>Priya</b>).
-        Open the employee's link: you're already in the company, so it asks for the new person's name. Choose <b>Accept invite</b>; you're now acting as them.
-        Their wallet waits for your approval: in the account menu switch back to the owner under <b>Business</b>, open Team, choose <b>Approve wallet</b> on their row,
-        then switch to them under <b>Employee</b>. After <b>Set up wallet</b> they land on their employee Overview.
+        On Team, choose <b>Add team member</b> and create an invite for an employee (for example <b>Ana Ruiz</b>). Then choose <b>Add another</b> and create
+        one for an auditor (for example <b>Priya</b>).
       </>
     ),
   },
   {
+    key: "accept",
+    title: "Join as the employee",
+    who: "owner",
+    link: () => ({ to: "/people", go: "Open Team" }),
+    body: () => (
+      <>
+        Under <b>Pending invites</b> on Team, open the employee's link. You're already in the company, so it asks for the new person's name: enter it and choose{" "}
+        <b>Accept invite</b>. You're now acting as them, and their wallet waits for the owner's approval.
+      </>
+    ),
+  },
+  {
+    key: "approve",
+    title: "Approve the employee's wallet",
+    who: "owner",
+    link: () => ({ to: "/people", go: "Open Team" }),
+    body: (c) => (
+      <>
+        As the owner, on Team, choose <b>Approve wallet</b> on {poss(c.employee, "the employee's")} row, check the address and confirm with <b>Approve wallet</b>.
+        Only an approved address can be paid.
+      </>
+    ),
+  },
+  {
+    key: "employeeWallet",
+    title: "Set up the employee's wallet",
+    who: "employee",
+    link: () => ({ to: "/setup", go: "Open wallet setup" }),
+    body: (c) => (
+      <>
+        As {nm(c.employee, "the employee")}, choose <b>Set up wallet</b> and keep this tab open while the proof is made. When it finishes you land on their
+        employee Overview.
+      </>
+    ),
+  },
+  {
+    key: "claims",
     title: "Claims that pay themselves, and claims that don't",
     who: "employee",
     link: (c) => (c.here && !c.registered ? { to: "/setup", go: "Open wallet setup" } : { to: "/", go: "Open your Overview" }),
     receipts: true,
     body: (c) => (
       <>
-        As {nm(c.employee, "the employee")}, choose <b>Set up wallet</b> first if you haven't yet. Then copy the coffee receipt below. On the Overview, choose <b>Upload invoice</b> (or <b>New claim</b> on Expenses), <b>Paste receipt text instead</b>, paste it, choose <b>Read receipt</b> and{" "}
-        <b>Submit claim</b>: the expense operator pays it from its allowance. Copy the hotel folio and do the same, change any field and submit: it goes to review. A claim of 5,000 in equipment is rejected outright.
+        As {nm(c.employee, "the employee")}, copy the coffee receipt below. On the Overview, choose <b>Upload invoice</b> (or <b>New claim</b> on Expenses),{" "}
+        <b>Paste receipt text instead</b>, paste it, choose <b>Read receipt</b> and <b>Submit claim</b>: the expense operator pays it from its allowance. Copy the
+        hotel folio and do the same, change any field and submit: it goes to review. A claim of 5,000 in equipment is rejected outright.
       </>
     ),
   },
   {
+    key: "review",
     title: "Review, and watch the on-chain cap hold",
     who: "owner",
     link: () => ({ to: "/expenses", go: "Open Expenses" }),
     body: (c) => (
       <>
-        Under <b>Needs review</b>, open {poss(c.employee, "the employee's")} hotel claim and choose <b>Approve and pay</b>: with the 400 allowance from step 2 the
-        operator has only 381.60 left, so it is refused before anything is sent. Then choose <b>Pay from treasury now</b>.
+        Under <b>Needs review</b>, open {poss(c.employee, "the employee's")} hotel claim and choose <b>Approve and pay</b>: with the 400 allowance from step{" "}
+        {stepNo("fund")} the operator has only 381.60 left, so it is refused before anything is sent. Then choose <b>Pay from treasury now</b>.
       </>
     ),
   },
   {
+    key: "payroll",
     title: "Payroll, two ways",
     who: "owner",
     link: () => ({ to: "/people", go: "Open Team" }),
@@ -105,6 +151,7 @@ const STEPS: {
     ),
   },
   {
+    key: "audit",
     title: "Check the books against the chain",
     who: "auditor",
     link: (c) => (c.here || c.found ? { to: "/audit", go: "Open Audit" } : { to: "/people", go: "Open Team" }),
@@ -121,6 +168,7 @@ const STEPS: {
     ),
   },
   {
+    key: "offboard",
     title: "Cash out, and offboarding",
     who: "employee",
     then: { who: "owner", to: "/people" },
@@ -135,7 +183,10 @@ const STEPS: {
   },
 ];
 
-type Member = { display_name: string; stellar_address: string; role: Role; status: string };
+/** A step's number as people see it (1-based). */
+function stepNo(key: StepKey) {
+  return STEPS.findIndex((x) => x.key === key) + 1;
+}
 
 const RECEIPTS = [
   { label: "coffee receipt", text: "Blue Bottle Coffee\nDate: 2026-12-15\n2x Latte 11.00\nTOTAL $18.40" },
@@ -145,11 +196,17 @@ const RECEIPTS = [
   },
 ];
 
+/** Saved as "v2:<index>". A bare number is from the earlier eight-step guide: map it onto the same step here. */
 const KEY = "ledgerline.demoStep";
+const FROM_V1: StepKey[] = ["company", "fund", "invite", "claims", "review", "payroll", "audit", "offboard"];
 const clamp = (n: number) => Math.min(STEPS.length - 1, Math.max(0, Number.isFinite(n) ? Math.trunc(n) : 0));
 function readStep(): number {
   try {
-    return clamp(Number(localStorage.getItem(KEY) ?? 0));
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return 0;
+    if (raw.startsWith("v2:")) return clamp(Number(raw.slice(3)));
+    const old = FROM_V1[Math.trunc(Number(raw))];
+    return old ? clamp(stepNo(old) - 1) : 0;
   } catch {
     return 0;
   }
@@ -165,6 +222,10 @@ const secondary = `${btn} bg-veil text-ink hover:bg-veil-2 disabled:hover:bg-vei
  * The guided demo: docs/DEMO.md as a drawer docked bottom-right (a bottom
  * sheet on small screens). Non-modal, so the app stays usable beside it; Tab
  * stays inside while focus is in it, and Escape closes it.
+ *
+ * It is the one progress tracker while it is on (the Overview hides its setup
+ * bar). Each step checks the company's data to see when it is done and then
+ * offers the next step; Next and Back always work by hand too.
  */
 export function DemoGuide({ onClose }: { onClose: () => void }) {
   const [step, setStep] = useState(readStep);
@@ -178,31 +239,46 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
   const s = STEPS[step]!;
 
   // Who you're acting as, and who this step needs: the open company's members, matched to the people saved on this device.
-  const { identity, workspace, switchIdentity, openWorkspace } = useSession();
+  const { identity, workspace, wallet, switchIdentity, openWorkspace } = useSession();
   const nav = useNavigate();
-  const [members, setMembers] = useState<Member[] | null>(null);
+  const { pathname } = useLocation();
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState<string | null>(null);
   const wsId = workspace?.id;
-  useEffect(() => {
-    setSwitchError(null);
-    if (!wsId) return setMembers(null);
-    let live = true;
-    api<Member[]>(`/api/workspaces/${wsId}/members`).then(
-      (m) => live && setMembers(m),
-      () => live && setMembers(null),
-    );
-    return () => {
-      live = false;
-    };
-  }, [wsId, identity?.publicKey, step]);
+  useEffect(() => setSwitchError(null), [wsId]);
 
   const onDevice = new Map(listIdentities().map((i) => [i.publicKey, i]));
+  // The step on screen decides whether to keep checking; its own result comes from the signals below.
+  const [currentDone, setCurrentDone] = useState(false);
+  const sig = useGuideSignals({
+    wsId,
+    role: workspace?.me.role,
+    registered: workspace?.me.onchain_status === "registered",
+    wallet,
+    expenseOperator: workspace?.expenseOperator,
+    needAllowance: s.key === "fund",
+    active: !collapsed,
+    poll: s.key !== "audit" && !currentDone,
+    refreshKey: `${identity?.publicKey ?? ""}:${step}:${pathname}`,
+  });
+  const members = sig.members;
+
+  /** The member of a role the demo means: the person acting now, else one saved on this device, else the first. */
+  const pick = (rows: MemberRow[]) =>
+    rows.find((x) => x.stellar_address === identity?.publicKey) ?? rows.find((x) => onDevice.has(x.stellar_address)) ?? rows[0];
   const personFor = (who: Who) => {
-    const all = (members ?? []).filter((m) => m.role === who && (m.status === "active" || m.status === "offboarding"));
-    const m = all.find((x) => x.stellar_address === identity?.publicKey) ?? all.find((x) => onDevice.has(x.stellar_address)) ?? all[0];
+    const m = pick((members ?? []).filter((x) => x.role === who && (x.status === "active" || x.status === "offboarding")));
     return m ? { name: onDevice.get(m.stellar_address)?.name ?? m.display_name, pk: onDevice.has(m.stellar_address) ? m.stellar_address : null } : null;
   };
+  // For progress, any employee counts, offboarded ones too (the last step ends with one).
+  const emp = pick((members ?? []).filter((x) => x.role === "employee"));
+  const progress = STEPS.map((x) => (wsId ? stepProgress(x.key, sig, emp) : { done: false as boolean | undefined, note: undefined }));
+  // A step with nothing to check (the auditor's) counts as done once passed.
+  const doneAt = (i: number) => progress[i]!.done === true || (STEPS[i]!.key === "audit" && i < step);
+  const now = progress[step]!;
+  const isDone = now.done === true;
+  useEffect(() => setCurrentDone(isDone), [isDone]);
+
   const cast: Cast = { company: workspace?.name };
   for (const w of ["owner", "employee", "auditor"] as Who[]) cast[w] = personFor(w)?.name;
   const target = personFor(s.who);
@@ -217,7 +293,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
   const link = s.link(linkCtx);
   const missing: Record<Who, string> = {
     owner: "The company's owner isn't saved in this browser. Switch people with Acting as.",
-    employee: "Nobody has joined as an employee yet. In step 3, add one on Team and open their link as a new person.",
+    employee: `Nobody has joined as an employee yet. Step ${stepNo("accept")} has you open their invite link from Team.`,
     auditor: "Nobody has joined as the auditor yet. Open the auditor's invite link from Team and join as a new person.",
   };
 
@@ -239,7 +315,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(KEY, String(step));
+      localStorage.setItem(KEY, `v2:${step}`);
     } catch {
       /* storage unavailable: the step lives only in memory */
     }
@@ -302,6 +378,8 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const doneCount = STEPS.filter((_, i) => doneAt(i)).length;
+
   if (collapsed) {
     return (
       <div className="fixed right-4 bottom-4 z-50">
@@ -313,7 +391,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
             requestAnimationFrame(() => collapseBtn.current?.focus());
           }}
           className="inline-flex min-h-11 items-center gap-2.5 rounded-full border border-edge bg-lift-2 px-4 text-sm font-medium text-ink hover:bg-lift"
-          aria-label={`Show the guided demo, step ${step + 1} of ${STEPS.length}`}
+          aria-label={`Show the guided demo, step ${step + 1} of ${STEPS.length}${isDone ? ", done" : ""}`}
         >
           <span className="size-2 rounded-full bg-intaglio" aria-hidden />
           Guide {step + 1}/{STEPS.length}
@@ -337,6 +415,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
           <h2 id="demo-guide-title" className="text-base font-semibold text-ink">Guided demo</h2>
           <p className="text-[13px] text-ink-faint">
             Step {step + 1} of {STEPS.length}
+            {doneCount > 0 ? <>, {doneCount} done</> : null}
           </p>
         </div>
         <button
@@ -373,21 +452,30 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
           aria-valuemin={1}
           aria-valuemax={STEPS.length}
           aria-valuenow={step + 1}
-          aria-valuetext={`Step ${step + 1} of ${STEPS.length}: ${s.title}`}
+          aria-valuetext={`Step ${step + 1} of ${STEPS.length}: ${s.title}. ${doneCount} of ${STEPS.length} done.`}
         >
-          {STEPS.map((_, i) => (
-            <span key={i} className={`h-[3px] flex-1 rounded-full ${i < step ? "bg-ink" : i === step ? "bg-intaglio" : "bg-veil-2"}`} />
+          {STEPS.map((x, i) => (
+            <span key={x.key} className={`h-[3px] flex-1 rounded-full ${i === step ? "bg-intaglio" : doneAt(i) ? "bg-ink" : "bg-veil-2"}`} />
           ))}
         </div>
 
         <div id="demo-guide-step" aria-live="polite">
           <h3 className="mt-4 text-[1.05rem] leading-snug font-semibold text-ink">{s.title}</h3>
           <div className="mt-2 rounded-[10px] border border-rule bg-card px-3 py-2.5 text-[13px] text-ink-soft [&_b]:font-semibold [&_b]:text-ink">
-            <p>
+            {isDone ? (
+              <p className="flex items-start gap-1.5 text-ink">
+                <Check className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                <span>
+                  <b>Done.</b> {now.note}
+                </span>
+              </p>
+            ) : null}
+            <p className={isDone ? "mt-1" : undefined}>
               You're acting as <b>{identity?.name ?? "nobody yet"}</b>.
-              {here ? <> This step is for the {ROLE_LABEL[s.who]}{s.then ? <>, then the {ROLE_LABEL[s.then.who]}</> : null}.</> : null}
+              {here && !isDone ? <> This step is for the {ROLE_LABEL[s.who]}{s.then ? <>, then the {ROLE_LABEL[s.then.who]}</> : null}.</> : null}
             </p>
-            {other?.p?.pk && other.p.pk !== identity?.publicKey ? (
+            {/* Once a step is done, the next one says who to switch to; asking here would send people backwards. */}
+            {isDone ? null : other?.p?.pk && other.p.pk !== identity?.publicKey ? (
               <>
                 <p className="mt-1">
                   {hereMain ? "For the second part" : "For the first part"}, switch to <b>{other.p.name}</b>, the {ROLE_LABEL[other.who]}.
@@ -397,7 +485,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
                 </button>
               </>
             ) : null}
-            {!here && target?.pk ? (
+            {isDone ? null : !here && target?.pk ? (
               <>
                 <p className="mt-1">
                   This step is for <b>{target.name}</b>, the {ROLE_LABEL[s.who]}.
@@ -448,7 +536,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
           <summary className="flex min-h-[44px] cursor-pointer items-center text-sm text-ink-soft hover:text-ink">All {STEPS.length} steps</summary>
         <ol className="m-0 list-none space-y-0.5 p-0 pb-1 text-[13px]">
           {STEPS.map((x, i) => (
-            <li key={x.title}>
+            <li key={x.key}>
               <button
                 type="button"
                 onClick={() => setStep(i)}
@@ -460,12 +548,13 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
                 <span
                   aria-hidden
                   className={`grid size-5 flex-none place-items-center rounded-full text-[0.7rem] ${
-                    i < step ? "bg-ink text-paper" : i === step ? "border border-intaglio text-intaglio" : "border border-edge"
+                    i === step ? "border border-intaglio text-intaglio" : doneAt(i) ? "bg-ink text-paper" : "border border-edge"
                   }`}
                 >
-                  {i < step ? "✓" : i + 1}
+                  {doneAt(i) ? "✓" : i + 1}
                 </span>
                 <span className="truncate">{x.title}</span>
+                {doneAt(i) ? <span className="sr-only"> (done)</span> : null}
               </button>
             </li>
           ))}
@@ -478,7 +567,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
           </button>
           {step < STEPS.length - 1 ? (
             <button type="button" className={`${primary} flex-1`} onClick={() => setStep((n) => clamp(n + 1))}>
-              Next step
+              {isDone ? "Done, next step" : "Next step"}
             </button>
           ) : (
             <button
