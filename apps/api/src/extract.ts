@@ -415,6 +415,23 @@ function normalizeDate(s: string | null): string | null {
     const y = us[3]!.length === 2 ? `20${us[3]}` : us[3]!;
     return `${y}-${us[1]!.padStart(2, "0")}-${us[2]!.padStart(2, "0")}`;
   }
+  // "Dec 1, 2026", "December 1 2026", "1 Dec 2026": read the parts as written.
+  // Date.parse would read these as midnight on the server's clock, and
+  // toISOString() then shifts the day back on servers ahead of UTC.
+  const named = s.match(/^([A-Za-z]{3,9})\.? (\d{1,2}),? (\d{4})$/) ?? s.match(/^(\d{1,2}) ([A-Za-z]{3,9})\.?,? (\d{4})$/);
+  if (named) {
+    const [word, day] = /^\d/.test(named[1]!) ? [named[2]!, named[1]!] : [named[1]!, named[2]!];
+    const month = MONTHS.indexOf(word.slice(0, 3).toLowerCase()) + 1;
+    const d = Number(day);
+    if (month > 0 && d >= 1 && d <= 31) return `${named[3]}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    return null;
+  }
+  // Anything else Date.parse accepts without a zone is read on the server's
+  // clock too, so take the calendar day from that clock, not from UTC.
   const t = Date.parse(s);
-  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
+  if (!Number.isFinite(t)) return null;
+  const local = new Date(t);
+  return `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, "0")}-${String(local.getDate()).padStart(2, "0")}`;
 }
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];

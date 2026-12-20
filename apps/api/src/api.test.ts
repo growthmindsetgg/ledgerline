@@ -133,6 +133,20 @@ test("rule-based extraction prefers the labelled date on a hotel folio", () => {
   assert.equal(r.category, "lodging");
 });
 
+test("rule-based extraction keeps month-name dates on the written day in any server time zone", () => {
+  // Run this file in a zone ahead of UTC (e.g. Asia/Kolkata) and one behind
+  // (e.g. PST8PDT): Date.parse + toISOString put these on the day before ahead of UTC.
+  for (const [line, want] of [
+    ["Date: Dec 1, 2026", "2026-12-01"],
+    ["Date: December 31 2026", "2026-12-31"],
+    ["Date: Jan. 1, 2027", "2027-01-01"],
+    ["Date: Sept 9, 2026", "2026-09-09"],
+  ] as const) {
+    const r = extractWithRules(`Larkhill Noodle Bar\n${line}\nNoodles 12.00\nTOTAL $12.00\n`);
+    assert.equal(r.date, want, line);
+  }
+});
+
 test("withLock: a failed task neither crashes the process nor blocks the queue", async () => {
   const { withLock } = await import("./chain.ts");
   const seen: unknown[] = [];
@@ -562,7 +576,8 @@ test("admin: the invoice check is owner-only, writes nothing and matches the com
   assert.equal(res.status, 200);
   const out = (await res.json()) as { cases: { verdict: string; text: string | null }[] };
   assert.equal(out.cases.length, 27);
-  assert.equal(out.cases.filter((k) => k.verdict === "PASS").length, 21);
+  // 22 in every server time zone since month-name dates stopped shifting a day.
+  assert.equal(out.cases.filter((k) => k.verdict === "PASS").length, 22);
   assert.ok(out.cases.every((k) => k.text?.includes("SPECIMEN")));
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM expenses").get() as { n: number }).n, before);
 });

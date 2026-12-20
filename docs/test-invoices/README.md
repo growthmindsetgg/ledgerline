@@ -90,8 +90,8 @@ The runner works entirely locally. It never touches the live site, the deployed 
 
 <!-- results:start -->
 Run: today=2026-12-20, timezone=Asia/Calcutta, extraction source(s) seen: rules, none (no Claude credentials: text via the rules parser, images return source=none).
-Barcodes: Code 128B self-check passed for 25 invoice IDs. PNGs rendered: 0.
-Result: 21 PASS, 6 GAP, 0 SKIP of 27 cases.
+Barcodes: Code 128B self-check passed for 25 invoice IDs. PNGs rendered: 25.
+Result: 22 PASS, 5 GAP, 0 SKIP of 27 cases.
 
 | Case | Expected | Extracted (vendor · amount · date · category · conf · source) | Submitted | Actual decision | Failed checks | Result |
 |---|---|---|---|---|---|---|
@@ -121,7 +121,7 @@ Result: 21 PASS, 6 GAP, 0 SKIP of 27 cases.
 | E8-zero-amount | reject (positive_amount) | Sparrowgate Cafe · 0.00 · 2026-12-18 · meals · 0.85 · rules | 0.00 2026-12-18 meals | reject | positive_amount | PASS |
 | E9-negative-credit-note | reject (positive_amount) | Lumenstack Cloud · 45.00 · 2026-12-10 · software · 0.85 · rules | 45.00 2026-12-10 software | reject | positive_amount | PASS |
 | E10-unreadable-image | needs approval (extraction_confidence) | ∅ · ∅ · ∅ · other · 0.00 · none | 34.00 2026-12-18 meals (edited) | needs approval | extraction_confidence | PASS |
-| E11-month-name-date-tz | reject (monthly_max) | Larkhill Noodle Bar · 45.00 · 2026-11-30 · meals · 0.85 · rules | 45.00 2026-11-30 meals | auto-approve | none | **GAP**: decision auto_approve, expected reject; date 2026-11-30, expected 2026-12-01; rule monthly_max passed |
+| E11-month-name-date-tz | reject (monthly_max) | Larkhill Noodle Bar · 45.00 · 2026-12-01 · meals · 0.85 · rules | 45.00 2026-12-01 meals | reject | monthly_max | PASS |
 
 Policy summaries:
 
@@ -151,7 +151,7 @@ Policy summaries:
 - **E8-zero-amount**: Rejected: amount must be greater than zero
 - **E9-negative-credit-note**: Rejected: This is a refund or credit, not an expense
 - **E10-unreadable-image**: Needs approval: extraction confidence 0.00 below 0.8; a human should check the fields
-- **E11-month-name-date-tz**: All checks passed and under the auto-approve threshold: eligible for automatic payment
+- **E11-month-name-date-tz**: Rejected: month total would be 605.00, over the 600.00 monthly limit
 <!-- results:end -->
 
 ## Gaps, ranked by risk
@@ -183,6 +183,11 @@ Gaps 1-4 and 8 are **fixed** (F1, F3, F4, F7, E3 and E9 now PASS). The rest are 
    - **Outcome:** a refund fails `positive_amount`, a hard check, with "This is a refund or credit, not an expense".
    - **Weaker mentions:** "refund" elsewhere, apart from refund-policy footers, only caps confidence at 0.5, so the claim goes to review.
    - **Claude path:** the model is asked to keep the minus sign and set `isRefundOrCredit`.
+9. **Month-name dates shifted a day on servers east of UTC (E11): fixed.**
+   - **Was:** `Date.parse("Dec 1, 2026")` gave midnight on the server's clock, and `toISOString()` turned it into 2026-11-30 on a UTC+ server, moving the claim into November's cap. Vercel runs in UTC, so the live site was not affected.
+   - **Now:** "Dec 1, 2026", "December 31 2026", "Jan. 1, 2027" and "1 Dec 2026" are read from their written parts, with no clock involved. Any other format takes its calendar day from the same clock it was parsed on.
+   - **Checked:** the suite gives 22 of 27 with the server in India time, UTC and US Pacific; the new API test fails on the old code.
+   - **Code:** `normalizeDate` in `apps/api/src/extract.ts`.
 8. **Wrong total picked when a receipt has several totals (E3): fixed** with gap 2. "Total charged / grand total / amount due" outrank a plain "total", tip-guide lines are skipped, and a zero "balance" after payment is ignored.
 
 **Server authority:** the submit route reads the extraction and its risk flags from its own `uploads` row and re-runs `evaluateExpense`. It never takes a decision or flags from the client; unknown body fields are dropped. An amount, date, vendor or category that differs from the extraction caps confidence at 0.5, so the claim goes to review. Uploads stored before these checks (no `risk` field) get the same cap.
@@ -198,10 +203,6 @@ Gaps 1-4 and 8 are **fixed** (F1, F3, F4, F7, E3 and E9 now PASS). The rest are 
 7. **[both] Receipt billed to someone else (E6).**
    - **What happens:** "Bill to" is never read.
    - **Fix:** add `billedTo` to the extraction. Compare it with the member's display name and the workspace name in the submit route (`expenses.ts:138`), and lower confidence on a mismatch.
-9. **[rules] Month-name dates shift a day in time zones east of UTC (E11).**
-   - **What happens:** `Date.parse("Dec 1, 2026")` gives local midnight, and `toISOString()` (`extract.ts:189`) turns it into 2026-11-30 on this IST machine. That moves the claim into November's cap bucket.
-   - **Who is affected:** under `TZ=UTC` it parses to 2026-12-01, so Vercel (UTC) is fine. Servers in UTC+ zones are affected.
-   - **Fix:** build the date with `Date.UTC` from the parsed parts.
 10. **[both] Gibberish or never-seen vendor auto-approved (F5).**
     - **Fix:** a soft check `known_vendor`. The route passes `newVendor = no earlier approved claim with this vendor` (near `expenses.ts:141`), so first-time vendors always get human eyes.
 11. **[both] A receipt a supervisor rejected can't be resubmitted (availability; half fixed).**
