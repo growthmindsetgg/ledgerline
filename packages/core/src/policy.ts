@@ -31,6 +31,18 @@ export interface ExpenseClaim {
   duplicate: boolean;
   /** ISO date of the expense, if known. */
   date?: string | null;
+  /**
+   * An earlier, non-rejected claim in this workspace with the same normalised
+   * vendor, date and total (a near-copy: re-saved file, photo of the same
+   * receipt). Soft: a human decides. `submittedOn` is when the earlier one was filed.
+   */
+  similarClaim?: { submittedOn: string; sameEmployee: boolean; rejectedByReviewer?: boolean } | null;
+  /** Set when the receipt's line items + tax (+ tip) do not add up to the total, or it prints conflicting totals. */
+  totalsIssue?: string | null;
+  /** The receipt text contains instruction-like lines aimed at the reviewer or the AI. */
+  receiptInstructions?: boolean;
+  /** The receipt is a refund, credit note or has a negative total: money received, not spent. */
+  refund?: boolean;
 }
 
 export interface PolicyContext {
@@ -58,6 +70,17 @@ export interface PolicyResult {
 }
 
 export const MIN_AUTO_CONFIDENCE = 0.8;
+
+/** Vendor key for duplicate matching: case, accents, punctuation, spacing and company suffixes ignored. */
+export function vendorKey(v: string): string {
+  return v
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\b(the|inc|llc|ltd|limited|co|corp|corporation|company|gmbh|plc|pty|sa|srl|bv)\b/g, " ")
+    .replace(/\s+/g, "");
+}
 const MAX_AGE_DAYS = 90;
 
 export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v: bigint) => string = String): PolicyResult {
@@ -65,8 +88,35 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
   const add = (rule: string, pass: boolean, severity: "hard" | "soft", detail: string) =>
     checks.push({ rule, pass, severity, detail });
 
-  add("positive_amount", claim.amount > 0n, "hard", claim.amount > 0n ? "amount is positive" : "amount must be greater than zero");
+  add(
+    "positive_amount",
+    claim.amount > 0n && !claim.refund,
+    "hard",
+    claim.refund ? "This is a refund or credit, not an expense" : claim.amount > 0n ? "amount is positive" : "amount must be greater than zero",
+  );
   add("not_duplicate", !claim.duplicate, "hard", claim.duplicate ? "this receipt was already claimed" : "receipt not seen before");
+  if (claim.similarClaim !== undefined) {
+    const s = claim.similarClaim;
+    add(
+      "possible_duplicate",
+      !s,
+      "soft",
+      !s
+        ? "no earlier claim with the same vendor, date and total"
+        : `Looks like a claim already submitted on ${s.submittedOn}${s.sameEmployee ? "" : " by another team member"} (same vendor, date and total)${s.rejectedByReviewer ? "; a reviewer rejected that claim" : ""}`,
+    );
+  }
+  if (claim.totalsIssue !== undefined) {
+    add("line_items_sum", !claim.totalsIssue, "soft", claim.totalsIssue ? `Totals don't add up: ${claim.totalsIssue}` : "line items, tax and total agree");
+  }
+  if (claim.receiptInstructions !== undefined) {
+    add(
+      "no_embedded_instructions",
+      !claim.receiptInstructions,
+      "soft",
+      claim.receiptInstructions ? "Receipt contains instructions; the amount was read from the total line only and a human must check it" : "no instruction-like text on the receipt",
+    );
+  }
 
   const p = ctx.policy;
   if (!p) {

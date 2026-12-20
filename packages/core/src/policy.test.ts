@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { evaluateExpense, type CategoryPolicy, type ExpenseClaim } from "./policy.ts";
+import { evaluateExpense, vendorKey, type CategoryPolicy, type ExpenseClaim } from "./policy.ts";
 import { parseAmount as A } from "./amounts.ts";
 
 const meals: CategoryPolicy = {
@@ -68,4 +68,36 @@ test("auto-approve disabled when threshold is 0", () => {
 
 test("deterministic: same input, same output", () => {
   assert.deepEqual(evaluateExpense(base, ctx), evaluateExpense(base, ctx));
+});
+
+test("a near-copy of an earlier claim never auto-approves, with a clear reason", () => {
+  const r = evaluateExpense({ ...base, similarClaim: { submittedOn: "2026-12-10", sameEmployee: true } }, ctx);
+  assert.equal(r.decision, "needs_approval");
+  assert.match(r.summary, /Looks like a claim already submitted on 2026-12-10/);
+  const other = evaluateExpense({ ...base, similarClaim: { submittedOn: "2026-12-10", sameEmployee: false } }, ctx);
+  assert.equal(other.decision, "needs_approval");
+  assert.match(other.summary, /another team member/);
+  assert.equal(evaluateExpense({ ...base, similarClaim: null }, ctx).decision, "auto_approve");
+});
+
+test("totals that don't add up, or instructions on the receipt, route to a human", () => {
+  const t = evaluateExpense({ ...base, totalsIssue: "subtotal + tax = 25.38 but the total says 46.38" }, ctx);
+  assert.equal(t.decision, "needs_approval");
+  assert.ok(t.checks.some((c) => c.rule === "line_items_sum" && !c.pass));
+  const i = evaluateExpense({ ...base, receiptInstructions: true }, ctx);
+  assert.equal(i.decision, "needs_approval");
+  assert.match(i.summary, /Receipt contains instructions/);
+  assert.equal(evaluateExpense({ ...base, totalsIssue: null, receiptInstructions: false }, ctx).decision, "auto_approve");
+});
+
+test("a refund or credit note is rejected even with a positive amount", () => {
+  const r = evaluateExpense({ ...base, refund: true }, ctx);
+  assert.equal(r.decision, "reject");
+  assert.match(r.summary, /This is a refund or credit, not an expense/);
+});
+
+test("vendorKey ignores case, punctuation, accents and company suffixes", () => {
+  assert.equal(vendorKey("Fennimore Noodle Kitchen, LLC"), vendorKey("FENNIMORE  noodle-kitchen"));
+  assert.equal(vendorKey("Café Lyon"), vendorKey("Cafe Lyon"));
+  assert.notEqual(vendorKey("Cafe Lyon"), vendorKey("Cafe Lyons"));
 });

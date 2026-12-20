@@ -2,8 +2,10 @@
  * Test-invoice suite: regenerates the specimen documents, then feeds each one
  * through the REAL receipt extractor (apps/api/src/extract.ts) and the REAL
  * policy engine (packages/core/src/policy.ts) with the default workspace
- * policy, mirroring the submit route's glue (apps/api/src/routes/expenses.ts
- * 124-151: edited/confidence, duplicate-by-sha256, month spend, hasReceipt).
+ * policy, mirroring the submit route's glue (apps/api/src/routes/expenses.ts,
+ * POST /workspaces/:ws/expenses: edited/unscreened confidence, duplicate by
+ * sha256, semantic duplicate by vendor key + date + total, month spend,
+ * hasReceipt, and the receipt risk flags from the stored extraction).
  * Local only: no app server, no database, no network (unless Claude
  * credentials are set, in which case extract.ts itself calls Claude).
  *
@@ -16,7 +18,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { extractReceipt, type Extraction } from "../../apps/api/src/extract.ts";
 import { formatAmount, parseAmount } from "../../packages/core/src/amounts.ts";
-import { evaluateExpense, type CategoryPolicy, type PolicyResult } from "../../packages/core/src/policy.ts";
+import { evaluateExpense, vendorKey, type CategoryPolicy, type PolicyResult } from "../../packages/core/src/policy.ts";
 import { selfCheck } from "./code128.ts";
 import { CASES, TODAY, type Case, type Category } from "./cases.ts";
 import { fileFor, generate, OUT, ROOT } from "./generate.ts";
@@ -47,6 +49,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 interface Row {
   employee: string;
+  vendor: string;
   category: string;
   amount: bigint;
   date: string;
@@ -77,7 +80,7 @@ async function runCase(c: Case): Promise<Outcome> {
   const sha = createHash("sha256").update(bytes).digest("hex");
   const ex = await extractReceipt({ bytes, mime, name });
 
-  for (const p of c.prior ?? []) store.push({ employee: c.id, category: p.category, amount: parseAmount(p.amount), date: p.date, status: p.status, sha: null });
+  for (const p of c.prior ?? []) store.push({ employee: c.id, vendor: `prior claim ${store.length}`, category: p.category, amount: parseAmount(p.amount), date: p.date, status: p.status, sha: null });
 
   const t = c.typed ?? {};
   const sub = { vendor: t.vendor ?? ex.vendor ?? "", amount: t.amount ?? ex.amount ?? "", date: t.date ?? ex.date ?? "", category: t.category ?? ex.category };
@@ -98,19 +101,35 @@ async function runCase(c: Case): Promise<Outcome> {
       ex.date !== sub.date ||
       ex.category !== sub.category ||
       (ex.vendor ?? "").trim().toLowerCase() !== sub.vendor.trim().toLowerCase();
-    const confidence = edited ? Math.min(ex.confidence, MANUAL_CONFIDENCE) : ex.confidence;
+    const risk = ex.risk;
+    const confidence = edited || !risk ? Math.min(ex.confidence, MANUAL_CONFIDENCE) : ex.confidence;
     const duplicate = store.some((r) => r.sha === sha && r.status !== "rejected");
+    const key = vendorKey(sub.vendor);
+    const similar = key ? store.filter((r) => r.status !== "rejected" && r.date === sub.date && r.amount === amount && vendorKey(r.vendor) === key) : [];
+    const hit = similar.find((r) => r.employee === c.id) ?? similar[0];
+    const similarClaim = hit ? { submittedOn: TODAY, sameEmployee: hit.employee === c.id } : null;
     const month = sub.date.slice(0, 7);
     const spent = store
       .filter((r) => r.employee === c.id && r.category === sub.category && r.date.slice(0, 7) === month && ["approved", "paying", "paid"].includes(r.status))
       .reduce((s, r) => s + r.amount, 0n);
     const result = evaluateExpense(
-      { amount, category: sub.category, hasReceipt: name !== "pasted-text.txt", confidence, duplicate, date: sub.date },
+      {
+        amount,
+        category: sub.category,
+        hasReceipt: name !== "pasted-text.txt",
+        confidence,
+        duplicate,
+        date: sub.date,
+        similarClaim,
+        totalsIssue: risk?.totalsIssue ?? null,
+        receiptInstructions: !!risk?.instructions.length,
+        refund: !!risk?.refund,
+      },
       { policy: POLICY.get(sub.category) ?? null, spentThisMonth: spent, today: TODAY },
       (v) => formatAmount(v),
     );
     const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
-    store.push({ employee: c.id, category: sub.category, amount, date: sub.date, status, sha: duplicate ? null : sha });
+    store.push({ employee: c.id, vendor: sub.vendor, category: sub.category, amount, date: sub.date, status, sha: duplicate || status === "rejected" ? null : sha });
     Object.assign(out, { edited, duplicate, result });
   }
 

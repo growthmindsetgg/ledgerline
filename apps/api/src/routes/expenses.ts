@@ -5,7 +5,11 @@
  *
  * Who can move money here, and what stops them:
  * - The AI never decides or pays. It fills fields; evaluateExpense() decides.
+ * - The server is the authority: at submit it re-reads its own stored extraction
+ *   (never fields or flags from the client) and re-runs the policy.
  * - Edited or hand-typed claims are never auto-approved (confidence forced low).
+ * - Near-copies (same vendor, date and total) and receipts whose totals don't add
+ *   up, that carry instructions, or that are refunds never auto-approve.
  * - Hard-limit failures are rejected and cannot be approved in-app.
  * - Nobody approves their own claim.
  * - Payment goes through the expense operator's confidential allowance, which
@@ -15,7 +19,7 @@ import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { evaluateExpense, formatAmount, parseAmount, type CategoryPolicy } from "@ledgerline/core";
+import { evaluateExpense, formatAmount, parseAmount, vendorKey, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
 import { appendAudit } from "../audit.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { withLock } from "../chain.ts";
@@ -104,6 +108,26 @@ expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, requireMembe
 
 const MANUAL_CONFIDENCE = 0.5; // below MIN_AUTO_CONFIDENCE: anything a human typed or changed goes to a human
 
+/**
+ * Semantic duplicate: an earlier claim in this workspace with the same vendor key, date and total, by anyone.
+ * A byte hash misses re-saved files, reprints and photos of the same receipt; this does not. Claims the policy
+ * rejected at submit are skipped (a resubmission is simply re-evaluated); claims a supervisor rejected count,
+ * so a near-copy of a receipt a human turned down cannot be re-filed and auto-approved.
+ * Amounts are encrypted at rest, so candidates are selected by date and compared after decryption.
+ */
+function findSimilarClaim(db: DB, wsId: string, userId: string, vendor: string, date: string, amount: bigint): ExpenseClaim["similarClaim"] {
+  const key = vendorKey(vendor);
+  if (!key) return null;
+  const rows = db
+    .prepare(
+      "SELECT employee_user_id, vendor, amount_enc, status, created_at FROM expenses WHERE workspace_id = ? AND expense_date = ? AND (status != 'rejected' OR decided_by IS NOT NULL) ORDER BY created_at",
+    )
+    .all(wsId, date) as { employee_user_id: string; vendor: string | null; amount_enc: string; status: string; created_at: string }[];
+  const hits = rows.filter((r) => vendorKey(r.vendor ?? "") === key && decAmount(r.amount_enc) === amount);
+  const hit = hits.find((r) => r.employee_user_id === userId) ?? hits[0];
+  return hit ? { submittedOn: hit.created_at.slice(0, 10), sameEmployee: hit.employee_user_id === userId, rejectedByReviewer: hit.status === "rejected" } : null;
+}
+
 expenseRoutes.post("/workspaces/:ws/expenses", requireUser, requireMember("owner", "manager", "employee"), async (c) => {
   const db = c.get("db");
   const wsId = c.req.param("ws");
@@ -135,22 +159,41 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, requireMember("owner
     ex.date !== b.date ||
     ex.category !== b.category ||
     (ex.vendor ?? "").trim().toLowerCase() !== b.vendor.trim().toLowerCase();
-  const confidence = edited ? Math.min(ex?.confidence ?? 0, MANUAL_CONFIDENCE) : ex!.confidence;
-  const duplicate = !!upload && !!db.prepare("SELECT 1 FROM expenses WHERE workspace_id = ? AND file_sha256 = ? AND status != 'rejected'").get(wsId, upload.sha256);
-
-  const month = b.date.slice(0, 7);
-  const spent = (db
-    .prepare("SELECT amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND category = ? AND substr(expense_date, 1, 7) = ? AND status IN ('approved','paying','paid')")
-    .all(wsId, user.id, b.category, month) as { amount_enc: string }[]).reduce((s, r) => s + decAmount(r.amount_enc), 0n);
-
-  const result = evaluateExpense(
-    { amount, category: b.category, hasReceipt: !!upload && upload.file_name !== "pasted-text.txt", confidence, duplicate, date: b.date },
-    { policy: loadPolicy(db, wsId, b.category), spentThisMonth: spent, today: now().slice(0, 10) },
-    (v) => formatAmount(v),
-  );
-  const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
+  // Uploads stored before the receipt screening existed carry no risk flags: treat them as unscreened (a human checks).
+  const risk = ex?.risk;
+  const unscreened = !!ex && !risk;
+  const confidence = edited || unscreened ? Math.min(ex?.confidence ?? 0, MANUAL_CONFIDENCE) : ex!.confidence;
   const id = newId("exp");
-  tx(db, () => {
+
+  // Lookups, decision and insert in one write transaction, so two near-identical claims submitted at once
+  // cannot both pass the duplicate and monthly checks.
+  const { result, status } = tx(db, () => {
+    const duplicate = !!upload && !!db.prepare("SELECT 1 FROM expenses WHERE workspace_id = ? AND file_sha256 = ? AND status != 'rejected'").get(wsId, upload.sha256);
+    const similarClaim = findSimilarClaim(db, wsId, user.id, b.vendor, b.date, amount);
+
+    const month = b.date.slice(0, 7);
+    const spent = (db
+      .prepare("SELECT amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND category = ? AND substr(expense_date, 1, 7) = ? AND status IN ('approved','paying','paid')")
+      .all(wsId, user.id, b.category, month) as { amount_enc: string }[]).reduce((s, r) => s + decAmount(r.amount_enc), 0n);
+
+    const result = evaluateExpense(
+      {
+        amount,
+        category: b.category,
+        hasReceipt: !!upload && upload.file_name !== "pasted-text.txt",
+        confidence,
+        duplicate,
+        date: b.date,
+        similarClaim,
+        // Receipt flags come only from the server's stored extraction, never from the request body.
+        totalsIssue: risk?.totalsIssue ?? null,
+        receiptInstructions: !!risk?.instructions?.length,
+        refund: !!risk?.refund,
+      },
+      { policy: loadPolicy(db, wsId, b.category), spentThisMonth: spent, today: now().slice(0, 10) },
+      (v) => formatAmount(v),
+    );
+    const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
     db.prepare(
       `INSERT INTO expenses (id, workspace_id, employee_user_id, file_name, file_sha256, vendor, expense_date, amount_enc, category, description,
         ai_source, edited, policy_decision, ai_confidence, policy_json, status, decision_reason, created_at)
@@ -160,8 +203,9 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, requireMember("owner
       wsId,
       user.id,
       upload?.file_name ?? null,
-      // A duplicate keeps its record without the hash, so the UNIQUE constraint does not block the (rejected) claim.
-      duplicate ? null : (upload?.sha256 ?? null),
+      // A duplicate or policy-rejected claim keeps its record without the hash, so the UNIQUE constraint neither blocks
+      // the rejected claim nor turns a later resubmission (re-evaluated from scratch) into an error.
+      duplicate || status === "rejected" ? null : (upload?.sha256 ?? null),
       b.vendor,
       b.date,
       encAmount(amount),
@@ -184,6 +228,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, requireMember("owner
       failedChecks: result.checks.filter((k) => !k.pass).map((k) => k.rule),
     });
     if (status === "flagged") notify(db, wsId, membersWithRole(db, wsId, "owner", "manager").filter((u) => u !== user.id), "expense", `${user.display_name} submitted an expense for review`, "/expenses");
+    return { result, status };
   });
   if (status === "approved") background(payExpense(db, wsId, id, "expense-agent (policy auto-approval)"));
   return c.json({ id, status, decision: result.decision, summary: result.summary, checks: result.checks });
@@ -231,7 +276,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/reject", requireUser, requireMe
   const e = loadExpense(db, c.req.param("ws"), c.req.param("id"));
   if (!["flagged", "approved", "failed"].includes(e.status)) throw new HTTPException(409, { message: `expense is ${e.status}` });
   const { reason } = await body(c, z.object({ reason: z.string().min(2).max(200) }));
-  db.prepare("UPDATE expenses SET status = 'rejected', decided_by = ?, decision_reason = ? WHERE id = ?").run(c.get("user").id, reason, e.id);
+  db.prepare("UPDATE expenses SET status = 'rejected', file_sha256 = NULL, decided_by = ?, decision_reason = ? WHERE id = ?").run(c.get("user").id, reason, e.id);
   appendAudit(db, c.req.param("ws"), actorOf(c), "expense.rejected", e.id, { reason });
   notify(db, c.req.param("ws"), [e.employee_user_id], "expense", `Your expense was rejected: ${reason}`, "/expenses");
   return c.json({ ok: true });
