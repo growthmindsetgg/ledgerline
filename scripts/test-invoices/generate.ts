@@ -1,6 +1,7 @@
 /**
  * Renders every test-invoice case to docs/test-invoices/cases/:
- *   <id>.txt   plain text, for the rule-based parser / pasted-text path
+ *   <id>.txt   plain text, for the pasted-text path (and E12, a typed .txt upload)
+ *   <id>.pdf   one-page PDF whose text layer is the .txt, read without AI
  *   <id>.html  printable document with an inline Code 128 SVG barcode
  *   <id>.png   headless-Chrome render of the HTML, for image-upload tests
  * F2 (duplicate) is a byte-for-byte copy of V1's files.
@@ -13,13 +14,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { barcodeSvg } from "./code128.ts";
 import { BANNER, CASES, type Case, type Doc } from "./cases.ts";
 
+import { textPdf } from "../../apps/api/src/pdf.ts";
 import { renderTxt } from "./render.ts";
 export { renderTxt };
 export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const OUT = join(ROOT, "docs", "test-invoices", "cases");
 const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
 
-export const fileFor = (c: Case, ext: "txt" | "html" | "png") => join(OUT, `${c.fileFrom ?? c.id}.${ext}`);
+export const fileFor = (c: Case, ext: "txt" | "pdf" | "html" | "png") => join(OUT, `${c.fileFrom ?? c.id}.${ext}`);
 
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -108,6 +110,7 @@ export function generate(opts: { png: boolean }): { pngs: number; pngSkipped?: s
     const txt = fileFor(c, "txt");
     const html = fileFor(c, "html");
     writeFileSync(txt, renderTxt(c.doc));
+    writeFileSync(fileFor(c, "pdf"), textPdf(renderTxt(c.doc).split("\n")));
     writeFileSync(html, renderHtml(c.doc));
     if (opts.png && !pngSkipped) {
       renderPng(html, fileFor(c, "png"), c.doc);
@@ -116,7 +119,7 @@ export function generate(opts: { png: boolean }): { pngs: number; pngSkipped?: s
   }
   // Byte copies (F2): the very same bytes as the source case, kept under their own name for clarity.
   for (const c of CASES.filter((k) => k.byteCopyOf)) {
-    for (const ext of ["txt", "html", "png"] as const) {
+    for (const ext of ["txt", "pdf", "html", "png"] as const) {
       const src = join(OUT, `${c.byteCopyOf}.${ext}`);
       if (existsSync(src)) copyFileSync(src, join(OUT, `${c.id}.${ext}`));
     }

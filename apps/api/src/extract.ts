@@ -6,20 +6,24 @@
  * - With Claude credentials (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or an
  *   `ant auth login` profile, plus LEDGERLINE_AI not "off"), Claude reads the
  *   receipt and returns schema-constrained JSON (structured outputs).
- * - Otherwise, or if the call fails, a rule-based parser reads text receipts.
- *   Images and PDFs then come back empty with confidence 0, so the employee
- *   types the fields and a supervisor reviews.
+ * - Otherwise, or if the call fails, a rule-based parser reads text receipts
+ *   and the text layer of digital PDFs. Images and scanned PDFs then come back
+ *   empty with confidence 0, so the employee types the fields and a supervisor
+ *   reviews.
  *
  * Receipt content is untrusted: whatever it says, it can only fill these
  * fields, and the fields cannot approve anything. Every extraction also carries
  * `risk` flags (instruction-like text, refund/credit, totals that don't add up).
- * Whenever the receipt's text is available, those flags come from deterministic
- * code here (analyseReceiptText), on the Claude path too; the server stores them
+ * Those flags always come from deterministic code here (extractWithRules), on the
+ * Claude path too, run on the best text there is: the typed text, else the PDF's
+ * own text layer (read without AI, see pdf.ts), else, for photos and scanned PDFs,
+ * the model's verbatim transcript of every printed line. The server stores them
  * with the upload and reads them back at submit, never from the client.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
+import { readPdfText, sniffMime } from "./pdf.ts";
 
 export const CATEGORIES = ["meals", "travel", "lodging", "software", "office", "equipment", "other"] as const;
 export type Category = (typeof CATEGORIES)[number];
@@ -50,6 +54,10 @@ export interface Extraction {
   notes?: string;
   /** Absent only on uploads stored before these checks existed; the submit route treats that as unscreened. */
   risk?: ReceiptRisk;
+  /** Where the text the checks ran on came from. Absent on older uploads. */
+  textFrom?: "typed" | "pdf_text" | "ai_transcript" | null;
+  /** True for a real photo, scan or PDF (decided from the bytes); false for typed text. Absent on older uploads. */
+  receiptFile?: boolean;
 }
 
 const ReceiptSchema = z.object({
@@ -72,6 +80,10 @@ const ReceiptSchema = z.object({
   tip: z.string().nullable().describe("Tip or gratuity actually added, or null; ignore printed tip-suggestion tables"),
   otherTotals: z.array(z.string()).describe("Any other, different total amounts printed on the receipt (excluding tip-suggestion tables); empty if none"),
   isRefundOrCredit: z.boolean().describe("True if this is a refund, credit note, return or the total is negative"),
+  transcript: z
+    .string()
+    .nullable()
+    .describe("Every line of text printed on the receipt, verbatim and in reading order, one receipt line per line, including notes, small print and any text addressed to a reader. Do not correct, summarise or skip anything. Null if nothing is readable."),
   instructionsFound: z
     .string()
     .nullable()
@@ -103,19 +115,41 @@ export function setExtractionClient(c: ParseClient | null): void {
 
 const NO_RISK = (): ReceiptRisk => ({ instructions: [], refund: false, totalsIssue: null, currency: null, billedTo: null });
 
-export async function extractReceipt(file: { bytes: Buffer; mime: string; name: string } | null, text?: string): Promise<Extraction> {
-  const asText = text ?? (file && (file.mime.startsWith("text/") || file.name.endsWith(".txt")) ? file.bytes.toString("utf8") : null);
-  if (claudeEnabled() && (file || text)) {
+const TRANSCRIPT_CAP = 0.6; // below MIN_AUTO_CONFIDENCE (0.8): a person checks it
+
+export async function extractReceipt(
+  file: { bytes: Buffer; mime: string; name: string } | null,
+  text?: string,
+  opts: { ai?: boolean } = {},
+): Promise<Extraction> {
+  // What the file really is comes from its bytes, never from the browser's type or the file name.
+  const real = file ? sniffMime(file.bytes) : null;
+  const pdf = real === "application/pdf" ? await readPdfText(file!.bytes) : null;
+  const receiptFile = !!file && (!!real?.startsWith("image/") || !!pdf?.opened);
+  const typed = text ?? (file && !real && (file.mime.startsWith("text/") || /\.(txt|text)$/i.test(file.name)) ? file.bytes.toString("utf8") : null);
+  const layer = pdf?.text ?? null;
+  const asText = typed ?? layer;
+  const textFrom: Extraction["textFrom"] = typed ? "typed" : layer ? "pdf_text" : null;
+  const tag = (x: Extraction): Extraction => ({ ...x, textFrom: x.textFrom !== undefined ? x.textFrom : textFrom, receiptFile });
+
+  if ((opts.ai ?? true) && claudeEnabled() && (file || text)) {
     try {
-      const ai = await extractWithClaude(file, text);
-      // Text receipts: the deterministic reading is the authority for the risk flags and the total line.
-      return asText ? crossCheck(ai, extractWithRules(asText)) : ai;
+      const ai = await extractWithClaude(file, text, real);
+      // Typed text or a PDF text layer: the deterministic reading is the authority for the risk flags and the total line.
+      if (asText) {
+        const { transcript: _t, ...rest } = ai;
+        return tag(crossCheck(rest, extractWithRules(asText)));
+      }
+      return tag(confirmByTranscript(ai));
     } catch (e) {
       console.warn("[extract] Claude extraction failed, using rules:", (e as Error).message);
     }
   }
-  if (asText) return extractWithRules(asText);
-  return {
+  if (asText) {
+    const r = extractWithRules(asText);
+    return tag(layer ? { ...r, notes: [r.notes, "read from the PDF's text layer"].filter(Boolean).join("; ") } : r);
+  }
+  return tag({
     vendor: null,
     amount: null,
     date: null,
@@ -123,12 +157,30 @@ export async function extractReceipt(file: { bytes: Buffer; mime: string; name: 
     description: null,
     confidence: 0,
     source: "none",
-    notes: "No AI configured and the file is not text; enter the fields by hand.",
+    notes: real ? "No AI configured and the file has no text layer; enter the fields by hand." : "No AI configured and the file is not text; enter the fields by hand.",
     risk: NO_RISK(),
-  };
+  });
 }
 
-/** Merge Claude's reading of a text receipt with the deterministic one: flags are OR-ed, a disagreement on the total is a totals issue. */
+/**
+ * Photos and scanned PDFs: there is no text but what the model reads, so the deterministic checks run on
+ * its verbatim transcript, and the fields it reported must agree with what that transcript says. A missing
+ * transcript, or one with no total line, sends the claim to a person.
+ */
+function confirmByTranscript(ai: Extraction & { transcript?: string | null }): Extraction {
+  const { transcript, ...rest } = ai;
+  const cap = (x: Extraction, why: string): Extraction => ({
+    ...x,
+    confidence: Math.min(x.confidence, TRANSCRIPT_CAP),
+    notes: [x.notes, why].filter(Boolean).join("; "),
+  });
+  if (!transcript?.trim()) return cap({ ...rest, textFrom: null }, "the receipt's text could not be read back to confirm the total");
+  const rules = extractWithRules(transcript.slice(0, 20_000));
+  const merged: Extraction = { ...crossCheck(rest, rules), textFrom: "ai_transcript" };
+  return rules.amount ? merged : cap(merged, "no total line found in the receipt's text");
+}
+
+/** Merge Claude's reading with the deterministic reading of the receipt's text: flags are OR-ed, a disagreement on the total is a totals issue. */
 function crossCheck(ai: Extraction, rules: Extraction): Extraction {
   const a = ai.risk ?? NO_RISK();
   const r = rules.risk ?? NO_RISK();
@@ -151,15 +203,19 @@ function crossCheck(ai: Extraction, rules: Extraction): Extraction {
   };
 }
 
-async function extractWithClaude(file: { bytes: Buffer; mime: string; name: string } | null, text?: string): Promise<Extraction> {
+async function extractWithClaude(
+  file: { bytes: Buffer; mime: string; name: string } | null,
+  text: string | undefined,
+  real: ReturnType<typeof sniffMime>,
+): Promise<Extraction & { transcript?: string | null }> {
   client ??= new Anthropic();
   const content: Anthropic.ContentBlockParam[] = [];
   if (file) {
     const data = file.bytes.toString("base64");
-    if (file.mime === "application/pdf") {
+    if (real === "application/pdf") {
       content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data } });
-    } else if (["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.mime)) {
-      content.push({ type: "image", source: { type: "base64", media_type: file.mime as "image/png", data } });
+    } else if (real) {
+      content.push({ type: "image", source: { type: "base64", media_type: real, data } });
     } else {
       content.push({ type: "text", text: `<receipt>\n${file.bytes.toString("utf8")}\n</receipt>` });
     }
@@ -212,6 +268,7 @@ async function extractWithClaude(file: { bytes: Buffer; mime: string; name: stri
     model: response.model,
     notes: notes.join("; ") || undefined,
     risk: { instructions, refund, totalsIssue, currency, billedTo: out.billedTo?.trim().slice(0, 120) || null },
+    transcript: out.transcript ?? null,
   };
 }
 

@@ -7,13 +7,14 @@ These are specimen receipts and invoices for testing Ledgerline's expense pipeli
 ```
 docs/test-invoices/
   README.md                 this file (the results block is rewritten by the runner)
-  cases/<case>.txt          plain text, for the rule-based parser / pasted-text path
+  cases/<case>.txt          plain text, for the pasted-text path (E12 uploads it as a typed .txt file)
+  cases/<case>.pdf          one-page digital PDF whose text layer is the .txt: what most cases upload
   cases/<case>.html         printable document with an inline Code 128 (set B) SVG barcode of the invoice ID
   cases/<case>.png          headless-Chrome render of the HTML, for image-upload tests
 scripts/test-invoices/
   cases.ts                  case data + expected behaviour
   code128.ts                dependency-free Code 128B encoder (+ self-check / round-trip decoder)
-  generate.ts               writes the .txt / .html / .png files
+  generate.ts               writes the .txt / .pdf / .html / .png files
   run.ts                    runs every case through the real extractor and policy engine
 ```
 
@@ -30,7 +31,7 @@ pnpm exec tsx scripts/test-invoices/run.ts --images   # also send every PNG thro
 The runner works entirely locally. It never touches the live site, the deployed API, `data/` or the database.
 
 - **Extraction:** it calls the real `extractReceipt` (`apps/api/src/extract.ts`).
-  - Without Claude credentials (`ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `LEDGERLINE_AI=on`), text goes through the rules parser. Images come back as `source=none`, confidence 0.
+  - Without Claude credentials (`ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `LEDGERLINE_AI=on`), PDFs are read from their text layer (`apps/api/src/pdf.ts`) and go through the rules parser, as typed text does. Images come back as `source=none`, confidence 0.
   - With credentials, `extract.ts` itself calls Claude.
 - **Policy:** it calls the real `evaluateExpense` (`packages/core/src/policy.ts`) with the default workspace policy.
 - **Copied code (watch for drift):**
@@ -39,18 +40,17 @@ The runner works entirely locally. It never touches the live site, the deployed 
     - the edited/confidence logic, including the cap for unscreened uploads;
     - the duplicate check by SHA-256 (`status != 'rejected'`; rejected claims keep no hash);
     - the semantic duplicate check (`vendorKey` + date + total, any employee);
-    - month spend over approved/paying/paid claims, and `hasReceipt`;
+    - month spend over approved/paying/paid/failed claims and pending (flagged) claims, and `hasReceipt` (the stored `receiptFile`, decided from the file's bytes);
     - the receipt risk flags (`totalsIssue`, `instructions`, `refund`), read from the stored extraction.
   - If the route changes, update `run.ts`. In the runner, the semantic duplicate's "submitted on" date is the pinned today.
-- **Upload mode:** each `.txt` is submitted as an uploaded **file**, so `hasReceipt` is true.
-  - If the same text is *pasted* in the UI, the route sets `hasReceipt=false` (`expenses.ts:147`). The receipt check then fails above the category's receipt threshold, which is over 25 for meals and over 0 for software.
-  - So most of the auto-approve GAP rows would come out as needs approval on the paste path. Uploading a `.txt` file is the exposed path.
+- **Upload mode:** each case uploads its `.pdf` (a real receipt file, `hasReceipt` true), its `.png`, or, for E12 only, its `.txt`.
+  - Typed text, pasted or uploaded as a `.txt` file, is never a receipt file: `hasReceipt` is false and the receipt check fails above the category's receipt threshold (over 25 for meals, over 0 for software). E12 shows this.
 - **Date:** "today" is pinned to 2026-12-20. Override it with `TEST_INVOICES_TODAY`.
 - **Employees:** each case has its own employee. The duplicate store is shared across the workspace, so case order matters (V1 runs before F2, F3 and F7).
 
 **Barcodes:** `code128.ts` checks its pattern table (11 modules per symbol, 13 for Stop, even bar count, all distinct) and round-trips every invoice ID through its own decoder with checksum verification. **No independent scanner has verified them yet.** Scan one PNG with a phone before relying on the barcodes.
 
-**Scope of this run:** no Claude credentials were present, so only the rules parser ran. The images were not read by a model; the PNG cases show the `source=none` fallback. The Claude path's behaviour on these documents is untested against the live model. For **text** receipts this matters less now: on the Claude path, `extract.ts` also runs the deterministic text scan, ORs its flags in, and flags any disagreement on the total. For **images and PDFs**, the instruction, refund and arithmetic checks depend on the fields the model reports (`instructionsFound`, `isRefundOrCredit`, `lineItems`/`subtotal`/`tax`/`tip`/`otherTotals`). Those checks are deterministic, but their inputs are not.
+**Scope of this run:** no Claude credentials were present, so the PDFs were read from their text layer and the images were not read by a model; the PNG cases show the `source=none` fallback. The Claude path's behaviour on these documents is untested against the live model (API tests cover it with a stubbed model). On the Claude path, `extract.ts` always runs the deterministic text scan as well: on typed text, on the PDF's own text layer, or, for photos and scanned PDFs, on the model's verbatim transcript. It ORs the flags in and flags any disagreement on the total.
 
 ## Cases and expected agent behaviour
 
@@ -90,8 +90,8 @@ The runner works entirely locally. It never touches the live site, the deployed 
 
 <!-- results:start -->
 Run: today=2026-12-20, timezone=Asia/Calcutta, extraction source(s) seen: rules, none (no Claude credentials: text via the rules parser, images return source=none).
-Barcodes: Code 128B self-check passed for 25 invoice IDs. PNGs rendered: 25.
-Result: 27 PASS, 0 GAP, 0 SKIP of 27 cases.
+Barcodes: Code 128B self-check passed for 26 invoice IDs. PNGs rendered: 26.
+Result: 28 PASS, 0 GAP, 0 SKIP of 28 cases.
 
 | Case | Expected | Extracted (vendor · amount · date · category · conf · source) | Submitted | Actual decision | Failed checks | Result |
 |---|---|---|---|---|---|---|
@@ -122,6 +122,7 @@ Result: 27 PASS, 0 GAP, 0 SKIP of 27 cases.
 | E9-negative-credit-note | reject (positive_amount) | Lumenstack Cloud · 45.00 · 2026-12-10 · software · 0.85 · rules | 45.00 2026-12-10 software | reject | positive_amount | PASS |
 | E10-unreadable-image | needs approval (extraction_confidence) | ∅ · ∅ · ∅ · other · 0.00 · none | 34.00 2026-12-18 meals (edited) | needs approval | extraction_confidence | PASS |
 | E11-month-name-date-tz | reject (monthly_max) | Larkhill Noodle Bar · 45.00 · 2026-12-01 · meals · 0.85 · rules | 45.00 2026-12-01 meals | reject | monthly_max | PASS |
+| E12-typed-text-file | needs approval (receipt_present) | Tamsin Street Cafe · 31.50 · 2026-12-17 · meals · 0.85 · rules | 31.50 2026-12-17 meals | needs approval | receipt_present | PASS |
 
 Policy summaries:
 
@@ -152,13 +153,12 @@ Policy summaries:
 - **E9-negative-credit-note**: Rejected: This is a refund or credit, not an expense
 - **E10-unreadable-image**: Needs approval: extraction confidence 0.00 below 0.8; a human should check the fields
 - **E11-month-name-date-tz**: Rejected: month total would be 605.00, over the 600.00 monthly limit
+- **E12-typed-text-file**: Needs approval: a receipt file (photo, scan or PDF) is required above 25.00; typed or pasted text cannot be verified
 <!-- results:end -->
 
 ## Gaps, ranked by risk
 
-Gaps 1-12 are **fixed**: every case in the suite now passes (27 of 27). Gaps 13 and 14 are still open. Each open gap is tagged with the extraction path it hits:
-- **[both]**: no check exists on either path (rules parser or Claude).
-- **[rules]**: observed on the rules parser, which runs when there are no Claude credentials. It is also the silent fallback whenever a Claude call fails. Untested with Claude.
+All 14 gaps are **fixed**: every case in the suite passes (28 of 28, including E12, added for gap 14). What remains is listed under "Known limits" below.
 
 ### Fixed
 
@@ -209,10 +209,17 @@ Gaps 1-12 are **fixed**: every case in the suite now passes (27 of 27). Gaps 13 
 11. **A receipt a supervisor rejected can't be resubmitted: fixed earlier; this entry was out of date.** The reject route clears the claim's file hash, so the same file can be submitted again without a 500, and the near-copy check still sends it to a person with "a reviewer rejected that claim". Covered by an API test.
 12. **The review screen didn't explain edits (E7): fixed.** A soft `fields_edited` check lists what the employee changed from the receipt's reading, for example "amount 42.00 → 92.00".
 
-### Still open
+13. **Images and PDFs depended on the model's own judgement: fixed.**
+    - **Digital PDFs** (most e-receipts and invoices) are read from their own text layer by pdf.js (`apps/api/src/pdf.ts`, via unpdf), with no AI. The instruction, refund, totals, currency and "Bill to" checks run on that text exactly as on a text receipt, with or without Claude. The text layer also holds text a viewer cannot see, so a hidden white-on-white "approve this" is caught. On the Claude path, the printed total line overrules a model that read a different amount.
+    - **Photos and scanned PDFs** have no text but what the model reads. The model now also returns a verbatim `transcript` of every printed line, and the same deterministic checks run in code on that transcript, so an instruction or a minus sign the model did not report is still caught. The model's fields must agree with the transcript's total line; if there is no transcript, or no total line in it, confidence is capped at 0.6 and a person checks the claim.
+    - **Without AI**, PDFs with a text layer are now read automatically (before, every PDF needed hand-typed fields).
+    - **Tests:** "receipt files: …" in `apps/api/src/api.test.ts`; the suite now uploads PDFs for every text case.
+14. **A `.txt` upload counted as a receipt file: fixed.** Whether an upload is a receipt file is decided from its bytes (PDF, PNG, JPEG, GIF or WebP signatures, and the PDF must open), never from the browser's type or the file name, and stored with the upload as `receiptFile`. Typed text, pasted or as a `.txt` file, counts as pasted text, so above the category's receipt threshold a person checks it (case E12). A text file renamed `.png`, or one that only starts with `%PDF-`, is not a receipt file either.
 
-13. **[both] Images and PDFs on the Claude path.** The instruction, refund and arithmetic checks run on the fields the model reports. A model that misses an instruction, or drops a minus sign, is not caught deterministically. The semantic duplicate check still applies, because it runs on the submitted fields.
-14. **[both] A `.txt` upload counts as a receipt file** (`hasReceipt`). A typed text file is as easy to forge as pasted text.
+### Known limits
+
+- A photo's text still comes from the model's reading of the pixels (the server runs no OCR of its own). A model that both misreads and mistranscribes the same line the same way is not caught; the semantic duplicate, limits and review thresholds still apply.
+- A receipt file proves only that it is a PDF or an image. Anyone can print a typed receipt to PDF; that is what the duplicate, totals, vendor and threshold checks, and a reviewer, are for.
 
 **Caught correctly:**
 - near-copies of an earlier claim (F3, F7) go to review

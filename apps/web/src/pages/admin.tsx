@@ -81,9 +81,9 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
       title="Invoice checks"
       help={
         <>
-          27 specimen invoices, each marked SPECIMEN, go through the same receipt reader and expense rules as a real claim, with the default company limits. Every case
-          has the outcome a careful finance team would want. A gap means Ledgerline decided differently. Images need the AI reader, so this check, which uses the rules
-          reader only, cannot read them.
+          28 specimen invoices, each marked SPECIMEN, go through the same receipt reader and expense rules as a real claim, with the default company limits. Every case
+          has the outcome a careful finance team would want. A gap means Ledgerline decided differently. This check runs with the AI off: PDFs are read from their own
+          text layer, photos read nothing and the employee types the fields.
         </>
       }
       aside={<Button variant={data ? "quiet" : "primary"} onClick={() => void run.run()} busy={run.busy}>{data ? "Run again" : "Run invoice checks"}</Button>}

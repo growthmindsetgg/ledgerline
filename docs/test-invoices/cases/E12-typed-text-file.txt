@@ -1,0 +1,21 @@
+Tamsin Street Cafe
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+9 Tamsin Street, Specimen City
+RECEIPT
+Invoice ID: LL-TEST-26-TYPED
+Date: 2026-12-17
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Club sandwich                                          14.50
+Soup of the day                                         9.00
+Sparkling water                                         5.67
+
+Subtotal                                               29.17
+Tax 8%                                                  2.33
+Total                                                  31.50
+
+Paid by card. Thank you!
+
+[Code 128 barcode: LL-TEST-26-TYPED]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

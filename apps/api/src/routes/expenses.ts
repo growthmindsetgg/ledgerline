@@ -182,7 +182,8 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, requireMember("owner
       {
         amount,
         category: b.category,
-        hasReceipt: !!upload && upload.file_name !== "pasted-text.txt",
+        // From the bytes at upload (a photo, scan or PDF); a typed .txt counts as pasted text. Older uploads: by name.
+        hasReceipt: !!upload && (ex?.receiptFile ?? upload.file_name !== "pasted-text.txt"),
         confidence,
         duplicate,
         date: b.date,

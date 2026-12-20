@@ -49,7 +49,7 @@ async function main() {
     read: (c) => {
       const path = fileFor(c, c.upload);
       if (!existsSync(path)) return null;
-      return { bytes: readFileSync(path), name: path.split(/[\\/]/).pop()!, mime: c.upload === "png" ? "image/png" : "text/plain" };
+      return { bytes: readFileSync(path), name: path.split(/[\\/]/).pop()!, mime: c.upload === "png" ? "image/png" : c.upload === "pdf" ? "application/pdf" : "text/plain" };
     },
     extract: (f) => extractReceipt(f),
   });

@@ -142,7 +142,7 @@ export async function runSuite(opts: {
         {
           amount,
           category: sub.category,
-          hasReceipt: file.name !== "pasted-text.txt",
+          hasReceipt: ex.receiptFile ?? file.name !== "pasted-text.txt",
           confidence,
           duplicate,
           date: sub.date,

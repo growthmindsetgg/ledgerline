@@ -24,6 +24,7 @@ export interface CategoryPolicy {
 export interface ExpenseClaim {
   amount: bigint;
   category: string;
+  /** A real photo, scan or PDF of the receipt (decided from the file bytes). Typed text, pasted or as a .txt file, is not. */
   hasReceipt: boolean;
   /** 0..1, from the extractor; 1 for manual entry the employee typed. */
   confidence: number;
@@ -255,8 +256,8 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
         ? claim.hasReceipt
           ? "receipt attached"
           : p.receiptRequiredOver === 0n
-            ? "a receipt file is required for this category (pasted text cannot be verified)"
-            : `a receipt file is required above ${fmt(p.receiptRequiredOver)} (pasted text cannot be verified)`
+            ? "a receipt file (photo, scan or PDF) is required for this category; typed or pasted text cannot be verified"
+            : `a receipt file (photo, scan or PDF) is required above ${fmt(p.receiptRequiredOver)}; typed or pasted text cannot be verified`
         : "receipt not required at this amount",
     );
   }
