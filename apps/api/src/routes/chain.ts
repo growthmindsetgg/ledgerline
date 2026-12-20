@@ -58,7 +58,7 @@ export function takeFaucetSlot(db: DB, ipHash: string, at = Date.now(), limit = 
   return Number(r.changes) > 0 ? { ok: true } : { ok: false, retryAt: window + WINDOW_MS };
 }
 
-/** Give a slot back when the faucet payment itself failed (no trustline, network error). */
+/** Give a slot back when a call is refused before any chain work (the per-address cooldown). */
 export function returnFaucetSlot(db: DB, ipHash: string, at = Date.now()): void {
   const window = Math.floor(at / WINDOW_MS) * WINDOW_MS;
   db.prepare("UPDATE faucet_ip_windows SET calls = calls - 1 WHERE ip_hash = ? AND window_start = ? AND calls > 0").run(ipHash, window);
@@ -98,8 +98,8 @@ chainRoutes.post("/faucet", async (c) => {
     const tx = await withLock(ctx.faucet.publicKey, () => faucetPay(ctx.d, ctx.faucet, body.address, amount));
     return c.json({ tx });
   } catch (e) {
+    // The IP slot is not given back: calls that fail on chain (fresh keys without a trustline) still cost a signed submission.
     lastFaucet.delete(body.address);
-    returnFaucetSlot(db, ipHash);
     const msg = String((e as Error).message);
     if (/op_no_trust|NoTrust/i.test(msg)) throw new HTTPException(400, { message: "add a tUSDC trustline first" });
     throw e;

@@ -767,7 +767,7 @@ test("faucet: a per-IP hourly limit stops fresh throwaway keys; other IPs and th
   assert.equal(refused.ok, false);
   assert.equal(!refused.ok && refused.retryAt, Date.UTC(2026, 11, 20, 11, 0));
   assert.equal(takeFaucetSlot(db, other, t).ok, true);
-  // A failed payment gives its slot back.
+  // A call refused before any chain work (the address cooldown) gives its slot back.
   returnFaucetSlot(db, ip, t);
   assert.equal(takeFaucetSlot(db, ip, t).ok, true);
   assert.equal(takeFaucetSlot(db, ip, t).ok, false);

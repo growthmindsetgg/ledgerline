@@ -350,8 +350,14 @@ export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ own
       try {
         st.payTx = await ownerWallet.pay(ana.publicKey, parseAmount(SALARY));
       } catch (e) {
-        await as(owner, `${base}/result`, { error: String((e as Error).message).slice(0, 300) }).catch(() => {});
-        throw e;
+        // Sent, outcome unknown: keep the hash and let the server check it on chain, as Payroll does. Never pay twice.
+        const sent = /\b[0-9a-f]{64}\b/.exec(e instanceof Error ? e.message : String(e))?.[0];
+        if (!sent) {
+          // Nothing reached the chain, so the payslip can safely be paid again on Retry.
+          await as(owner, `${base}/result`, { error: String((e as Error).message).slice(0, 300) }).catch(() => {});
+          throw e;
+        }
+        st.payTx = sent;
       }
       save();
     }
