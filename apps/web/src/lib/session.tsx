@@ -31,7 +31,7 @@ export interface WorkspaceInfo {
   operatorsStatus: string;
   nextPayrollAt: string | null;
   payrollAuto: boolean;
-  me: { role: Role; status: Membership["status"]; onchain_status: Membership["onchain_status"]; user_id: string };
+  me: { role: Role; status: Membership["status"]; onchain_status: Membership["onchain_status"]; user_id: string; wallet_approved?: boolean };
   deployments: Deployments;
 }
 

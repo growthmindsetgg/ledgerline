@@ -21,6 +21,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { evaluateExpense, formatAmount, parseAmount, vendorKey, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
 import { appendAudit } from "../audit.ts";
+import { payeeFor, pinPayee } from "../approvals.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { withLock } from "../chain.ts";
 import { decAmount, encAmount } from "../crypto.ts";
@@ -220,6 +221,8 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, requireMember("owner
       result.summary,
       now(),
     );
+    // Fix the payout address now; payment never reads the live users row.
+    pinPayee(db, id, user.stellar_address);
     appendAudit(db, wsId, actorOf(c), "expense.submitted", id, {
       category: b.category,
       aiSource: ex?.source ?? "manual",
@@ -242,8 +245,8 @@ expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) 
   const rows = c
     .get("db")
     .prepare(
-      `SELECT e.*, u.display_name AS employee_name, d.display_name AS decided_by_name FROM expenses e
-       JOIN users u ON u.id = e.employee_user_id LEFT JOIN users d ON d.id = e.decided_by
+      `SELECT e.*, u.display_name AS employee_name, d.display_name AS decided_by_name, p.address AS payee_address FROM expenses e
+       JOIN users u ON u.id = e.employee_user_id LEFT JOIN users d ON d.id = e.decided_by LEFT JOIN expense_payees p ON p.expense_id = e.id
        WHERE e.workspace_id = ? ${own ? "AND e.employee_user_id = ?" : ""} ORDER BY e.created_at DESC LIMIT 200`,
     )
     .all(...[c.req.param("ws"), ...(own ? [m.user_id] : [])]) as ({ amount_enc: string; policy_json: string } & Record<string, unknown>)[];
@@ -310,15 +313,13 @@ export async function payExpense(db: DB, wsId: string, id: string, actor: string
   const ws = getWorkspace(db, wsId);
   const claimed = db.prepare("UPDATE expenses SET status = 'paying', paying_since = ? WHERE id = ? AND status IN ('approved','failed')").run(now(), id);
   if (claimed.changes === 0) return;
-  const e = db.prepare("SELECT e.*, u.stellar_address FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.id = ?").get(id) as {
-    amount_enc: string;
-    stellar_address: string;
-    employee_user_id: string;
-  };
+  const e = db.prepare("SELECT e.* FROM expenses e WHERE e.id = ?").get(id) as { amount_enc: string; employee_user_id: string };
   try {
     if (ws.operators_status !== "ready") throw new Error(`expense operator not ready (${ws.operators_status})`);
+    // Paid to the address pinned at submission, checked against the owner-approved wallet: never the live users row.
+    const to = payeeFor(db, wsId, id, e.employee_user_id);
     const op = await operatorWallet(ws, "expense");
-    const hash = await withLock(op.address, () => op.payFromAllowance(ownerAddress(db, ws), e.stellar_address, decAmount(e.amount_enc)));
+    const hash = await withLock(op.address, () => op.payFromAllowance(ownerAddress(db, ws), to, decAmount(e.amount_enc)));
     db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = 'expense-operator', payment_error = NULL WHERE id = ?").run(hash, id);
     appendAudit(db, wsId, actor, "expense.paid", id, { tx: hash, via: "expense-operator", operator: op.address });
     notify(db, wsId, [e.employee_user_id], "expense", "Your expense was reimbursed (confidential)", "/wallet");

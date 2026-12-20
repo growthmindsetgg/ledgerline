@@ -30,7 +30,7 @@ import { api } from "../lib/api";
 import { loadAuditorSecret } from "../lib/identity";
 import { can, useSession } from "../lib/session";
 
-interface Member { user_id: string; display_name: string; stellar_address: string; role: string; status: string; onchain_status: string }
+interface Member { user_id: string; display_name: string; stellar_address: string; role: string; status: string; onchain_status: string; approved_address?: string | null }
 interface Employee { id: string; user_id: string; title: string; salary: string; pay_frequency: string; active: number; display_name: string; onchain_status: string }
 interface Invite { code: string; role: string; label: string | null; accepted_by: string | null; created_at: string }
 
@@ -38,7 +38,12 @@ type Dialog =
   | { kind: "invite" }
   | { kind: "pay"; member: Member; employee?: Employee }
   | { kind: "offboard"; member: Member }
-  | { kind: "close"; member: Member };
+  | { kind: "close"; member: Member }
+  | { kind: "approve"; member: Member };
+
+/** A manager's or employee's wallet waits for the owner's approval before it can go on the token allowlist. */
+const needsApproval = (m: Member) =>
+  m.status === "active" && (m.role === "manager" || m.role === "employee") && m.onchain_status === "pending" && m.approved_address !== m.stellar_address;
 
 const roleName = (r: string) => r.charAt(0).toUpperCase() + r.slice(1);
 
@@ -46,16 +51,17 @@ export function People() {
   const { workspace, identity } = useSession();
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const ws = workspace?.id;
+  const manages = workspace?.me.role === "owner" || workspace?.me.role === "manager";
   const team = useLoad(async () => {
     if (!ws) return new Promise<{ members: Member[]; employees: Employee[]; invites: Invite[] }>(() => {});
     const [members, employees, invites] = await Promise.all([
       api<Member[]>(`/api/workspaces/${ws}/members`),
       api<Employee[]>(`/api/workspaces/${ws}/employees`),
       // Only owners and managers may list invites; everyone else simply has none to see.
-      api<Invite[]>(`/api/workspaces/${ws}/invites`).catch(() => [] as Invite[]),
+      manages ? api<Invite[]>(`/api/workspaces/${ws}/invites`).catch(() => [] as Invite[]) : Promise.resolve([] as Invite[]),
     ]);
     return { members, employees, invites };
-  }, [ws]);
+  }, [ws, manages]);
   if (!workspace || !identity) return null;
   const { members = [], employees = [], invites = [] } = team.data ?? {};
   const isOwner = workspace.me.role === "owner";
@@ -86,8 +92,8 @@ export function People() {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-6">
-        <div className={`${tableWrap} min-w-0 lg:col-span-8`}>
+      <div className="grid grid-cols-1 gap-8 xl:grid-cols-12 xl:gap-6">
+        <div className={`${tableWrap} min-w-0 xl:col-span-8`}>
           <table className={tableCls}>
             <thead>
               <tr>
@@ -106,6 +112,9 @@ export function People() {
                 const payAction = canManage && active ? (!emp ? (m.role === "auditor" ? null : "Set pay") : emp.active ? "Change pay" : null) : null;
                 const actions = canManage ? (
                   <>
+                    {isOwner && needsApproval(m) && (
+                      <Button size="sm" onClick={() => setDialog({ kind: "approve", member: m })}>Approve wallet</Button>
+                    )}
                     {payAction && (
                       <Button variant="quiet" size="sm" onClick={() => setDialog({ kind: "pay", member: m, employee: emp && emp.active ? emp : undefined })}>
                         {payAction}
@@ -164,7 +173,7 @@ export function People() {
           {team.loading ? <SkeletonRows rows={3} label="Loading the team" /> : null}
         </div>
 
-        <div className="flex min-w-0 flex-col gap-4 sm:gap-6 lg:col-span-4">
+        <div className="flex min-w-0 flex-col gap-4 sm:gap-6 xl:col-span-4">
           <TeamSummary members={team.data ? members : undefined} employees={employees} />
           {canManage && pending.length > 0 && (
             <section className="surface rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="invites-title">
@@ -196,6 +205,29 @@ export function People() {
         title={dialog?.kind === "pay" ? `${dialog.employee ? "Change" : "Set"} pay for ${dialog.member.display_name}` : "Pay"}
       >
         {dialog?.kind === "pay" && <EmployeeForm ws={workspace.id} member={dialog.member} existing={dialog.employee} onDone={afterChange} onCancel={close} />}
+      </Sheet>
+
+      <Sheet
+        open={dialog?.kind === "approve"}
+        onClose={close}
+        title={dialog?.kind === "approve" ? `Approve ${dialog.member.display_name}'s wallet?` : "Approve wallet"}
+        description="Only this wallet can receive their pay and reimbursements. Check the address with them before you approve."
+      >
+        {dialog?.kind === "approve" && (
+          <div className="space-y-4">
+            <div className="well rounded-[10px] px-3 py-2.5 font-mono text-xs leading-relaxed break-all text-ink">{dialog.member.stellar_address}</div>
+            <ConfirmAction
+              path={`/api/workspaces/${workspace.id}/members/${dialog.member.user_id}/approve`}
+              body={{ address: dialog.member.stellar_address }}
+              variant="primary"
+              confirmLabel="Approve wallet"
+              keepLabel="Not now"
+              doneText={`Approved ${dialog.member.display_name}'s wallet. They can finish wallet setup now.`}
+              onDone={afterChange}
+              onCancel={close}
+            />
+          </div>
+        )}
       </Sheet>
 
       <Sheet
@@ -290,6 +322,7 @@ function MemberStatus({ member: m }: { member: Member }) {
         {m.onchain_status === "removed" && <div className="mt-1 text-xs text-ink-faint">Off allowlist</div>}
       </>
     );
+  if (needsApproval(m)) return <StatusPill status="needs_approval" />;
   if (m.role !== "auditor" && m.onchain_status !== "registered") return <StatusPill status={m.onchain_status} />;
   return <StatusPill status="active" />;
 }
@@ -444,6 +477,8 @@ function EmployeeForm({ ws, member, existing, onDone, onCancel }: { ws: string; 
 
 function ConfirmAction({
   path,
+  body,
+  variant = "danger",
   confirmLabel,
   keepLabel,
   doneText,
@@ -451,6 +486,8 @@ function ConfirmAction({
   onCancel,
 }: {
   path: string;
+  body?: unknown;
+  variant?: "danger" | "primary";
   confirmLabel: string;
   keepLabel: string;
   doneText: string;
@@ -459,7 +496,7 @@ function ConfirmAction({
 }) {
   const toast = useToast();
   const a = useAction(async () => {
-    await api(path, { method: "POST" });
+    await api(path, body === undefined ? { method: "POST" } : { method: "POST", body });
     toast({ text: doneText });
     await onDone();
   });
@@ -468,7 +505,7 @@ function ConfirmAction({
       {a.error && <Notice tone="error">{a.error}</Notice>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="quiet" disabled={a.busy} onClick={onCancel}>{keepLabel}</Button>
-        <Button type="button" variant="danger" busy={a.busy} onClick={() => a.run()}>{confirmLabel}</Button>
+        <Button type="button" variant={variant} busy={a.busy} onClick={() => a.run()}>{confirmLabel}</Button>
       </div>
     </div>
   );

@@ -210,11 +210,12 @@ export function StatusPill({ status }: { status: string }) {
     approved: NEUTRAL_STRONG,
     flagged: WARN,
     pending: WARN,
+    needs_approval: WARN,
     failed: BAD,
     rejected: BAD,
     partial: BAD,
   };
-  const label: Record<string, string> = { flagged: "needs review", in_progress: "in progress", allowlisted: "allowlisted" };
+  const label: Record<string, string> = { needs_approval: "wallet to approve", flagged: "needs review", in_progress: "in progress", allowlisted: "allowlisted" };
   return (
     <span
       className={`inline-flex h-5 items-center gap-1.5 rounded-full px-2 text-xs font-medium whitespace-nowrap shadow-[inset_0_1px_0_var(--pill-hi)] before:size-1.5 before:rounded-full before:content-[''] ${tone[status] ?? "bg-veil text-ink-soft before:bg-ink-faint"}`}

@@ -276,6 +276,12 @@ export function messageFor(
 
     case "invite.accepted":
       return { subject: "Member joined", body: `${who} joined the workspace as ${clip(d.role, 12)}.`, path: "/people" };
+    case "member.approved":
+      return {
+        subject: "Wallet approved for payments",
+        body: `${who} approved ${userNameByAddress(db, ev.subject)}'s wallet (ending ${clip(ev.subject.slice(-4), 4)}) to receive payments. If you did not expect this, check the audit log.`,
+        path: "/audit",
+      };
     case "member.offboarded":
       return { subject: "Member offboarded", body: `${who} offboarded ${userNameByAddress(db, ev.subject)} (${clip(d.role, 12)}).`, path: "/people" };
     case "member.closed":

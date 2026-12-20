@@ -536,7 +536,27 @@ export function WalletSetup() {
     await refresh();
     nav("/");
   });
+  const recheck = useAction(async () => {
+    await refresh();
+  });
   if (!workspace) return null;
+  // A manager's or employee's wallet must be approved by the owner before it can go on the token allowlist.
+  if (workspace.me.wallet_approved === false)
+    return (
+      <div className="max-w-xl">
+        <PageHeader
+          title="Waiting for approval"
+          lede={`The owner of ${workspace.name} approves your wallet before you can be paid. That way nobody can slip another address in.`}
+        />
+        <div className="surface rounded-[14px] p-5">
+          <p className="text-sm text-ink-soft">Ask them to open <b className="font-medium text-ink">Team</b> and choose <b className="font-medium text-ink">Approve wallet</b> on your row. Your wallet address:</p>
+          <div className="well mt-3 rounded-[10px] px-3 py-2.5 font-mono text-xs leading-relaxed break-all text-ink">{identity?.publicKey}</div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button variant="quiet" busy={recheck.busy} onClick={() => recheck.run()}>Check again</Button>
+          </div>
+        </div>
+      </div>
+    );
   return (
     <div className="max-w-xl">
       <PageHeader

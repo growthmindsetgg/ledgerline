@@ -29,7 +29,7 @@ On **Team**:
 
 1. Choose **Add team member** and create an invite for "Ana Ruiz" (employee). Copy the link.
 2. Choose **Add another** and create one for "Priya" (auditor). The auditor link carries the auditor key after `#k=`; that part of a URL is never sent to the server.
-3. Open Ana's link (also listed under **Pending invites**). Olivia is already in the company, so the page asks for the invited person's name: keep or enter "Ana Ruiz", choose **Accept invite**, then run **Set up wallet**. Ana lands on her employee **Overview**: her balance, latest payslip, pending bill payments and history.
+3. Open Ana's link (also listed under **Pending invites**). Olivia is already in the company, so the page asks for the invited person's name: keep or enter "Ana Ruiz", choose **Accept invite**. Ana's wallet now waits for the owner's approval, so nobody can slip another address in: open the account menu, switch to Olivia under **Business**, open **Team** and choose **Approve wallet** on Ana's row (the full address is shown to check). Switch back to Ana under **Employee** and run **Set up wallet**. Ana lands on her employee **Overview**: her balance, latest payslip, pending bill payments and history.
 
 Someone joining on their own device chooses **Login as Employee** on the sign-in page instead, then pastes the invite link (or its code).
 

@@ -497,3 +497,54 @@ test("Claude extraction: model-reported instructions, refunds and line items fee
     else process.env.LEDGERLINE_AI = prev;
   }
 });
+
+test("wallets: the owner approves each member's exact address before allowlisting; payouts use the pinned address", async () => {
+  const { allowlistGate, payeeFor, pinPayee } = await import("./approvals.ts");
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_approvals");
+  const invite = async (role: string) => ((await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role } })).json()) as { code: string }).code;
+  const mgrKp = Keypair.random();
+  const mgr = await signIn(mgrKp, "Manager");
+  await call(`/api/invites/${await invite("manager")}/accept`, { token: mgr.token, method: "POST" });
+  const empKp = Keypair.random();
+  const emp = await signIn(empKp, "Ana");
+  await call(`/api/invites/${await invite("employee")}/accept`, { token: emp.token, method: "POST" });
+
+  // Not approved yet: the agent refuses to allowlist, and the app shows the waiting state.
+  const early = await call(`/api/workspaces/${ws}/members/me/allowlist`, { token: emp.token, method: "POST" });
+  assert.equal(early.status, 403);
+  assert.match(((await early.json()) as { error: string }).error, /waiting for the owner/);
+  const me = (await (await call(`/api/workspaces/${ws}`, { token: emp.token })).json()) as { me: { wallet_approved: boolean } };
+  assert.equal(me.me.wallet_approved, false);
+
+  // Only the owner approves, and only the address they were shown.
+  const path = `/api/workspaces/${ws}/members/${emp.userId}/approve`;
+  assert.equal((await call(path, { token: mgr.token, body: { address: empKp.publicKey() } })).status, 403);
+  assert.equal((await call(path, { token: owner.token, body: { address: mgrKp.publicKey() } })).status, 409);
+  assert.equal((await call(path, { token: owner.token, body: { address: empKp.publicKey() } })).status, 200);
+  const members = (await (await call(`/api/workspaces/${ws}/members`, { token: owner.token })).json()) as { user_id: string; approved_address: string | null }[];
+  assert.equal(members.find((m) => m.user_id === emp.userId)?.approved_address, empKp.publicKey());
+  const after = (await (await call(`/api/workspaces/${ws}`, { token: emp.token })).json()) as { me: { wallet_approved: boolean } };
+  assert.equal(after.me.wallet_approved, true);
+  assert.ok((db.prepare("SELECT 1 FROM audit_events WHERE workspace_id = ? AND body_json LIKE ? AND body_json LIKE ?").get(ws, '%member.approved%', `%${empKp.publicKey()}%`)));
+
+  const member = { user_id: emp.userId, role: "employee", onchain_status: "pending" };
+  assert.deepEqual(allowlistGate(db, ws, member, empKp.publicKey(), "test"), { ok: true });
+  // If the address on file is swapped after approval, the gate closes again.
+  assert.equal(allowlistGate(db, ws, member, Keypair.random().publicKey(), "test").ok, false);
+
+  // Payout: the pinned address wins over a tampered users row; a pin that differs from the approved wallet is refused.
+  const ins = (id: string) =>
+    db.prepare(
+      `INSERT INTO expenses (id, workspace_id, employee_user_id, vendor, expense_date, amount_enc, category, ai_source, edited, policy_decision, ai_confidence, policy_json, status, created_at)
+       VALUES (?, ?, ?, 'Cafe', '2026-12-18', ?, 'meals', 'manual', 0, 'auto_approve', 1, '[]', 'approved', ?)`,
+    ).run(id, ws, emp.userId, encrypt("80000000"), now());
+  ins("exp_pinned");
+  pinPayee(db, "exp_pinned", empKp.publicKey());
+  db.prepare("UPDATE users SET stellar_address = ? WHERE id = ?").run(Keypair.random().publicKey(), emp.userId);
+  assert.equal(payeeFor(db, ws, "exp_pinned", emp.userId), empKp.publicKey());
+  ins("exp_bad");
+  pinPayee(db, "exp_bad", mgrKp.publicKey());
+  assert.throws(() => payeeFor(db, ws, "exp_bad", emp.userId), /does not match the wallet the owner approved/);
+  db.prepare("UPDATE users SET stellar_address = ? WHERE id = ?").run(empKp.publicKey(), emp.userId);
+});

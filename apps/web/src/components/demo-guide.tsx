@@ -62,8 +62,9 @@ const STEPS: {
     body: () => (
       <>
         On Team, choose <b>Add team member</b> and add an employee (for example <b>Ana Ruiz</b>), then <b>Add another</b> for an auditor (for example <b>Priya</b>).
-        Open the employee's link: you're already in the company, so it asks for the new person's name. Choose <b>Accept invite</b>; you're now acting as them. After{" "}
-        <b>Set up wallet</b> they land on their employee Overview.
+        Open the employee's link: you're already in the company, so it asks for the new person's name. Choose <b>Accept invite</b>; you're now acting as them.
+        Their wallet waits for your approval: in the account menu switch back to the owner under <b>Business</b>, open Team, choose <b>Approve wallet</b> on their row,
+        then switch to them under <b>Employee</b>. After <b>Set up wallet</b> they land on their employee Overview.
       </>
     ),
   },

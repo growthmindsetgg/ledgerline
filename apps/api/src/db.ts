@@ -230,6 +230,23 @@ CREATE TABLE IF NOT EXISTS alert_outbox (
   last_error TEXT
 );
 CREATE INDEX IF NOT EXISTS alert_outbox_pending ON alert_outbox (sent_at, created_at);
+
+-- The owner's approval of a member's exact wallet address, required before the agent allowlists it (approvals.ts).
+CREATE TABLE IF NOT EXISTS member_approvals (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  address TEXT NOT NULL,
+  approved_by TEXT NOT NULL REFERENCES users(id),
+  approved_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, user_id)
+);
+
+-- The address an expense is paid to, fixed when the claim is submitted (approvals.ts).
+CREATE TABLE IF NOT EXISTS expense_payees (
+  expense_id TEXT PRIMARY KEY REFERENCES expenses(id),
+  address TEXT NOT NULL,
+  pinned_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS alert_outbox_workspace ON alert_outbox (workspace_id, created_at);
 `;
 

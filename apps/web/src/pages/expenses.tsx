@@ -46,6 +46,8 @@ interface Expense {
   id: string; employee_user_id: string; employee_name: string; vendor: string; expense_date: string; amount: string; category: string;
   description: string | null; ai_source: string; edited: number; ai_confidence: number; policy_decision: string; status: string;
   decision_reason: string | null; payment_error: string | null; decided_by_name: string | null; tx_hash: string | null; paid_via: string | null; file_name: string | null; checks: Check[];
+  /** The address fixed when the claim was submitted (null on claims from before pinning). */
+  payee_address?: string | null;
 }
 interface Extraction { vendor: string | null; amount: string | null; date: string | null; category: string; description: string | null; confidence: number; source: string; model?: string; notes?: string }
 interface Policy { category: string; perClaimMax: string; monthlyMax: string; receiptRequiredOver: string; autoApproveUnder: string }
@@ -563,7 +565,8 @@ function ExpenseRow({
   });
   const payDirect = useAction(async () => {
     const members = await api<{ user_id: string; stellar_address: string | null }[]>(`/api/workspaces/${workspace!.id}/members`);
-    const to = members.find((m) => m.user_id === e.employee_user_id)?.stellar_address;
+    // Pay the address fixed when the claim was submitted; older claims fall back to the member's wallet.
+    const to = e.payee_address ?? members.find((m) => m.user_id === e.employee_user_id)?.stellar_address;
     if (!to) throw new Error(`${e.employee_name} is no longer a member with a wallet here, so the treasury can't pay this claim. Reject it, or pay them outside Ledgerline.`);
     let tx: string;
     try {

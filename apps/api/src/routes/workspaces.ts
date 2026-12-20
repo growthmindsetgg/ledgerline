@@ -15,11 +15,12 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { z } from "zod";
 import { TESTNET, allowMember, friendbotFund, removeMember } from "@ledgerline/core";
 import { appendAudit } from "../audit.ts";
+import { allowlistGate, recordApproval, walletApproved } from "../approvals.ts";
 import { actorOf, issueChallenge, requireMember, requireUser, verifyChallenge, type AppEnv, type Role } from "../auth.ts";
 import { chainContext, withLock } from "../chain.ts";
 import { decrypt, encrypt } from "../crypto.ts";
 import { now, tx } from "../db.ts";
-import { background, body, newId, notify } from "../util.ts";
+import { background, body, membersWithRole, newId, notify } from "../util.ts";
 import {
   agentSigner,
   contractsOf,
@@ -167,7 +168,7 @@ workspaceRoutes.get("/workspaces/:ws", requireUser, requireMember(), async (c) =
     operatorsStatus: ws.operators_status,
     nextPayrollAt: ws.next_payroll_at,
     payrollAuto: !!ws.payroll_auto,
-    me: c.get("member"),
+    me: { ...c.get("member"), wallet_approved: walletApproved(db, ws.id, c.get("member"), c.get("user").stellar_address) },
     deployments: ctx.d,
   });
 });
@@ -176,17 +177,20 @@ workspaceRoutes.get("/workspaces/:ws/members", requireUser, requireMember(), (c)
   const rows = c
     .get("db")
     .prepare(
-      `SELECT u.id AS user_id, u.display_name, u.stellar_address, m.role, m.status, m.onchain_status, m.created_at
+      `SELECT u.id AS user_id, u.display_name, u.stellar_address, m.role, m.status, m.onchain_status, m.created_at,
+         (SELECT a.address FROM member_approvals a WHERE a.workspace_id = m.workspace_id AND a.user_id = m.user_id) AS approved_address
        FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY m.created_at`,
     )
     .all(c.req.param("ws"));
   return c.json(rows);
 });
 
-/** The workspace agent allowlists the caller so they can register on the token. */
+/** The workspace agent allowlists the caller so they can register on the token, once the owner has approved their wallet. */
 workspaceRoutes.post("/workspaces/:ws/members/me/allowlist", requireUser, requireMember(), async (c) => {
   const db = c.get("db");
   const ws = getWorkspace(db, c.req.param("ws"));
+  const gate = allowlistGate(db, ws.id, c.get("member"), c.get("user").stellar_address, actorOf(c));
+  if (!gate.ok) throw new HTTPException(403, { message: gate.reason });
   const ctx = await chainContext();
   const agent = agentSigner(ws);
   const txHash = await withLock(agent.publicKey, () => allowMember(ctx.d, contractsOf(ws), agent, c.get("user").stellar_address));
@@ -196,6 +200,26 @@ workspaceRoutes.post("/workspaces/:ws/members/me/allowlist", requireUser, requir
   );
   if (txHash) appendAudit(db, ws.id, "workspace-agent", "member.allowlisted", c.get("user").stellar_address, { tx: txHash });
   return c.json({ tx: txHash });
+});
+
+/** The owner approves a member's wallet, address for address, before the agent may allowlist it. */
+workspaceRoutes.post("/workspaces/:ws/members/:userId/approve", requireUser, requireMember("owner"), async (c) => {
+  const db = c.get("db");
+  const wsId = c.req.param("ws");
+  const userId = c.req.param("userId");
+  const { address } = await body(c, z.object({ address: z.string().regex(/^G[A-Z2-7]{55}$/) }));
+  const t = db
+    .prepare("SELECT m.role, m.status, u.stellar_address FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ?")
+    .get(wsId, userId) as { role: string; status: string; stellar_address: string } | undefined;
+  if (!t || t.status !== "active") throw new HTTPException(404, { message: "member not found" });
+  if (t.role === "auditor") throw new HTTPException(409, { message: "auditors don't hold funds, so there is no wallet to approve" });
+  // The owner confirms the address they saw: if it changed in between, nothing is approved.
+  if (t.stellar_address !== address) throw new HTTPException(409, { message: "this member's wallet changed; reload and check the address again" });
+  tx(db, () => {
+    recordApproval(db, wsId, userId, address, c.get("user").id, actorOf(c));
+    notify(db, wsId, [userId], "member", "Your wallet was approved. Finish wallet setup to get paid.", "/setup");
+  });
+  return c.json({ ok: true });
 });
 
 /** The browser registered the caller on the token (ZK proof in the browser); verify on chain. */
@@ -265,7 +289,12 @@ workspaceRoutes.post("/invites/:code/accept", requireUser, (c) => {
     db.prepare("INSERT INTO memberships (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)").run(inv.workspace_id, user.id, inv.role, now());
     db.prepare("UPDATE invites SET accepted_by = ? WHERE code = ?").run(user.id, c.req.param("code"));
     appendAudit(db, inv.workspace_id, `${user.display_name} <${user.stellar_address}>`, "invite.accepted", c.req.param("code"), { role: inv.role });
-    notify(db, inv.workspace_id, [inv.created_by], "member", `${user.display_name} joined as ${inv.role}`, "/people");
+    if (inv.role === "auditor") notify(db, inv.workspace_id, [inv.created_by], "member", `${user.display_name} joined as auditor`, "/people");
+    else {
+      // Their wallet waits for the owner's approval before it can go on the token allowlist.
+      const to = [...new Set([inv.created_by, ...membersWithRole(db, inv.workspace_id, "owner")])];
+      notify(db, inv.workspace_id, to, "member", `${user.display_name} joined as ${inv.role}. Approve their wallet on Team so they can be paid.`, "/people");
+    }
   });
   return c.json({ workspaceId: inv.workspace_id, role: inv.role });
 });
