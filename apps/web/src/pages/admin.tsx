@@ -1,10 +1,10 @@
 import { Fragment, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { Button, Card, Notice, PageHeader, PanelTitle, Section, TxLink, rowHover, sentence, tableCls, tableWrap, td, th, useAction } from "../components/ui";
+import { Button, Card, Notice, PageHeader, PanelTitle, Section, rowHover, sentence, tableCls, tableWrap, td, th, useAction } from "../components/ui";
 import { api } from "../lib/api";
-import { runLab } from "../lib/lab";
 import { useSession } from "../lib/session";
 import { resetTour } from "../components/welcome-tour";
+import { LiveTest } from "../components/live-test";
 
 type Decision = "auto_approve" | "needs_approval" | "reject";
 interface CheckCase {
@@ -215,36 +215,12 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
 }
 
 function SelfTest() {
-  const [log, setLog] = useState<{ line: string; tx?: string | null }[]>([]);
-  const run = useAction(async () => {
-    setLog([]);
-    try {
-      await runLab((line, tx) => setLog((l) => [...l, { line, tx }]));
-    } catch (e) {
-      setLog((l) => [...l, { line: `Failed: ${(e as Error).message}` }]);
-    }
-  });
   return (
     <Section
       title="Testnet self-test"
-      help={<>Makes a throwaway company with a fresh key, so it never touches yours. The faucet and the auditor-key registration are the only server calls.</>}
-      aside={<Button variant="quiet" onClick={() => void run.run()} busy={run.busy}>Run self-test</Button>}
+      help={<>Makes a throwaway company with fresh keys, so it never touches yours. The faucet and the auditor-key registration are the only server calls. Anyone can run the same test from the public On-chain proof page.</>}
     >
-      <Card>
-        <p className="max-w-2xl text-sm text-ink-soft">
-          Creates a throwaway company on Stellar testnet and runs registration, a deposit, a private payment and a withdrawal, with every proof made in this browser, then
-          reads the history back as the auditor. About two minutes; keep this tab open.
-        </p>
-        {log.length > 0 && (
-          <ol className="mt-4 space-y-1.5 border-t border-rule pt-4 font-mono text-[12.5px] text-ink-soft" aria-live="polite">
-            {log.map((l, i) => (
-              <li key={i} className={/^failed/i.test(l.line) ? "text-alert" : ""}>
-                {l.line} {l.tx && <TxLink hash={l.tx} />}
-              </li>
-            ))}
-          </ol>
-        )}
-      </Card>
+      <LiveTest cta="Run self-test" />
     </Section>
   );
 }
