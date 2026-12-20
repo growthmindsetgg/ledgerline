@@ -38,6 +38,7 @@ import {
 } from "../components/ui";
 import { api, ApiError } from "../lib/api";
 import { useSession, type WorkspaceInfo } from "../lib/session";
+import { PROOF_WHY } from "../lib/proof-text";
 
 interface Item {
   id: string;
@@ -843,7 +844,13 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
           <Info label="About the payroll operator">The operator can only spend the allowance granted on the Treasury page.</Info>
         </div>
       )}
-      {progress && paySigned.busy && <p className="mt-3 text-sm text-ink-soft" role="status">{progress}</p>}
+      {progress && paySigned.busy && (
+        <p className="mt-3 text-sm text-ink-soft" role="status">
+          {progress}
+          {/* Only while a payment's proof is being made, not while it is recorded. */}
+          {progress.startsWith("Proving") && <span className="mt-1 block">{PROOF_WHY.payment}</span>}
+        </p>
+      )}
       {watch && (
         <p className="mt-3 text-sm text-ink-soft" role="status">
           Payroll operator is paying… {watched.filter((i) => i.status === "paid").length} of {watched.length} paid

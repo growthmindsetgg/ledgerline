@@ -34,6 +34,7 @@ import {
 import { api } from "../lib/api";
 import { useSummaryLoad } from "./reports";
 import { useSession } from "../lib/session";
+import { PROOF_WHY, type ProofKind } from "../lib/proof-text";
 
 const LEDGERS_PER_DAY = 17_280; // ~5 s per ledger
 const FAUCET_MAX = 10_000n * 10_000_000n;
@@ -50,15 +51,18 @@ function unitsOf(text: string): bigint | null {
 
 /**
  * What the person waits through while a money action runs. Counts are the wallet prompts in
- * packages/core/src/wallet.ts (one per transaction); demo keys sign without asking.
+ * packages/core/src/wallet.ts (one per transaction); demo keys sign without asking. An action that
+ * makes a zero-knowledge proof names what the proof shows (`proof` set to its kind); `true` keeps
+ * the generic line.
  */
-export function signingText(kind: string | undefined, { proof, n, upTo, steps }: { proof: boolean; n: number; upTo: boolean; steps: string }) {
+export function signingText(kind: string | undefined, { proof, n, upTo, steps }: { proof: boolean | ProofKind; n: number; upTo: boolean; steps: string }) {
   const count = `${upTo ? "up to " : ""}${n}`;
   const body =
     kind === "wallet"
       ? `Approve in your wallet when it asks (${count} ${n === 1 ? "time" : "times"}: ${steps}). Waiting for the ledger after each.`
       : `Sending ${count} ${n === 1 ? "transaction" : "transactions"} with the demo key (${steps}) and waiting for the ledger.`;
-  return `${body}${proof ? " A private proof is made in this browser along the way." : ""} Keep this open until it finishes.`;
+  const why = typeof proof === "string" ? ` ${PROOF_WHY[proof]}` : proof ? " A private proof is made in this browser along the way." : "";
+  return `${body}${why} Keep this open until it finishes.`;
 }
 
 /** Balances decrypted in this browser. */
@@ -284,7 +288,7 @@ export function WithdrawForm({ balances, onDone, onBusy, hint }: { balances: Bal
       primary
       hint={<>{hint} In the private balance: <Amount units={avail} /></>}
       check={(u) => (avail !== null && u > avail ? `You have ${fmt(avail)} tUSDC in the private balance. Enter that or less.` : null)}
-      busyText={signingText(identity?.kind, { proof: true, n: 3, upTo: true, steps: "a trustline if needed, a merge of received funds, the withdrawal" })}
+      busyText={signingText(identity?.kind, { proof: "withdrawal", n: 3, upTo: true, steps: "a trustline if needed, a merge of received funds, the withdrawal" })}
       onBusy={onBusy}
       action={async (u) => {
         const tx = await wallet!.withdraw(u);
@@ -409,7 +413,7 @@ export function TransferForm({
             check={(u) =>
               !mate ? "Choose a teammate first." : avail !== null && u > avail ? `You have ${fmt(avail)} tUSDC in the private balance. Enter that or less.` : null
             }
-            busyText={signingText(identity.kind, { proof: true, n: 2, upTo: true, steps: "a merge of received funds if needed, the transfer" })}
+            busyText={signingText(identity.kind, { proof: "payment", n: 2, upTo: true, steps: "a merge of received funds if needed, the transfer" })}
             onBusy={busyNow}
             action={async (u) => {
               const name = mate!.display_name;
@@ -842,8 +846,8 @@ function AllowanceRow({
           {grant.busy && (
             <p role="status" className="text-xs text-ink-soft">
               {signingText(identity?.kind, replacing
-                ? { proof: true, n: 3, upTo: true, steps: "revoke the old allowance, merge received funds, set the new one" }
-                : { proof: true, n: 2, upTo: true, steps: "merge received funds, then set the allowance" })}
+                ? { proof: "allowance", n: 3, upTo: true, steps: "revoke the old allowance, merge received funds, set the new one" }
+                : { proof: "allowance", n: 2, upTo: true, steps: "merge received funds, then set the allowance" })}
             </p>
           )}
           {grant.error && <Notice tone="error">{grant.error}</Notice>}

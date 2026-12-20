@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Building2, Check, KeyRound, Lock, ShieldCheck, UserRound } from "lucide-react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { TESTNET, createWorkspaceToken, friendbotFund, generateAuditorKey, type Deployments } from "@ledgerline/core";
 import { Wordmark } from "../components/brand";
 import { ThemeToggle } from "../components/theme-toggle";
@@ -10,6 +10,7 @@ import { ApiError, api } from "../lib/api";
 import { TwoViews } from "./landing";
 import { addWalletIdentity, createIdentity, identitySigner, listIdentities, removeIdentity, saveAuditorSecret, saveIntent, type EntryIntent } from "../lib/identity";
 import { useSession, type Membership } from "../lib/session";
+import { PROOF_WHY } from "../lib/proof-text";
 
 /**
  * Sign in. `/start` is the default and is wallet-first; `/demo` is the separate
@@ -59,10 +60,11 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
             ) : (
               <>
                 Your keys stay in your wallet; Ledgerline sees only your address and the signatures you approve. The wallet must be set to Testnet and able to sign messages
-                (SEP-53). Before you can pay anyone, your wallet asks you to approve: one sign-in message; the company's deployment, if you create one; the same unlock
-                message twice, to check your wallet signs it the same way each time; and up to two setup transactions (a tUSDC trustline and your private account's
-                registration). That is up to six approvals to create a company and up to five to join one. After that, each time you open the app you approve one unlock
-                message per company, and every money movement asks again.
+                (SEP-53). Before you can pay anyone, your wallet asks you to approve: one sign-in message; creating the company's private dollar token, if you
+                create one; the same unlock message twice, to check your wallet signs it the same way each time; and up to two setup transactions (one lets your
+                account hold test dollars, the tUSDC trustline; the other creates your private balance). That is up to six approvals to create a company and up to five to
+                join one. Network fees, the auditor key and adding you to the approved list are handled by Ledgerline's server, with no approval from you. After that,
+                each time you open the app you approve one unlock message per company, and every money movement asks again.
               </>
             )}
           </Info>
@@ -182,7 +184,7 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
 /** Sign-up guidance: what happens after this screen, for the side just chosen. */
 const STEPS: Record<EntryIntent, { title: string; body: string }[]> = {
   company: [
-    { title: "Name your company", body: "Ledgerline sets up its private dollar token on Stellar testnet. About a minute." },
+    { title: "Name your company", body: "One run sets up its private dollar token and your private balance on Stellar testnet. About a minute." },
     { title: "Add funds", body: "Move test dollars into the treasury. On testnet they're free." },
     { title: "Add your team", body: "Send invite links, then approve each person's wallet so only they can be paid." },
     { title: "Pay and reimburse", body: "Run payroll and let claims check themselves. Amounts stay private on chain." },
@@ -258,7 +260,7 @@ const POINTS = [
   { icon: ShieldCheck, title: "Your auditor sees it all", body: "The company auditor decrypts every amount and matches it to the books." },
 ];
 
-/** Sign-in pages: the form on the left, what Ledgerline keeps private on the right (wide screens only). */
+/** Sign-in pages: the form on the left, what Ledgerline keeps private on the right (wide screens), or condensed above the form (small screens). */
 function AuthFrame({ children }: { children: ReactNode }) {
   return (
     <div className="relative isolate min-h-screen overflow-hidden">
@@ -274,7 +276,23 @@ function AuthFrame({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main className="mx-auto grid max-w-[1200px] items-start gap-12 px-5 pt-6 pb-20 sm:px-6 sm:pt-12 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-16 lg:pt-20 xl:gap-24">
-        <div className="min-w-0">{children}</div>
+        <div className="min-w-0">
+          {/* Small screens: the privacy points from the side panel, condensed, above the form. */}
+          <section className="mb-8 rounded-[14px] border border-rule px-4 py-3.5 lg:hidden" aria-label="What Ledgerline keeps private">
+            <p className="text-[15px] leading-snug font-medium">Payroll in stablecoins. Amounts stay private.</p>
+            <ul className="m-0 mt-2.5 grid list-none gap-2 p-0">
+              {POINTS.map((p) => (
+                <li key={p.title} className="flex items-start gap-2.5 text-[13px] leading-snug">
+                  <p.icon className="mt-0.5 size-3.5 shrink-0 text-ink-soft" strokeWidth={1.6} aria-hidden />
+                  <span>
+                    <span className="font-medium text-ink">{p.title}.</span> <span className="hidden text-ink-soft sm:inline">{p.body}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+          {children}
+        </div>
         <aside className="hidden min-w-0 lg:block" aria-label="What Ledgerline keeps private">
           <p className="max-w-[24ch] text-[1.75rem] leading-9 font-medium tracking-[-0.02em]">Payroll in stablecoins. Amounts stay private.</p>
           <div className="mt-8"><TwoViews /></div>
@@ -294,13 +312,50 @@ function AuthFrame({ children }: { children: ReactNode }) {
   );
 }
 
-type Step = { label: string; state: "todo" | "doing" | "done" | "error"; tx?: string | null; detail?: string };
+/** One setup step: a plain name first, the technical term second. */
+type StepDef = {
+  label: string;
+  /** The technical name, shown small under the label. */
+  tech?: string;
+  /** Shown only while the step runs, e.g. what the proof being made shows. */
+  hint?: string;
+  /** A connected wallet asks for an approval during this step. */
+  asks?: boolean;
+};
+type Step = StepDef & { state: "todo" | "doing" | "done" | "error"; tx?: string | null; detail?: string };
 
-function Steps({ steps }: { steps: Step[] }) {
+/**
+ * Every on-chain setup step, shared by Create a company, Set up your wallet and the invite flow,
+ * so one person sees the same names everywhere.
+ */
+const STEP = {
+  fund: { label: "Get free test XLM to pay network fees", tech: "Testnet Friendbot" },
+  helper: { label: "Prepare the company's helper key", tech: "Workspace agent key, kept on Ledgerline's server to add approved people" },
+  auditor: { label: "Set up the key your auditor reads amounts with", tech: "Auditor public key, registered on chain" },
+  token: { label: "Create your company's private dollar token", tech: "Confidential tUSDC token and allowlist contracts", asks: true },
+  save: { label: "Save the company" },
+  hold: { label: "Let your account hold test dollars", tech: "tUSDC trustline", asks: true },
+  approve: { label: "Add you to the company's approved list", tech: "Token allowlist" },
+  register: {
+    label: "Create your private balance: your browser makes a proof, about 10 s",
+    tech: "Confidential account registration with a zero-knowledge proof",
+    hint: PROOF_WHY.register,
+    asks: true,
+  },
+  confirm: { label: "Check it on chain and finish", tech: "The server confirms your registration" },
+} satisfies Record<string, StepDef>;
+
+/** Company steps, then the owner's own wallet steps: one run, one list. */
+const CREATE_STEPS: StepDef[] = [STEP.fund, STEP.helper, STEP.auditor, STEP.token, STEP.save, STEP.hold, STEP.approve, STEP.register, STEP.confirm];
+const COMPANY_STEPS = 5;
+/** A member's wallet steps on their own (invited people, or picking up where a run stopped). */
+const MEMBER_STEPS: StepDef[] = [STEP.fund, STEP.hold, STEP.approve, STEP.register, STEP.confirm];
+
+function Steps({ steps, walletAsks }: { steps: Step[]; walletAsks: boolean }) {
   return (
     <ol className="surface relative mt-6 space-y-3.5 rounded-[14px] p-5 before:absolute before:top-8 before:bottom-8 before:left-[31px] before:w-px before:bg-rule">
       {steps.map((s, i) => (
-        <li key={i} className="relative flex items-baseline gap-3.5 text-sm">
+        <li key={i} className="relative flex items-start gap-3.5 text-sm">
           <span
             className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums ${
               s.state === "done"
@@ -320,12 +375,21 @@ function Steps({ steps }: { steps: Step[] }) {
               i + 1
             )}
           </span>
-          <span className={`pt-0.5 ${s.state === "todo" ? "text-ink-soft" : ""}`}>
-            {s.label}
-            <span className="sr-only">{s.state === "done" ? " (done)" : s.state === "doing" ? " (in progress)" : s.state === "error" ? " (failed)" : ""}</span>
-            {s.state === "doing" && <span className="ml-2 text-ink-soft" aria-hidden>working…</span>}
-            {s.tx && <span className="ml-2"><TxLink hash={s.tx} /></span>}
-            {s.detail && <span className="ml-2 text-ink-soft">{s.detail}</span>}
+          <span className="min-w-0 pt-0.5">
+            <span className={s.state === "todo" ? "text-ink-soft" : ""}>
+              {s.label}
+              <span className="sr-only">{s.state === "done" ? " (done)" : s.state === "doing" ? " (in progress)" : s.state === "error" ? " (failed)" : ""}</span>
+              {s.state === "doing" && <span className="ml-2 text-ink-soft" aria-hidden>working…</span>}
+              {s.tx && <span className="ml-2"><TxLink hash={s.tx} /></span>}
+              {s.detail && <span className="ml-2 text-ink-soft">{s.detail}</span>}
+            </span>
+            {s.tech && <span className="mt-0.5 block text-xs text-ink-faint">{s.tech}</span>}
+            {s.state === "doing" && (s.hint || (walletAsks && s.asks)) && (
+              <span className="mt-1 block text-xs leading-relaxed text-ink-soft" role="status">
+                {walletAsks && s.asks ? "Approve in your wallet when it asks. " : ""}
+                {s.hint}
+              </span>
+            )}
           </span>
         </li>
       ))}
@@ -333,34 +397,43 @@ function Steps({ steps }: { steps: Step[] }) {
   );
 }
 
-function useSteps(labels: string[]) {
-  const [steps, setSteps] = useState<Step[]>(labels.map((label) => ({ label, state: "todo" })));
+function useSteps(defs: StepDef[], first?: Step[]) {
+  const [steps, setSteps] = useState<Step[]>(() => [...(first ?? []), ...defs.map((d) => ({ ...d, state: "todo" as const }))]);
+  // The latest list, for handing finished steps on to the next page.
+  const latest = useRef(steps);
+  const update = (fn: (s: Step[]) => Step[]) =>
+    setSteps((s) => {
+      latest.current = fn(s);
+      return latest.current;
+    });
+  /** Run step `i` (counted across the whole list) and show its state. */
   const step = async <T,>(i: number, fn: () => Promise<T>, txOf?: (r: T) => string | null | undefined, detail?: (r: T) => string): Promise<T> => {
-    setSteps((s) => s.map((x, j) => (j === i ? { ...x, state: "doing" } : x)));
+    update((s) => s.map((x, j) => (j === i ? { ...x, state: "doing" } : x)));
     try {
       const r = await fn();
-      setSteps((s) => s.map((x, j) => (j === i ? { ...x, state: "done", tx: txOf?.(r) ?? null, detail: detail?.(r) } : x)));
+      update((s) => s.map((x, j) => (j === i ? { ...x, state: "done", tx: txOf?.(r) ?? null, detail: detail?.(r) } : x)));
       return r;
     } catch (e) {
-      setSteps((s) => s.map((x, j) => (j === i ? { ...x, state: "error" } : x)));
+      update((s) => s.map((x, j) => (j === i ? { ...x, state: "error" } : x)));
       throw e;
     }
   };
-  return { steps, step };
+  return { steps, step, latest };
 }
 
-/** Owner creates a company: auditor key, confidential token + allowlist via the factory (signed here), then the server records it. */
+/** Handed from Create a company to /setup in the route state, so the owner's run carries on there without a click. */
+type CarriedSetup = { wsId: string; company: string; before: Step[] };
+
+/**
+ * Owner creates a company, then their own wallet is set up in the same run: auditor key, confidential
+ * token + allowlist via the factory (signed here), the server records it, and /setup carries on with
+ * the owner's trustline, allowlist and registration without a second click.
+ */
 export function CreateWorkspace() {
   const { identity, openWorkspace, refresh } = useSession();
   const nav = useNavigate();
   const [name, setName] = useState("");
-  const { steps, step } = useSteps([
-    "Fund your account with testnet XLM",
-    "Prepare company keys on the server",
-    "Register the company auditor key",
-    "Deploy your confidential token and allowlist (you sign)",
-    "Save the company",
-  ]);
+  const { steps, step, latest } = useSteps(CREATE_STEPS);
   // What each finished step produced, so a retry after a late failure picks up where it stopped:
   // no second token deploy, and the auditor key stays the one registered on chain. Memory only.
   const done = useRef<{
@@ -404,15 +477,20 @@ export function CreateWorkspace() {
     saveAuditorSecret(identity.publicKey, ws.id, auditor.secret.toString(16));
     await refresh();
     await openWorkspace(ws.id);
-    nav("/setup");
+    // The owner's wallet steps need the new company open (and, for a connected wallet, its keys
+    // unlocked), which remounts this page; /setup picks the same list up and runs the rest.
+    // The last state update may not have rendered yet, so the company steps are marked done here.
+    const before = latest.current.slice(0, COMPANY_STEPS).map((s) => ({ ...s, state: "done" as const }));
+    nav("/setup", { state: { setup: { wsId: ws.id, company: name, before } satisfies CarriedSetup } });
   });
   const resumeAt = steps.findIndex((s) => s.state === "error");
+  const wallet = identity?.kind === "wallet";
   return (
     <div className="max-w-xl">
       <PageHeader
         title="Create a company"
-        lede="You become its owner. Setup runs five steps on Stellar testnet; keep this tab open until it finishes."
-        help="Creating a company deploys its own confidential tUSDC token and allowlist on Stellar testnet. Balances and payment amounts on it are encrypted; only the holder and the company's auditor can read them."
+        lede={`You become its owner. One run sets up the company and your private balance on Stellar testnet, about a minute; keep this tab open until it finishes.${wallet ? " Your wallet asks you to approve up to five times. Once the company is saved, choose Sign with your wallet to unlock your private balance; the rest runs by itself." : ""}`}
+        help="Creating a company gives it its own private dollar token on Stellar testnet (a confidential tUSDC token with an allowlist of approved people), then sets up your own private balance on it. Balances and payment amounts on it are encrypted; only the holder and the company's auditor can read them."
       />
       <form
         onSubmit={(e) => {
@@ -428,7 +506,7 @@ export function CreateWorkspace() {
         </div>
         <Button busy={go.busy} disabled={name.trim().length < 2}>{go.error && !go.busy ? (resumeAt > 0 ? `Try again from step ${resumeAt + 1}` : "Try again") : "Create company"}</Button>
       </form>
-      {steps.some((s) => s.state !== "todo") && <Steps steps={steps} />}
+      {steps.some((s) => s.state !== "todo") && <Steps steps={steps} walletAsks={wallet} />}
       {go.error && (
         <div className="mt-4">
           <Notice tone="error">
@@ -555,33 +633,64 @@ export function JoinWithCode() {
   );
 }
 
-/** Any member's on-chain setup: XLM, tUSDC trustline, allowlist (server agent), registration (ZK proof in this browser). */
+/**
+ * Any member's on-chain setup: XLM, tUSDC trustline, allowlist (server agent), registration (ZK proof
+ * in this browser). Right after Create a company it carries on the owner's run on its own, with the
+ * company steps shown as done; otherwise (invited people, or a run that stopped) it starts on a click.
+ */
 export function WalletSetup() {
   const { identity, workspace, wallet, refresh } = useSession();
   const nav = useNavigate();
-  const { steps, step } = useSteps([
-    "Fund your account with testnet XLM",
-    "Add a tUSDC trustline",
-    "Get added to the company allowlist",
-    "Register your confidential account (proof made in this browser)",
-    "Confirm with the server",
-  ]);
+  const { state } = useLocation();
+  // Only for the company it was handed over for; fixed at first render.
+  const [carried] = useState<CarriedSetup | null>(() => {
+    const c = (state as { setup?: CarriedSetup } | null)?.setup;
+    return c && c.wsId === workspace?.id ? c : null;
+  });
+  const defs = carried ? MEMBER_STEPS.slice(1) : MEMBER_STEPS; // the owner was funded a moment ago
+  const offset = carried ? carried.before.length : 0;
+  const { steps, step } = useSteps(defs, carried?.before);
+  const at = (d: StepDef) => offset + defs.indexOf(d);
+  // Finished steps, so Try again resumes at the failed one. Every step is also idempotent on chain.
+  const done = useRef<{ key?: string; funded?: boolean; held?: boolean; approved?: boolean; reg?: string | null }>({});
   const go = useAction(async () => {
     if (!identity || !workspace || !wallet) return;
-    await step(0, () => friendbotFund(identity.publicKey, TESTNET));
-    await step(1, () => wallet.ensureTrustline(), (h) => h, (h) => (h ? "" : "already there"));
-    await step(2, () => api<{ tx: string | null }>(`/api/workspaces/${workspace.id}/members/me/allowlist`, { method: "POST" }), (r) => r.tx, (r) => (r.tx ? "" : "already allowed"));
-    const reg = await step(3, () => wallet.register(), (h) => h, (h) => (h ? "" : "already registered"));
-    await step(4, () => api(`/api/workspaces/${workspace.id}/members/me/registered`, { body: { tx: reg } }));
+    const key = `${identity.publicKey}:${workspace.id}`;
+    if (done.current.key !== key) done.current = { key };
+    const d = done.current;
+    if (!carried && !d.funded) {
+      await step(at(STEP.fund), () => friendbotFund(identity.publicKey, TESTNET));
+      d.funded = true;
+    }
+    if (!d.held) {
+      await step(at(STEP.hold), () => wallet.ensureTrustline(), (h) => h, (h) => (h ? "" : "already there"));
+      d.held = true;
+    }
+    // The server's agent adds this address, and waits for the ledger, before the registration below needs it.
+    if (!d.approved) {
+      await step(at(STEP.approve), () => api<{ tx: string | null }>(`/api/workspaces/${workspace.id}/members/me/allowlist`, { method: "POST" }), (r) => r.tx, (r) => (r.tx ? "" : "already on it"));
+      d.approved = true;
+    }
+    if (d.reg === undefined) d.reg = await step(at(STEP.register), () => wallet.register(), (h) => h, (h) => (h ? "" : "already registered"));
+    await step(at(STEP.confirm), () => api(`/api/workspaces/${workspace.id}/members/me/registered`, { body: { tx: d.reg } }));
     await refresh();
-    nav("/");
+    nav("/", { replace: true });
   });
+  // Carry the owner's run on as soon as the wallet is ready (a connected wallet unlocks first).
+  const started = useRef(false);
+  const waiting = workspace?.me.wallet_approved === false;
+  useEffect(() => {
+    if (!carried || started.current || !wallet || waiting) return;
+    started.current = true;
+    void go.run();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [carried, wallet, waiting]);
   const recheck = useAction(async () => {
     await refresh();
   });
   if (!workspace) return null;
   // A manager's or employee's wallet must be approved by the owner before it can go on the token allowlist.
-  if (workspace.me.wallet_approved === false)
+  if (waiting)
     return (
       <div className="max-w-xl">
         <PageHeader
@@ -597,16 +706,43 @@ export function WalletSetup() {
         </div>
       </div>
     );
+  const failed = steps.findIndex((s) => s.state === "error");
+  const retry = go.error && !go.busy ? (failed > 0 ? `Try again from step ${failed + 1}` : "Try again") : null;
+  const walletAsks = identity?.kind === "wallet";
+  const help = `This gets your account free test XLM for network fees, lets it hold test dollars (a tUSDC trustline), adds you to ${workspace.name}'s approved list (the token allowlist), and creates your private balance with a proof made in this browser. Your keys never leave this device.`;
   return (
     <div className="max-w-xl">
-      <PageHeader
-        title="Set up your wallet"
-        lede="Takes under a minute. Keep this tab open: the proof is made here."
-        help={`This funds your account with testnet XLM, adds a tUSDC trustline, adds you to ${workspace.name}'s allowlist, and registers your confidential account with a proof made in this browser. Your keys never leave this device.`}
-      />
-      <Button onClick={() => go.run()} busy={go.busy}>{go.error && !go.busy ? "Try again" : "Set up wallet"}</Button>
-      {steps.some((s) => s.state !== "todo") && <Steps steps={steps} />}
-      {go.error && <div className="mt-4"><Notice tone="error">{go.error}</Notice></div>}
+      {carried ? (
+        <>
+          <PageHeader
+            title="Create a company"
+            lede={`${carried.company} is saved. Now your private balance on it; keep this tab open until it finishes, the proof is made here.`}
+            help={help}
+          />
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="min-w-48 flex-1">
+              <Field label="Company name">
+                <Input value={carried.company} readOnly disabled />
+              </Field>
+            </div>
+            <Button onClick={() => go.run()} busy={go.busy} disabled={!go.error}>{retry ?? "Create company"}</Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <PageHeader title="Set up your wallet" lede="Takes under a minute. Keep this tab open: the proof is made here." help={help} />
+          <Button onClick={() => go.run()} busy={go.busy}>{retry ?? "Set up wallet"}</Button>
+        </>
+      )}
+      {steps.some((s) => s.state !== "todo") && <Steps steps={steps} walletAsks={walletAsks} />}
+      {go.error && (
+        <div className="mt-4">
+          <Notice tone="error">
+            {go.error}
+            {failed > 0 ? ` Finished steps are kept; trying again picks up at step ${failed + 1}.` : ""}
+          </Notice>
+        </div>
+      )}
     </div>
   );
 }
@@ -655,6 +791,12 @@ export function Join() {
     <AuthFrame>
       <h1 className="text-[2rem] leading-10 font-semibold tracking-[-0.025em]">Join {invite.workspace_name}</h1>
       <p className="mt-1 text-ink-soft">{invite.label ? `${invite.label}, invited as ${invite.role}.` : `Invited as ${invite.role}.`}</p>
+      {invite.role !== "auditor" && !invite.accepted_by && (
+        <p className="mt-3 text-sm text-ink-soft">
+          After you accept, the owner approves your wallet. Then one setup run, about a minute, lets your account hold test dollars, adds you to the company's
+          approved list and creates your private balance.
+        </p>
+      )}
       {invite.accepted_by ? (
         <div className="mt-6"><Notice>This invite has already been used.</Notice></div>
       ) : identity && !newPerson ? (
