@@ -475,12 +475,13 @@ export function CreateWorkspace() {
       }),
     ));
     saveAuditorSecret(identity.publicKey, ws.id, auditor.secret.toString(16));
-    // The owner's wallet steps need the new company open (and, for a connected wallet, its keys
-    // unlocked), which remounts this page; /setup picks the same list up and runs the rest.
-    const carried: CarriedSetup = { wsId: ws.id, company: name, before: latest.current.slice(0, COMPANY_STEPS) };
     await refresh();
     await openWorkspace(ws.id);
-    nav("/setup", { state: { setup: carried } });
+    // The owner's wallet steps need the new company open (and, for a connected wallet, its keys
+    // unlocked), which remounts this page; /setup picks the same list up and runs the rest.
+    // The last state update may not have rendered yet, so the company steps are marked done here.
+    const before = latest.current.slice(0, COMPANY_STEPS).map((s) => ({ ...s, state: "done" as const }));
+    nav("/setup", { state: { setup: { wsId: ws.id, company: name, before } satisfies CarriedSetup } });
   });
   const resumeAt = steps.findIndex((s) => s.state === "error");
   const wallet = identity?.kind === "wallet";
