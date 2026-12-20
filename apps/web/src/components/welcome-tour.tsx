@@ -38,14 +38,14 @@ function cardsFor(role: string, company: string): Card[] {
         points: [
           { icon: Banknote, text: <>See each pay period and when it arrived.</> },
           { icon: ReceiptText, text: <>Upload an invoice to get money back for work costs.</> },
-          { icon: Send, text: <>Withdraw to any Stellar address, or send to a teammate privately.</> },
+          { icon: Send, text: <>Withdraw to a Stellar address that holds tUSDC, or send to a teammate privately.</> },
         ],
       },
       {
         title: "How your pay works",
         lede: "Pay lands in your private balance on Stellar.",
         points: [
-          { icon: Wallet, text: <>Find it under <b>My wallet</b>. Only you and the company can read the amount.</> },
+          { icon: Wallet, text: <>Find it under <b>My wallet</b>. On chain, only you and the company's auditor can read the amount.</> },
           { icon: Send, text: <>Choose <b>Withdraw</b> to move it to a public address. That amount becomes public on the way out.</> },
         ],
       },
@@ -97,7 +97,7 @@ function cardsFor(role: string, company: string): Card[] {
       points: [
         { icon: ReceiptText, text: <>Employees upload an invoice and Ledgerline reads it.</> },
         { icon: FileCheck2, text: <>Small receipted claims under your limits are approved. Bigger, odd or edited ones wait for you; fakes and duplicates are stopped.</> },
-        { icon: Sparkles, text: <>Approved claims pay themselves, to the address saved when the claim was made.</> },
+        { icon: Sparkles, text: <>Approved claims are paid from the treasury, by itself once you set an expense allowance, to the address saved when the claim was made.</> },
       ],
     },
     privacy,

@@ -93,7 +93,7 @@ export function App() {
           <Route path="/" element={<Landing />} />
           <Route path="/start" element={<Welcome />} />
           <Route path="/demo" element={<Welcome mode="demo" />} />
-          <Route path="/admin" element={<Navigate to="/start" replace />} />
+          <Route path="/admin" element={<Navigate to="/demo" replace />} />
           <Route path="/join" element={<Navigate to="/start?as=employee" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </>

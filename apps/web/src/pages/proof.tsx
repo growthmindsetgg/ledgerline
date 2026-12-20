@@ -103,7 +103,7 @@ export function Proof() {
           </div>
           <p className="mt-3 max-w-[60ch] text-sm text-ink-soft">
             The self-test creates a throwaway company on testnet and runs registration, a deposit, a private payment and a withdrawal, with every proof made in
-            your tab, then decrypts the history as the auditor. It takes about two minutes. It lives on the Admin page with the other testing tools, for company owners: a demo company takes one click to make.
+            your tab, then decrypts the history as the auditor. It takes about two minutes. It lives on the Admin page with the other testing tools, for company owners: make a demo company to reach it.
           </p>
         </Block>
       </div>
