@@ -315,7 +315,7 @@ function ClaimsSummary({ items }: { items: Expense[] | undefined }) {
         <ol className="m-0 mt-3 list-none space-y-4 p-0">
           {steps.map(([t, d], i) => (
             <li key={t} className="flex gap-3">
-              <span className="grid size-6 shrink-0 place-items-center rounded-full bg-lift-2 text-xs font-medium tabular-nums text-ink-soft" aria-hidden>{i + 1}</span>
+              <span className="grid size-6 shrink-0 place-items-center rounded-full bg-lift text-xs font-medium tabular-nums text-ink-soft" aria-hidden>{i + 1}</span>
               <span>
                 <span className="block text-sm font-medium">{t}</span>
                 <span className="block text-[13px] leading-relaxed text-ink-soft">{d}</span>

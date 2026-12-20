@@ -217,14 +217,14 @@ export function StatusPill({ status }: { status: string }) {
   const label: Record<string, string> = { flagged: "needs review", in_progress: "in progress", allowlisted: "allowlisted" };
   return (
     <span
-      className={`inline-flex h-5 items-center gap-1.5 rounded-full px-2 text-xs font-medium whitespace-nowrap shadow-[inset_0_1px_0_#ffffff0f] before:size-1.5 before:rounded-full before:content-[''] ${tone[status] ?? "bg-veil text-ink-soft before:bg-ink-faint"}`}
+      className={`inline-flex h-5 items-center gap-1.5 rounded-full px-2 text-xs font-medium whitespace-nowrap shadow-[inset_0_1px_0_var(--pill-hi)] before:size-1.5 before:rounded-full before:content-[''] ${tone[status] ?? "bg-veil text-ink-soft before:bg-ink-faint"}`}
     >
       {sentence(label[status] ?? status.replace(/_/g, " "))}
     </span>
   );
 }
 
-/** An initials avatar on lift-2, its letter tinted by a hue derived from the name. */
+/** An initials avatar on lift-2 (a grey chip in light, see .initials), its letter tinted by a hue derived from the name; the lightness flips per theme. */
 export function Initials({ name, size = 28, square = false }: { name: string; size?: number; square?: boolean }) {
   const words = name.trim().split(/\s+/).filter(Boolean);
   const letters = ((words[0]?.[0] ?? "?") + (words.length > 1 ? (words[words.length - 1]?.[0] ?? "") : "")).toUpperCase();
@@ -233,8 +233,8 @@ export function Initials({ name, size = 28, square = false }: { name: string; si
   return (
     <span
       aria-hidden
-      className={`grid shrink-0 place-items-center bg-lift-2 font-medium ${square ? "rounded-lg" : "rounded-full"}`}
-      style={{ width: size, height: size, fontSize: Math.round(size * 0.4), color: `oklch(0.84 0.07 ${h})` }}
+      className={`initials grid shrink-0 place-items-center bg-lift-2 font-medium ${square ? "rounded-lg" : "rounded-full"}`}
+      style={{ width: size, height: size, fontSize: Math.round(size * 0.4), color: `oklch(var(--initials-l) var(--initials-c) ${h})` }}
     >
       {letters}
     </span>
@@ -651,7 +651,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={t.id}
             role={t.tone === "error" ? "alert" : "status"}
-            className="toast-in pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border border-edge bg-lift-2 px-4 py-3 text-sm text-ink shadow-[0_8px_30px_rgba(0,0,0,0.45)]"
+            className="toast-in pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border border-edge bg-lift-2 px-4 py-3 text-sm text-ink shadow-[var(--lift-pop)]"
           >
             <span aria-hidden className={`mt-1.5 size-2 shrink-0 rounded-full ${t.tone === "error" ? "bg-alert" : t.tone === "ok" ? "bg-ok" : "bg-ink-soft"}`} />
             <div className="min-w-0 flex-1">

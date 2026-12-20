@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Wordmark } from "../brand";
+import { ThemeToggle } from "../theme-toggle";
 import { DOCS, Ext, REPO } from "./evidence";
 
 /* Same machined keys as the app's buttonCls (.btn recipes in index.css), at the landing's larger size. */
@@ -25,6 +26,7 @@ export function Site({ children }: { children: ReactNode }) {
               <span className="sm:hidden">Proof</span>
               <span className="hidden sm:inline">On-chain proof</span>
             </Link>
+            <ThemeToggle />
             <Link to="/start" className={`${btnSecondary} min-h-10! px-4! text-sm!`}>Sign in</Link>
           </nav>
         </div>

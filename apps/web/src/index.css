@@ -62,7 +62,252 @@
   --lift-key: 0 1px 1px #00000080, 0 6px 14px -6px #000000b3;
   --lift-key-hover: 0 1px 2px #00000099, 0 8px 18px -6px #000000cc;
   --lift-slab: 0 1px 2px #00000080, 0 30px 60px -24px #000000d9, 0 40px 80px -40px #fdda241f;
+  /* Floating layers (toasts; popovers and sheets in light). */
+  --lift-pop: 0 8px 30px rgba(0, 0, 0, 0.45);
   --press-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /*
+   * Recipe colours. Dark values are the original literals, unchanged; the light block below
+   * swaps them. Only plain colours and gradients live here: anything that reads --sx/--sy stays
+   * in its rule, because a var() inside a custom property resolves where that property is set.
+   */
+  --selection: color-mix(in srgb, var(--color-intaglio) 30%, transparent);
+  --scroll-thumb: #ffffff24;
+  --initials-l: 0.84;
+  --initials-c: 0.07;
+
+  --surface-bg: linear-gradient(180deg, #ffffff09 0, #ffffff00 38%), linear-gradient(180deg, #1b1d24, #14161b);
+  --surface-border: #ffffff12;
+  --surface-border-top: #ffffff2b;
+  --surface-border-bottom: #00000066;
+  --surface-shadow: inset 0 1px 0 #ffffff0d, 0 1px 2px #00000066, 0 18px 36px -18px #000000c0;
+
+  --btn-gloss: linear-gradient(180deg, #ffffff40, #ffffff08);
+  --btn-sweep: linear-gradient(105deg, #ffffff00 35%, #ffffff59 50%, #ffffff00 65%);
+  --btn-sweep-quiet: var(--btn-sweep);
+  --pill-hi: #ffffff0f;
+
+  --btn-primary-fill: var(--color-intaglio);
+  --btn-primary-ink: var(--color-on-intaglio);
+  --btn-primary-bg: linear-gradient(180deg, #ffffff4d, #ffffff00 58%), linear-gradient(180deg, #ffe14d, #f5cd17);
+  --btn-primary-bg-hover: linear-gradient(180deg, #ffffff59, #ffffff00 58%), linear-gradient(180deg, #ffe866, #f9d42a);
+  --btn-primary-bg-active: linear-gradient(180deg, #e3c210, #f2d02a);
+  --btn-primary-border: #e9c70f;
+  --btn-primary-border-top: #fff3a8;
+  --btn-primary-border-bottom: #a88c00;
+  --btn-primary-shadow: inset 0 1px 0 #fff8c4, inset 0 -2px 3px -1px #8a700026, 0 3px 0 #a3850a, 0 4px 1px #00000066, 0 10px 18px -6px #000000b3, 0 8px 26px -8px #fdda2470;
+  --btn-primary-shadow-hover: inset 0 1px 0 #fffbd6, inset 0 -2px 3px -1px #8a700026, 0 4px 0 #a3850a, 0 5px 1px #00000066, 0 14px 24px -8px #000000c0, 0 10px 32px -8px #fdda2485;
+  --btn-primary-shadow-active: inset 0 2px 3px #6e550059, 0 1px 0 #a3850a, 0 2px 4px #00000066;
+
+  --btn-quiet-fill: #24262e;
+  --btn-quiet-bg: linear-gradient(180deg, #2b2e37, #1f2128);
+  --btn-quiet-bg-hover: linear-gradient(180deg, #353944, #262931);
+  --btn-quiet-bg-active: linear-gradient(180deg, #1b1d22, #262931);
+  --btn-quiet-border: #ffffff12;
+  --btn-quiet-border-top: #ffffff24;
+  --btn-quiet-border-bottom: #00000073;
+  --btn-quiet-border-top-hover: #ffffff38;
+  --btn-quiet-border-top-active: #00000073;
+  --btn-quiet-border-bottom-active: #ffffff14;
+  --btn-quiet-shadow: inset 0 1px 0 #ffffff14, 0 3px 0 #08090c, 0 4px 1px #00000080, 0 10px 18px -6px #000000b3;
+  --btn-quiet-shadow-hover: inset 0 1px 0 #ffffff1a, 0 4px 0 #08090c, 0 5px 1px #00000080, 0 14px 24px -8px #000000cc;
+  --btn-quiet-shadow-active: inset 0 2px 3px #00000073, 0 1px 0 #08090c;
+
+  --btn-danger-fill: #331b1e;
+  --btn-danger-bg: linear-gradient(180deg, #3d2124, #2b1719);
+  --btn-danger-bg-hover: linear-gradient(180deg, #47252a, #321a1d);
+  --btn-danger-bg-active: linear-gradient(180deg, #261416, #331b1e);
+  --btn-danger-border: #f2726b2e;
+  --btn-danger-border-top: #ffa09647;
+  --btn-danger-border-bottom: #00000080;
+  --btn-danger-border-top-active: #00000080;
+  --btn-danger-border-bottom-active: #f2726b2e;
+  --btn-danger-shadow: inset 0 1px 0 #ffb4ac1f, 0 3px 0 #160a0b, 0 4px 1px #00000080, 0 10px 18px -6px #000000b3;
+  --btn-danger-shadow-hover: inset 0 1px 0 #ffb4ac26, 0 4px 0 #160a0b, 0 5px 1px #00000080, 0 14px 24px -8px #000000cc;
+  --btn-danger-shadow-active: inset 0 2px 3px #00000080, 0 0 0 #0000;
+
+  --btn-ghost-bg-hover: linear-gradient(180deg, #ffffff0a, #ffffff00);
+  --btn-ghost-border-hover: #ffffff0f;
+  --btn-ghost-border-top-hover: #ffffff1f;
+  --btn-ghost-border-top-active: #00000066;
+  --btn-ghost-shadow-hover: 0 1px 2px #00000066;
+  --btn-ghost-shadow-active: inset 0 2px 3px #00000066;
+
+  --seg-track-shadow: inset 0 1px 2px #00000080, inset 0 0 0 1px #00000033, 0 1px 0 #ffffff0a;
+  --seg-key-bg: linear-gradient(180deg, #ffffff12, #ffffff00);
+  --seg-key-shadow: inset 0 1px 0 #ffffff1a, 0 0 0 1px #0000004d, 0 1px 2px #0000008c;
+  --well-shadow: inset 0 1px 2px #00000080, 0 1px 0 #ffffff0a;
+  --capsule-bg: linear-gradient(180deg, #ffffff17, #ffffff00 50%, #00000033);
+  --capsule-shadow: inset 0 1px 0 #ffffff33, inset 0 0 0 1px #9a8cff4d, 0 1px 2px #00000066;
+  --tile-bg: linear-gradient(180deg, #23262e, #16181d);
+  --tile-border: #ffffff14;
+  --tile-border-top: #ffffff24;
+  --tile-border-bottom: #00000073;
+  --text-lit: linear-gradient(170deg, #ffffff 0%, #e8eaef 45%, #b4b8c3 100%);
+  --nav-key-bg: linear-gradient(180deg, #ffffff0d, #ffffff00);
+  --nav-key-shadow: inset 0 1px 0 #ffffff14, 0 1px 2px #00000080;
+
+  /* Hero slab: fill, sheen bands, rim. */
+  --slab-spec: #ffffff05;
+  --slab-band: #ffffff07;
+  --slab-band-2: #ffffff05;
+  --slab-fill-top: #181a20;
+  --slab-fill-bottom: #111216;
+  --slab-rim-spec: #ffffffb3;
+  --slab-rim-1: #ffffff47;
+  --slab-rim-2: #ffffff12;
+  --slab-rim-3: #00000066;
+  --slab-inset: inset 0 1px 0 #ffffff14;
+  --slab-shadow-tilt: 0 1px 2px #00000080, -24px 40px 70px -28px #000000e6, 0 50px 90px -40px #fdda242e;
+  --slab-blur: none;
+
+  --atmo-glow: #fdda2414;
+  --atmo-dot: #ffffff10;
+}
+
+/*
+ * Light: porcelain and brushed aluminium in daylight (see DESIGN-3D.md, "Light mode").
+ * A cool off-white desk, white plates lifted by soft layered navy shadows (elevation is shadow,
+ * not lightness), a solid white top bevel, and the same top-left key light. Stellar yellow stays
+ * the primary key's cap; on the surface (focus, markers, progress) the yellow role is a deep gold,
+ * because yellow can't reach 3:1 on white.
+ */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-paper: #eef0f3;
+  --color-rail: #eef0f3;
+  --color-sheet: #f7f8fa;
+  --color-card: #ffffff;
+  --color-lift: #e6e9ee;
+  --color-lift-2: #ffffff;
+  --color-ink: #12141a;
+  --color-ink-soft: #4a5060;
+  --color-ink-faint: #5f6573;
+  --color-rule: #0f172a14;
+  --color-edge: #0f172a24;
+  --color-field: #7c8290;
+  --color-veil: #0f172a0a;
+  --color-veil-2: #0f172a14;
+  --color-intaglio: #835e00;
+  --color-intaglio-deep: #6f5000;
+  --color-intaglio-press: #5c4200;
+  --color-on-intaglio: #ffffff;
+  --color-seal: #5a46c8;
+  --color-seal-soft: #5a46c81a;
+  --color-ok: #126b40;
+  --color-ok-soft: #126b4014;
+  --color-warn: #8a4b06;
+  --color-warn-soft: #8a4b0614;
+  --color-alert: #b42a24;
+  --color-alert-soft: #b42a2414;
+  --color-series-2: #5c629a;
+  --color-cat-2: #3f7c84;
+  --color-cat-3: #8a7444;
+  --color-cat-4: #8c5a68;
+  --color-cat-5: #6b7280;
+  --color-backdrop: #1a1f2b52;
+  --color-well: #f4f5f8;
+
+  --lift-plate: inset 0 1px 0 #ffffff, 0 1px 2px #0f172a0f, 0 12px 28px -14px #0f172a29;
+  --lift-key: 0 1px 1px #0f172a1a, 0 6px 14px -6px #0f172a33;
+  --lift-key-hover: 0 1px 2px #0f172a1f, 0 8px 18px -6px #0f172a40;
+  --lift-slab: 0 1px 2px #0f172a14, 0 30px 60px -24px #0f172a40, 0 40px 80px -40px #f5c40040;
+  --lift-pop: 0 1px 2px #0f172a14, 0 4px 10px -4px #0f172a14, 0 16px 36px -10px #0f172a38;
+
+  --selection: #fdda2466;
+  --scroll-thumb: #0f172a33;
+  --initials-l: 0.46;
+  --initials-c: 0.13;
+
+  --surface-bg: linear-gradient(180deg, #ffffff 0, #fafbfc 100%);
+  --surface-border: #0f172a14;
+  --surface-border-top: #0f172a0a;
+  --surface-border-bottom: #0f172a2b;
+  --surface-shadow: inset 0 1px 0 #ffffff, 0 1px 2px #0f172a0f, 0 2px 6px -2px #0f172a0d, 0 18px 36px -20px #0f172a30;
+
+  /* Primary: the same bright yellow cap and dark label; a deeper gold edge and a warm glow carry it on white. */
+  --btn-primary-fill: #fdda24;
+  --btn-primary-ink: #0b0c0f;
+  --btn-primary-bg: linear-gradient(180deg, #ffffff66, #ffffff00 58%), linear-gradient(180deg, #ffe14d, #f5cd17);
+  --btn-primary-bg-hover: linear-gradient(180deg, #ffffff73, #ffffff00 58%), linear-gradient(180deg, #ffe866, #f9d42a);
+  --btn-primary-border: #d4b106;
+  --btn-primary-border-top: #fff3a8;
+  --btn-primary-border-bottom: #9c7d00;
+  --btn-primary-shadow: inset 0 1px 0 #fffbe0, inset 0 -2px 3px -1px #8a700033, 0 3px 0 #c9a40a, 0 4px 1px #6b55001f, 0 10px 18px -6px #8a6a0059, 0 8px 26px -8px #f5c40080;
+  --btn-primary-shadow-hover: inset 0 1px 0 #fffbe6, inset 0 -2px 3px -1px #8a700033, 0 4px 0 #c9a40a, 0 5px 1px #6b55001f, 0 14px 24px -8px #8a6a0066, 0 10px 32px -8px #f5c40099;
+  --btn-primary-shadow-active: inset 0 2px 3px #6e550059, 0 1px 0 #c9a40a, 0 2px 4px #6b550026;
+
+  /* Quiet: a white aluminium key with a grey skirt. */
+  --btn-quiet-fill: #f6f7f9;
+  --btn-quiet-bg: linear-gradient(180deg, #ffffff, #f1f3f6);
+  --btn-quiet-bg-hover: linear-gradient(180deg, #ffffff, #f6f7f9);
+  --btn-quiet-bg-active: linear-gradient(180deg, #e6e9ee, #f1f3f6);
+  --btn-quiet-border: #0f172a1f;
+  --btn-quiet-border-top: #0f172a12;
+  --btn-quiet-border-bottom: #0f172a40;
+  --btn-quiet-border-top-hover: #0f172a1a;
+  --btn-quiet-border-top-active: #0f172a40;
+  --btn-quiet-border-bottom-active: #0f172a12;
+  --btn-quiet-shadow: inset 0 1px 0 #ffffff, 0 3px 0 #d5d9e0, 0 4px 1px #0f172a14, 0 10px 18px -8px #0f172a33;
+  --btn-quiet-shadow-hover: inset 0 1px 0 #ffffff, 0 4px 0 #d5d9e0, 0 5px 1px #0f172a14, 0 14px 24px -8px #0f172a40;
+  --btn-quiet-shadow-active: inset 0 2px 3px #0f172a26, 0 1px 0 #d5d9e0;
+
+  /* Danger: a blush key, alert text >= 4.6:1 on every stop including pressed. */
+  --btn-danger-fill: #fde6e3;
+  --btn-danger-bg: linear-gradient(180deg, #fff1ef, #fbdedb);
+  --btn-danger-bg-hover: linear-gradient(180deg, #fff5f4, #fce4e1);
+  --btn-danger-bg-active: linear-gradient(180deg, #f9d4d0, #fbdedb);
+  --btn-danger-border: #b42a2433;
+  --btn-danger-border-top: #b42a241f;
+  --btn-danger-border-bottom: #b42a2459;
+  --btn-danger-border-top-active: #b42a2459;
+  --btn-danger-border-bottom-active: #b42a2433;
+  --btn-danger-shadow: inset 0 1px 0 #ffffff, 0 3px 0 #efc3be, 0 4px 1px #5a0f0b14, 0 10px 18px -8px #5a0f0b33;
+  --btn-danger-shadow-hover: inset 0 1px 0 #ffffff, 0 4px 0 #efc3be, 0 5px 1px #5a0f0b14, 0 14px 24px -8px #5a0f0b40;
+  --btn-danger-shadow-active: inset 0 2px 3px #5a0f0b26, 0 0 0 #0000;
+
+  /* White glints vanish on a white key, so the quiet key's hover sweep is a cool steel band. */
+  --btn-sweep-quiet: linear-gradient(105deg, #ffffff00 35%, #aab4c4 50%, #ffffff00 65%);
+  --pill-hi: #ffffffa6;
+
+  --btn-ghost-bg-hover: linear-gradient(180deg, #ffffff99, #ffffff00);
+  --btn-ghost-border-hover: #0f172a0f;
+  --btn-ghost-border-top-hover: #0f172a0a;
+  --btn-ghost-border-top-active: #0f172a24;
+  --btn-ghost-shadow-hover: 0 1px 2px #0f172a14;
+  --btn-ghost-shadow-active: inset 0 2px 3px #0f172a1f;
+
+  --seg-track-shadow: inset 0 1px 2px #0f172a1f, inset 0 0 0 1px #0f172a0f, 0 1px 0 #ffffff;
+  --seg-key-bg: linear-gradient(180deg, #ffffff, #f9fafb);
+  --seg-key-shadow: inset 0 1px 0 #ffffff, 0 0 0 1px #0f172a14, 0 1px 2px #0f172a29, 0 2px 6px -2px #0f172a1f;
+  --well-shadow: inset 0 1px 2px #0f172a14, 0 1px 0 #ffffff;
+  --capsule-bg: linear-gradient(180deg, #ffffffb3, #ffffff00 50%, #3b2a9a0f);
+  --capsule-shadow: inset 0 1px 0 #ffffffe6, inset 0 0 0 1px #5a46c84d, 0 1px 2px #2a1f7a1f;
+  --tile-bg: linear-gradient(180deg, #ffffff, #eef0f4);
+  --tile-border: #0f172a1a;
+  --tile-border-top: #0f172a0d;
+  --tile-border-bottom: #0f172a33;
+  /* Ink to graphite. Lowest stop is 6.9:1 on paper. */
+  --text-lit: linear-gradient(170deg, #0b0c0f 0%, #252932 45%, #4b5162 100%);
+  --nav-key-bg: linear-gradient(180deg, #ffffff, #f9fafb);
+  --nav-key-shadow: inset 0 1px 0 #ffffff, 0 0 0 1px #0f172a14, 0 1px 2px #0f172a24, 0 4px 10px -4px #0f172a1f;
+
+  /* Hero slab: frosted white glass. The specular is white on a fill that sits just under white. */
+  --slab-spec: #ffffffd9;
+  --slab-band: #ffffff8c;
+  --slab-band-2: #ffffff66;
+  --slab-fill-top: #ffffffcc;
+  --slab-fill-bottom: #f1f3f7c2;
+  --slab-rim-spec: #ffffff;
+  --slab-rim-1: #ffffff;
+  --slab-rim-2: #dfe3ea;
+  --slab-rim-3: #aeb5c2;
+  --slab-inset: inset 0 1px 0 #ffffff;
+  --slab-shadow-tilt: 0 1px 2px #0f172a1a, -24px 40px 70px -28px #0f172a4d, 0 50px 90px -40px #f5c40047;
+  --slab-blur: blur(14px) saturate(1.15);
+
+  --atmo-glow: #fdda243d;
+  --atmo-dot: #0f172a17;
 }
 
 html {
@@ -83,7 +328,7 @@ body {
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--color-intaglio) 30%, transparent);
+  background: var(--selection);
   color: var(--color-ink);
 }
 
@@ -136,22 +381,18 @@ textarea::placeholder {
 /*
  * Shared 3D recipes. In the components layer so any Tailwind utility a caller adds
  * (min-h-11, px-4!, bg-*, rounded-*) still wins. No pseudo-elements: pages already
- * use ::before on .surface, StatusPill and the nav marker.
+ * use ::before on .surface, StatusPill and the nav marker. Colours come from the
+ * recipe variables in :root, so each recipe is written once for both themes.
  */
 @layer components {
   /* A milled plate: card gradient, bevelled border (lit top, shaded bottom), depth shadow. */
   .surface {
     background-color: var(--color-card);
-    background-image:
-      linear-gradient(180deg, #ffffff09 0, #ffffff00 38%),
-      linear-gradient(180deg, #1b1d24, #14161b);
-    border: 1px solid #ffffff12;
-    border-top-color: #ffffff2b;
-    border-bottom-color: #00000066;
-    box-shadow:
-      inset 0 1px 0 #ffffff0d,
-      0 1px 2px #00000066,
-      0 18px 36px -18px #000000c0;
+    background-image: var(--surface-bg);
+    border: 1px solid var(--surface-border);
+    border-top-color: var(--surface-border-top);
+    border-bottom-color: var(--surface-border-bottom);
+    box-shadow: var(--surface-shadow);
   }
 
   /* ---------- Buttons: keys that press down ---------- */
@@ -183,7 +424,7 @@ textarea::placeholder {
     inset: 1px 3px 48% 3px;
     z-index: -1;
     border-radius: inherit;
-    background: linear-gradient(180deg, #ffffff40, #ffffff08);
+    background: var(--btn-gloss);
     pointer-events: none;
   }
   .btn-quiet::before,
@@ -196,13 +437,16 @@ textarea::placeholder {
     position: absolute;
     inset: 0;
     z-index: -1;
-    background: linear-gradient(105deg, #ffffff00 35%, #ffffff59 50%, #ffffff00 65%);
+    background: var(--btn-sweep);
     transform: translateX(-130%);
     pointer-events: none;
   }
   .btn-quiet::after,
   .btn-danger::after {
     opacity: 0.4;
+  }
+  .btn-quiet::after {
+    background: var(--btn-sweep-quiet);
   }
   .btn:hover:not(:disabled)::after {
     transform: translateX(130%);
@@ -213,45 +457,26 @@ textarea::placeholder {
     display: none;
   }
 
-  /* Primary: brass yellow. Dark text >= 11:1 on every fill stop, >= 7.3:1 under the pressed inner shadow. */
+  /* Primary: brass yellow in both themes. Dark text >= 11:1 on every fill stop, >= 7.3:1 under the pressed inner shadow. */
   .btn-primary {
-    background-color: var(--color-intaglio);
-    background-image:
-      linear-gradient(180deg, #ffffff4d, #ffffff00 58%),
-      linear-gradient(180deg, #ffe14d, #f5cd17);
-    border-color: #e9c70f;
-    border-top-color: #fff3a8;
-    border-bottom-color: #a88c00;
-    color: var(--color-on-intaglio);
-    box-shadow:
-      inset 0 1px 0 #fff8c4,
-      inset 0 -2px 3px -1px #8a700026,
-      0 3px 0 #a3850a,
-      0 4px 1px #00000066,
-      0 10px 18px -6px #000000b3,
-      0 8px 26px -8px #fdda2470;
+    background-color: var(--btn-primary-fill);
+    background-image: var(--btn-primary-bg);
+    border-color: var(--btn-primary-border);
+    border-top-color: var(--btn-primary-border-top);
+    border-bottom-color: var(--btn-primary-border-bottom);
+    color: var(--btn-primary-ink);
+    box-shadow: var(--btn-primary-shadow);
   }
   .btn-primary:hover:not(:disabled) {
-    background-image:
-      linear-gradient(180deg, #ffffff59, #ffffff00 58%),
-      linear-gradient(180deg, #ffe866, #f9d42a);
-    box-shadow:
-      inset 0 1px 0 #fffbd6,
-      inset 0 -2px 3px -1px #8a700026,
-      0 4px 0 #a3850a,
-      0 5px 1px #00000066,
-      0 14px 24px -8px #000000c0,
-      0 10px 32px -8px #fdda2485;
+    background-image: var(--btn-primary-bg-hover);
+    box-shadow: var(--btn-primary-shadow-hover);
   }
   .btn-primary:active:not(:disabled) {
-    background-image: linear-gradient(180deg, #e3c210, #f2d02a);
+    background-image: var(--btn-primary-bg-active);
     border-color: #c9a900;
     border-top-color: #a88c00;
     border-bottom-color: #f5d84a;
-    box-shadow:
-      inset 0 2px 3px #6e550059,
-      0 1px 0 #a3850a,
-      0 2px 4px #00000066;
+    box-shadow: var(--btn-primary-shadow-active);
   }
   .btn-primary:disabled {
     background-color: var(--color-veil-2);
@@ -261,67 +486,47 @@ textarea::placeholder {
     box-shadow: none;
   }
 
-  /* Quiet (and the landing's secondary): graphite key. */
+  /* Quiet (and the landing's secondary): graphite key in dark, aluminium key in light. */
   .btn-quiet {
-    background-color: #24262e;
-    background-image: linear-gradient(180deg, #2b2e37, #1f2128);
-    border-color: #ffffff12;
-    border-top-color: #ffffff24;
-    border-bottom-color: #00000073;
+    background-color: var(--btn-quiet-fill);
+    background-image: var(--btn-quiet-bg);
+    border-color: var(--btn-quiet-border);
+    border-top-color: var(--btn-quiet-border-top);
+    border-bottom-color: var(--btn-quiet-border-bottom);
     color: var(--color-ink);
-    box-shadow:
-      inset 0 1px 0 #ffffff14,
-      0 3px 0 #08090c,
-      0 4px 1px #00000080,
-      0 10px 18px -6px #000000b3;
+    box-shadow: var(--btn-quiet-shadow);
   }
   .btn-quiet:hover:not(:disabled) {
-    background-image: linear-gradient(180deg, #353944, #262931);
-    border-top-color: #ffffff38;
-    box-shadow:
-      inset 0 1px 0 #ffffff1a,
-      0 4px 0 #08090c,
-      0 5px 1px #00000080,
-      0 14px 24px -8px #000000cc;
+    background-image: var(--btn-quiet-bg-hover);
+    border-top-color: var(--btn-quiet-border-top-hover);
+    box-shadow: var(--btn-quiet-shadow-hover);
   }
   .btn-quiet:active:not(:disabled) {
-    background-image: linear-gradient(180deg, #1b1d22, #262931);
-    border-top-color: #00000073;
-    border-bottom-color: #ffffff14;
-    box-shadow:
-      inset 0 2px 3px #00000073,
-      0 1px 0 #08090c;
+    background-image: var(--btn-quiet-bg-active);
+    border-top-color: var(--btn-quiet-border-top-active);
+    border-bottom-color: var(--btn-quiet-border-bottom-active);
+    box-shadow: var(--btn-quiet-shadow-active);
   }
 
-  /* Danger: garnet key, alert text >= 4.7:1 on its lightest stop. */
+  /* Danger: garnet key (dark) or blush key (light); alert text >= 4.6:1 on every stop. */
   .btn-danger {
-    background-color: #331b1e;
-    background-image: linear-gradient(180deg, #3d2124, #2b1719);
-    border-color: #f2726b2e;
-    border-top-color: #ffa09647;
-    border-bottom-color: #00000080;
+    background-color: var(--btn-danger-fill);
+    background-image: var(--btn-danger-bg);
+    border-color: var(--btn-danger-border);
+    border-top-color: var(--btn-danger-border-top);
+    border-bottom-color: var(--btn-danger-border-bottom);
     color: var(--color-alert);
-    box-shadow:
-      inset 0 1px 0 #ffb4ac1f,
-      0 3px 0 #160a0b,
-      0 4px 1px #00000080,
-      0 10px 18px -6px #000000b3;
+    box-shadow: var(--btn-danger-shadow);
   }
   .btn-danger:hover:not(:disabled) {
-    background-image: linear-gradient(180deg, #47252a, #321a1d);
-    box-shadow:
-      inset 0 1px 0 #ffb4ac26,
-      0 4px 0 #160a0b,
-      0 5px 1px #00000080,
-      0 14px 24px -8px #000000cc;
+    background-image: var(--btn-danger-bg-hover);
+    box-shadow: var(--btn-danger-shadow-hover);
   }
   .btn-danger:active:not(:disabled) {
-    background-image: linear-gradient(180deg, #261416, #331b1e);
-    border-top-color: #00000080;
-    border-bottom-color: #f2726b2e;
-    box-shadow:
-      inset 0 2px 3px #00000080,
-      0 0 0 #0000;
+    background-image: var(--btn-danger-bg-active);
+    border-top-color: var(--btn-danger-border-top-active);
+    border-bottom-color: var(--btn-danger-border-bottom-active);
+    box-shadow: var(--btn-danger-shadow-active);
   }
 
   /* Ghost: no plate until hover, then a quiet key. */
@@ -331,16 +536,16 @@ textarea::placeholder {
   }
   .btn-ghost:hover:not(:disabled) {
     background-color: var(--color-veil);
-    background-image: linear-gradient(180deg, #ffffff0a, #ffffff00);
-    border-color: #ffffff0f;
-    border-top-color: #ffffff1f;
+    background-image: var(--btn-ghost-bg-hover);
+    border-color: var(--btn-ghost-border-hover);
+    border-top-color: var(--btn-ghost-border-top-hover);
     color: var(--color-ink);
-    box-shadow: 0 1px 2px #00000066;
+    box-shadow: var(--btn-ghost-shadow-hover);
   }
   .btn-ghost:active:not(:disabled) {
     background-image: none;
-    border-top-color: #00000066;
-    box-shadow: inset 0 2px 3px #00000066;
+    border-top-color: var(--btn-ghost-border-top-active);
+    box-shadow: var(--btn-ghost-shadow-active);
   }
 
   .btn-quiet:disabled,
@@ -353,47 +558,58 @@ textarea::placeholder {
 
   /* ---------- Segmented controls: a recessed track holding one raised key ---------- */
   .seg-track {
-    box-shadow:
-      inset 0 1px 2px #00000080,
-      inset 0 0 0 1px #00000033,
-      0 1px 0 #ffffff0a;
+    box-shadow: var(--seg-track-shadow);
   }
   .seg-key {
-    background-image: linear-gradient(180deg, #ffffff12, #ffffff00);
-    box-shadow:
-      inset 0 1px 0 #ffffff1a,
-      0 0 0 1px #0000004d,
-      0 1px 2px #0000008c;
+    background-image: var(--seg-key-bg);
+    box-shadow: var(--seg-key-shadow);
   }
 
   /* ---------- Inputs: a recessed well ---------- */
   .well {
-    box-shadow:
-      inset 0 1px 2px #00000080,
-      0 1px 0 #ffffff0a;
+    box-shadow: var(--well-shadow);
   }
 
   /* ---------- Sealed amount: a small violet glass capsule ---------- */
   .seal-capsule {
-    background-image: linear-gradient(180deg, #ffffff17, #ffffff00 50%, #00000033);
-    box-shadow:
-      inset 0 1px 0 #ffffff33,
-      inset 0 0 0 1px #9a8cff4d,
-      0 1px 2px #00000066;
+    background-image: var(--capsule-bg);
+    box-shadow: var(--capsule-shadow);
   }
 
   /* A small machined key tile, for icons. */
   .key-tile {
-    background-image: linear-gradient(180deg, #23262e, #16181d);
-    border-color: #ffffff14;
-    border-top-color: #ffffff24;
-    border-bottom-color: #00000073;
+    background-image: var(--tile-bg);
+    border-color: var(--tile-border);
+    border-top-color: var(--tile-border-top);
+    border-bottom-color: var(--tile-border-bottom);
     box-shadow: var(--lift-key);
   }
 
-  /* Headline lit from the top-left: white to a cool steel. Lowest stop is 9.9:1 on paper. */
+  /* The theme switch: a small round key in the same finish as .key-tile. */
+  .theme-toggle {
+    border: 1px solid var(--tile-border);
+    border-top-color: var(--tile-border-top);
+    border-bottom-color: var(--tile-border-bottom);
+    background-color: var(--color-card);
+    background-image: var(--tile-bg);
+    box-shadow: var(--lift-key);
+    transition:
+      box-shadow 140ms var(--press-ease),
+      transform 140ms var(--press-ease),
+      color 120ms var(--press-ease);
+  }
+  .theme-toggle:hover {
+    box-shadow: var(--lift-key-hover);
+  }
+  .theme-toggle:active {
+    transform: translateY(1px);
+    box-shadow: var(--well-shadow);
+    transition-duration: 90ms;
+  }
+
+  /* Headline lit from the top-left: white to steel in dark (lowest stop 9.9:1), ink to graphite in light (6.9:1). */
   .text-lit {
-    background-image: linear-gradient(170deg, #ffffff 0%, #e8eaef 45%, #b4b8c3 100%);
+    background-image: var(--text-lit);
     -webkit-background-clip: text;
     background-clip: text;
     -webkit-text-fill-color: transparent;
@@ -404,12 +620,18 @@ textarea::placeholder {
   .text-lit::selection {
     -webkit-text-fill-color: var(--color-ink);
   }
+
+  /* Floating layers carry their own shadow in light, where a border alone reads flat. Dark is unchanged. */
+  :root[data-theme="light"] :is(.pop, .chart-tip, .sheet-center > div, .sheet-side > div, .sheet-left > div) {
+    box-shadow: var(--lift-pop);
+  }
 }
 
 /*
- * The hero slab. The light is drawn in the 1px border box (rim) and, at most 2% white,
- * in the fill, so ink-faint inside stays >= 4.6:1. --sx/--sy are the light's position:
- * top-left at rest, the pointer while it hovers (set by useSheen in rAF).
+ * The hero slab. The light is drawn in the 1px border box (rim) and, in dark at most 2% white,
+ * in the fill, so ink-faint inside stays >= 4.6:1. In light the fill is frosted white glass
+ * (>= 80% white over the paper), so every text colour keeps its paper ratio or better.
+ * --sx/--sy are the light's position: top-left at rest, the pointer while it hovers (useSheen).
  */
 @property --sx {
   syntax: "<length-percentage>";
@@ -424,14 +646,16 @@ textarea::placeholder {
 .slab {
   border: 1px solid transparent;
   background:
-    radial-gradient(30rem circle at var(--sx) var(--sy), #ffffff05, #ffffff00 60%) padding-box,
-    linear-gradient(112deg, #ffffff00 52%, #ffffff07 60%, #ffffff00 61%, #ffffff00 66%, #ffffff05 70%, #ffffff00 76%) padding-box,
-    linear-gradient(180deg, #181a20, #111216) padding-box,
-    radial-gradient(16rem circle at var(--sx) var(--sy), #ffffffb3, #ffffff00 70%) border-box,
-    linear-gradient(160deg, #ffffff47, #ffffff12 40%, #00000066) border-box;
+    radial-gradient(30rem circle at var(--sx) var(--sy), var(--slab-spec), #ffffff00 60%) padding-box,
+    linear-gradient(112deg, #ffffff00 52%, var(--slab-band) 60%, #ffffff00 61%, #ffffff00 66%, var(--slab-band-2) 70%, #ffffff00 76%) padding-box,
+    linear-gradient(180deg, var(--slab-fill-top), var(--slab-fill-bottom)) padding-box,
+    radial-gradient(16rem circle at var(--sx) var(--sy), var(--slab-rim-spec), #ffffff00 70%) border-box,
+    linear-gradient(160deg, var(--slab-rim-1), var(--slab-rim-2) 40%, var(--slab-rim-3)) border-box;
   box-shadow:
-    inset 0 1px 0 #ffffff14,
+    var(--slab-inset),
     var(--lift-slab);
+  -webkit-backdrop-filter: var(--slab-blur);
+  backdrop-filter: var(--slab-blur);
   transition:
     --sx 220ms ease-out,
     --sy 220ms ease-out;
@@ -445,10 +669,8 @@ textarea::placeholder {
     transform: perspective(1600px) rotateY(-8deg) rotateX(4deg);
     transform-origin: 100% 50%;
     box-shadow:
-      inset 0 1px 0 #ffffff14,
-      0 1px 2px #00000080,
-      -24px 40px 70px -28px #000000e6,
-      0 50px 90px -40px #fdda242e;
+      var(--slab-inset),
+      var(--slab-shadow-tilt);
   }
 }
 
@@ -475,10 +697,8 @@ input[inputmode="decimal"] {
 
 /* The current page is a raised key, lit from the top (colour comes from bg-lift-2). */
 .nav-link[aria-current="page"] {
-  background-image: linear-gradient(180deg, #ffffff0d, #ffffff00);
-  box-shadow:
-    inset 0 1px 0 #ffffff14,
-    0 1px 2px #00000080;
+  background-image: var(--nav-key-bg);
+  box-shadow: var(--nav-key-shadow);
 }
 .nav-link[aria-current="page"] .nav-icon {
   color: var(--color-ink);
@@ -494,10 +714,10 @@ input[inputmode="decimal"] {
   background: var(--color-intaglio);
 }
 
-/* ---------- Scrollbars on the dark UI ---------- */
+/* ---------- Scrollbars ---------- */
 
 * {
-  scrollbar-color: #ffffff24 transparent;
+  scrollbar-color: var(--scroll-thumb) transparent;
   scrollbar-width: thin;
 }
 
@@ -648,13 +868,55 @@ input[inputmode="decimal"] {
 
 .atmosphere {
   background-image:
-    radial-gradient(ellipse 60% 50% at 70% 30%, #fdda2414, transparent 70%),
-    radial-gradient(circle at center, #ffffff10 1px, transparent 1.2px);
+    radial-gradient(ellipse 60% 50% at 70% 30%, var(--atmo-glow), transparent 70%),
+    radial-gradient(circle at center, var(--atmo-dot) 1px, transparent 1.2px);
   background-size:
     100% 100%,
     24px 24px;
   -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
   mask-image: linear-gradient(to bottom, #000 55%, transparent);
+}
+
+/* ---------- Light-only chips ---------- */
+
+/*
+ * In light, lift-2 is white (the raised key and popover plate), so the two chips that sit on it
+ * get their own tint. Unlayered on purpose: they replace the bg-lift-2 / fill-* utilities.
+ */
+:root[data-theme="light"] .initials {
+  background-color: #e9ecf1;
+  box-shadow:
+    inset 0 0 0 1px #0f172a0f,
+    inset 0 1px 0 #ffffff;
+}
+/* The mark keeps its dark key in light, like an app icon on a white page. */
+:root[data-theme="light"] .mark-tile {
+  fill: #16181d;
+}
+:root[data-theme="light"] .mark-ink {
+  fill: #edeef2;
+}
+:root[data-theme="light"] .mark-seal {
+  fill: #9a8cff;
+}
+
+/*
+ * Theme switch: colours ease for 200ms while the toggle's `theme-switching` class is on <html>,
+ * and only then, so nothing else animates. Never under reduced motion.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  html.theme-switching,
+  html.theme-switching *,
+  html.theme-switching *::before,
+  html.theme-switching *::after {
+    transition:
+      background-color 200ms ease,
+      border-color 200ms ease,
+      color 200ms ease,
+      fill 200ms ease,
+      stroke 200ms ease,
+      box-shadow 200ms ease !important;
+  }
 }
 
 
@@ -686,6 +948,9 @@ input[inputmode="decimal"] {
   }
   .seal-capsule {
     border: 1px solid CanvasText;
+  }
+  .theme-toggle {
+    border-color: ButtonText;
   }
   .text-lit {
     -webkit-text-fill-color: currentColor;

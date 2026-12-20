@@ -6,7 +6,18 @@
     <title>Ledgerline</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="theme-color" content="#0B0C0F" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="dark light" />
+    <script>
+      // Resolve the theme before first paint (same rule as src/lib/theme.ts), so there is no flash.
+      (function () {
+        try {
+          var c = localStorage.getItem("ll.theme");
+          var t = c === "light" || c === "dark" ? c : matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+          document.documentElement.dataset.theme = t;
+          document.documentElement.style.colorScheme = t;
+        } catch (e) {}
+      })();
+    </script>
     <meta name="description" content="Confidential payroll, expenses and treasury on Stellar" />
   </head>
   <body>

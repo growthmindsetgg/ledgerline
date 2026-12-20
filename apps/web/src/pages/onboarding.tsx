@@ -3,6 +3,7 @@ import { Check, KeyRound, Lock, ShieldCheck } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { TESTNET, createWorkspaceToken, friendbotFund, generateAuditorKey, type Deployments } from "@ledgerline/core";
 import { Wordmark } from "../components/brand";
+import { ThemeToggle } from "../components/theme-toggle";
 import { DemoAccountForm, WalletPicker } from "../components/connect";
 import { Button, Field, Info, Initials, Input, Notice, PageHeader, TxLink, shortAddr, useAction } from "../components/ui";
 import { api } from "../lib/api";
@@ -165,10 +166,13 @@ function AuthFrame({ children }: { children: ReactNode }) {
       <div className="atmosphere pointer-events-none absolute inset-y-0 right-0 -z-10 h-[48rem] w-full lg:w-3/5" aria-hidden />
       <header className="mx-auto flex max-w-[1200px] items-center justify-between px-5 py-4 sm:px-6">
         <Link to="/" aria-label="Ledgerline home" className="inline-flex min-h-11 items-center"><Wordmark /></Link>
-        <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-rule px-2.5 text-xs text-ink-soft">
-          <span className="size-1.5 rounded-full bg-ok" aria-hidden />
-          Testnet
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-rule px-2.5 text-xs text-ink-soft">
+            <span className="size-1.5 rounded-full bg-ok" aria-hidden />
+            Testnet
+          </span>
+          <ThemeToggle />
+        </div>
       </header>
       <main className="mx-auto grid max-w-[1200px] items-start gap-12 px-5 pt-6 pb-20 sm:px-6 sm:pt-12 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-16 lg:pt-20 xl:gap-24">
         <div className="min-w-0">{children}</div>

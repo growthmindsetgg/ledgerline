@@ -4,10 +4,12 @@ import { Bell, Check, ChevronsUpDown, Menu, Plus, X } from "lucide-react";
 import { Mark, Wordmark } from "./components/brand";
 import { DemoGuide } from "./components/demo-guide";
 import { Icon } from "./components/icons";
-import { Button, Info, Initials, Notice, Skeleton, buttonCls, fmtDateTime, sentence, shortAddr, useAction } from "./components/ui";
+import { ThemeToggle } from "./components/theme-toggle";
+import { Button, Info, Notice, Skeleton, buttonCls, fmtDateTime, sentence, shortAddr, useAction } from "./components/ui";
 import { api } from "./lib/api";
 import { listIdentities } from "./lib/identity";
 import { useSession, type Role } from "./lib/session";
+import "./shell.css";
 // Each page loads its own code on first visit, so the landing page and sign-in do not download the whole app.
 const Audit = lazy(() => import("./pages/audit").then((m) => ({ default: m.Audit })));
 const Expenses = lazy(() => import("./pages/expenses").then((m) => ({ default: m.Expenses })));
@@ -235,7 +237,7 @@ function Shell({ children }: { children: React.ReactNode }) {
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-menu-button]")?.focus());
   };
   return (
-    <div className="min-h-screen bg-paper">
+    <div className="shell min-h-screen bg-paper">
       <a href="#main" className="sr-only rounded-full bg-intaglio px-4 py-2 text-sm font-medium text-on-intaglio focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80]">
         Skip to content
       </a>
@@ -247,9 +249,15 @@ function Shell({ children }: { children: React.ReactNode }) {
           <div className="min-h-0 flex-1 lg:overflow-y-auto">
             <SideNav compact={!wide} />
           </div>
-          {wide && (
-            <div className="border-t border-rule px-3 py-3">
-              <AccountMenu {...accountProps} placement="up" />
+          {wide ? (
+            <div className="px-3 pt-2 pb-3">
+              <div aria-hidden className="mb-1.5 px-2.5 text-xs font-medium text-ink-faint">Acting as</div>
+              <AccountMenu {...accountProps} placement="up" trailing={<ThemeToggle className="shell-press shell-icon-key justify-center shrink-0" />} />
+            </div>
+          ) : (
+            <div className="mx-3 flex flex-col items-center gap-1.5 border-t border-rule pt-3 pb-3">
+              <ThemeToggle className="shell-press shell-icon-key justify-center" />
+              <AccountMenu {...accountProps} placement="side" compact />
             </div>
           )}
         </aside>
@@ -266,7 +274,18 @@ function Shell({ children }: { children: React.ReactNode }) {
       )}
       <div className="md:pl-16 lg:h-screen lg:pl-[248px]">
         <div className="flex min-h-screen flex-col bg-sheet md:border-l md:border-rule lg:m-2 lg:ml-0 lg:h-[calc(100vh-1rem)] lg:min-h-0 lg:overflow-y-auto lg:rounded-2xl lg:border lg:border-rule" id="panel">
-          <TopBar onMenu={() => setNavOpen(true)} menuOpen={navOpen} account={<AccountMenu {...accountProps} placement="down" compact secondary={wide} />} />
+          <TopBar
+            onMenu={() => setNavOpen(true)}
+            menuOpen={navOpen}
+            account={
+              tablet ? null : (
+                <>
+                  <ThemeToggle className="shell-press shell-icon-key justify-center" />
+                  <AccountMenu {...accountProps} placement="down" compact />
+                </>
+              )
+            }
+          />
           <main id="main" tabIndex={-1} className={`page-in outline-none mx-auto w-full max-w-[1440px] flex-1 px-4 pt-5 md:px-6 md:pt-6 lg:px-8 lg:pt-7 min-[1600px]:px-10 ${guided ? "pb-28" : "pb-10"}`}>
             {workspace?.me.status === "offboarding" && (
               <div className="mb-6">
@@ -308,9 +327,9 @@ function SideNav({ compact, onNavigate }: { compact: boolean; onNavigate?: () =>
         const group = items.filter((n) => g.paths.includes(n.to));
         if (group.length === 0) return null;
         return (
-          <div key={g.label ?? "top"} className={g.label ? (compact ? "mt-3 border-t border-rule pt-3" : "mt-5") : ""}>
-            {g.label && !compact ? <div className="mb-1 px-2.5 text-xs font-medium text-ink-faint">{g.label}</div> : null}
-            <ul className="m-0 flex list-none flex-col gap-px p-0">
+          <div key={g.label ?? "top"} className={g.label ? (compact ? "mt-3 border-t border-rule pt-3" : "mt-6") : ""}>
+            {g.label && !compact ? <div className="mb-1.5 px-2.5 text-xs font-medium text-ink-faint">{g.label}</div> : null}
+            <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
               {group.map((n) => (
                 <li key={n.to} className="group/nav relative">
                   <NavLink
@@ -318,9 +337,9 @@ function SideNav({ compact, onNavigate }: { compact: boolean; onNavigate?: () =>
                     end={n.to === "/"}
                     onClick={onNavigate}
                     className={({ isActive }) =>
-                      `nav-link relative flex items-center rounded-lg text-sm transition-colors duration-[120ms] ${
-                        compact ? "size-10 justify-center" : "min-h-8 gap-2.5 px-2.5"
-                      } ${isActive ? "bg-lift-2 font-medium text-ink" : "text-ink-soft hover:bg-lift hover:text-ink"}`
+                      `nav-link shell-press relative flex items-center rounded-[10px] text-sm ${
+                        compact ? "size-10 justify-center" : "min-h-[38px] gap-2.5 px-2.5"
+                      } ${isActive ? "font-medium text-ink" : "text-ink-soft hover:text-ink"}`
                     }
                   >
                     <Icon name={n.to} className="nav-icon size-4 shrink-0" />
@@ -329,7 +348,7 @@ function SideNav({ compact, onNavigate }: { compact: boolean; onNavigate?: () =>
                   {compact ? (
                     <span
                       aria-hidden
-                      className="pointer-events-none absolute top-1/2 left-full z-40 ml-2 -translate-y-1/2 rounded-lg border border-edge bg-lift-2 px-2 py-1 text-xs font-medium whitespace-nowrap text-ink opacity-0 transition-opacity duration-[120ms] group-hover/nav:opacity-100 group-has-[:focus-visible]/nav:opacity-100"
+                      className="shell-tip pointer-events-none absolute top-1/2 left-full z-40 ml-3 -translate-y-1/2 rounded-lg border border-edge bg-lift-2 px-2 py-1 text-xs font-medium whitespace-nowrap text-ink opacity-0 transition-opacity duration-[120ms] group-hover/nav:opacity-100 group-has-[:focus-visible]/nav:opacity-100"
                     >
                       {n.label}
                     </span>
@@ -372,7 +391,7 @@ function NavSheet({ onClose, children }: { onClose: () => void; children: React.
       <div className="flex h-full flex-col overflow-y-auto border-r border-rule bg-rail">
         <div className="flex h-14 items-center justify-between px-4">
           <Wordmark />
-          <button type="button" onClick={onClose} aria-label="Close menu" className="grid size-9 place-items-center rounded-full text-ink-soft hover:bg-veil hover:text-ink">
+          <button type="button" onClick={onClose} aria-label="Close menu" className="shell-press shell-icon-key grid place-items-center text-ink-soft hover:text-ink">
             <X className="size-4" aria-hidden />
           </button>
         </div>
@@ -403,6 +422,7 @@ function WorkspaceSwitcher({ compact }: { compact: boolean }) {
   }, [open]);
   if (memberships.length === 0) return compact ? <div className="grid h-10 place-items-center"><Mark size={28} /></div> : <div className="flex h-10 items-center px-1"><Wordmark /></div>;
   const name = workspace?.name ?? "Choose a company";
+  const role = workspace?.me.role;
   const pick = async (id: string) => {
     setOpen(false);
     btn.current?.focus();
@@ -429,17 +449,15 @@ function WorkspaceSwitcher({ compact }: { compact: boolean }) {
             setOpen(true);
           }
         }}
-        className={`flex items-center rounded-[10px] text-left transition-colors duration-[120ms] hover:bg-lift ${open ? "bg-lift" : ""} ${
-          compact ? "size-10 justify-center" : "min-h-10 w-full gap-2.5 px-1.5"
-        }`}
+        className={`shell-row group/ws flex items-center rounded-xl text-left ${compact ? "size-10 justify-center" : "min-h-12 w-full gap-2.5 px-2 py-1.5"}`}
       >
-        <Initials name={workspace?.name ?? "?"} size={28} square />
-        {compact ? <span className="sr-only">{name}, switch company</span> : null}
+        <KeyInitials name={workspace?.name ?? "?"} size={compact ? 28 : 30} shape="tile" />
+        <span className="sr-only">{name}, switch company</span>
         {!compact && (
           <>
-            <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
-              {name}
-              <span className="sr-only">, switch company</span>
+            <span className="min-w-0 flex-1" aria-hidden>
+              <span className="block truncate text-sm leading-tight font-medium text-ink">{name}</span>
+              {role ? <span className="mt-0.5 block truncate text-xs leading-tight text-ink-faint group-hover/ws:text-ink-soft group-aria-expanded/ws:text-ink-soft">{sentence(role)}</span> : null}
             </span>
             <ChevronsUpDown className="size-4 shrink-0 text-ink-faint" aria-hidden />
           </>
@@ -455,9 +473,9 @@ function WorkspaceSwitcher({ compact }: { compact: boolean }) {
             menuKeys(e);
             if (e.key === "Tab") setOpen(false);
           }}
-          className="pop absolute top-full left-0 z-50 mt-1.5 w-[17rem] rounded-xl border border-edge bg-lift-2 p-1"
+          className="pop shell-menu absolute top-full left-0 z-50 mt-2 w-[17rem] rounded-xl border border-edge bg-lift-2 p-1.5"
         >
-          <div className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-soft">Companies</div>
+          <div className="px-2.5 pt-1 pb-1.5 text-xs font-medium text-ink-soft">Companies</div>
           {memberships.map((m) => {
             const on = m.workspace_id === workspace?.id;
             return (
@@ -470,14 +488,14 @@ function WorkspaceSwitcher({ compact }: { compact: boolean }) {
                 onClick={() => void pick(m.workspace_id)}
                 className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm text-ink outline-none hover:bg-veil focus-visible:bg-veil focus-visible:outline-2 focus-visible:-outline-offset-2"
               >
-                <Initials name={m.name} size={24} square />
+                <KeyInitials name={m.name} size={24} shape="tile" />
                 <span className="min-w-0 flex-1 truncate">{m.name}</span>
                 <span className="rounded-full bg-veil px-2 py-px text-[11px] font-medium text-ink-soft">{sentence(m.role)}</span>
                 <Check className={`size-3.5 shrink-0 ${on ? "text-ink" : "invisible"}`} aria-hidden />
               </button>
             );
           })}
-          <div className="my-1 border-t border-rule" />
+          <div className="mx-1 my-1.5 border-t border-rule" />
           <button
             type="button"
             role="menuitem"
@@ -498,7 +516,7 @@ function WorkspaceSwitcher({ compact }: { compact: boolean }) {
 
 interface Notification { id: string; kind: string; message: string; link: string | null; read_at: string | null; created_at: string }
 
-/** The top bar: where you are, the network, updates, and (below 1024px) the person menu. */
+/** The top bar: where you are, the network, updates, and (on phones, where the sidebar is a sheet) the theme switch and person menu. */
 function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: boolean; account: React.ReactNode }) {
   const { workspace } = useSession();
   const { pathname } = useLocation();
@@ -506,14 +524,14 @@ function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: b
     ? "New company"
     : (NAV.find((n) => (n.to === "/" ? pathname === "/" : pathname.startsWith(n.to)))?.label ?? EXTRA_TITLES[pathname] ?? "");
   return (
-    <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b border-rule bg-sheet/90 px-3 shadow-[inset_0_1px_0_#ffffff0a,0_1px_0_#0000004d] backdrop-blur-md md:px-6 lg:rounded-t-2xl lg:px-8 min-[1600px]:px-10">
+    <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b border-rule bg-sheet/90 px-3 shell-topbar backdrop-blur-md md:px-6 lg:rounded-t-2xl lg:px-8 min-[1600px]:px-10">
       <button
         type="button"
         onClick={onMenu}
         aria-label="Open menu"
         data-menu-button
         aria-expanded={menuOpen}
-        className="grid size-9 place-items-center rounded-full text-ink-soft hover:bg-veil hover:text-ink md:hidden"
+        className="shell-press shell-icon-key grid place-items-center text-ink-soft hover:text-ink md:hidden"
       >
         <Menu className="size-5" aria-hidden />
       </button>
@@ -524,8 +542,8 @@ function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: b
         {page ? <span className="truncate text-ink" aria-current="page">{page}</span> : null}
       </nav>
       <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
-        <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-rule px-2.5 text-xs font-medium text-ink-soft" title="Stellar testnet: test funds only">
-          <span className="size-1.5 rounded-full bg-warn" aria-hidden />
+        <span className="shell-pill inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-ink-soft" title="Stellar testnet: test funds only">
+          <span className="shell-pill-dot size-1.5 rounded-full" aria-hidden />
           Testnet
         </span>
         {workspace ? <Updates workspaceId={workspace.id} /> : null}
@@ -571,16 +589,16 @@ function Updates({ workspaceId }: { workspaceId: string }) {
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={unread ? "Updates, new" : "Updates"}
-        className={`relative grid size-9 place-items-center rounded-full text-ink-soft transition-colors duration-[120ms] hover:bg-veil hover:text-ink ${open ? "bg-veil text-ink" : ""}`}
+        className={`shell-press shell-icon-key relative grid place-items-center hover:text-ink ${open ? "text-ink" : "text-ink-soft"}`}
       >
         <Bell className="size-[18px]" aria-hidden />
-        {unread ? <span className="absolute top-2 right-2 size-2 rounded-full bg-intaglio ring-2 ring-sheet" aria-hidden /> : null}
+        {unread ? <span className="absolute top-[7px] right-[7px] size-2 rounded-full bg-intaglio ring-2 ring-sheet" aria-hidden /> : null}
       </button>
       {open && (
         <section
           id={panelId}
           aria-label="Updates"
-          className="pop fixed top-14 right-2 left-2 z-50 rounded-xl border border-edge bg-lift-2 sm:absolute sm:top-full sm:right-0 sm:left-auto sm:mt-2 sm:w-[23rem]"
+          className="pop shell-menu fixed top-14 right-2 left-2 z-50 rounded-xl border border-edge bg-lift-2 sm:absolute sm:top-full sm:right-0 sm:left-auto sm:mt-2 sm:w-[23rem]"
         >
           <h2 className="border-b border-rule px-4 py-3 text-sm font-medium text-ink">Updates</h2>
           {notes.length === 0 ? (
@@ -642,24 +660,53 @@ function WalletGate({ children }: { children: React.ReactNode }) {
 }
 
 
+/** Two initials for a name, and a stable hue so each person and company keeps its colour. */
+function initialsOf(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  return ((words[0]?.[0] ?? "?") + (words.length > 1 ? (words[words.length - 1]?.[0] ?? "") : "")).toUpperCase();
+}
+function hueOf(name: string) {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return h;
+}
+
 /**
- * The person menu ("Acting as"): at the foot of the sidebar on wide screens,
- * as the avatar in the top bar below 1024px. Switches between people saved
- * in this browser and adds another.
+ * Initials on a small machined key: a square tile for a company, a disc for a person.
+ * The letters' lightness comes from --shell-initial-l, so they stay readable in both themes.
+ */
+function KeyInitials({ name, size, shape }: { name: string; size: number; shape: "tile" | "disc" }) {
+  return (
+    <span
+      aria-hidden
+      className={`grid shrink-0 place-items-center font-semibold tracking-[0.02em] ${shape === "disc" ? "shell-disc rounded-full" : "shell-tile rounded-lg"}`}
+      style={{ width: size, height: size, fontSize: Math.round(size * 0.38), color: `oklch(var(--shell-initial-l) 0.07 ${hueOf(name)})` }}
+    >
+      {initialsOf(name)}
+    </span>
+  );
+}
+
+/**
+ * The person menu ("Acting as"). Wide screens: a plate at the foot of the sidebar, the theme
+ * switch beside it. The compact rail (768–1023px): the avatar disc at the rail's foot, opening
+ * sideways. Phones: the avatar in the top bar. Switches between people saved in this browser
+ * and adds another.
  */
 function AccountMenu({
   onSwitch,
   onAdd,
   placement,
   compact = false,
-  secondary = false,
+  trailing,
 }: {
   onSwitch: (pk: string) => Promise<void>;
   onAdd: () => Promise<void>;
-  placement: "up" | "down";
+  /** up: above the sidebar plate; side: right of the compact rail; down: below the top-bar avatar. */
+  placement: "up" | "side" | "down";
   compact?: boolean;
-  /** The top-bar avatar while the sidebar also shows "Acting as": named differently so the sidebar one stays unique. */
-  secondary?: boolean;
+  /** Shown inside the plate after the person (the theme switch); wide variant only. */
+  trailing?: React.ReactNode;
 }) {
   const { identity } = useSession();
   const [open, setOpen] = useState(false);
@@ -669,21 +716,22 @@ function AccountMenu({
   if (!identity) return null;
   const people = listIdentities();
   const kind = identity.kind === "wallet" ? "Wallet" : "Demo account";
+  const where =
+    placement === "up" ? "bottom-full left-0 mb-2 w-full min-w-56" : placement === "side" ? "bottom-0 left-full ml-3 w-64" : "top-full right-0 mt-2 w-64";
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className={compact ? "relative" : "shell-card relative flex items-center gap-1 rounded-xl p-1"}>
       {open && (
         <div
           role="menu"
           aria-label="Switch person"
           onKeyDown={menuKeys}
-          className={`pop absolute z-50 w-64 overflow-hidden rounded-xl border border-edge bg-lift-2 p-1 ${
-            placement === "up" ? "bottom-full left-0 mb-2 w-full min-w-56" : "top-full right-0 mt-2"
-          }`}
+          className={`pop shell-menu absolute z-50 overflow-hidden rounded-xl border border-edge bg-lift-2 p-1.5 ${where}`}
         >
-          <div className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-soft">People on this device</div>
+          <div className="px-2.5 pt-1 pb-1.5 text-xs font-medium text-ink-soft">People on this device</div>
           {people.map((p) => (
             <button
               key={p.publicKey}
+              type="button"
               role="menuitemradio"
               aria-checked={p.publicKey === identity.publicKey}
               className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm text-ink hover:bg-veil"
@@ -692,44 +740,38 @@ function AccountMenu({
                 if (p.publicKey !== identity.publicKey) await onSwitch(p.publicKey);
               }}
             >
-              <Initials name={p.name} size={24} />
+              <KeyInitials name={p.name} size={24} shape="disc" />
               <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <span className="font-mono text-xs text-ink-soft" aria-hidden>{p.publicKey.slice(-4)}</span>
+              <span className="font-mono text-xs text-ink-soft" aria-hidden title={p.publicKey}>{p.publicKey.slice(-4)}</span>
               <Check className={`size-3.5 shrink-0 ${p.publicKey === identity.publicKey ? "text-ink" : "invisible"}`} aria-hidden />
             </button>
           ))}
-          <div className="my-1 border-t border-rule" />
-          <button role="menuitem" className="flex min-h-10 w-full items-center rounded-lg px-2.5 text-left text-sm text-ink-soft hover:bg-veil hover:text-ink" onClick={() => { setOpen(false); void onAdd(); }}>
+          <div className="mx-1 my-1.5 border-t border-rule" />
+          <button type="button" role="menuitem" className="flex min-h-10 w-full items-center rounded-lg px-2.5 text-left text-sm text-ink-soft hover:bg-veil hover:text-ink" onClick={() => { setOpen(false); void onAdd(); }}>
             Add or switch person…
           </button>
         </div>
       )}
       <button
         ref={btn}
+        type="button"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className={`flex items-center rounded-[10px] text-left transition-colors duration-[120ms] hover:bg-lift ${open ? "bg-lift" : ""} ${
-          compact ? "size-9 justify-center rounded-full" : "min-h-11 w-full gap-2.5 px-1.5 py-1"
-        }`}
+        className={`shell-press group/acct flex items-center text-left ${compact ? "size-10 justify-center rounded-full" : "min-h-11 min-w-0 flex-1 gap-2.5 rounded-lg px-1.5 py-1"}`}
       >
-        <Initials name={identity.name} size={compact ? 30 : 32} />
-        {compact ? <span className="sr-only">{secondary ? `Account: ${identity.name}` : `Acting as ${identity.name}, switch person`}</span> : null}
+        <KeyInitials name={identity.name} size={compact ? 30 : 32} shape="disc" />
+        <span className="sr-only">Acting as {identity.name}, switch person</span>
         {!compact && (
-          <>
-            <span className="min-w-0 flex-1">
-              <span className="block text-[11px] leading-tight text-ink-faint">Acting as</span>
-              <span className="block truncate text-sm font-medium text-ink">
-                {identity.name}
-                <span className="sr-only">, switch person</span>
-              </span>
-            </span>
-            <span className="font-mono text-[11px] leading-tight text-ink-faint" aria-hidden title={`${kind} ${identity.publicKey}`}>
+          <span className="min-w-0 flex-1" aria-hidden>
+            <span className="block truncate text-sm leading-tight font-medium text-ink">{identity.name}</span>
+            <span className="mt-0.5 block truncate font-mono text-[11px] leading-tight text-ink-faint group-hover/acct:text-ink-soft group-aria-expanded/acct:text-ink-soft" title={`${kind} ${identity.publicKey}`}>
               {shortAddr(identity.publicKey)}
             </span>
-          </>
+          </span>
         )}
       </button>
+      {compact ? null : trailing}
     </div>
   );
 }

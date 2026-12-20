@@ -63,7 +63,29 @@ Buttons get a `ButtonText` border (disabled: `GrayText`); the selected segment a
 
 ## Not done, on purpose
 - No glossy 50% split highlights, embossed text, neon glows, tilt or parallax, and no WebGL.
-- No backdrop blur on large areas. The hero's old `.glass` blur is gone.
+- No backdrop blur on large areas. The hero's old `.glass` blur is gone; the one exception is the light-mode slab (a single element, `--slab-blur`).
 - No new text tokens. Contrast was checked at the lightest and darkest stop of every gradient.
 - No pseudo-elements in shared recipes (pages already use `::before`).
 - No changes to copy, layout or routes.
+
+## Light mode: "Porcelain and aluminium"
+White porcelain plates and aluminium keys in daylight, under the same top-left key light. `lib/theme.ts` sets `<html data-theme="light">`, and one `:root[data-theme="light"]` block in `index.css` swaps every token and recipe variable. Recipes are written once against variables, and the dark values are the original literals.
+
+### What the references do
+- **Coinbase CDS** ([theming](https://cds.coinbase.com/getting-started/theming/)): both elevations are white in light, so shadows (not lightness) separate layers. Lines are translucent cool grey, and primary darkens on white.
+- **Stellar Design System** ([theme.scss](https://github.com/stellar/stellar-design-system)): `gold-09 #fdda24` stays a fill, `gold-11 #946800` is gold on white, and violet text is `lilac-11 #5746af`.
+- **Stripe** ([accessible colour](https://stripe.com/blog/accessible-color-systems)): choose by perceptual lightness. Dark yellow doesn't exist, so yellow is never text on white.
+- **Linear** ([redesign](https://linear.app/now/how-we-redesigned-the-linear-ui)): less accent goes into neutrals, and light-mode text is darker.
+- **Apple HIG** ([materials](https://developer.apple.com/design/human-interface-guidelines/materials)): thicker glass holds text legibility. Clear glass sits only over rich content.
+- **Mercury** (mercury.com stylesheets): cool neutrals (`#fbfcfd`, `#f4f5f9`, `#ededf3`), never cream. Cards use three navy-tinted layers (`0 10px 16px #1c1c2305, 0 6px 10px #1c1c230a, 0 0 3px #1c1c2317`); the 3px blur stands in for a border. There is also a `--background-frosted` token.
+- **Ramp** (ramp.com stylesheets): stacked long shadows, each between 2% and 15%, such as `0 34px 7px #00000005 … 0 2px 3px #00000026`.
+- Uniswap's theme file was a 404 at the guessed path. One search found no SCF or hackathon winner with a public light theme, so SDS stands in for the ecosystem.
+
+### Recipes
+- **Desk:** paper `#eef0f3`, sheet `#f7f8fa`, cards white. A plate has a lighter top border, a darker bottom border and layered navy shadows (6–19%, never black).
+- **Primary:** the same yellow cap and dark label. On white it adds a deeper gold edge, a 3px skirt and a warm glow.
+- **Gold on surfaces:** `intaglio` becomes `#835e00` and `on-intaglio` becomes white, so focus rings, markers and progress steps keep 3:1 or better. The button has its own `--btn-primary-*`.
+- **Quiet key:** white to `#f1f3f6` with a grey skirt. **Segments:** a grey track holding a white key. `lift-2` is white, so popovers and sheets get `--lift-pop`.
+- **Slab:** frosted white glass, 80% white with a 14px blur on this one element only. A white specular follows the pointer, the rim is steel, and the tilt is unchanged.
+- **Headline:** ink to graphite, 6.9:1 at its lowest stop. **Mark:** keeps its dark key.
+- **Switching:** colours ease for 200ms, only while `html.theme-switching` is set, and never under reduced motion.

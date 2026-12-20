@@ -1,0 +1,205 @@
+/*
+ * App shell finish: sidebar, workspace switcher, account plate and top bar.
+ * Same "machined ledger" light model as DESIGN-3D.md: one key light top-left, lit top
+ * bevel, shaded bottom edge, shadows straight down, keys sink 1px when pressed.
+ *
+ * Cascade notes:
+ * - main.tsx imports App (and so this file) before index.css, so these rules come first
+ *   in the bundle. Every rule is scoped under .shell to out-rank the unlayered nav rules
+ *   in index.css, and nothing here is in a @layer (declaring one first would reorder
+ *   Tailwind's layers).
+ * - Unlayered rules beat Tailwind utilities on the same element and property, so the
+ *   elements using these classes don't also carry conflicting background/border/shadow
+ *   utilities.
+ * - Colours are theme tokens only. The shell's own bevel and shadow tokens are defined
+ *   here for both themes; hex appears only in these definitions.
+ */
+
+:root {
+  --shell-bevel: #ffffff1a; /* lit top edge of a raised key */
+  --shell-bevel-soft: #ffffff0d; /* lit top edge of a faint hover plate */
+  --shell-sheen: #ffffff12; /* key-light gradient on a key cap */
+  --shell-rim: #ffffff12; /* key side edges */
+  --shell-rim-top: #ffffff26; /* key top edge */
+  --shell-rim-bottom: #00000073; /* key bottom edge, in shade */
+  --shell-contact: #0000008c; /* 1px contact shadow */
+  --shell-drop: #000000a6; /* soft drop shadow */
+  --shell-well: #00000066; /* inner shadow when pressed */
+  --shell-key-bg: var(--color-lift-2);
+  --shell-plate-bg: var(--color-card);
+  --shell-hover: color-mix(in srgb, var(--color-ink) 5%, transparent);
+  --shell-header-hi: #ffffff0a;
+  --shell-header-lo: #0000004d;
+  --shell-initial-l: 0.84; /* lightness of initials on a key */
+}
+
+[data-theme="light"] {
+  --shell-bevel: #ffffff;
+  --shell-bevel-soft: #ffffffb3;
+  --shell-sheen: #ffffffb3;
+  --shell-rim: #1418241a;
+  --shell-rim-top: #14182412;
+  --shell-rim-bottom: #14182438;
+  --shell-contact: #14182424;
+  --shell-drop: #1418242e;
+  --shell-well: #14182424;
+  --shell-key-bg: var(--color-card);
+  --shell-plate-bg: var(--color-card);
+  --shell-hover: color-mix(in srgb, var(--color-ink) 6%, transparent);
+  --shell-header-hi: #ffffffb3;
+  --shell-header-lo: #14182414;
+  --shell-initial-l: 0.46;
+}
+
+/* ---------- Interactive rows and icon keys: a faint plate on hover, sink on press ---------- */
+
+.shell .shell-press,
+.shell .shell-row {
+  border: 1px solid transparent;
+  transition:
+    background-color 120ms var(--press-ease),
+    border-color 120ms var(--press-ease),
+    box-shadow 140ms var(--press-ease),
+    transform 140ms var(--press-ease);
+  -webkit-tap-highlight-color: transparent;
+}
+.shell .shell-press:is(:hover, [aria-expanded="true"]) {
+  background-color: var(--shell-hover);
+  box-shadow: inset 0 1px 0 var(--shell-bevel-soft);
+}
+.shell .shell-press:active,
+.shell .shell-row:active {
+  transform: translateY(1px);
+  transition-duration: 90ms;
+}
+.shell .shell-press:active {
+  box-shadow: inset 0 1px 2px var(--shell-well);
+}
+
+/* An icon-only key (theme switch, bell, menu): 36px, squarish like the nav keys. */
+/* No display/place-items here: unlayered, they would beat md:hidden on the menu button. */
+.shell .shell-icon-key {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 10px;
+}
+
+/* ---------- Raised keys: current nav item, initials tile, avatar disc, hovered switcher ---------- */
+
+.shell .shell-tile,
+.shell .shell-disc,
+.shell .nav-link[aria-current="page"],
+.shell .shell-row:is(:hover, [aria-expanded="true"]) {
+  background-color: var(--shell-key-bg);
+  background-image: linear-gradient(180deg, var(--shell-sheen), transparent 72%);
+  border: 1px solid var(--shell-rim);
+  border-top-color: var(--shell-rim-top);
+  border-bottom-color: var(--shell-rim-bottom);
+  box-shadow:
+    inset 0 1px 0 var(--shell-bevel),
+    0 1px 1px var(--shell-contact),
+    0 4px 10px -6px var(--shell-drop);
+}
+.shell .shell-row:active {
+  box-shadow:
+    inset 0 1px 2px var(--shell-well),
+    0 1px 0 var(--shell-bevel-soft);
+}
+
+/* The avatar disc: the key light caught as a soft highlight on the upper left. */
+.shell .shell-disc {
+  background-image:
+    radial-gradient(circle at 32% 24%, var(--shell-sheen), transparent 62%),
+    linear-gradient(180deg, var(--shell-sheen), transparent 80%);
+}
+.shell .shell-tile,
+.shell .shell-disc {
+  box-shadow:
+    inset 0 1px 0 var(--shell-bevel),
+    0 1px 1px var(--shell-contact),
+    0 3px 6px -3px var(--shell-drop);
+}
+
+/* Current nav item: a small brass marker on the key's left edge, replacing index.css's tall bar. */
+.shell .nav-link[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 50%;
+  bottom: auto;
+  width: 3px;
+  height: 14px;
+  margin-top: -7px;
+  border-radius: 0 3px 3px 0;
+  background: var(--color-intaglio);
+}
+
+/* ---------- Plates: the account card at the foot of the sidebar ---------- */
+
+.shell .shell-card {
+  background-color: var(--shell-plate-bg);
+  background-image: linear-gradient(180deg, var(--shell-sheen), transparent 45%);
+  border: 1px solid var(--shell-rim);
+  border-top-color: var(--shell-rim-top);
+  border-bottom-color: var(--shell-rim-bottom);
+  box-shadow:
+    inset 0 1px 0 var(--shell-bevel-soft),
+    0 1px 2px var(--shell-contact),
+    0 10px 24px -14px var(--shell-drop);
+}
+
+/* Menus and tooltips float above the plates. */
+.shell .shell-menu,
+.shell .shell-tip {
+  box-shadow:
+    inset 0 1px 0 var(--shell-bevel-soft),
+    0 1px 2px var(--shell-contact),
+    0 16px 32px -12px var(--shell-drop);
+}
+
+/* ---------- Top bar ---------- */
+
+.shell .shell-topbar {
+  box-shadow:
+    inset 0 1px 0 var(--shell-header-hi),
+    0 1px 0 var(--shell-header-lo);
+}
+/* The network pill: a small lit capsule. */
+.shell .shell-pill {
+  background-color: var(--shell-plate-bg);
+  background-image: linear-gradient(180deg, var(--shell-sheen), transparent 70%);
+  border: 1px solid var(--shell-rim);
+  border-top-color: var(--shell-rim-top);
+  border-bottom-color: var(--shell-rim-bottom);
+  box-shadow:
+    inset 0 1px 0 var(--shell-bevel-soft),
+    0 1px 1px var(--shell-contact);
+}
+.shell .shell-pill-dot {
+  background: var(--color-warn);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-warn) 22%, transparent);
+}
+
+/* ---------- Reduced motion, forced colours ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .shell .shell-press:active,
+  .shell .shell-row:active {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .shell .shell-card,
+  .shell .shell-pill,
+  .shell .shell-tile,
+  .shell .shell-disc {
+    border-color: CanvasText;
+  }
+  .shell .shell-row:is(:hover, [aria-expanded="true"]),
+  .shell .shell-press:is(:hover, [aria-expanded="true"]) {
+    border-color: Highlight;
+  }
+}

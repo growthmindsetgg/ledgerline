@@ -1,5 +1,5 @@
 /**
- * Hand-built SVG charts for the dark UI (no chart library): a six-month
+ * Hand-built SVG charts, themed through the colour tokens (no chart library): a six-month
  * stacked bar chart with its legend on the left, and a single stacked bar for
  * a category breakdown. Both draw a designed empty state when every value is
  * zero: faint gridlines, one line of guidance and one action.
@@ -191,7 +191,7 @@ export function StackedBars({
         {hover !== null && !isEmpty && width > 0 ? (
           <div
             role="presentation"
-            className="pointer-events-none absolute z-10 w-48 rounded-lg border border-edge bg-lift-2 px-3 py-2.5 text-xs"
+            className="chart-tip pointer-events-none absolute z-10 w-48 rounded-lg border border-edge bg-lift-2 px-3 py-2.5 text-xs"
             style={{
               left: Math.min(Math.max(0, hover * colW + colW / 2 - 96), Math.max(0, width - 192)),
               top: Math.max(0, y(colTotals[hover]!) - 96),
