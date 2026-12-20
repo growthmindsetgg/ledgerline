@@ -1,11 +1,12 @@
 import { Suspense, lazy, useEffect, useId, useRef, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { Bell, Check, ChevronsUpDown, Menu, Plus, X } from "lucide-react";
+import { Bell, Check, ChevronsUpDown, CircleHelp, Menu, Plus, X } from "lucide-react";
 import { Mark, Wordmark } from "./components/brand";
 import { DemoGuide } from "./components/demo-guide";
+import { GuidedContext } from "./components/guide-mode";
 import { Icon } from "./components/icons";
 import { ThemeToggle } from "./components/theme-toggle";
-import { TOUR_EVENT, WelcomeTour, resetTour } from "./components/welcome-tour";
+import { WelcomeTour, openTour } from "./components/welcome-tour";
 import { Button, Info, Notice, Skeleton, buttonCls, fmtDateTime, humanError, sentence, shortAddr, useAction, useToast } from "./components/ui";
 import { api } from "./lib/api";
 import { listIdentities, loadIntent, saveIntent, type Identity } from "./lib/identity";
@@ -168,6 +169,7 @@ function NoWorkspace() {
     <Routes>
       <Route path="/join" element={<JoinWithCode />} />
       <Route path="/new" element={<CreateWorkspace />} />
+      <Route path="/docs" element={<Docs inApp />} />
       <Route path="*" element={loadIntent() === "employee" ? <JoinWithCode /> : <CreateWorkspace />} />
     </Routes>
   );
@@ -257,6 +259,7 @@ function Shell({ children }: { children: React.ReactNode }) {
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-menu-button]")?.focus());
   };
   return (
+    <GuidedContext.Provider value={guided}>
     <div className="shell min-h-screen bg-paper">
       <a href="#main" className="sr-only rounded-full bg-intaglio px-4 py-2 text-sm font-medium text-on-intaglio focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80]">
         Skip to content
@@ -314,9 +317,10 @@ function Shell({ children }: { children: React.ReactNode }) {
                 </Notice>
               </div>
             )}
+            {/* Mounted for every page and during the guided demo: the top bar's Quick tour opens it anywhere. */}
+            <WelcomeTour />
             <WalletGate>
               <Suspense fallback={<PageFallback />}>{children}</Suspense>
-              <WelcomeTour suppressed={guided} />
             </WalletGate>
           </main>
         </div>
@@ -330,6 +334,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         />
       )}
     </div>
+    </GuidedContext.Provider>
   );
 }
 
@@ -544,7 +549,9 @@ function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: b
   const { workspace } = useSession();
   const { pathname } = useLocation();
   const page = !workspace
-    ? pathname === "/join" || (pathname !== "/new" && loadIntent() === "employee")
+    ? pathname === "/docs"
+      ? "How it works"
+      : pathname === "/join" || (pathname !== "/new" && loadIntent() === "employee")
       ? "Join a company"
       : "New company"
     : (NAV.find((n) => (n.to === "/" ? pathname === "/" : pathname.startsWith(n.to)))?.label ?? EXTRA_TITLES[pathname] ?? "");
@@ -567,14 +574,67 @@ function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: b
         {page ? <span className="truncate text-ink" aria-current="page">{page}</span> : null}
       </nav>
       <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
-        <span className="shell-pill inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-ink-soft" title="Stellar testnet: test funds only">
-          <span className="shell-pill-dot size-1.5 rounded-full" aria-hidden />
-          Testnet
-        </span>
+        <button
+          type="button"
+          onClick={openTour}
+          aria-label="Quick tour of Ledgerline"
+          className="shell-press inline-flex h-9 items-center gap-1.5 rounded-full px-2 text-sm text-ink-soft hover:text-ink lg:px-2.5"
+        >
+          <CircleHelp className="size-[18px]" aria-hidden />
+          <span className="hidden lg:inline">Quick tour</span>
+        </button>
+        <NetworkBadge />
         {workspace ? <Updates workspaceId={workspace.id} /> : null}
         {account}
       </div>
     </header>
+  );
+}
+
+/** The Testnet pill: a button that says what testnet means, and for demo accounts where their keys live. */
+function NetworkBadge() {
+  const { identity } = useSession();
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  useDismiss(open, () => setOpen(false), root, btn);
+  return (
+    <div ref={root} className="relative">
+      <button
+        ref={btn}
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        aria-label="Testnet: what this means"
+        className={`shell-pill inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium hover:text-ink ${open ? "text-ink" : "text-ink-soft"}`}
+      >
+        <span className="shell-pill-dot size-1.5 rounded-full" aria-hidden />
+        Testnet
+      </button>
+      {open && (
+        <section
+          id={panelId}
+          aria-label="About testnet"
+          className="pop shell-menu fixed top-14 right-2 left-2 z-50 rounded-xl border border-edge bg-lift-2 p-4 text-sm sm:absolute sm:top-full sm:right-0 sm:left-auto sm:mt-2 sm:w-[20rem]"
+        >
+          <p className="text-ink">
+            <span className="font-medium">Practice network.</span> <span className="text-ink-soft">tUSDC are test tokens with no value; nothing here costs money.</span>
+          </p>
+          {identity?.kind === "demo" ? (
+            <p className="mt-2 text-ink-soft">Demo keys live in this browser; clearing site data removes them.</p>
+          ) : null}
+          <Link
+            to="/docs"
+            onClick={() => setOpen(false)}
+            className="mt-3 inline-flex min-h-9 items-center font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink"
+          >
+            How Ledgerline works
+          </Link>
+        </section>
+      )}
+    </div>
   );
 }
 
@@ -902,9 +962,7 @@ function AccountMenu({
               className={`${menuItemCls} px-2.5 text-ink-soft hover:text-ink focus-visible:text-ink`}
               onClick={() => {
                 setOpen(false);
-                resetTour(identity.publicKey, workspace.id);
-                if (location.pathname !== "/") nav("/");
-                window.dispatchEvent(new Event(TOUR_EVENT));
+                openTour();
               }}
             >
               Take the welcome tour
