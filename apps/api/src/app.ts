@@ -1,7 +1,9 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { kickAlerts } from "./alerts.ts";
 import type { AppEnv } from "./auth.ts";
 import type { DB } from "./db.ts";
+import { alertRoutes } from "./routes/alerts.ts";
 import { chainRoutes } from "./routes/chain.ts";
 import { expenseRoutes } from "./routes/expenses.ts";
 import { miscRoutes } from "./routes/misc.ts";
@@ -15,6 +17,13 @@ export function buildApp(db: DB, extra?: (app: Hono<AppEnv>) => void): Hono<AppE
     c.set("db", db);
     await next();
   });
+  // After the response is built, send queued email/Telegram alerts (alerts.ts). The flush runs
+  // after the response (kept alive with waitUntil on Vercel), is bounded to ~3 s and 10 messages,
+  // and never fails the request. No-op unless an alert channel is configured.
+  app.use("*", async (_c, next) => {
+    await next();
+    kickAlerts(db);
+  });
   app.onError((err, c) => {
     if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
     console.error(err);
@@ -27,5 +36,6 @@ export function buildApp(db: DB, extra?: (app: Hono<AppEnv>) => void): Hono<AppE
   app.route("/api", payrollRoutes);
   app.route("/api", expenseRoutes);
   app.route("/api", miscRoutes);
+  app.route("/api", alertRoutes);
   return app;
 }

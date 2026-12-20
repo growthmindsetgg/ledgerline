@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { Address, Keypair, xdr } from "@stellar/stellar-sdk";
 import { AUDIT_GENESIS, ChainClient, TESTNET, canonicalJson, secretSigner, type AuditEventBody } from "@ledgerline/core";
+import { enqueueAlert } from "./alerts.ts";
 import { chainContext, withLock } from "./chain.ts";
 import { decrypt } from "./crypto.ts";
 import { now, type DB } from "./db.ts";
@@ -32,7 +33,10 @@ export function appendAudit(
   // (workspace_id, seq) primary key turns the race into a conflict, so retry on a fresh head.
   for (let attempt = 1; ; attempt++) {
     try {
-      return appendOnce(db, workspaceId, actor, action, subject, data);
+      const ev = appendOnce(db, workspaceId, actor, action, subject, data);
+      // Email/Telegram alert, queued in the same transaction as the event (alerts.ts). Never throws.
+      enqueueAlert(db, { workspaceId, actor, action, subject, data });
+      return ev;
     } catch (e) {
       if (attempt >= 5 || !/UNIQUE|PRIMARY KEY|constraint/i.test(String((e as Error).message))) throw e;
     }

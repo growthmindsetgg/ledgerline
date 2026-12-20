@@ -210,6 +210,27 @@ CREATE TABLE IF NOT EXISTS notifications (
   read_at TEXT,
   created_at TEXT NOT NULL
 );
+
+-- Email/Telegram alerts waiting to be sent (alerts.ts): one row per channel and recipient,
+-- written in the same transaction as the audit event. Never holds amounts.
+CREATE TABLE IF NOT EXISTS alert_outbox (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('email','telegram')),
+  target TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  link TEXT,
+  dedupe_key TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  sent_at TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TEXT,
+  last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS alert_outbox_pending ON alert_outbox (sent_at, created_at);
+CREATE INDEX IF NOT EXISTS alert_outbox_workspace ON alert_outbox (workspace_id, created_at);
 `;
 
 /** The subset of node:sqlite's API the app uses; also implemented over a remote libSQL (Turso) database. */

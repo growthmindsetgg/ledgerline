@@ -13,3 +13,4 @@ data/
 .vercel
 .env*
 dist/
+!.env.example
