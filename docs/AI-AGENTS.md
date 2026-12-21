@@ -74,7 +74,7 @@ Not built yet:
 ## Recommended operating model
 
 **Default posture: everything off until the owner turns it on.**
-- New companies start with no operator allowances, so nothing can be paid automatically until the owner grants one. Today each company is seeded with small auto-approve thresholds (meals 50, travel 100, software 60, office 40; lodging, equipment and other at 0) in `apps/api/src/routes/workspaces.ts`. A production build should seed every threshold at 0 and let the owner opt in.
+- New companies start with no operator allowances, so nothing can be paid automatically until the owner grants one (the one-click test company on /demo grants a 100 tUSDC expense allowance for 30 days, as a demo). Today each company is seeded with small auto-approve thresholds (meals 50, travel 100, software 60, office 40; lodging, equipment and other at 0) in `apps/api/src/routes/workspaces.ts`. A production build should seed every threshold at 0 and let the owner opt in.
 - Allowances: size each to one cycle (one month of payroll, about two weeks of expected small claims), with an expiry no longer than the cycle. Re-grant each cycle rather than granting large, long allowances.
 - Auto-approve only low-value, high-volume categories (meals, office), with a threshold well under the per-claim maximum.
 
