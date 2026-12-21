@@ -18,6 +18,7 @@ import {
   chainClient,
   randomScalar,
   readSealedClaim,
+  sealedPaidTx,
   secretSigner,
   submitOperations,
   verifySealedContract,
@@ -53,6 +54,8 @@ export const sealedClaim = (db: DB, expenseId: string) =>
 export interface SealedChain {
   readClaim(ws: WorkspaceRow, contract: string, claimId: string): Promise<SealedClaim | null>;
   pay(ws: WorkspaceRow, account: SealedAccountRow, owner: string, claimId: string, payee: string, amount: bigint, blinding: string): Promise<string>;
+  /** The transaction that paid a claim, when an earlier attempt's answer was lost. Best effort: null if not found. */
+  paidTx?(ws: WorkspaceRow, contract: string, claimId: string, hint: string | null): Promise<string | null>;
 }
 
 async function operatorFor(ws: WorkspaceRow, account: SealedAccountRow): Promise<SealedOperator> {
@@ -74,6 +77,7 @@ const testnet: SealedChain = {
     const op = await operatorFor(ws, account);
     return withLock(payer, () => op.pay(...rest));
   },
+  paidTx: async (ws, contract, claimId, hint) => sealedPaidTx(chainClient((await chainContext()).d, ws.token_contract), contract, claimId, hint),
 };
 let chain: SealedChain = testnet;
 export const sealedChain = () => chain;

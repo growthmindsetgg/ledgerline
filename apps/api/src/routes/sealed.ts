@@ -51,6 +51,46 @@ sealedRoutes.post("/workspaces/:ws/sealed/ready", requireUser, requireMember("ow
   return c.json({ ok: true });
 });
 
+/**
+ * The approver list the owner may sign. Only active owners and managers whose current wallet is the one the
+ * owner approved (member_approvals) are offered as approvers. Every other address a member has had here is
+ * listed with `approver: false`, so the owner's browser can take it off the contract's list. The browser
+ * re-checks each row against the team list and shows the owner every full address before anything is signed.
+ */
+export interface ApproverOffer {
+  user_id: string;
+  display_name: string;
+  role: string;
+  status: string;
+  address: string;
+  approver: boolean;
+}
+
+export function approverOffers(db: DB, wsId: string): ApproverOffer[] {
+  const ws = getWorkspace(db, wsId);
+  const rows = db
+    .prepare(
+      `SELECT u.id AS user_id, u.display_name, u.stellar_address, m.role, m.status, a.address AS approved_address
+       FROM memberships m JOIN users u ON u.id = m.user_id LEFT JOIN member_approvals a ON a.workspace_id = m.workspace_id AND a.user_id = m.user_id
+       WHERE m.workspace_id = ? ORDER BY m.created_at`,
+    )
+    .all(wsId) as { user_id: string; display_name: string; stellar_address: string; role: string; status: string; approved_address: string | null }[];
+  const out: ApproverOffer[] = [];
+  for (const r of rows) {
+    const base = { user_id: r.user_id, display_name: r.display_name, role: r.role, status: r.status };
+    const reviewer = r.status === "active" && (r.role === "owner" || r.role === "manager");
+    // The owner's own wallet counts as approved by setting it up; workspaces from before approvals have no row for it.
+    const approved = r.approved_address === r.stellar_address || (r.role === "owner" && r.user_id === ws.owner_user_id && r.approved_address === null);
+    out.push({ ...base, address: r.stellar_address, approver: reviewer && approved });
+    if (r.approved_address && r.approved_address !== r.stellar_address) out.push({ ...base, address: r.approved_address, approver: false });
+  }
+  return out;
+}
+
+sealedRoutes.get("/workspaces/:ws/sealed/approvers", requireUser, requireMember("owner"), (c) => {
+  return c.json(approverOffers(c.get("db"), c.req.param("ws")));
+});
+
 // ----- one claim ----------------------------------------------------------------
 
 function sealedExpense(db: DB, wsId: string, id: string) {

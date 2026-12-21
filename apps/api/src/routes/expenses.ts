@@ -371,12 +371,20 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/paid", requireUser, requireMemb
 
 /**
  * Pay a sealed claim through its contract. The contract pays each claim once, so after an interrupted
- * payment the chain says whether it went through: null means it already had.
+ * payment the chain says whether it went through. If it had, the paying transaction is looked up (from the
+ * hash in the earlier attempt's error, else the contract's events) and recorded; null only if it can't be found.
  */
-async function paySealed(db: DB, ws: WorkspaceRow, s: SealedClaimRow, to: string, amount: bigint): Promise<string | null> {
+async function paySealed(db: DB, ws: WorkspaceRow, s: SealedClaimRow, to: string, amount: bigint, lastError: string | null): Promise<string | null> {
   const account = sealedAccount(db, ws.id)!;
   const onChain = await sealedChain().readClaim(ws, account.contract, s.claim_id);
-  if (onChain?.status === "paid") return null;
+  if (onChain?.status === "paid") {
+    const hint = /\(tx ([0-9a-f]{64})\)/.exec(lastError ?? "")?.[1] ?? null;
+    try {
+      return (await sealedChain().paidTx?.(ws, account.contract, s.claim_id, hint)) ?? null;
+    } catch {
+      return null; // the claim is paid either way; only the link is missing
+    }
+  }
   if (onChain?.status !== "approved") throw new Error("this claim is not approved on chain");
   return sealedChain().pay(ws, account, ownerAddress(db, ws), s.claim_id, to, amount, decrypt(s.blinding_enc!));
 }
@@ -391,7 +399,7 @@ export async function payExpense(db: DB, wsId: string, id: string, actor: string
   const ws = getWorkspace(db, wsId);
   const claimed = db.prepare("UPDATE expenses SET status = 'paying', paying_since = ? WHERE id = ? AND status IN ('approved','failed')").run(now(), id);
   if (claimed.changes === 0) return;
-  const e = db.prepare("SELECT e.* FROM expenses e WHERE e.id = ?").get(id) as { amount_enc: string; employee_user_id: string };
+  const e = db.prepare("SELECT e.* FROM expenses e WHERE e.id = ?").get(id) as { amount_enc: string; employee_user_id: string; payment_error: string | null };
   const sealed = sealedClaim(db, id);
   const via = sealed ? "sealed-pay" : "expense-operator";
   try {
@@ -399,7 +407,7 @@ export async function payExpense(db: DB, wsId: string, id: string, actor: string
     // Paid to the address pinned at submission, checked against the owner-approved wallet: never the live users row.
     const to = payeeFor(db, wsId, id, e.employee_user_id);
     const amount = decAmount(e.amount_enc);
-    const hash = sealed ? await paySealed(db, ws, sealed, to, amount) : await payFromOperator(db, ws, to, amount);
+    const hash = sealed ? await paySealed(db, ws, sealed, to, amount, e.payment_error) : await payFromOperator(db, ws, to, amount);
     db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = ?, payment_error = NULL WHERE id = ?").run(hash, via, id);
     appendAudit(db, wsId, actor, "expense.paid", id, { tx: hash, via, operator: publicKeyOf(ws.expense_operator_secret_enc) });
     notify(db, wsId, [e.employee_user_id], "expense", "Your expense was reimbursed (confidential)", "/wallet");

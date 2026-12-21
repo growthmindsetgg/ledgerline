@@ -100,6 +100,44 @@ export async function readSealedClaim(client: ChainClient, contract: string, cla
   return { payee: Address.fromScVal(f.get("payee")!).toString(), commitment: hex(f.get("commitment")!.bytes()), status };
 }
 
+/** The status a `claim` event carries: a bare u32, or a map with a `status` field. */
+function eventStatus(v: xdr.ScVal): SealedStatus | undefined {
+  if (v.switch().name === "scvU32") return STATUSES[v.u32()];
+  const field = v.switch().name === "scvMap" ? v.map()!.find((e) => e.key().switch().name === "scvSymbol" && e.key().sym().toString() === "status") : undefined;
+  return field && field.val().switch().name === "scvU32" ? STATUSES[field.val().u32()] : undefined;
+}
+
+/**
+ * The hash of the transaction that paid a claim, for recording a payment whose answer was lost.
+ * `hint` is a hash from an earlier attempt (e.g. from a "confirmation timed out (tx …)" error): it is
+ * used if that transaction succeeded. Otherwise the contract's `claim` events are searched over the
+ * RPC's retention window (days, not months). Best effort: null when it cannot be found.
+ */
+export async function sealedPaidTx(client: ChainClient, contract: string, claimId: string, hint?: string | null): Promise<string | null> {
+  const server = client.server;
+  if (hint && /^[0-9a-f]{64}$/.test(hint)) {
+    try {
+      if ((await server.getTransaction(hint)).status === "SUCCESS") return hint;
+    } catch {}
+  }
+  try {
+    const filters: rpc.Api.EventFilter[] = [
+      { type: "contract", contractIds: [contract], topics: [[xdr.ScVal.scvSymbol("claim").toXDR("base64"), bytesArg(claimId, 32).toXDR("base64")]] },
+    ];
+    const { oldestLedger } = await server.getHealth();
+    let page = await server.getEvents({ filters, startLedger: oldestLedger, limit: 100 });
+    for (let i = 0; i < 20; i++) {
+      const paid = page.events.find((ev) => ev.inSuccessfulContractCall !== false && eventStatus(ev.value) === "paid");
+      if (paid) return paid.txHash;
+      if (!page.cursor) return null;
+      const next = await server.getEvents({ filters, cursor: page.cursor, limit: 100 });
+      if (next.cursor === page.cursor && next.events.length === 0) return null; // scanned to the latest ledger
+      page = next;
+    }
+  } catch {}
+  return null;
+}
+
 export async function isSealedApprover(client: ChainClient, contract: string, address: string): Promise<boolean> {
   return (await client.simulate(contract, "is_approver", [addressArg(address)])).b();
 }

@@ -21,6 +21,7 @@ const app = buildApp(db);
 const chain = new Map<string, SealedClaim>();
 const payments: { claimId: string; payee: string; amount: bigint }[] = [];
 let failNextPay: "before" | "after" | null = null;
+const LOST_TX = "9f".repeat(32);
 setSealedChain({
   readClaim: async (_ws, _contract, id) => chain.get(id) ?? null,
   pay: async (_ws, _account, _owner, claimId, payee, amount, blinding) => {
@@ -31,9 +32,11 @@ setSealedChain({
     if (fail === "before") throw new Error("network down");
     c.status = "paid";
     payments.push({ claimId, payee, amount });
-    if (fail === "after") throw new Error("confirmation timed out");
+    if (fail === "after") throw new Error(`pay confirmation timed out (tx ${LOST_TX})`);
     return "ab".repeat(32);
   },
+  // The hash from the lost answer is the one that paid.
+  paidTx: async (_ws, _contract, id, hint) => (chain.get(id)?.status === "paid" && hint === LOST_TX ? hint : null),
 });
 
 type Person = { kp: Keypair; token: string; id: string };
@@ -156,7 +159,10 @@ test("an interrupted payment is settled from the chain and never paid twice", as
     assert.equal((await settled(e.id)).status, "failed");
     assert.equal((await call(owner, at(e.id, "paid"), { tx: "ef".repeat(32) })).status, 409, "no second payment from the treasury");
     await call(manager, at(e.id, "pay"), {});
-    assert.equal((await settled(e.id)).status, "paid");
+    const after = await settled(e.id);
+    assert.equal(after.status, "paid");
+    // Paid on the retry, or found paid on chain: either way the paying transaction is recorded.
+    assert.equal(after.tx_hash, when === "after" ? LOST_TX : "ab".repeat(32));
     assert.equal(payments.filter((p) => p.claimId === id).length, 1);
   }
 });
@@ -164,4 +170,37 @@ test("an interrupted payment is settled from the chain and never paid twice", as
 test("only the owner can turn sealed claims on", async () => {
   assert.equal((await call(manager, `/workspaces/${WS}/sealed`, {})).status, 403);
   assert.equal((await call(ana, `/workspaces/${WS}/sealed/ready`, {})).status, 403);
+});
+
+test("only active owners and managers with an owner-approved wallet are offered as approvers", async () => {
+  const offers = async () => (await call(owner, `/workspaces/${WS}/sealed/approvers`)).json as unknown as { user_id: string; address: string; approver: boolean }[];
+  const offered = (list: { user_id: string; address: string; approver: boolean }[], p: Person, address = p.kp.publicKey()) =>
+    list.find((o) => o.user_id === p.id && o.address === address)?.approver;
+  assert.equal((await call(manager, `/workspaces/${WS}/sealed/approvers`)).status, 403, "the list is the owner's to sign");
+
+  let list = await offers();
+  assert.equal(offered(list, owner), true, "the owner's own wallet is approved by setting it up");
+  assert.equal(offered(list, manager), false, "a manager whose wallet the owner never approved is not offered");
+  assert.equal(offered(list, ana), false, "employees never approve");
+
+  assert.equal((await call(owner, `/workspaces/${WS}/members/${manager.id}/approve`, { address: manager.kp.publicKey() })).status, 200);
+  list = await offers();
+  assert.equal(offered(list, manager), true);
+  assert.equal((await call(owner, `/workspaces/${WS}/members/${ana.id}/approve`, { address: ana.kp.publicKey() })).status, 200);
+  assert.equal(offered(await offers(), ana), false, "an approved wallet does not make an employee an approver");
+
+  // The manager's wallet changes: the new address is not offered, and the old one is listed for removal.
+  const before = manager.kp.publicKey();
+  const swapped = Keypair.random().publicKey();
+  db.prepare("UPDATE users SET stellar_address = ? WHERE id = ?").run(swapped, manager.id);
+  list = await offers();
+  assert.equal(offered(list, manager, swapped), false);
+  assert.equal(offered(list, manager, before), false);
+  db.prepare("UPDATE users SET stellar_address = ? WHERE id = ?").run(before, manager.id);
+  assert.equal(offered(await offers(), manager), true);
+
+  // Offboarded: no longer offered.
+  db.prepare("UPDATE memberships SET status = 'offboarding' WHERE workspace_id = ? AND user_id = ?").run(WS, manager.id);
+  assert.equal(offered(await offers(), manager), false);
+  db.prepare("UPDATE memberships SET status = 'active' WHERE workspace_id = ? AND user_id = ?").run(WS, manager.id);
 });
