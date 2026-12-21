@@ -8,8 +8,8 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "build:contracts": "stellar contract build --package audit-anchor",
-    "test:contracts": "cargo test -p audit-anchor",
+    "build:contracts": "stellar contract build --package audit-anchor && stellar contract build --package sip && stellar contract build --package sip-mock-feed && stellar contract build --package sip-mock-venue",
+    "test:contracts": "cargo test --workspace",
     "deploy:testnet": "tsx scripts/deploy-testnet.ts",
     "judge": "tsx scripts/judge.ts",
     "dev:api": "pnpm --filter @ledgerline/api dev",

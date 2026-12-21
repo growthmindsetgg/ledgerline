@@ -1,0 +1,17 @@
+[package]
+name = "sip-mock-feed"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "TEST ONLY: a SEP-40 price feed whose prices are set by one updater key. Prices are simulated."
+license = "MIT"
+
+[lib]
+crate-type = ["rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = "30.0.0"
+
+[dev-dependencies]
+soroban-sdk = { version = "30.0.0", features = ["testutils"] }
