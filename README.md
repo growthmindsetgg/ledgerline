@@ -60,6 +60,7 @@ pnpm dev:web     # terminal 2, open http://localhost:5173
 - **Public on chain:** who paid whom, when, and the amounts of wraps and unwraps. Unwrapping a whole salary at once reveals it.
 - **The auditor** of a workspace can read every amount on that company's token.
 - **The Ledgerline server** stores salaries, claim amounts and policy limits encrypted with a server key. It can read them; it cannot move treasury funds.
+- **Proof caveat:** OpenZeppelin's confidential token v0.8.0 verifier accepts only the non-zero-knowledge UltraHonk flavour, so OpenZeppelin does not guarantee that proofs keep balances and amounts private ([package README](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md)). Zero-knowledge verification is in progress. Treat amount privacy as unproven; use test assets only.
 
 Details, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md). What the AI and the automated operators can do, their limits, and how to run them: [docs/AI-AGENTS.md](docs/AI-AGENTS.md). Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -123,7 +124,7 @@ Run of 17 Dec 2026: 27 transactions in 234 s.
 
 ## Known limitations
 
-- Testnet only; nothing is audited. Demo accounts keep their Stellar key in the browser's `localStorage` so one browser can play every role.
+- Testnet only; Ledgerline's own code is not audited, and the v0.8.0 proofs are not yet zero-knowledge (see Privacy above). Demo accounts keep their Stellar key in the browser's `localStorage` so one browser can play every role.
 - **Wallets** connect through the Stellar Wallets Kit's modules (Freighter/Varial, xBull extension, Hana, LOBSTR, Klever, OneKey, Bitget). Ledgerline needs a wallet that signs transactions and SEP-53 messages, because each person's confidential keys come from a message signature (the SDK's signer root). The code verifies every such signature, requires two identical signatures before the keys are registered, and afterwards requires the keys to match the ones registered on chain. The full flow (sign-in, company creation, registration, wrap) was tested with a development wallet that answers like a SEP-53 extension; no third-party wallet extension has been run against it yet. Albedo, Rabet, Ledger, Trezor and HOT are not offered: their modules cannot sign messages, only reach testnet unreliably, or use a popup that the cross-origin isolation needed by the in-browser prover blocks.
 - On the live site, a workspace whose background operator setup fails shows the error on its Overview page, but there is no retry button yet; create a new workspace.
 - The public RPC keeps events for about 7 days, which bounds the auditor view.

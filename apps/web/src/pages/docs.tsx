@@ -281,7 +281,7 @@ function SystemMap() {
       <div className="grid items-stretch gap-2 @3xl:grid-cols-[1fr_auto_1fr_auto_1fr]">
         {col("Your browser", [
           { plain: "Your keys, never sent anywhere", tech: "Stellar key or wallet; confidential keys from a SEP-53 signature" },
-          { plain: "Makes the proof for each payment", tech: "ZK proofs in the tab (bb.js 0.87, cross-origin isolated)", tone: "seal" },
+          { plain: "Makes the proof for each payment", tech: "UltraHonk proofs in the tab (bb.js 0.87, cross-origin isolated)", tone: "seal" },
           { plain: "The auditor opens amounts here", tech: "Auditor decrypts amounts locally with the workspace auditor key" },
         ])}
         <div className="@3xl:hidden"><Arrow vertical label="sign-in, books" /></div>
@@ -825,7 +825,7 @@ function Glossary() {
     ["Trustline", "Permission for your account to hold a particular token, here tUSDC."],
     ["Allowlist", "The company's member list on chain. Only accounts on it can receive or withdraw the company token."],
     ["Private balance", "A balance stored on chain in encrypted form. Only you and the company auditor can read it."],
-    ["Zero-knowledge proof", "Maths that shows a payment is valid without showing the amount. Your browser makes it; Stellar checks it."],
+    ["Proof", "Maths that shows a payment is valid without showing the amount. Your browser makes it; Stellar checks it. The version used here is not yet fully zero-knowledge; see Who sees what."],
     ["Wrap and unwrap", "Moving public tUSDC into a private balance, and back out. Both amounts are public."],
     ["Auditor key", "A read-only key that opens every amount on one company's token. It cannot spend."],
     ["Allowance", "A spending limit with an end date that the owner gives an automatic payer. Stellar enforces it."],

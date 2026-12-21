@@ -8,7 +8,7 @@ Built for Stellar Hacks: Full Orbit, 14 to 29 Dec 2026. This document describes 
  Browser (React 19 + Vite)                         Stellar testnet (protocol 30)
   ├─ person's Stellar key (localStorage, testnet)   ├─ tUSDC (classic asset + SAC; we issue it)
   ├─ confidential keys derived from it (SEP-53)     ├─ OZ confidential suite v0.8.0 (ddc327e):
-  ├─ ZK proofs made in the tab (bb.js 0.87, COOP/COEP)│    verifier · auditor registry · factory
+  ├─ Proofs made in the tab (bb.js 0.87, COOP/COEP)   │    verifier · auditor registry · factory
   ├─ owner: deploys company token, pays, grants      │    → per company: compliant token + allowlist
   │   operator allowances                            └─ AuditAnchor (ours, Rust)
   ├─ auditor: decrypts every amount locally                ▲

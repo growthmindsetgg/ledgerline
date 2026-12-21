@@ -341,7 +341,7 @@ const STEP = {
   approve: { label: "Add you to the company's approved list", tech: "Token allowlist" },
   register: {
     label: "Create your private balance: your browser makes a proof, about 10 s",
-    tech: "Confidential account registration with a zero-knowledge proof",
+    tech: "Confidential account registration with an UltraHonk proof",
     hint: PROOF_WHY.register,
     asks: true,
   },

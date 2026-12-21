@@ -15,7 +15,7 @@ Proofs are made in the browser tab. A registration proof takes about 10 seconds 
    - **An auditor key is created in your browser and registered on chain.**
    - **Your browser deploys the company's confidential token and allowlist through the factory.**
    - If a step fails, choose **Try again from step …**: finished steps are kept, so the token is never deployed twice.
-3. **Your wallet is set up in the same run** (no extra click; with a real wallet, one "Sign with your wallet" first): your account may hold test dollars (trustline), joins the company's approved list (allowlist), then gets its private balance with a zero-knowledge proof made in this tab.
+3. **Your wallet is set up in the same run** (no extra click; with a real wallet, one "Sign with your wallet" first): your account may hold test dollars (trustline), joins the company's approved list (allowlist), then gets its private balance with a proof made in this tab.
 
 ## 2. Owner: fund the treasury (1 min)
 
