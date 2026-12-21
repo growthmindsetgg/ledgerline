@@ -28,7 +28,7 @@ An employee who unwraps a whole salary in one go reveals it. The wallet page say
 
 ## Enforced limits
 
-- **Expense policy** is deterministic code (`packages/core/src/policy.ts`, 13 tests). Claude's output only fills form fields. Receipt text is treated as untrusted data, and the system prompt tells the model to ignore instructions written on receipts. Even a manipulated extraction cannot approve anything: hard limits reject, low confidence or edited fields need a human, and auto-approval needs every check to pass.
+- **Expense policy** is deterministic code (`packages/core/src/policy.ts`, 17 tests). Claude's output only fills form fields. Receipt text is treated as untrusted data, and the system prompt tells the model to ignore instructions written on receipts. Even a manipulated extraction cannot approve anything: hard limits reject, low confidence or edited fields need a human, and auto-approval needs every check to pass.
 - **Separation of duties:** nobody can approve their own claim. Managers can invite employees only. Only the owner changes policy, pays from the treasury, grants allowances or offboards.
 - **On-chain caps:** operator payments cannot exceed the allowance. A compromised API can at most spend the remaining allowances, and only to accounts on the company allowlist.
 
@@ -47,12 +47,14 @@ On the canonical testnet deployment the deployer key has not been burned, becaus
 
 ## Known gaps
 
+- **Proofs are not yet zero-knowledge.** OpenZeppelin's confidential token v0.8.0 verifier accepts only the non-zk UltraHonk flavour, so OpenZeppelin does not guarantee that proofs keep balances and amounts private ([package README, "Zero-knowledge setting"](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md)). Zero-knowledge verification is in progress at Nethermind. Treat amount privacy as unproven and use test assets only.
+
 - The SDK does not check on chain that a registered public key matches the derived keys. This is the SDK's documented gap.
 - The public RPC keeps events for about 7 days. Balance state is cached per browser, and the auditor view covers the retained window.
 - The server can read salaries and claim amounts (D5 in ARCHITECTURE.md). Client-side encryption with a workspace key would remove that.
 - Owner-signed payments are checked on chain for success, sender and contract. The recipient and amount are encrypted, so they are verified through the auditor view, not by the server.
 - Sessions are bearer tokens valid for 7 days, stored in `localStorage`.
-- The live site is an open testnet demo: anyone can create a company, and its faucet mints test dollars for anyone. There is no rate limiting.
+- The live site is an open testnet demo: anyone can create a company, and its faucet mints test dollars for anyone. The faucet allows 30 calls an hour per IP; other routes have no rate limit.
 
 ## Reporting
 

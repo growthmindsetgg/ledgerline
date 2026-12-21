@@ -239,7 +239,8 @@ function Overview() {
             <P>
               A React 19 web app, one Hono API, and Soroban contracts on Stellar testnet. Each company gets its own confidential token from the OpenZeppelin
               confidential token suite (v0.8.0), backed by <b>tUSDC</b>, a classic Stellar asset with its Stellar Asset Contract. Balances and transfer amounts
-              are encrypted on chain, and each transfer carries a zero-knowledge proof made in the browser with bb.js.
+              are encrypted on chain, and each transfer carries an UltraHonk proof made in the browser with bb.js. The v0.8.0 verifier uses the non-zero-knowledge
+              flavour, so OpenZeppelin does not yet guarantee amount privacy; see Who sees what.
             </P>
             <P>
               Receipt reading only proposes fields. A deterministic policy engine (<code>packages/core/src/policy.ts</code>) makes every decision, and automatic
@@ -642,6 +643,21 @@ function Privacy() {
           </tbody>
         </table>
       </div>
+      <P>
+        <Say
+          plain="One honest limit: the proof system this app uses (OpenZeppelin's confidential token, version 0.8.0) does not yet promise that amounts stay hidden from a determined expert. A fully private version is being built. Until then, treat amounts here as hidden from casual view, and use test money only."
+          tech={
+            <>
+              Caveat from OpenZeppelin: the v0.8.0 verifier accepts only the non-zero-knowledge UltraHonk flavour, so OpenZeppelin does not guarantee that
+              proofs keep balances and amounts private (see the "Zero-knowledge setting" notes in the{" "}
+              <a className="underline" href="https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md" target="_blank" rel="noreferrer">
+                package README
+              </a>
+              ). Zero-knowledge verification is in progress at Nethermind; adopting it changes the prover and verifier dependency, not the circuits.
+            </>
+          }
+        />
+      </P>
     </Section>
   );
 }

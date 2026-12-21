@@ -21,7 +21,7 @@ pnpm install
 pnpm judge
 ```
 
-`pnpm judge` runs the whole money flow headlessly on testnet, with real zero-knowledge proofs, and prints every transaction. It takes 4 to 6 minutes and exits non-zero if any step fails or any expected refusal gets through.
+`pnpm judge` runs the whole money flow headlessly on testnet, with real proofs made by bb.js, and prints every transaction. It takes 4 to 6 minutes and exits non-zero if any step fails or any expected refusal gets through.
 
 Then open the app:
 
@@ -48,7 +48,7 @@ pnpm dev:web     # terminal 2, open http://localhost:5173
 ### How the AI is kept inside the limits
 
 1. Claude (`claude-opus-5-5`, structured outputs) only fills form fields. Receipt text is treated as untrusted data.
-2. The policy engine in `packages/core/src/policy.ts` (13 tests) decides:
+2. The policy engine in `packages/core/src/policy.ts` (17 tests) decides:
    - **Rejects:** over the per-claim or monthly limit, duplicate receipt.
    - **Sends to a human:** no receipt file, date out of range, confidence under 0.8, any field the employee edited, at or above the auto-approve amount.
    - Nobody can approve their own claim.
@@ -73,7 +73,7 @@ Details, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md). What 
 | Claude receipt extraction | **Integrated, optional.** Used when `ANTHROPIC_API_KEY` is set; otherwise a rule-based parser reads text receipts and the text layer of digital PDFs (pdf.js). The deterministic receipt checks run on that text, or on the model's verbatim transcript for photos. See the note under Known limitations. |
 | tUSDC | Classic Stellar asset plus its SAC, issued by our deployment so anyone can use the faucet. Circle's testnet USDC is not used. |
 | Hosting | **Vercel** (static web app, one Node function, two crons) with **Turso** (libSQL) storage. Locally the same API runs as a Node server on `node:sqlite`. See [AGENTS.md](AGENTS.md#hosting-on-vercel). |
-| Employee savings (SIP), lending, yield | **Not integrated.** `GET /api/modules` documents each interface. No partner protocol is called, and the app does not show them. |
+| Employee savings (SIP), lending, yield | **Not integrated.** `GET /api/modules` documents each interface. No partner protocol is called; the employee page lists them under "What's planned". The design for trading, lending, tokenized stocks and an adjustable SIP is a plan, not code. |
 
 ## Deployed contracts (Stellar testnet)
 

@@ -99,7 +99,7 @@ export function QuickDemo() {
     <section className="surface mt-6 rounded-[14px] p-5" aria-labelledby="quick-demo-h">
       <h2 id="quick-demo-h" className="text-[15px] font-medium text-ink">Set up a test company for me</h2>
       <p className="mt-1 text-[13px] leading-snug text-ink-soft">
-        One click, about 3 minutes. Builds a test company on Stellar testnet with three demo people (an owner, an employee and an auditor), adds test dollars and
+        One click, about 2 minutes. Builds a test company on Stellar testnet with three demo people (an owner, an employee and an auditor), adds test dollars and
         pays the employee once, privately. Then you're signed in as the owner. Every step is a real testnet transaction.
       </p>
 

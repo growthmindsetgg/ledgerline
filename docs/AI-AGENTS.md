@@ -7,7 +7,7 @@ Ledgerline has one AI component and four automated actors. None of them can move
 | Actor | What it is | What it can do | What it cannot do |
 |---|---|---|---|
 | **Receipt reader** (AI) | Claude (`claude-opus-5-5`, effort low, structured output) when credentials are set; otherwise a rule-based text parser. Code: `apps/api/src/extract.ts` | Propose vendor, amount, date, category and description for a receipt | Approve, reject or pay anything. Its output only pre-fills a form the employee confirms |
-| **Expense policy** | Deterministic code, no model calls. Code: `packages/core/src/policy.ts` (13 tests) | Decide reject, needs approval, or auto-approve, from the owner's numbers | Be influenced by receipt text: it only sees amounts, dates, flags and confidence |
+| **Expense policy** | Deterministic code, no model calls. Code: `packages/core/src/policy.ts` (17 tests) | Decide reject, needs approval, or auto-approve, from the owner's numbers | Be influenced by receipt text: it only sees amounts, dates, flags and confidence |
 | **Expense operator** | A server-held Stellar key per company | Pay approved claims from the confidential allowance the owner granted it on chain | Spend past the allowance, after it expires or is revoked, or to anyone off the company allowlist. The token contract enforces all of this |
 | **Payroll operator** | A second server-held key per company | Pay payroll runs (manually triggered, or on the schedule when the owner turns auto-pay on) from its own allowance | Same on-chain limits as the expense operator |
 | **Workspace agent** | A third server-held key per company | Add and remove people on the company allowlist; write audit-log anchors | Move funds of any kind |
@@ -42,10 +42,10 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 ## Gaps to close before production
 
 These are not built yet:
-1. **Rate limits.** The API has no per-user or per-IP rate limit (only a faucet cooldown). Add one at the edge and per route, tighter on claim submission and sign-in.
+1. **Rate limits.** Only the faucet is limited (30 calls an hour per IP). Other routes have no per-user or per-IP limit. Add one at the edge and per route, tighter on claim submission and sign-in.
 2. **AI spend cap.** There is no per-company budget for Claude calls. Count tokens per workspace per day from `response.usage` and stop calling Claude (fall back to the rule parser) past a set amount.
 3. **AI usage log.** Claude calls are not logged with token counts, latency or model name. Log them per workspace, without receipt content.
-4. **Alerts.** Nothing notifies the owner when an allowance is nearly used up, an operator payment fails twice, or auto-approvals spike. Add notifications for each.
+4. **Alerts.** Email and Telegram alerts are built (docs/ALERTS.md), never with amounts. Failed payroll and expense payments alert. Not yet alerted: an allowance nearly used up, or a spike in auto-approvals.
 5. **Key custody.** Operator keys are encrypted with one server data key. In production, move them to a KMS or HSM and rotate them.
 
 ## Recommended operating model
