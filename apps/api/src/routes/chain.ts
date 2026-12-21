@@ -4,15 +4,16 @@
  * on the server). None of these move a user's confidential funds, and none
  * needs a session: the public "Watch it run" self-test on /proof uses all three.
  */
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { createHmac, randomInt } from "node:crypto";
+import { randomInt } from "node:crypto";
 import { StrKey } from "@stellar/stellar-sdk";
 import { z } from "zod";
 import { faucetPay, parseAmount, registerAuditorKey, TESTNET } from "@ledgerline/core";
 import type { AppEnv } from "../auth.ts";
 import { chainContext, withLock } from "../chain.ts";
 import type { DB } from "../db.ts";
+import { clientIp, hashIp } from "../ratelimit.ts";
 
 const FAUCET_MAX = parseAmount("10000");
 const FAUCET_COOLDOWN_MS = 10_000;
@@ -27,20 +28,8 @@ const lastFaucet = new Map<string, number>();
 export const FAUCET_PER_IP_PER_HOUR = 30;
 const WINDOW_MS = 60 * 60_000;
 
-/** The caller's IP: Vercel's x-forwarded-for (first entry) or x-real-ip, else the socket address (local server). */
-export function clientIp(c: Context): string {
-  const xff = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
-  if (xff) return xff;
-  const real = c.req.header("x-real-ip")?.trim();
-  if (real) return real;
-  const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
-  return env?.incoming?.socket?.remoteAddress ?? "unknown";
-}
-
-/** A keyed hash of the IP, so the table never holds a raw address. */
-export function hashIp(ip: string): string {
-  return createHmac("sha256", process.env.LEDGERLINE_DATA_KEY || "ledgerline-faucet-ip-v1").update(ip).digest("hex");
-}
+// The IP helpers moved to ratelimit.ts, shared with the other per-IP limits; same key, so stored hashes still match.
+export { clientIp, hashIp } from "../ratelimit.ts";
 
 /**
  * Take one faucet slot for this IP in the current hour, in one atomic statement (safe across

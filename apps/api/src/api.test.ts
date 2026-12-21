@@ -890,3 +890,201 @@ test("operator setup retry: a run left at pending for over 10 minutes shows as f
     setOperatorSetupSteps(null);
   }
 });
+
+// ----- rate limits (ratelimit.ts) and the AI usage log / daily token cap (ai-usage.ts) -----
+
+const { LIMITS, takeSlot, limitKey } = await import("./ratelimit.ts");
+const { tokensUsed, aiMeter } = await import("./ai-usage.ts");
+
+/** A request from a given client IP (Vercel's x-forwarded-for), so these tests never share the suite's IP bucket. */
+const callFrom = (ip: string, path: string, init: { method?: string; body?: unknown; token?: string } = {}) =>
+  app.request(path, {
+    method: init.method ?? (init.body ? "POST" : "GET"),
+    headers: { "content-type": "application/json", "x-forwarded-for": ip, ...(init.token ? { authorization: `Bearer ${init.token}` } : {}) },
+    body: init.body ? JSON.stringify(init.body) : undefined,
+  });
+async function signInFrom(ip: string, kp: Keypair, name: string): Promise<{ token: string; userId: string }> {
+  const chRes = await callFrom(ip, "/api/auth/challenge", { body: { address: kp.publicKey() } });
+  assert.equal(chRes.status, 200);
+  const ch = (await chRes.json()) as { message: string };
+  const res = await callFrom(ip, "/api/auth/verify", { body: { address: kp.publicKey(), signature: kp.sign(sep53Digest(ch.message)).toString("base64"), displayName: name } });
+  assert.equal(res.status, 200);
+  const j = (await res.json()) as { token: string; user: { id: string } };
+  return { token: j.token, userId: j.user.id };
+}
+const windowOf = (l: { windowMs: number }) => Math.floor(Date.now() / l.windowMs) * l.windowMs;
+const fillWindow = (l: { scope: string; limit: number; windowMs: number }, keyHash: string) =>
+  db.prepare("INSERT INTO rate_windows (scope, key_hash, window_start, calls) VALUES (?, ?, ?, ?)").run(l.scope, keyHash, windowOf(l), l.limit);
+
+test("rate limits: a fixed window per scope and key; other keys, other scopes and the next window are unaffected; only hashes stored", () => {
+  const l = { scope: "test.scope", limit: 3, windowMs: 600_000 };
+  const a = limitKey("ip", "198.51.100.21");
+  const t = Date.UTC(2026, 11, 20, 10, 1);
+  for (let i = 0; i < 3; i++) assert.equal(takeSlot(db, l, a, t).ok, true, `call ${i + 1}`);
+  const refused = takeSlot(db, l, a, t + 1000);
+  assert.equal(refused.ok, false);
+  assert.equal(!refused.ok && refused.retryAt, Date.UTC(2026, 11, 20, 10, 10));
+  assert.equal(takeSlot(db, l, limitKey("ip", "198.51.100.22"), t).ok, true, "another IP");
+  assert.equal(takeSlot(db, { ...l, scope: "test.other" }, a, t).ok, true, "another scope");
+  assert.equal(takeSlot(db, l, a, Date.UTC(2026, 11, 20, 10, 10)).ok, true, "the next window");
+  takeSlot(db, l, a, Date.UTC(2026, 11, 20, 11, 0));
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM rate_windows WHERE scope = 'test.scope' AND window_start < ?").get(Date.UTC(2026, 11, 20, 10, 50)) as { n: number }).n, 0, "old windows pruned");
+  // An IP and a user id with the same text never share a key; neither is stored in the clear.
+  assert.notEqual(limitKey("ip", "usr_1"), limitKey("user", "usr_1"));
+  assert.match(a, /^[0-9a-f]{64}$/);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM rate_windows WHERE key_hash LIKE '%198.51%' OR key_hash LIKE '%usr_%'").get() as { n: number }).n, 0);
+});
+
+test("rate limits: sign-in, receipt reading, claims and workspace creation answer 429 with Retry-After once over the limit", async () => {
+  const ip = "203.0.113.40";
+  // Sign-in, per IP: challenge and verify are counted separately.
+  fillWindow(LIMITS.challenge, limitKey("ip", ip));
+  const res = await callFrom(ip, "/api/auth/challenge", { body: { address: Keypair.random().publicKey() } });
+  assert.equal(res.status, 429);
+  assert.ok(Number(res.headers.get("retry-after")) > 0);
+  assert.match(((await res.json()) as { error: string }).error, /^Too many requests, try again in \d+ minutes?\.$/);
+  assert.equal((await callFrom("203.0.113.41", "/api/auth/challenge", { body: { address: Keypair.random().publicKey() } })).status, 200, "another network still signs in");
+  fillWindow(LIMITS.verify, limitKey("ip", ip));
+  assert.equal((await callFrom(ip, "/api/auth/verify", { body: { address: Keypair.random().publicKey(), signature: "x".repeat(88) } })).status, 429);
+
+  // Per user: the limit follows the person, not the network.
+  const owner = await signInFrom("203.0.113.42", Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_limits");
+  fillWindow(LIMITS.extract, limitKey("user", owner.userId));
+  const form = new FormData();
+  form.append("text", "Blue Bottle Coffee\nTOTAL $5.00");
+  const ex = await app.request(`/api/workspaces/${ws}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${owner.token}`, "x-forwarded-for": "203.0.113.43" }, body: form });
+  assert.equal(ex.status, 429);
+  fillWindow(LIMITS.submit, limitKey("user", owner.userId));
+  assert.equal((await callFrom("203.0.113.44", `/api/workspaces/${ws}/expenses`, { token: owner.token, body: { vendor: "x", amount: "5", date: "2026-12-01", category: "meals" } })).status, 429);
+  fillWindow(LIMITS.createUser, limitKey("user", owner.userId));
+  assert.equal((await callFrom("203.0.113.45", "/api/workspaces", { token: owner.token, body: {} })).status, 429, "refused before the body is even read");
+  fillWindow(LIMITS.draftUser, limitKey("user", owner.userId));
+  assert.equal((await callFrom("203.0.113.46", "/api/workspaces/draft", { token: owner.token, method: "POST" })).status, 429, "refused before any Friendbot call");
+  fillWindow(LIMITS.draftIp, limitKey("ip", "203.0.113.47"));
+  const other = await signInFrom("203.0.113.48", Keypair.random(), "Other");
+  assert.equal((await callFrom("203.0.113.47", "/api/workspaces/draft", { token: other.token, method: "POST" })).status, 429, "drafts are limited per network too");
+});
+
+test("rate limits: ten one-click test companies from one network (3 sign-ins, 1 draft, 1 workspace each) stay under every limit", async () => {
+  const ip = "198.51.100.77";
+  const runs = 10;
+  for (let run = 0; run < runs; run++) {
+    // quick-demo.ts signs in its owner, employee and auditor once each.
+    const people = await Promise.all(["Olivia", "Ana", "Avery"].map((n) => signInFrom(ip, Keypair.random(), `${n} ${run}`)));
+    // The draft and the workspace (both reach the chain, so only their limits are taken here).
+    assert.equal(takeSlot(db, LIMITS.draftIp, limitKey("ip", ip)).ok, true, `draft (network), run ${run + 1}`);
+    assert.equal(takeSlot(db, LIMITS.draftUser, limitKey("user", people[0]!.userId)).ok, true);
+    assert.equal(takeSlot(db, LIMITS.createUser, limitKey("user", people[0]!.userId)).ok, true);
+  }
+  // And a person resuming a stalled setup can retry the draft and creation several times.
+  const owner = limitKey("user", "usr_retrying_owner");
+  for (let i = 0; i < 5; i++) assert.equal(takeSlot(db, LIMITS.draftUser, owner).ok && takeSlot(db, LIMITS.createUser, owner).ok, true);
+  assert.ok(LIMITS.challenge.limit >= runs * 3 * 2, "room for each person's one re-sign-in on an expired token too");
+});
+
+test("AI spend cap: past the workspace's daily token budget Claude is skipped and the rules read the receipt; usage rows hold counts, never content", async () => {
+  const prev = { ai: process.env.LEDGERLINE_AI, cap: process.env.AI_DAILY_TOKEN_CAP };
+  const ip = "198.51.100.90";
+  const owner = await signInFrom(ip, Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_aicap");
+  const inv = (await (await callFrom(ip, `/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "employee" } })).json()) as { code: string };
+  const ana = await signInFrom(ip, Keypair.random(), "Ana");
+  await callFrom(ip, `/api/invites/${inv.code}/accept`, { token: ana.token, method: "POST" });
+  db.prepare("UPDATE memberships SET onchain_status = 'registered' WHERE workspace_id = ?").run(ws);
+  const extract = async (text: string) => {
+    const form = new FormData();
+    form.append("text", text);
+    const r = await app.request(`/api/workspaces/${ws}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${ana.token}`, "x-forwarded-for": ip }, body: form });
+    assert.equal(r.status, 200);
+    return (await r.json()) as { uploadId: string; extraction: { source: string; amount: string; vendor: string; date: string; category: string; fallback?: string; notes?: string } };
+  };
+  let calls = 0;
+  const reply = (over: object = {}) => ({
+    stop_reason: "end_turn",
+    model: "claude-opus-5-5",
+    usage: { input_tokens: 600, output_tokens: 300, cache_read_input_tokens: 200 },
+    parsed_output: { vendor: "Quillon Bakery", total: "18.40", currency: "USD", date: "2026-12-15", category: "meals", description: "Bread", confidence: 0.95, lineItems: [], subtotal: null, tax: null, tip: null, otherTotals: [], isRefundOrCredit: false, instructionsFound: null, transcript: null },
+    ...over,
+  });
+  let next: object = reply();
+  setExtractionClient({ messages: { parse: async () => (calls++, next) } } as unknown as Parameters<typeof setExtractionClient>[0]);
+  try {
+    process.env.LEDGERLINE_AI = "on";
+    process.env.AI_DAILY_TOKEN_CAP = "1500";
+    const receipt = "Quillon Bakery\nDate: 2026-12-15\nSourdough 18.40\nTOTAL $18.40\n";
+    const first = await extract(receipt);
+    assert.equal(first.extraction.source, "claude");
+    assert.equal(tokensUsed(db, ws), 1100, "input (incl. cached) + output tokens from response.usage");
+    // A refusal is logged with its tokens and falls back to the rules.
+    next = reply({ stop_reason: "refusal", parsed_output: null, usage: { input_tokens: 500, output_tokens: 5 } });
+    assert.equal((await extract(receipt)).extraction.source, "rules");
+    assert.equal(tokensUsed(db, ws), 1605);
+    // Over the budget: no model call at all; the rules read it and the extraction says why.
+    next = reply();
+    const before = calls;
+    const capped = await extract(receipt.replace("Sourdough", "Rye"));
+    assert.equal(calls, before, "Claude is not called past the cap");
+    assert.equal(capped.extraction.source, "rules");
+    assert.equal(capped.extraction.fallback, "daily_cap");
+    assert.equal(capped.extraction.amount, "18.40");
+    assert.match(capped.extraction.notes ?? "", /AI budget/);
+    // The claim records that its fields came from the rules.
+    const { vendor, amount, date, category } = capped.extraction;
+    const sub = await callFrom(ip, `/api/workspaces/${ws}/expenses`, { token: ana.token, body: { uploadId: capped.uploadId, vendor, amount, date, category } });
+    assert.equal(sub.status, 200);
+    const { id } = (await sub.json()) as { id: string };
+    assert.equal((db.prepare("SELECT ai_source FROM expenses WHERE id = ?").get(id) as { ai_source: string }).ai_source, "rules");
+    // Another workspace has its own budget.
+    assert.equal(aiMeter(db, "ws_other_budget").allow(), true);
+
+    // The log: one row per call, counts and outcome only.
+    const rows = db.prepare("SELECT * FROM ai_usage WHERE workspace_id = ? ORDER BY id").all(ws) as Record<string, unknown>[];
+    assert.deepEqual(rows.map((r) => r.outcome), ["ok", "refused", "fallback"]);
+    assert.deepEqual(Object.keys(rows[0]!).sort(), ["created_at", "day", "id", "input_tokens", "latency_ms", "model", "outcome", "output_tokens", "workspace_id"]);
+    assert.equal(rows[0]!.model, "claude-opus-5-5");
+    assert.ok(Number(rows[0]!.latency_ms) >= 0);
+    assert.ok(!/Quillon|Sourdough|Rye|18\.40|1840/.test(JSON.stringify(rows)), "no receipt content or amounts in the log");
+
+    // The owner sees today's usage; nobody else does.
+    const usage = await callFrom(ip, `/api/workspaces/${ws}/admin/ai-usage`, { token: owner.token });
+    assert.equal(usage.status, 200);
+    const u = (await usage.json()) as { cap: number; used: number; remaining: number; capReached: boolean; calls: Record<string, number>; recent: unknown[] };
+    assert.equal(u.cap, 1500);
+    assert.equal(u.used, 1605);
+    assert.equal(u.remaining, 0);
+    assert.equal(u.capReached, true);
+    assert.deepEqual(u.calls, { ok: 1, refused: 1, error: 0, fallback: 1 });
+    assert.equal(u.recent.length, 3);
+    assert.equal((await callFrom(ip, `/api/workspaces/${ws}/admin/ai-usage`, { token: ana.token })).status, 403);
+
+    // Without any AI (the live site has no Claude key) nothing is called and nothing is logged.
+    process.env.LEDGERLINE_AI = "off";
+    const plain = await extract("Corner Deli\nDate: 2026-12-15\nTOTAL $7.25\n");
+    assert.equal(plain.extraction.source, "rules");
+    assert.equal(plain.extraction.fallback, undefined);
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM ai_usage WHERE workspace_id = ?").get(ws) as { n: number }).n, 3);
+  } finally {
+    setExtractionClient(null);
+    for (const [k, v] of [["LEDGERLINE_AI", prev.ai], ["AI_DAILY_TOKEN_CAP", prev.cap]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test("AI spend cap: AI_DAILY_TOKEN_CAP defaults to 200,000; 0 stops every Claude call", async () => {
+  const { dailyTokenCap, DEFAULT_DAILY_TOKEN_CAP } = await import("./ai-usage.ts");
+  const prev = process.env.AI_DAILY_TOKEN_CAP;
+  try {
+    delete process.env.AI_DAILY_TOKEN_CAP;
+    assert.equal(dailyTokenCap(), 200_000);
+    process.env.AI_DAILY_TOKEN_CAP = "not a number";
+    assert.equal(dailyTokenCap(), DEFAULT_DAILY_TOKEN_CAP);
+    process.env.AI_DAILY_TOKEN_CAP = "0";
+    assert.equal(aiMeter(db, "ws_zero_cap").allow(), false);
+  } finally {
+    if (prev === undefined) delete process.env.AI_DAILY_TOKEN_CAP;
+    else process.env.AI_DAILY_TOKEN_CAP = prev;
+  }
+});

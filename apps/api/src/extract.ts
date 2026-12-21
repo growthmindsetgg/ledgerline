@@ -58,6 +58,24 @@ export interface Extraction {
   textFrom?: "typed" | "pdf_text" | "ai_transcript" | null;
   /** True for a real photo, scan or PDF (decided from the bytes); false for typed text. Absent on older uploads. */
   receiptFile?: boolean;
+  /** Set when Claude was skipped because the workspace's daily AI token budget was used up (the rules read it). */
+  fallback?: "daily_cap";
+}
+
+/** One Claude call (or one skipped by the budget), as logged by ai-usage.ts. Counts only, no receipt content. */
+export interface AiCall {
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  latencyMs: number;
+  outcome: "ok" | "refused" | "error" | "fallback";
+}
+
+/** Budget check and usage log for Claude calls, supplied by the route (ai-usage.ts aiMeter). */
+export interface AiMeter {
+  /** False once the daily budget is used up: Claude is skipped. */
+  allow(): boolean;
+  record(call: AiCall): void;
 }
 
 const ReceiptSchema = z.object({
@@ -120,7 +138,7 @@ const TRANSCRIPT_CAP = 0.6; // below MIN_AUTO_CONFIDENCE (0.8): a person checks 
 export async function extractReceipt(
   file: { bytes: Buffer; mime: string; name: string } | null,
   text?: string,
-  opts: { ai?: boolean } = {},
+  opts: { ai?: boolean; meter?: AiMeter } = {},
 ): Promise<Extraction> {
   // What the file really is comes from its bytes, never from the browser's type or the file name.
   const real = file ? sniffMime(file.bytes) : null;
@@ -132,22 +150,38 @@ export async function extractReceipt(
   const textFrom: Extraction["textFrom"] = typed ? "typed" : layer ? "pdf_text" : null;
   const tag = (x: Extraction): Extraction => ({ ...x, textFrom: x.textFrom !== undefined ? x.textFrom : textFrom, receiptFile });
 
+  let capped = false;
   if ((opts.ai ?? true) && claudeEnabled() && (file || text)) {
-    try {
-      const ai = await extractWithClaude(file, text, real);
-      // Typed text or a PDF text layer: the deterministic reading is the authority for the risk flags and the total line.
-      if (asText) {
-        const { transcript: _t, ...rest } = ai;
-        return tag(crossCheck(rest, extractWithRules(asText)));
+    const meter = opts.meter;
+    if (meter && !meter.allow()) {
+      capped = true;
+      meter.record({ model: MODEL, inputTokens: 0, outputTokens: 0, latencyMs: 0, outcome: "fallback" });
+    } else {
+      const usage: ClaudeUsage = { model: MODEL, inputTokens: 0, outputTokens: 0, refused: false };
+      const t0 = Date.now();
+      let ai: Awaited<ReturnType<typeof extractWithClaude>> | null = null;
+      try {
+        ai = await extractWithClaude(file, text, real, usage);
+      } catch (e) {
+        console.warn("[extract] Claude extraction failed, using rules:", (e as Error).message);
       }
-      return tag(confirmByTranscript(ai));
-    } catch (e) {
-      console.warn("[extract] Claude extraction failed, using rules:", (e as Error).message);
+      const { refused, ...counts } = usage;
+      meter?.record({ ...counts, latencyMs: Date.now() - t0, outcome: ai ? "ok" : refused ? "refused" : "error" });
+      if (ai) {
+        // Typed text or a PDF text layer: the deterministic reading is the authority for the risk flags and the total line.
+        if (asText) {
+          const { transcript: _t, ...rest } = ai;
+          return tag(crossCheck(rest, extractWithRules(asText)));
+        }
+        return tag(confirmByTranscript(ai));
+      }
     }
   }
+  const capNote = "today's AI budget for this workspace is used up, so the rule-based parser read it";
+  const mark = (x: Extraction): Extraction => (capped ? { ...x, fallback: "daily_cap", notes: [capNote, x.notes].filter(Boolean).join("; ") } : x);
   if (asText) {
     const r = extractWithRules(asText);
-    return tag(layer ? { ...r, notes: [r.notes, "read from the PDF's text layer"].filter(Boolean).join("; ") } : r);
+    return tag(mark(layer ? { ...r, notes: [r.notes, "read from the PDF's text layer"].filter(Boolean).join("; ") } : r));
   }
   return tag({
     vendor: null,
@@ -157,9 +191,22 @@ export async function extractReceipt(
     description: null,
     confidence: 0,
     source: "none",
-    notes: real ? "No AI configured and the file has no text layer; enter the fields by hand." : "No AI configured and the file is not text; enter the fields by hand.",
+    notes: capped
+      ? `Today's AI budget for this workspace is used up and the file has no text the rule-based parser can read; enter the fields by hand.`
+      : real
+        ? "No AI configured and the file has no text layer; enter the fields by hand."
+        : "No AI configured and the file is not text; enter the fields by hand.",
+    ...(capped ? { fallback: "daily_cap" as const } : {}),
     risk: NO_RISK(),
   });
+}
+
+/** Filled in by extractWithClaude as soon as the response arrives, so refused calls still report their tokens. */
+interface ClaudeUsage {
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  refused: boolean;
 }
 
 /**
@@ -207,6 +254,7 @@ async function extractWithClaude(
   file: { bytes: Buffer; mime: string; name: string } | null,
   text: string | undefined,
   real: ReturnType<typeof sniffMime>,
+  usage: ClaudeUsage,
 ): Promise<Extraction & { transcript?: string | null }> {
   client ??= new Anthropic();
   const content: Anthropic.ContentBlockParam[] = [];
@@ -230,7 +278,15 @@ async function extractWithClaude(
     output_config: { effort: "low", format: zodOutputFormat(ReceiptSchema) },
     messages: [{ role: "user", content }],
   });
-  if (response.stop_reason === "refusal") throw new Error("model declined the receipt");
+  // Count the tokens before anything can throw (a refusal is billed too). Test stubs may omit usage.
+  const u = response.usage;
+  usage.model = response.model || MODEL;
+  usage.inputTokens = (u?.input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0);
+  usage.outputTokens = u?.output_tokens ?? 0;
+  if (response.stop_reason === "refusal") {
+    usage.refused = true;
+    throw new Error("model declined the receipt");
+  }
   const out = response.parsed_output;
   if (!out) throw new Error(`no parsed output (stop_reason ${response.stop_reason})`);
 
