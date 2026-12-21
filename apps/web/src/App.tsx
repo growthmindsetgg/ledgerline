@@ -724,8 +724,9 @@ function Updates({ workspaceId }: { workspaceId: string }) {
  *
  * The keys are derived from a signature over a message bound to the company's token, so it can
  * only be asked once the token exists, and they live in memory only, so a reload asks again.
- * Right after Create a company (the run carried on to /setup) the owner has already started
- * setup, so the wallet is asked straight away; the button stays as the fallback (declined, reload).
+ * Right after Create a company (the run carried on to /setup, also after reloading that page) the
+ * owner has already started setup, so the wallet is asked straight away. Everywhere else, and when
+ * that request is declined, the button asks.
  */
 function WalletGate({ children }: { children: React.ReactNode }) {
   const { identity, workspace, walletLocked, unlockWallet } = useSession();

@@ -168,14 +168,17 @@ export function Home() {
 
 /**
  * The owner's retry for a failed background operator setup. While setup runs, the workspace is
- * re-read every few seconds so Overview moves on to ready (or the new error) without a reload.
+ * re-read every few seconds (for up to three minutes; a run takes about one) so Overview moves on
+ * to ready, or the new error, without a reload.
  */
 function useOperatorSetup() {
   const { workspace, refresh } = useSession();
   const running = workspace?.me.role === "owner" && workspace.operatorsStatus === "pending";
   useEffect(() => {
     if (!running) return;
+    const until = Date.now() + 180_000;
     const h = setInterval(() => {
+      if (Date.now() > until) return clearInterval(h);
       if (document.visibilityState === "visible") void refresh().catch(() => {});
     }, 4000);
     return () => clearInterval(h);
