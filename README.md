@@ -8,7 +8,7 @@ Built for Stellar Hacks: Full Orbit (Dec 2026). Runs on **Stellar testnet** with
 
 ## Try it live
 
-**https://ledgerline-stellar.vercel.app**: the landing page explains the product. **Try the demo** ([ledgerline-stellar.vercel.app/demo](https://ledgerline-stellar.vercel.app/demo)) needs no wallet: create a demo account (a fresh testnet key kept in your browser, no install), keep "Show the guided demo" ticked to have the steps beside you, and see [docs/DEMO.md](docs/DEMO.md). In a hurry, **Set up a test company for me** on the same page builds a funded test company with a demo owner, employee and auditor and pays the employee once privately, in about two minutes of real testnet transactions. **Sign in with a wallet** (header: **Sign in**) opens wallet sign-in (`/start`) for a Stellar wallet set to Testnet; creating a company that way takes up to six wallet approvals. Proofs are made in your tab; a registration proof takes about 10 seconds and a payment about 15. Anyone can run the live test on **On-chain proof** (`/proof`) without signing in: it runs the whole money flow on testnet in about two minutes, with a link to each transaction. Company owners also get an **Admin** page (`/admin`) with the 28 specimen invoice checks (a dry run) and the same live test. **How it works** (`/docs`) explains every part of the app with diagrams, in plain words or technically.
+**https://ledgerline-stellar.vercel.app**: the landing page explains the product. **Try the demo** ([ledgerline-stellar.vercel.app/demo](https://ledgerline-stellar.vercel.app/demo)) needs no wallet: create a demo account (a fresh testnet key kept in your browser, no install), keep "Show the guided demo" ticked to have the steps beside you, and see [docs/DEMO.md](docs/DEMO.md). In a hurry, **Set up a test company for me** on the same page builds a funded test company with a demo owner, employee and auditor pays the employee once privately and sets a 100 tUSDC expense allowance, in about two minutes of real testnet transactions. **Sign in with a wallet** (header: **Sign in**) opens wallet sign-in (`/start`) for a Stellar wallet set to Testnet; creating a company that way takes up to six wallet approvals. Proofs are made in your tab; a registration proof takes about 10 seconds and a payment about 15. Anyone can run the live test on **On-chain proof** (`/proof`) without signing in: it runs the whole money flow on testnet in about two minutes, with a link to each transaction. Company owners also get an **Admin** page (`/admin`) with the 28 specimen invoice checks (a dry run) and the same live test. **How it works** (`/docs`) explains every part of the app with diagrams, in plain words or technically.
 
 The live site is the same code as this repository, deployed on Vercel (web app plus one Node function, with Turso as its database and Vercel crons for scheduled payroll and audit anchoring). It runs its **own copy** of the shared contracts, listed under [Deployed contracts](#deployed-contracts-stellar-testnet); the evidence run below used the canonical copy. Receipt reading uses the rule-based parser there (no Claude key is configured). Anyone with the link can create companies on it; treat everything on it as public test data.
 
@@ -60,9 +60,9 @@ pnpm dev:web     # terminal 2, open http://localhost:5173
 - **Public on chain:** who paid whom, when, and the amounts of wraps and unwraps. Unwrapping a whole salary at once reveals it.
 - **The auditor** of a workspace can read every amount on that company's token.
 - **The Ledgerline server** stores salaries, claim amounts and policy limits encrypted with a server key. It can read them; it cannot move treasury funds.
-- **Proof caveat:** OpenZeppelin's confidential token v0.8.0 verifier accepts only the non-zero-knowledge UltraHonk flavour, so OpenZeppelin does not guarantee that proofs keep balances and amounts private ([package README](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md)). Zero-knowledge verification is in progress. Treat amount privacy as unproven; use test assets only.
+- **Proof caveat:** OpenZeppelin's confidential token v0.8.0 verifier accepts only the non-zero-knowledge UltraHonk flavour, so OpenZeppelin does not guarantee that proofs keep balances and amounts private ([package README](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md)). The verifier now supports zero-knowledge proofs, but the token does not use them yet ([docs/FINDINGS.md](docs/FINDINGS.md)). Treat amount privacy as unproven; use test assets only.
 
-Details, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md). What the AI and the automated operators can do, their limits, and how to run them: [docs/AI-AGENTS.md](docs/AI-AGENTS.md). Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Details, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md). What the AI and the automated operators can do, their limits, and how to run them: [docs/AI-AGENTS.md](docs/AI-AGENTS.md). Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Measurements, open problems and the roadmap: [docs/FINDINGS.md](docs/FINDINGS.md).
 
 ## Integrated vs stubbed
 
@@ -75,7 +75,7 @@ Details, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md). What 
 | Claude receipt extraction | **Integrated, optional.** Used when `ANTHROPIC_API_KEY` is set; otherwise a rule-based parser reads text receipts and the text layer of digital PDFs (pdf.js). The deterministic receipt checks run on that text, or on the model's verbatim transcript for photos. See the note under Known limitations. |
 | tUSDC | Classic Stellar asset plus its SAC, issued by our deployment so anyone can use the faucet. Circle's testnet USDC is not used. |
 | Hosting | **Vercel** (static web app, one Node function, two crons) with **Turso** (libSQL) storage. Locally the same API runs as a Node server on `node:sqlite`. See [AGENTS.md](AGENTS.md#hosting-on-vercel). |
-| Employee savings (SIP), lending, yield | **Not integrated.** `GET /api/modules` documents each interface. No partner protocol is called; the employee page lists them under "What's planned". The design for trading, lending, tokenized stocks and an adjustable SIP is a plan, not code. |
+| Employee savings (SIP), lending, yield | **Not integrated.** `GET /api/modules` documents each interface. No partner protocol is called; the employee page lists them under "What's planned". The design for trading, lending, tokenized stocks and an adjustable SIP is a plan, not code: [docs/INVESTING-PLAN.md](docs/INVESTING-PLAN.md), [docs/SIP-SPEC.md](docs/SIP-SPEC.md). |
 
 ## Deployed contracts (Stellar testnet)
 
@@ -127,7 +127,6 @@ Run of 17 Dec 2026: 27 transactions in 234 s.
 
 - Testnet only; Ledgerline's own code is not audited, and the v0.8.0 proofs are not yet zero-knowledge (see Privacy above). Demo accounts keep their Stellar key in the browser's `localStorage` so one browser can play every role.
 - **Wallets** connect through the Stellar Wallets Kit's modules (Freighter/Varial, xBull extension, Hana, LOBSTR, Klever, OneKey, Bitget). Ledgerline needs a wallet that signs transactions and SEP-53 messages, because each person's confidential keys come from a message signature (the SDK's signer root). The code verifies every such signature, requires two identical signatures before the keys are registered, and afterwards requires the keys to match the ones registered on chain. The full flow (sign-in, company creation, registration, wrap) was tested with a development wallet that answers like a SEP-53 extension; no third-party wallet extension has been run against it yet. Albedo, Rabet, Ledger, Trezor and HOT are not offered: their modules cannot sign messages, only reach testnet unreliably, or use a popup that the cross-origin isolation needed by the in-browser prover blocks.
-- On the live site, a workspace whose background operator setup fails shows the error on its Overview page, but there is no retry button yet; create a new workspace.
 - The public RPC keeps events for about 7 days, which bounds the auditor view.
 - Holders are G-accounts. Passkey smart accounts were not attempted.
 - Claude extraction has unit tests with a stubbed client: schema normalisation, the non-USD confidence cap, and refusal fallback. It was not run against the live API during development, because no API key was available there. The rule-based path is what the demo and `pnpm judge` exercise.
@@ -141,7 +140,7 @@ packages/core     wallet, workspace helpers, policy engine, audit chain (shared)
 contracts/        AuditAnchor and SealedPay (Rust), and prebuilt wasm for all contracts
 scripts/          judge.ts, sealed-pay.ts, deploy-testnet.ts
 deployments/      canonical testnet deployment and evidence run
-docs/             ARCHITECTURE.md, SECURITY.md, DEMO.md, AI-AGENTS.md
+docs/             ARCHITECTURE.md, SECURITY.md, DEMO.md, AI-AGENTS.md, INVESTING-PLAN.md, SIP-SPEC.md
 ```
 
 Third-party code: OpenZeppelin `stellar-contracts` (MIT) and `stellar-confidential-token-sdk` (MIT), both used as pinned dependencies.

@@ -99,8 +99,8 @@ export function QuickDemo() {
     <section className="surface mt-6 rounded-[14px] p-5" aria-labelledby="quick-demo-h">
       <h2 id="quick-demo-h" className="text-[15px] font-medium text-ink">Set up a test company for me</h2>
       <p className="mt-1 text-[13px] leading-snug text-ink-soft">
-        One click, about 2 minutes. Builds a test company on Stellar testnet with three demo people (an owner, an employee and an auditor), adds test dollars and
-        pays the employee once, privately. Then you're signed in as the owner. Every step is a real testnet transaction.
+        One click, about 2 minutes. Builds a test company on Stellar testnet with three demo people (an owner, an employee and an auditor), adds test dollars,
+        pays the employee once, privately, and sets an expense allowance. Then you're signed in as the owner. Every step is a real testnet transaction.
       </p>
 
       {phase === "idle" && (
@@ -150,7 +150,7 @@ export function QuickDemo() {
 
       {phase === "done" && result && (
         <div className="mt-4 space-y-3">
-          <Notice tone="ok">{companyName ?? "Your test company"} is ready: 1,000 test dollars went into the treasury and Ana's first pay of 250 was sent privately.</Notice>
+          <Notice tone="ok">{companyName ?? "Your test company"} is ready: 1,000 test dollars went into the treasury, Ana's first pay of 250 was sent privately, and 100 is set aside so approved expenses pay themselves.</Notice>
           <p className="text-[13px] leading-snug text-ink-soft">
             You'll be Olivia, the owner. Switch to Ana or Avery any time with <span className="font-medium text-ink">Acting as</span> in the sidebar to see the same
             payment as the employee and the auditor. <Link to="/docs" className={linkCls}>How it works</Link> explains what you see, in plain or technical words; to

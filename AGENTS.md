@@ -45,6 +45,7 @@ None are required. None hold secrets that ship with the repo.
 | `ANCHOR_EVERY_MS` | `300000` (5 min) | How often the audit-log head is anchored on chain (only when it changed). |
 | `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) | unset | Enables Claude receipt extraction (`claude-opus-5-5`). Without it, a rule-based parser reads text receipts. |
 | `LEDGERLINE_AI` | unset | `off` forces the rule-based parser; `on` uses Claude with credentials from an `ant auth login` profile. |
+| `AI_DAILY_TOKEN_CAP` | `200000` | Claude tokens (input + output) each workspace may use per UTC day; past it the rule-based parser reads receipts. `0` stops all Claude calls. |
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | unset | Use a Turso (libSQL) database instead of the SQLite file. Set on Vercel by the Turso integration. |
 | `LEDGERLINE_DEPLOYMENT`, `LEDGERLINE_DEPLOYER_SECRET`, `LEDGERLINE_ISSUER_SECRET` | unset | The deployment JSON and its two admin keys, instead of `.local/` or `.secrets/`. All three or none. Hosted instance only. |
 | `CRON_SECRET` | unset | Bearer token Vercel sends to the cron routes. Required on Vercel. |

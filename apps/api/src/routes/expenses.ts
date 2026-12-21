@@ -24,6 +24,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { billedToMatches, describeEdits, evaluateExpense, formatAmount, parseAmount, vendorKey, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
+import { aiMeter } from "../ai-usage.ts";
 import { appendAudit } from "../audit.ts";
 import { payeeFor, pinPayee } from "../approvals.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
@@ -31,6 +32,7 @@ import { withLock } from "../chain.ts";
 import { decAmount, decrypt, encAmount } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { CATEGORIES, extractReceipt, type Extraction } from "../extract.ts";
+import { LIMITS, rateLimit } from "../ratelimit.ts";
 import { sealedAccount, sealedChain, sealedClaim, type SealedClaimRow } from "../sealed-service.ts";
 import { background, body, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
 import { getWorkspace, operatorWallet, ownerAddress, publicKeyOf, verifyTx, type WorkspaceRow } from "../workspace-service.ts";
@@ -83,7 +85,7 @@ expenseRoutes.put("/workspaces/:ws/expense-policies/:category", requireUser, req
 
 // ----- extraction -----------------------------------------------------------------
 
-expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, requireMember(), async (c) => {
+expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, rateLimit(LIMITS.extract, "user"), requireMember(), async (c) => {
   const db = c.get("db");
   const form = await c.req.formData();
   const file = form.get("file");
@@ -96,7 +98,8 @@ expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, requireMembe
   if (!f && !text) throw new HTTPException(400, { message: "upload a receipt file or paste its text" });
   const sha256 = createHash("sha256").update(f ? f.bytes : Buffer.from(text!, "utf8")).digest("hex");
   const duplicate = !!db.prepare("SELECT 1 FROM expenses WHERE workspace_id = ? AND file_sha256 = ? AND status != 'rejected'").get(c.req.param("ws"), sha256);
-  const extraction = await extractReceipt(f, text);
+  // Claude calls are logged per workspace and stop at its daily token budget (ai-usage.ts).
+  const extraction = await extractReceipt(f, text, { meter: aiMeter(db, c.req.param("ws")) });
   const uploadId = newId("upl");
   db.prepare("INSERT INTO uploads (id, workspace_id, user_id, file_name, mime, sha256, extraction_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
     uploadId,
@@ -135,7 +138,7 @@ function findSimilarClaim(db: DB, wsId: string, userId: string, vendor: string, 
   return hit ? { submittedOn: hit.created_at.slice(0, 10), sameEmployee: hit.employee_user_id === userId, rejectedByReviewer: hit.status === "rejected" } : null;
 }
 
-expenseRoutes.post("/workspaces/:ws/expenses", requireUser, requireMember("owner", "manager", "employee"), async (c) => {
+expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.submit, "user"), requireMember("owner", "manager", "employee"), async (c) => {
   const db = c.get("db");
   const wsId = c.req.param("ws");
   const user = c.get("user");

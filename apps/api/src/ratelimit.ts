@@ -1,0 +1,94 @@
+/**
+ * Per-IP and per-user rate limits, kept in the database: Vercel functions keep no memory
+ * between calls, and several instances share one Turso database. Each limit is a fixed window
+ * (calls per N minutes) counted by one atomic upsert, the same pattern as the faucet's per-IP
+ * hour (routes/chain.ts). IPs and user ids are stored only as keyed hashes.
+ *
+ * The numbers are loose on purpose: they stop scripts, not people. One browser running the
+ * one-click "Set up a test company for me" flow makes 3 sign-ins, 1 workspace draft and
+ * 1 workspace; the public live test on /proof signs nobody in; `pnpm judge` never calls the API.
+ */
+import { createHmac } from "node:crypto";
+import type { Context, MiddlewareHandler } from "hono";
+import { HTTPException } from "hono/http-exception";
+import type { AppEnv } from "./auth.ts";
+import type { DB } from "./db.ts";
+
+export interface Limit {
+  /** Names the counter, e.g. "auth.challenge"; separate scopes never share a count. */
+  scope: string;
+  limit: number;
+  windowMs: number;
+}
+
+const MIN = 60_000;
+
+/**
+ * The limits in force. Why each number leaves room for the demo flows:
+ * - Sign-in (per IP): the quick demo signs in 3 people (at most 6 with its one re-sign-in on an
+ *   expired token). 60 per 10 minutes covers a judging room on one network running it ten times over.
+ * - Receipt reading and claim submission (per user): one person filing a stack of receipts by hand
+ *   does a few a minute; 30 per 10 minutes is ~180 an hour, and the AI spend cap bounds the cost on top.
+ * - Workspace creation (per user and per IP): a draft funds a fresh account from Friendbot. The
+ *   quick demo makes 1 draft and 1 workspace per run.
+ */
+export const LIMITS = {
+  challenge: { scope: "auth.challenge", limit: 60, windowMs: 10 * MIN },
+  verify: { scope: "auth.verify", limit: 60, windowMs: 10 * MIN },
+  extract: { scope: "expenses.extract", limit: 30, windowMs: 10 * MIN },
+  submit: { scope: "expenses.submit", limit: 30, windowMs: 10 * MIN },
+  draftUser: { scope: "workspaces.draft.user", limit: 10, windowMs: 60 * MIN },
+  draftIp: { scope: "workspaces.draft.ip", limit: 30, windowMs: 60 * MIN },
+  createUser: { scope: "workspaces.create.user", limit: 10, windowMs: 60 * MIN },
+} as const satisfies Record<string, Limit>;
+
+/** The caller's IP: Vercel's x-forwarded-for (first entry) or x-real-ip, else the socket address (local server). */
+export function clientIp(c: Context): string {
+  const xff = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
+  if (xff) return xff;
+  const real = c.req.header("x-real-ip")?.trim();
+  if (real) return real;
+  const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
+  return env?.incoming?.socket?.remoteAddress ?? "unknown";
+}
+
+/** A keyed hash of the IP, so no table holds a raw address (the faucet's table uses this too). */
+export function hashIp(ip: string): string {
+  return createHmac("sha256", process.env.LEDGERLINE_DATA_KEY || "ledgerline-faucet-ip-v1").update(ip).digest("hex");
+}
+
+/** The stored key for a limit: a keyed hash of the IP or user id, never the value itself. */
+export const limitKey = (kind: "ip" | "user", value: string) => (kind === "ip" ? hashIp(value) : hashIp(`user:${value}`));
+
+/**
+ * Take one call from `key`'s count in the current window, atomically (safe across instances).
+ * Returns when the next window opens if the key is at its limit.
+ */
+export function takeSlot(db: DB, l: Limit, keyHash: string, at = Date.now()): { ok: true } | { ok: false; retryAt: number } {
+  const window = Math.floor(at / l.windowMs) * l.windowMs;
+  const r = db
+    .prepare(
+      "INSERT INTO rate_windows (scope, key_hash, window_start, calls) VALUES (?, ?, ?, 1) ON CONFLICT (scope, key_hash, window_start) DO UPDATE SET calls = calls + 1 WHERE rate_windows.calls < ?",
+    )
+    .run(l.scope, keyHash, window, l.limit);
+  // Past windows are useless; drop this scope's while we're here.
+  db.prepare("DELETE FROM rate_windows WHERE scope = ? AND window_start < ?").run(l.scope, window - l.windowMs);
+  return Number(r.changes) > 0 ? { ok: true } : { ok: false, retryAt: window + l.windowMs };
+}
+
+/**
+ * Middleware: refuse with 429 once the caller is over `l`. `by: "user"` must come after requireUser.
+ * The count is taken before the handler runs, so refused and failing calls count too.
+ */
+export function rateLimit(l: Limit, by: "ip" | "user"): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const key = by === "ip" ? limitKey("ip", clientIp(c)) : limitKey("user", c.get("user").id);
+    const slot = takeSlot(c.get("db"), l, key);
+    if (!slot.ok) {
+      const mins = Math.max(1, Math.ceil((slot.retryAt - Date.now()) / MIN));
+      c.header("Retry-After", String(mins * 60));
+      throw new HTTPException(429, { message: `Too many requests, try again in ${mins} minute${mins === 1 ? "" : "s"}.` });
+    }
+    await next();
+  };
+}

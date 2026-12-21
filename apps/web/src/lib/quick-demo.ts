@@ -60,6 +60,11 @@ export const QUICK_STEPS = [
     what: "A payroll run with one payslip of 250, signed by Olivia with a proof made in this tab. The chain shows that Olivia paid Ana, not how much.",
   },
   {
+    id: "allowance",
+    label: "Let approved expenses pay themselves",
+    what: "Olivia sets aside 100 test dollars for the expense operator for 30 days, so approved claims are paid without her signing each one. The token contract enforces the cap and the end date.",
+  },
+  {
     id: "auditor",
     label: "Add Avery as the auditor",
     what: "Avery joins with the company's auditor key, so she can decrypt every amount and match it to the books.",
@@ -121,6 +126,8 @@ export const clearQuickState = () => localStorage.removeItem(KEY);
 
 const SALARY = "250";
 const TREASURY = "1000";
+const EXPENSE_ALLOWANCE = "100";
+const LEDGERS_PER_DAY = 17_280; // ~5 s per ledger
 
 /** The API as one demo person, with their own token (never the app's session). Re-signs in once on 401. */
 async function as<T>(id: DemoIdentity, path: string, body?: unknown, method?: string): Promise<T> {
@@ -377,7 +384,23 @@ export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ own
     throw last;
   });
 
-  // 8. The auditor: an auditor invite; the key travels as on the invite link (#k=), straight into Avery's storage here.
+  // 8. The expense allowance, as on Treasury > Operator allowances. The operators are set up in the
+  // background after Create company, so wait for them; a finished earlier run without this step gets it on resume.
+  await step("allowance", async (tx) => {
+    let info = ws;
+    for (let i = 0; i < 30 && info.operatorsStatus !== "ready"; i++) {
+      if (info.operatorsStatus.startsWith("failed"))
+        throw new Error("The company's operators couldn't be set up, so the expense allowance can't be granted. Open the company's Overview to try the operator setup again.");
+      await sleep(3000);
+      info = await as<WorkspaceInfo>(owner, `/api/workspaces/${wsId}`);
+    }
+    if (info.operatorsStatus !== "ready") throw new Error("The expense operator is still being set up. Wait a few seconds and choose Retry.");
+    if (await ownerWallet.delegation(info.expenseOperator)) return "already granted";
+    const latest = await ownerWallet.client.latestLedger();
+    tx("Expense allowance", await ownerWallet.setSpender(info.expenseOperator, parseAmount(EXPENSE_ALLOWANCE), latest + 30 * LEDGERS_PER_DAY));
+  });
+
+  // 9. The auditor: an auditor invite; the key travels as on the invite link (#k=), straight into Avery's storage here.
   await step("auditor", async () => {
     st.auditorInvite ??= (await as<{ code: string }>(owner, `/api/workspaces/${wsId}/invites`, { role: "auditor", label: avery.name })).code;
     save();

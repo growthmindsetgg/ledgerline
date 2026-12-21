@@ -385,7 +385,7 @@ function Start() {
             <>
               You need either a Stellar wallet set to Testnet, or nothing at all: a <b>demo account</b> creates a test key in your browser, and the guided demo
               walks you through every role in one browser. In a hurry? <b>Set up a test company for me</b> on the demo page builds a funded test company with
-              an owner, an employee and an auditor, and pays the employee once, in about two minutes.
+              an owner, an employee and an auditor, pays the employee once and sets an expense allowance, in about two minutes.
             </>
           }
           tech={
@@ -653,7 +653,7 @@ function Privacy() {
               <a className="underline" href="https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md" target="_blank" rel="noreferrer">
                 package README
               </a>
-              ). Zero-knowledge verification is in progress at Nethermind; adopting it changes the prover and verifier dependency, not the circuits.
+              ). Nethermind's verifier now supports zero-knowledge proofs, but OpenZeppelin's token does not use it yet.
             </>
           }
         />

@@ -3,10 +3,12 @@
  * database or the chain: the invoice check is a dry run of the specimen suite
  * (scripts/test-invoices) against the real extractor and policy engine, with
  * the AI switched off: PDFs are read from their text layer, photos read nothing.
+ * The AI usage route reads today's Claude token count and call log (counts only).
  */
 import { Hono } from "hono";
 import type { AppEnv } from "../auth.ts";
 import { requireMember, requireUser } from "../auth.ts";
+import { usageToday } from "../ai-usage.ts";
 import { extractReceipt } from "../extract.ts";
 import { textPdf } from "../pdf.ts";
 import { runSuite, specimenText } from "../../../../scripts/test-invoices/evaluate.ts";
@@ -57,3 +59,9 @@ adminRoutes.post("/workspaces/:ws/admin/invoice-check", requireUser, requireMemb
     })),
   });
 });
+
+/**
+ * Today's (UTC) Claude usage for this workspace: tokens used against AI_DAILY_TOKEN_CAP, calls by
+ * outcome (ok, refused, error, fallback = skipped by the cap), and the day's calls. No receipt content.
+ */
+adminRoutes.get("/workspaces/:ws/admin/ai-usage", requireUser, requireMember("owner"), (c) => c.json(usageToday(c.get("db"), c.req.param("ws"))));
