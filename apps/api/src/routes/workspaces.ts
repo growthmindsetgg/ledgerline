@@ -23,6 +23,7 @@ import { now, tx } from "../db.ts";
 import { background, body, membersWithRole, newId, notify } from "../util.ts";
 import {
   agentSigner,
+  claimOperatorRetry,
   contractsOf,
   getWorkspace,
   ownerAddress,
@@ -130,6 +131,24 @@ workspaceRoutes.post("/workspaces", requireUser, async (c) => {
   });
   background(setupOperators(db, id));
   return c.json({ id });
+});
+
+/**
+ * Run the background operator setup again after it failed. Only a failed setup can be retried:
+ * 409 while it is still running or once it is done. The steps skip whatever is already on chain.
+ */
+workspaceRoutes.post("/workspaces/:ws/operators/retry", requireUser, requireMember("owner"), (c) => {
+  const db = c.get("db");
+  const ws = getWorkspace(db, c.req.param("ws"));
+  if (!claimOperatorRetry(db, ws.id)) {
+    const current = getWorkspace(db, ws.id).operators_status;
+    throw new HTTPException(409, {
+      message: current === "ready" ? "the payment operators are already set up" : "the payment operators are still being set up; wait for it to finish",
+    });
+  }
+  appendAudit(db, ws.id, actorOf(c), "workspace.operators_retried", ws.id, { previous: ws.operators_status.slice(0, 200) });
+  background(setupOperators(db, ws.id));
+  return c.json({ operatorsStatus: "pending" });
 });
 
 function seedDefaultPolicies(db: import("../db.ts").DB, wsId: string) {

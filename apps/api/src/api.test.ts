@@ -801,3 +801,68 @@ test("faucet route: refuses with 429 and a clear message once the caller's IP is
   });
   assert.equal(res2.status, 429);
 });
+
+const { setOperatorSetupSteps } = await import("./workspace-service.ts");
+
+test("operator setup retry: owner-only, only after a failure, back to running, then ready (chain steps stubbed)", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_ops_retry");
+  const code = ((await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "manager" } })).json()) as { code: string }).code;
+  const mgr = await signIn(Keypair.random(), "Manager");
+  await call(`/api/invites/${code}/accept`, { token: mgr.token, method: "POST" });
+  const status = () => (db.prepare("SELECT operators_status AS s FROM workspaces WHERE id = ?").get(ws) as { s: string }).s;
+  const setStatus = (s: string) => db.prepare("UPDATE workspaces SET operators_status = ? WHERE id = ?").run(s, ws);
+  const retry = (token: string) => call(`/api/workspaces/${ws}/operators/retry`, { token, method: "POST" });
+
+  // The stub holds each run open until released, so the running state can be observed.
+  let runs = 0;
+  let release: (err?: Error) => void = () => {};
+  setOperatorSetupSteps(async (row) => {
+    assert.equal(row.id, ws);
+    runs++;
+    await new Promise<void>((res, rej) => (release = (err) => (err ? rej(err) : res())));
+  });
+  try {
+    // Still running (the default after creation) or already set up: nothing to retry.
+    assert.equal(status(), "pending");
+    assert.equal((await retry(owner.token)).status, 409);
+    setStatus("ready");
+    const ready = await retry(owner.token);
+    assert.equal(ready.status, 409);
+    assert.match(((await ready.json()) as { error: string }).error, /already set up/);
+
+    setStatus("failed: friendbot 502: bad gateway");
+    // Only the owner may retry.
+    assert.equal((await retry(mgr.token)).status, 403);
+    assert.equal(status(), "failed: friendbot 502: bad gateway");
+
+    const ok = await retry(owner.token);
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { operatorsStatus: "pending" });
+    assert.equal(status(), "pending");
+    // A second click while it runs starts nothing.
+    const again = await retry(owner.token);
+    assert.equal(again.status, 409);
+    assert.match(((await again.json()) as { error: string }).error, /still being set up/);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(runs, 1);
+
+    release();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(status(), "ready");
+
+    // A retry that fails again records the new reason, and can be retried once more.
+    setStatus("failed: earlier");
+    assert.equal((await retry(owner.token)).status, 200);
+    await new Promise((r) => setTimeout(r, 10));
+    release(new Error("rpc timeout"));
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(status(), "failed: rpc timeout");
+    assert.equal(runs, 2);
+    // Each retry is in the audit log, and the chain still verifies.
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE workspace_id = ? AND body_json LIKE '%workspace.operators_retried%'").get(ws) as { n: number }).n, 2);
+    assert.equal(verifyAudit(db, ws).ok, true);
+  } finally {
+    setOperatorSetupSteps(null);
+  }
+});

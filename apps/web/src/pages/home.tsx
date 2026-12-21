@@ -5,13 +5,14 @@ import { formatAmount, type Balances } from "@ledgerline/core";
 import { CategoryBar, StackedBars, monthShort, useCountUp } from "../components/charts";
 import { useGuided } from "../components/guide-mode";
 import { SetupProgress, useSetupTasks } from "../components/setup-checklist";
-import { Amount, FigureText, Info, LockIcon, PageHeader, Scramble, buttonCls, fmtDayMonth } from "../components/ui";
+import { Amount, Button, FigureText, Info, LockIcon, PageHeader, Scramble, buttonCls, fmtDayMonth, useAction } from "../components/ui";
+import { ApiError, api } from "../lib/api";
 import { useSession, type WorkspaceInfo } from "../lib/session";
 import { useBalances } from "./money";
 import { useSummary, type Summary } from "./reports";
 
 type Tone = "warn" | "alert" | "neutral";
-interface Need { key: string; text: string; meta?: string; to?: string; tone: Tone }
+interface Need { key: string; text: string; meta?: string; to?: string; tone: Tone; action?: ReactNode; error?: string | null }
 
 const cardCls = "surface rounded-[14px] p-5 min-[1600px]:p-6";
 
@@ -22,6 +23,7 @@ export function Home() {
   const setup = useSetupTasks({ balances });
   // During the guided demo the guide is the one progress tracker, so the setup bar stays hidden.
   const guided = useGuided();
+  const operators = useOperatorSetup();
   if (!workspace || !user) return null;
   const role = workspace.me.role;
   const needsSetup = role !== "auditor" && workspace.me.onchain_status !== "registered";
@@ -33,12 +35,27 @@ export function Home() {
   const needs: Need[] = [];
   if (role === "owner" && workspace.operatorsStatus !== "ready") {
     const failed = workspace.operatorsStatus.startsWith("failed");
-    needs.push({
-      key: "operators",
-      tone: failed ? "alert" : "neutral",
-      text: workspace.operatorsStatus === "pending" ? "Setting up payment operators" : `Payment operators: ${workspace.operatorsStatus}`,
-      meta: workspace.operatorsStatus === "pending" ? "About a minute" : undefined,
-    });
+    needs.push(
+      failed
+        ? {
+            key: "operators",
+            tone: "alert",
+            text: "Payment operators could not be set up",
+            meta: workspace.operatorsStatus.replace(/^failed:\s*/, "") || undefined,
+            action: (
+              <Button variant="quiet" size="sm" busy={operators.busy} onClick={() => void operators.run()}>
+                Try again
+              </Button>
+            ),
+            error: operators.error,
+          }
+        : {
+            key: "operators",
+            tone: "neutral",
+            text: workspace.operatorsStatus === "pending" ? "Setting up payment operators" : `Payment operators: ${workspace.operatorsStatus}`,
+            meta: workspace.operatorsStatus === "pending" ? "About a minute" : undefined,
+          },
+    );
   }
   if (needsSetup && role !== "owner") needs.push({ key: "setup", tone: "warn", text: "Set up your private wallet", to: "/setup" });
   if ((role === "owner" || role === "manager") && summary && summary.expensesPendingCount > 0)
@@ -147,6 +164,32 @@ export function Home() {
       </div>
     </div>
   );
+}
+
+/**
+ * The owner's retry for a failed background operator setup. While setup runs, the workspace is
+ * re-read every few seconds so Overview moves on to ready (or the new error) without a reload.
+ */
+function useOperatorSetup() {
+  const { workspace, refresh } = useSession();
+  const running = workspace?.me.role === "owner" && workspace.operatorsStatus === "pending";
+  useEffect(() => {
+    if (!running) return;
+    const h = setInterval(() => {
+      if (document.visibilityState === "visible") void refresh().catch(() => {});
+    }, 4000);
+    return () => clearInterval(h);
+  }, [running, refresh]);
+  return useAction(async () => {
+    if (!workspace) return;
+    try {
+      await api(`/api/workspaces/${workspace.id}/operators/retry`, { method: "POST" });
+    } catch (e) {
+      // Already running or already set up (another tab, or a second click): show where it is now.
+      if (!(e instanceof ApiError && e.status === 409)) throw e;
+    }
+    await refresh();
+  });
 }
 
 function CardHead({ id, title, meta, info, icon, action }: { id: string; title: string; meta?: ReactNode; info?: ReactNode; icon?: ReactNode; action?: ReactNode }) {
@@ -319,8 +362,10 @@ function NeedsYou({ needs, loading, setupFirst }: { needs: Need[]; loading: bool
                 <span className={`size-1.5 shrink-0 rounded-full ${DOT[n.tone]}`} aria-hidden />
                 <span className="min-w-0 flex-1">
                   <span className={`block text-sm ${n.tone === "alert" ? "text-alert" : "text-ink"}`}>{n.text}</span>
-                  {n.meta ? <span className="block text-xs text-ink-faint">{n.meta}</span> : null}
+                  {n.meta ? <span className="block text-xs break-words text-ink-faint">{n.meta}</span> : null}
+                  {n.error ? <span role="alert" className="mt-1 block text-xs text-alert">{n.error}</span> : null}
                 </span>
+                {n.action ? <span className="shrink-0">{n.action}</span> : null}
                 {n.to ? <ChevronRight className="size-4 shrink-0 text-ink-faint transition-colors group-hover:text-ink" aria-hidden /> : null}
               </>
             );
