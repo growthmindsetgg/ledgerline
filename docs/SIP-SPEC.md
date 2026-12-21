@@ -79,10 +79,10 @@ Plus unit tests for rounding, very small amounts and step-up at its ceiling.
 
 **What the rules cannot stop:** if both feeds are wrong in the same way, the buy happens at a bad price. The loss is limited to one period's amount per plan. This is why the two feeds must not share a source.
 
-## Decisions for growth
+## Decisions (21 December 2026)
 
-1. Venue: mock or Soroswap testnet? A mock is quicker and fully controlled; Soroswap is more convincing to judges.
-2. Limits: suggested starting points are 1% for feed disagreement, 10 minutes for freshness and 1% for slippage. These are judgement calls, not measured. Real stock feeds stop at weekends, so freshness will need market hours.
-3. Weekly and monthly only, or any period? Calendar months are not a fixed number of seconds. Every 4 weeks is simplest.
+1. **Venue: Soroswap testnet**, through its router, on pools Ledgerline creates and funds with the test assets and tUSDC. Judges see a real venue. A small mock venue exists only in the tests, for the "venue lies about the output" attack, deployed with its own SIP contract instance (the venue is fixed per instance).
+2. **Limits:** feeds may disagree by at most **1%**; a price older than **10 minutes** is stale; default slippage is **1%**, adjustable per plan, with a hard ceiling of **3%** (`max_slippage_bps <= 300`) in the contract. The test assets' feeds are updated by our keeper around the clock, so there are no market hours on testnet. A real stock feed would need market-hours handling before mainnet.
+3. **Periods: weekly, every 2 weeks and every 4 weeks**, as fixed seconds (604,800, 1,209,600 and 2,419,200). The screens say "every 4 weeks", never "monthly".
 
 Get legal advice before this touches real money. See the legal section of the [plan](INVESTING-PLAN.md#legal-check-before-real-money).
