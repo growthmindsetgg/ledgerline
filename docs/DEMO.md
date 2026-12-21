@@ -4,7 +4,7 @@ About 10 minutes on Stellar testnet. Open the demo at https://ledgerline-stellar
 
 Proofs are made in the browser tab. A registration proof takes about 10 seconds and a payment about 15; the whole wallet setup takes under a minute.
 
-**Two-minute version:** on /demo choose **Set up a test company for me**. It runs the same calls as the steps below with three demo people (Olivia the owner, Ana the employee, Avery the auditor): it creates the company, funds the treasury with 1,000 test dollars, sets up Ana and pays her 250 privately. Then **Open Test company · … as Olivia**, grant the expense operator an allowance (section 2, step 3: the one setup step left) and continue from section 4, or switch to Avery and open **Audit** to see the payment decrypted. To watch the money flow without any account, open **On-chain proof** (/proof) and choose **Run a live test on Stellar testnet**.
+**Two-minute version:** on /demo choose **Set up a test company for me**. It runs the same calls as the steps below with three demo people (Olivia the owner, Ana the employee, Avery the auditor): it creates the company, funds the treasury with 1,000 test dollars, sets up Ana, pays her 250 privately and sets aside a 100 tUSDC expense allowance for 30 days. Then **Open Test company · … as Olivia** and continue from section 4, or switch to Avery and open **Audit** to see the payment decrypted. To watch the money flow without any account, open **On-chain proof** (/proof) and choose **Run a live test on Stellar testnet**.
 
 ## 1. Owner: create the company (2 min)
 
