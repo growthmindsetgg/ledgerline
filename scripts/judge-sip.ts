@@ -277,6 +277,11 @@ async function main() {
     record({ step: `${who.label} tries to raise Ravi's amount to 400 tUSDC`, expected: "Refused: not signed by the employee", result: `${result}; amount is still ${sipUnits(still)}`, pass: refused && still === 25n * UNIT, tx: hash });
   }
 
+  // Tidy up: stop Ana's plans on the app's SIP, so the live keeper does not keep buying for throwaway accounts.
+  for (const id of [p1.id, p3.id]) {
+    await invoke(S.sip, "cancel", [u64(id)], ana.secret).catch((e) => console.warn(`  could not stop plan ${id}: ${String((e as Error).message).slice(0, 80)}`));
+  }
+
   const seconds = Math.round((Date.now() - t0) / 1000);
   const failed = rows.filter((r) => !r.pass);
   const out = {
