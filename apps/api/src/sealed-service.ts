@@ -2,9 +2,11 @@
  * The server's part in SealedPay (contracts/sealed-pay).
  *
  * The server deploys the contract and holds its confidential keys, so it can
- * build payments. It cannot approve a claim, change one, or point the
- * allowance anywhere else: the owner's browser checks the deployed code before
- * trusting it, and the contract checks every payment.
+ * build payments. It cannot approve a claim, change a filed and signed one, or
+ * point the allowance anywhere else: browsers check the deployed code before
+ * every signature, and the contract checks every payment. It could still offer
+ * a different claim or approver; the approver's and owner's full-address
+ * checks in the browser (apps/web/src/lib/sealed.ts) are there to catch that.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";

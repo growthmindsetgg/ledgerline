@@ -552,7 +552,7 @@ function Expenses() {
           </li>
           <li>
             <Box title="A person checks it" tone="warn">
-              <Say plain="Something needs a human eye. A manager or the owner approves or rejects it, with a reason." tech="needs_approval → review queue; approve re-checks limits (409 if over)." />
+              <Say plain="Something needs a human eye. A manager or the owner approves or rejects it, with a reason." tech="needs_approval → review queue; approve re-checks limits (409 if over). With sealed claims on, the SealedPay contract (not audited) pays it only after the approver signs on chain; once filed and signed, the server can't change its amount or payee, and the approver's browser shows the full payee address and checks it is the owner-approved wallet." />
             </Box>
           </li>
           <li>
