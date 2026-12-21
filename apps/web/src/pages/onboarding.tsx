@@ -492,7 +492,7 @@ export function CreateWorkspace() {
     <div className="max-w-xl">
       <PageHeader
         title="Create a company"
-        lede={`You become its owner. One run sets up the company and your private balance on Stellar testnet, about a minute; keep this tab open until it finishes.${wallet ? " Your wallet asks you to approve up to five times. Once the company is saved, choose Sign with your wallet to unlock your private balance; the rest runs by itself." : ""}`}
+        lede={`You become its owner. One run sets up the company and your private balance on Stellar testnet, about a minute; keep this tab open until it finishes.${wallet ? " Your wallet asks you to approve up to five times. Once the company is saved, it asks you to sign the same message twice to unlock your private balance; the rest runs by itself." : ""}`}
         help="Creating a company gives it its own private dollar token on Stellar testnet (a confidential tUSDC token with an allowlist of approved people), then sets up your own private balance on it. Balances and payment amounts on it are encrypted; only the holder and the company's auditor can read them."
       />
       <form

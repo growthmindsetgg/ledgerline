@@ -721,13 +721,28 @@ function Updates({ workspaceId }: { workspaceId: string }) {
 /**
  * A connected-wallet person needs one wallet signature per company before any
  * page that uses their confidential balance. Auditors only use the auditor key.
+ *
+ * The keys are derived from a signature over a message bound to the company's token, so it can
+ * only be asked once the token exists, and they live in memory only, so a reload asks again.
+ * Right after Create a company (the run carried on to /setup, also after reloading that page) the
+ * owner has already started setup, so the wallet is asked straight away. Everywhere else, and when
+ * that request is declined, the button asks.
  */
 function WalletGate({ children }: { children: React.ReactNode }) {
   const { identity, workspace, walletLocked, unlockWallet } = useSession();
-  const { pathname } = useLocation();
+  const { pathname, state } = useLocation();
   const unlock = useAction(() => unlockWallet());
   // Reading the docs uses no balance, so it never asks for a signature.
-  if (!walletLocked || !identity || !workspace || workspace.me.role === "auditor" || pathname === "/docs") return <>{children}</>;
+  const gated = walletLocked && !!identity && !!workspace && workspace.me.role !== "auditor" && pathname !== "/docs";
+  const carriedFor = (state as { setup?: { wsId?: string } } | null)?.setup?.wsId;
+  const asked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!gated || !workspace || carriedFor !== workspace.id || asked.current === workspace.id) return;
+    asked.current = workspace.id;
+    void unlock.run();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gated, carriedFor, workspace?.id]);
+  if (!gated || !workspace) return <>{children}</>;
   const registered = workspace.me.onchain_status === "registered";
   return (
     <div className="max-w-xl">
@@ -739,7 +754,11 @@ function WalletGate({ children }: { children: React.ReactNode }) {
           {registered ? "" : " This first time your wallet is asked twice, to check it signs consistently before the keys are registered on chain."}
         </Info>
       </h1>
-      <p className="mt-1 text-sm text-ink-soft">{registered ? "Approve one message in your wallet." : "Approve the same message twice in your wallet."}</p>
+      <p className="mt-1 text-sm text-ink-soft">
+        {registered
+          ? "Approve one message in your wallet. Your keys for this company come from that signature and stay only in this tab, so it is asked again after a reload."
+          : "Approve the same message twice in your wallet. Your keys for this company come from that signature, and the second one checks that your wallet signs it the same way every time."}
+      </p>
       <Button className="mt-6 min-h-11" busy={unlock.busy} onClick={() => unlock.run()}>Sign with your wallet</Button>
       {unlock.error && <div className="mt-4"><Notice tone="error">{unlock.error}</Notice></div>}
     </div>
