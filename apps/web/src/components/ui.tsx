@@ -543,7 +543,7 @@ export function useAction<A extends unknown[], R>(fn: (...a: A) => Promise<R>) {
 /** Turn chain and API errors into a sentence that says what to do. */
 /** SealedPay contract errors (contracts/sealed-pay/src/lib.rs). */
 const SEALED_ERRORS: Record<string, string> = {
-  4003: "Your wallet isn't an approver on the sealed-claims contract yet. The owner can add it on the Treasury page.",
+  4003: "Your wallet isn't an approver on the sealed-claims contract yet. The owner can add it on the Treasury page (Update approvers), once your wallet is approved on the Team page.",
   4004: "You can't approve your own claim. The contract refused it.",
   4005: "The sealed amount changed since you opened this claim. Nothing was approved.",
   4006: "This claim was already decided on chain. Reload the page to see where it stands.",

@@ -103,7 +103,9 @@ export async function checkClaimForApproval(
   const [s, team] = await Promise.all([api<{ contract: string; claimId: string; blinding: string; payee: string }>(`${claimPath(ws.id, e.id)}/sealed?for=approve`), teamOf(ws.id)]);
   await checkSealedContract(wallet, ws, s.contract);
   const claimant = team.find((m) => m.user_id === e.employee_user_id);
-  const approved = claimant?.approved_address;
+  // The owner's wallet is approved by setting it up; companies from before wallet approvals have no row for it.
+  // Its address was just checked on chain as the contract's owner, so it stands in for the approval.
+  const approved = claimant?.approved_address ?? (claimant?.role === "owner" && claimant.stellar_address === ws.ownerAddress ? ws.ownerAddress : null);
   if (!approved)
     throw new Error(`The owner hasn't approved ${e.employee_name}'s wallet, so this browser can't check where the claim pays. Nothing was signed. The owner can approve it on the Team page.`);
   const claim = await readSealedClaim(wallet.client, s.contract, s.claimId);
