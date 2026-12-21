@@ -22,6 +22,25 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 - Turn the AI off entirely with `LEDGERLINE_AI=off`; the rule parser takes over. The live demo runs without Claude.
 - Uploads are capped at 8 MB.
 
+**AI spend cap**
+- Each company gets a daily budget of Claude tokens (input + output, counted from `response.usage`, per UTC day): `AI_DAILY_TOKEN_CAP`, default 200,000, roughly 40 to 100 receipts depending on image size. Code: `apps/api/src/ai-usage.ts`.
+- Past the budget, Claude is not called. The rule parser reads the receipt (typed text and digital PDFs; a photo comes back empty for the employee to fill in), the extraction carries `fallback: "daily_cap"` and a note saying why, and the claim records `rules` as its source. Low confidence or edited fields still send it to a person.
+- The budget is checked before each call, so it is a soft cap: calls already running when it is reached finish, and can pass it by their own size. `AI_DAILY_TOKEN_CAP=0` stops every Claude call.
+
+**Rate limits**
+- Counted in the database (Vercel keeps no memory between calls), per fixed window, keyed by a keyed hash of the IP or user id, never the value itself. Code: `apps/api/src/ratelimit.ts`. Over the limit the API answers 429 with `Retry-After` and "Too many requests, try again in N minutes."
+
+| Route | Key | Limit |
+|---|---|---|
+| Sign-in challenge, sign-in verify (counted separately) | IP | 60 each per 10 minutes |
+| Read a receipt (`POST /expenses/extract`) | user | 30 per 10 minutes |
+| Submit a claim (`POST /expenses`) | user | 30 per 10 minutes |
+| Workspace draft (funds a fresh account from Friendbot) | IP and user | 30 per hour per IP, 10 per hour per user |
+| Create a workspace | user | 10 per hour |
+| Test-dollar faucet | IP | 30 per hour |
+
+- Why these numbers: the one-click "Set up a test company for me" flow signs in 3 people and makes 1 draft and 1 workspace, so a room of judges on one network can run it ten times in 10 minutes. The public live test on `/proof` signs nobody in and only uses the faucet, and `pnpm judge` does not call the API. The API test suite, which runs from one address, uses about 35 sign-ins.
+
 **Approval requirements**
 - Hard limits reject outright and cannot be approved in the app: over the per-claim maximum, over the monthly maximum, duplicate receipt, non-positive amount.
 - Soft failures need an owner or manager: no receipt file where required, date older than 90 days or in the future, low confidence, no policy for the category, or at or above the auto-approve amount.
@@ -37,14 +56,18 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 
 **Logging**
 - Every approval, payment, policy change, invite, schedule change and offboarding goes into a hash-chained audit log; the log head is anchored on Stellar. Each payment records which actor paid and the transaction hash.
-- Each claim stores whether its fields came from Claude or the rules, whether the employee edited them, the confidence and every policy check with its result. The model name is not stored.
+- Each claim stores whether its fields came from Claude or the rules, whether the employee edited them, the confidence and every policy check with its result.
+- AI usage log: every Claude call writes a row (table `ai_usage`) with the company, time, model, input and output tokens, latency and outcome: `ok`, `refused` (the model declined; the rules read it), `error` (the call failed; the rules read it) or `fallback` (skipped by the daily cap). It never holds receipt content, file names, vendors or amounts. Without Claude credentials no call is made and nothing is logged. The owner reads the day's usage at `GET /api/workspaces/:ws/admin/ai-usage`: tokens used against the cap, calls by outcome, and the day's calls.
 
 ## Gaps to close before production
 
-These are not built yet:
-1. **Rate limits.** Only the faucet is limited (30 calls an hour per IP). Other routes have no per-user or per-IP limit. Add one at the edge and per route, tighter on claim submission and sign-in.
-2. **AI spend cap.** There is no per-company budget for Claude calls. Count tokens per workspace per day from `response.usage` and stop calling Claude (fall back to the rule parser) past a set amount.
-3. **AI usage log.** Claude calls are not logged with token counts, latency or model name. Log them per workspace, without receipt content.
+Done:
+1. **Rate limits.** Per IP on sign-in (60 per 10 minutes each for challenge and verify), per user on receipt reading and claim submission (30 per 10 minutes each), per user and IP on workspace creation (10 per hour per user, drafts also 30 per hour per IP), and the faucet (30 per hour per IP). See "Rate limits" above. Still worth adding in production: a limit at the edge (Vercel Firewall or a WAF) in front of these, since the per-route counts cost a database write each.
+2. **AI spend cap.** `AI_DAILY_TOKEN_CAP` tokens per company per UTC day (default 200,000); past it the rule parser takes over. See "AI spend cap" above.
+3. **AI usage log.** One `ai_usage` row per Claude call with model, tokens, latency and outcome, no receipt content; the owner reads it at `GET /api/workspaces/:ws/admin/ai-usage`.
+
+Not built yet:
+
 4. **Alerts.** Email and Telegram alerts are built (docs/ALERTS.md), never with amounts. Failed payroll and expense payments alert. Not yet alerted: an allowance nearly used up, or a spike in auto-approvals.
 5. **Key custody.** Operator keys are encrypted with one server data key. In production, move them to a KMS or HSM and rotate them.
 
@@ -61,4 +84,4 @@ These are not built yet:
 **Monitoring**
 - Weekly: the owner or auditor reviews auto-approved claims and the audit log, and the auditor reconciles decrypted payments to the books (the Audit page does this).
 - Continuous: alerts from the list above, and a check that the anchored log head matches the server's log.
-- Kill switches, in order of reach: revoke an operator's allowance (stops all its payments at once, on chain); set the category threshold to 0 (stops auto-approval); set `LEDGERLINE_AI=off` (stops all model calls).
+- Kill switches, in order of reach: revoke an operator's allowance (stops all its payments at once, on chain); set the category threshold to 0 (stops auto-approval); set `LEDGERLINE_AI=off` or `AI_DAILY_TOKEN_CAP=0` (stops all model calls).

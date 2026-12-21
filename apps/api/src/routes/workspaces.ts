@@ -20,6 +20,7 @@ import { actorOf, issueChallenge, requireMember, requireUser, verifyChallenge, t
 import { chainContext, withLock } from "../chain.ts";
 import { decrypt, encrypt } from "../crypto.ts";
 import { now, tx } from "../db.ts";
+import { LIMITS, rateLimit } from "../ratelimit.ts";
 import { background, body, membersWithRole, newId, notify } from "../util.ts";
 import {
   agentSigner,
@@ -37,12 +38,13 @@ const address = z.string().regex(/^G[A-Z2-7]{55}$/, "invalid Stellar address");
 
 // ----- auth -----------------------------------------------------------------
 
-workspaceRoutes.post("/auth/challenge", async (c) => {
+// Per-IP limits on sign-in (ratelimit.ts): each new key that signs in creates a user row.
+workspaceRoutes.post("/auth/challenge", rateLimit(LIMITS.challenge, "ip"), async (c) => {
   const { address: a } = await body(c, z.object({ address }));
   return c.json(issueChallenge(c.get("db"), a));
 });
 
-workspaceRoutes.post("/auth/verify", async (c) => {
+workspaceRoutes.post("/auth/verify", rateLimit(LIMITS.verify, "ip"), async (c) => {
   const b = await body(c, z.object({ address, signature: z.string().min(80), displayName: z.string().max(60).optional() }));
   return c.json(verifyChallenge(c.get("db"), b.address, b.signature, b.displayName));
 });
@@ -61,7 +63,8 @@ workspaceRoutes.get("/me", requireUser, (c) => {
 
 // ----- workspace creation ---------------------------------------------------
 
-workspaceRoutes.post("/workspaces/draft", requireUser, async (c) => {
+// A draft funds a fresh account from Friendbot: limited per IP and per user.
+workspaceRoutes.post("/workspaces/draft", rateLimit(LIMITS.draftIp, "ip"), requireUser, rateLimit(LIMITS.draftUser, "user"), async (c) => {
   const db = c.get("db");
   const keys = { agent: Keypair.random(), payroll: Keypair.random(), expense: Keypair.random() };
   // The agent signs allowlist changes and anchors, so it needs XLM before the token exists.
@@ -78,7 +81,7 @@ workspaceRoutes.post("/workspaces/draft", requireUser, async (c) => {
   });
 });
 
-workspaceRoutes.post("/workspaces", requireUser, async (c) => {
+workspaceRoutes.post("/workspaces", requireUser, rateLimit(LIMITS.createUser, "user"), async (c) => {
   const db = c.get("db");
   const user = c.get("user");
   const b = await body(

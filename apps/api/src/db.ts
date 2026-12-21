@@ -256,6 +256,31 @@ CREATE TABLE IF NOT EXISTS faucet_ip_windows (
   calls INTEGER NOT NULL,
   PRIMARY KEY (ip_hash, window_start)
 );
+
+-- Rate limits for sign-in, receipt reading, claims and workspace creation (ratelimit.ts): calls per key per
+-- fixed window. The key is a keyed hash of the IP or user id, never the value itself.
+CREATE TABLE IF NOT EXISTS rate_windows (
+  scope TEXT NOT NULL,
+  key_hash TEXT NOT NULL,
+  window_start INTEGER NOT NULL,
+  calls INTEGER NOT NULL,
+  PRIMARY KEY (scope, key_hash, window_start)
+);
+
+-- One row per Claude receipt call, or per call skipped by the daily token cap (ai-usage.ts).
+-- Counts only: never receipt content, file names, vendors or amounts.
+CREATE TABLE IF NOT EXISTS ai_usage (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  workspace_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  model TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL,
+  output_tokens INTEGER NOT NULL,
+  latency_ms INTEGER NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('ok','refused','error','fallback'))
+);
+CREATE INDEX IF NOT EXISTS ai_usage_workspace_day ON ai_usage (workspace_id, day);
 `;
 
 /** The subset of node:sqlite's API the app uses; also implemented over a remote libSQL (Turso) database. */
