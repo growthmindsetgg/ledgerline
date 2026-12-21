@@ -1,0 +1,172 @@
+{
+  "network": "testnet",
+  "deployedAt": "2026-12-21T05:29:43.041Z",
+  "appDeployment": "hosted",
+  "underlying": {
+    "asset": "tUSDC:GDSJ3LIMHNW3Q2QGCSU4FKAFF7NVRIMS6LEDO53YAVSKK6AZLA7TGIT3",
+    "contractId": "CCCBTIU27BGCAB6YNNE6IQACVF2N6DCQDUXLAOMIZQTRZZSGTDNXYWKN"
+  },
+  "sip": "CB4CQPTHWV5RWL2MVSXFFBLPUJ4PVLPQCUNBLJN2I5M3DHZQQFGIEKVZ",
+  "venue": {
+    "kind": "soroswap",
+    "router": "CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD",
+    "factory": "CDP3HMUH6SMS3S7NPGNDJLULCOXXEPSHY4JKUKMBNQMATHDHWXRRJTBY",
+    "source": "https://raw.githubusercontent.com/soroswap/core/main/public/testnet.contracts.json"
+  },
+  "feeds": {
+    "a": {
+      "id": "CABJSBWSIO5AGTW6YMALXYYNFVL4BPQQWNTAH6ZUMWWCF7OX3VBJV3C6",
+      "updater": "GC3LNZFKF66LLRKFJH5H6WUOHKME6IVPK64D5YYGPX32XPVGV6I5EPP5"
+    },
+    "b": {
+      "id": "CBKTU3AOMSABD2GRKGD63JKHR6HTMY44IR5ZY2J2QT4KENORUO6CWGYS",
+      "updater": "GB7RAKYLBSXS4UDHSZBNV73RLELIKVIUT3ZYJAHQVLZ3M62AXI4RUB5F"
+    }
+  },
+  "assets": [
+    {
+      "code": "tGOLDTEST",
+      "issuer": "GD4PWBRCCJUZPUY25LEXSCX4PMUD7NVT2KHPQCSXZQAPLO6UE64ID4A7",
+      "contractId": "CAXIZXEHFIKMSPOFOV5V23SZQ26ERLUXXU4WDQFSKRSCLFRFDA2SSRTH",
+      "name": "Test gold",
+      "basePrice": "80",
+      "decimals": 7
+    },
+    {
+      "code": "tSILVERTEST",
+      "issuer": "GD4PWBRCCJUZPUY25LEXSCX4PMUD7NVT2KHPQCSXZQAPLO6UE64ID4A7",
+      "contractId": "CASHAZFGH2JXO3VGMEHF642XQISKKVLSSQ7DKBLZ2X3Y2OQTFVKM75OA",
+      "name": "Test silver",
+      "basePrice": "2.5",
+      "decimals": 7
+    },
+    {
+      "code": "tSTOCKTEST",
+      "issuer": "GD4PWBRCCJUZPUY25LEXSCX4PMUD7NVT2KHPQCSXZQAPLO6UE64ID4A7",
+      "contractId": "CDI5VNV2YUP2QBTKUP5PSYM5FKPP6CFVTB2FLF6P2UGOUYFKKVH2SFJH",
+      "name": "Test stock (made-up company)",
+      "basePrice": "25",
+      "decimals": 7
+    }
+  ],
+  "pools": [
+    {
+      "asset": "tGOLDTEST",
+      "pair": "CDD64CTHJLC6RCM2KPFYVAYYTSMSSMVUO37LKTZJPLQD4XQPABLC5V6B"
+    },
+    {
+      "asset": "tSILVERTEST",
+      "pair": "CAPMB4XVCUWT2XMKF44JOVBAUHLLNBZFPGO7A2CBFGTDENARTJ2KAGHM"
+    },
+    {
+      "asset": "tSTOCKTEST",
+      "pair": "CCU2DZVGI4352VIROWMQQT5BF4MPCFJA2B7223D6AZJ4HSGS2OFILAE4"
+    }
+  ],
+  "keeper": "GDGMYPPBYHLICDGYF4I2LXU3HJ4OSQAJVD2F7LS6S2T7K3FHLJM4S2X5",
+  "liquidityProvider": "GATHCXQLON6NIBO44B3FPXY37FF6AJ6JXS7QQLGMZFVIIUD3KDXJETUB",
+  "attack": {
+    "sip": "CAWA52W6IJKWPAZP75BJ5W47OWWT4AYWYOEOB32C25KKUTHTHO2I3TBA",
+    "venue": "CDMODKEICI4JWVENRJAM4WYNLFC2NHNRJRAVHNK3V3RRPNOQNSJJT4WN",
+    "feeds": {
+      "a": "CARU7E2AU6DCOADSGY2AYLDVJA4QRF4P6KMCZZFHLLN7CPP2ALW55PUG",
+      "b": "CDUKRJFSAUOPVROVIN6EWLNNDPSX5YNBCSTQPI2AWZJXO3K2KA2I6OPU"
+    },
+    "asset": "CAXIZXEHFIKMSPOFOV5V23SZQ26ERLUXXU4WDQFSKRSCLFRFDA2SSRTH"
+  },
+  "wasmHashes": {
+    "sip": "8b0ad96b39161c5d406e731eaf009a765bec0385f701ec38e476620e7596fbb4",
+    "sip_mock_feed": "730542a8084538c38a9b2ebea7cf50293cfd6c4e45720f2c7de22e0691d99c11",
+    "sip_mock_venue": "3e5b99698e74659c014607d314f769f08d321f950d09e7e8f421b8d0333853d4"
+  },
+  "txs": [
+    {
+      "label": "tGOLDTEST SAC deploy",
+      "hash": "9b20c76713816581e05b8dca7f17450127e40e2e2cba863d6d56984267e09dc4"
+    },
+    {
+      "label": "tSILVERTEST SAC deploy",
+      "hash": "4bb25ee27451e7fa2a9fb1c55b2858f775cbe47bab36d5136dcb5c3894773523"
+    },
+    {
+      "label": "tSTOCKTEST SAC deploy",
+      "hash": "536ab114fb79386642d2e3521f5089783be1dfa0fb90b749006ce1ce843c5982"
+    },
+    {
+      "label": "liquidity account trustlines",
+      "hash": "ba8e5471a2f54a8b14813c4e8b8dd80c3b2eced97608ce9aaf631d752a1f2e99"
+    },
+    {
+      "label": "issue test assets to the liquidity account",
+      "hash": "7a0238a918c55e35cec4d15868bdc0215629ac63522b114f76ddd06cdfd84049"
+    },
+    {
+      "label": "pay 1200000 tUSDC to the liquidity account",
+      "hash": "e44f3302f90c9388a76ec00bd2bb5f60b7adc3795fd9d6dc6265262b93924c13"
+    },
+    {
+      "label": "upload sip",
+      "hash": "bf10735a374b60447181cd5e69c8671b2a6a7d17926775a90082791ce59837c5"
+    },
+    {
+      "label": "upload sip_mock_feed",
+      "hash": "7ab04d5019ab5989c25020058606e359f30be6460f1f5ff750557bf437111e7a"
+    },
+    {
+      "label": "upload sip_mock_venue",
+      "hash": "7fb574d8ee73bec6e62d2b7d89e424ad17e393470949bb1b75bc60406d4b0081"
+    },
+    {
+      "label": "create feed A CABJSBWSIO5AGTW6YMALXYYNFVL4BPQQWNTAH6ZUMWWCF7OX3VBJV3C6",
+      "hash": "55ce55990f15221c1ea07fcc50e5a63aa3b253979bbad0db878c1e80796a5e1d"
+    },
+    {
+      "label": "create feed B CBKTU3AOMSABD2GRKGD63JKHR6HTMY44IR5ZY2J2QT4KENORUO6CWGYS",
+      "hash": "1e737ff2f09e5b1bd2831e8d99c992136c1b750f64d600192cdecb8314ccf618"
+    },
+    {
+      "label": "feed A: first simulated prices",
+      "hash": "1127b82e54dfc38a4d192acc5bdcb976306ee6e4134919b3a579d584a2b0f24e"
+    },
+    {
+      "label": "feed B: first simulated prices",
+      "hash": "051f9f1a0771adc31e0531832bbcc1c9a1921f56568eb027b3da3903984a7889"
+    },
+    {
+      "label": "Soroswap pool tUSDC/tGOLDTEST: 400000 tUSDC + 5000.0000000 tGOLDTEST",
+      "hash": "a86bba7076a9971b6788de542863ff9a2e4fac03903ad30f2a1fc6c2edfc61f0"
+    },
+    {
+      "label": "Soroswap pool tUSDC/tSILVERTEST: 400000 tUSDC + 160000.0000000 tSILVERTEST",
+      "hash": "ba2ac7d310c2cc30982dd624ba448ea78101be2d757fe5797231d57d8be219d5"
+    },
+    {
+      "label": "Soroswap pool tUSDC/tSTOCKTEST: 400000 tUSDC + 16000.0000000 tSTOCKTEST",
+      "hash": "270c190d2dee82ecd885855948c73e8f92eac2b25c04354fe74aa729044fe721"
+    },
+    {
+      "label": "create SIP (Soroswap venue) CB4CQPTHWV5RWL2MVSXFFBLPUJ4PVLPQCUNBLJN2I5M3DHZQQFGIEKVZ",
+      "hash": "f8ac2cd10fc4bb7b560e24ebfebe25d6c28ef5e433d891f0b4cbef9ea311bcba"
+    },
+    {
+      "label": "create attack feed A CARU7E2AU6DCOADSGY2AYLDVJA4QRF4P6KMCZZFHLLN7CPP2ALW55PUG",
+      "hash": "a02a376b9df469717c50d4c97468877ef3d781a5bc927c0d046da90e6c49369c"
+    },
+    {
+      "label": "create attack feed B CDUKRJFSAUOPVROVIN6EWLNNDPSX5YNBCSTQPI2AWZJXO3K2KA2I6OPU",
+      "hash": "beffc8809ad66f22ceb8653a3d31bada4beb344193d4e1c6492329c92ccc0420"
+    },
+    {
+      "label": "create mock venue (test only) CDMODKEICI4JWVENRJAM4WYNLFC2NHNRJRAVHNK3V3RRPNOQNSJJT4WN",
+      "hash": "cc1556f08a89b04c39c84503e43e1693c85b75fea023a16da672eecef74ea85f"
+    },
+    {
+      "label": "mint 10,000 tGOLDTEST to the mock venue",
+      "hash": "962ca5ad8233b04f3f98092a80fe0e4546ff3657ffc0845ca4869130debba461"
+    },
+    {
+      "label": "create SIP attack instance (mock venue) CAWA52W6IJKWPAZP75BJ5W47OWWT4AYWYOEOB32C25KKUTHTHO2I3TBA",
+      "hash": "6fa961fb57bd7fbc7bf01e24f13c5b12554f1e4e8c9375db8c56868b5ee9b041"
+    }
+  ]
+}
