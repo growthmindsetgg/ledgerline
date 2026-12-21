@@ -1,6 +1,6 @@
 # Technical findings and roadmap
 
-Researched and measured between 17 and 21 December 2026. **Built** and **planned** are kept apart below. The trading, SIP and lending plan is a separate document in its own pull request.
+Researched and measured between 17 and 21 December 2026. **Built** and **planned** are kept apart below. The trading, SIP and lending plan is a separate document, [INVESTING-PLAN.md](INVESTING-PLAN.md).
 
 ## 1. What we stand on, and who made it
 
@@ -56,9 +56,9 @@ Prior work to read: [ACAN](https://github.com/phoenix-2203/acan) (confidential v
 | # | Work | Why | State |
 | --- | --- | --- | --- |
 | 1 | Reviewed expenses through SealedPay | Once filed and signed, a hacked server cannot change a claim's amount or payee (substituting a claim or approver is left to the full-address checks; contract not audited) | Built, in [#1](https://github.com/growthmindsetgg/ledgerline/pull/1) |
-| 2 | Adjustable SIP on test assets | Employees invest from their pay | Planned. Owner: growth |
+| 2 | Adjustable SIP on test assets | Employees invest from their pay | Built: contract, Soroswap testnet buys, keeper and Invest screen; live on the hosted site. Spec: [SIP-SPEC.md](SIP-SPEC.md) |
 | 3 | Payroll through SealedPay | A hacked server can still spend the payroll allowance on any allowlisted account | Planned |
-| 4 | CI on every pull request | Nothing runs the tests automatically today | Planned |
+| 4 | CI on every pull request | Typecheck, unit tests and contract tests run on each pull request and push to main | Built: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). Testnet runs (`pnpm judge*`) stay manual |
 | 5 | Event archive | Public RPC keeps about 7 days, which limits the auditor view | Planned |
 | 6 | Encrypt salaries and claims in the browser | The server can read them today (ARCHITECTURE, D5) | Planned |
 | 7 | Confidential x402 vendor channel | Section 4 | Design only |

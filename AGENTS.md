@@ -36,6 +36,8 @@ pnpm judge:sealed   # SealedPay on testnet with real proofs, and 8 attacks it mu
 pnpm judge:sip      # the SIP on testnet: one Soroswap buy and every refusal in docs/SIP-SPEC.md
 ```
 
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `pnpm typecheck`, `pnpm test` and `cargo test --workspace` on every pull request and on pushes to `main`. The testnet runs are not in CI: they need network time and funded accounts, so run them by hand.
+
 ## Environment variables
 
 None are required. None hold secrets that ship with the repo.
