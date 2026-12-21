@@ -866,3 +866,27 @@ test("operator setup retry: owner-only, only after a failure, back to running, t
     setOperatorSetupSteps(null);
   }
 });
+
+test("operator setup retry: a run left at pending for over 10 minutes shows as failed and can be retried", async () => {
+  const { operatorStatusOf, getWorkspace } = await import("./workspace-service.ts");
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_ops_stale");
+  const shown = () => operatorStatusOf(db, getWorkspace(db, ws));
+  db.prepare("UPDATE workspaces SET operators_status = 'pending', created_at = ? WHERE id = ?").run(new Date().toISOString(), ws);
+  assert.equal(shown(), "pending");
+  db.prepare("UPDATE workspaces SET created_at = ? WHERE id = ?").run(new Date(Date.now() - 11 * 60_000).toISOString(), ws);
+  assert.match(shown(), /^failed: setup stopped/);
+  setOperatorSetupSteps(async () => {});
+  try {
+    const r = await call(`/api/workspaces/${ws}/operators/retry`, { token: owner.token, method: "POST" });
+    assert.equal(r.status, 200);
+    await new Promise((res) => setTimeout(res, 10));
+    assert.equal(shown(), "ready");
+    // After a retry, its own start time counts: a fresh pending run is not stale.
+    db.prepare("UPDATE workspaces SET operators_status = 'pending' WHERE id = ?").run(ws);
+    assert.equal(shown(), "pending");
+    assert.equal((await call(`/api/workspaces/${ws}/operators/retry`, { token: owner.token, method: "POST" })).status, 409);
+  } finally {
+    setOperatorSetupSteps(null);
+  }
+});

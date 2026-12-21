@@ -173,5 +173,24 @@ export async function setupOperators(db: DB, wsId: string): Promise<void> {
  */
 export function claimOperatorRetry(db: DB, wsId: string): boolean {
   const r = db.prepare("UPDATE workspaces SET operators_status = 'pending' WHERE id = ? AND operators_status LIKE 'failed%'").run(wsId);
-  return Number(r.changes) > 0;
+  if (Number(r.changes) > 0) return true;
+  // A run cut off mid-way (a function timeout, a restart) leaves 'pending' for good: once it is stale, it can be retried.
+  return operatorStatusOf(db, getWorkspace(db, wsId)) === STALE_STATUS;
+}
+
+/** How long a setup may stay 'pending' before it counts as stopped. A normal run takes about a minute. */
+const OPERATOR_SETUP_STALE_MS = 10 * 60_000;
+const STALE_STATUS = "failed: setup stopped before it finished";
+
+/**
+ * The status to show: the stored one, except that a 'pending' run started more than 10 minutes ago
+ * (at creation, or at the last retry) is reported as failed, so the owner gets the Try again button.
+ */
+export function operatorStatusOf(db: DB, ws: WorkspaceRow): string {
+  if (ws.operators_status !== "pending") return ws.operators_status;
+  const retry = db
+    .prepare("SELECT body_json FROM audit_events WHERE workspace_id = ? AND body_json LIKE '%workspace.operators_retried%' ORDER BY seq DESC LIMIT 1")
+    .get(ws.id) as { body_json: string } | undefined;
+  const startedAt = retry ? (JSON.parse(retry.body_json) as { at: string }).at : ws.created_at;
+  return Date.now() - Date.parse(startedAt) > OPERATOR_SETUP_STALE_MS ? STALE_STATUS : "pending";
 }

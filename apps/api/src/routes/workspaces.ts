@@ -24,6 +24,7 @@ import { background, body, membersWithRole, newId, notify } from "../util.ts";
 import {
   agentSigner,
   claimOperatorRetry,
+  operatorStatusOf,
   contractsOf,
   getWorkspace,
   ownerAddress,
@@ -184,7 +185,7 @@ workspaceRoutes.get("/workspaces/:ws", requireUser, requireMember(), async (c) =
     agent: publicKeyOf(ws.agent_secret_enc),
     payrollOperator: publicKeyOf(ws.payroll_operator_secret_enc),
     expenseOperator: publicKeyOf(ws.expense_operator_secret_enc),
-    operatorsStatus: ws.operators_status,
+    operatorsStatus: operatorStatusOf(db, ws),
     nextPayrollAt: ws.next_payroll_at,
     payrollAuto: !!ws.payroll_auto,
     me: { ...c.get("member"), wallet_approved: walletApproved(db, ws.id, c.get("member"), c.get("user").stellar_address) },
