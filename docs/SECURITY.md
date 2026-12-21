@@ -47,7 +47,7 @@ On the canonical testnet deployment the deployer key has not been burned, becaus
 
 ## Known gaps
 
-- **Proofs are not yet zero-knowledge.** OpenZeppelin's confidential token v0.8.0 verifier accepts only the non-zk UltraHonk flavour, so OpenZeppelin does not guarantee that proofs keep balances and amounts private ([package README, "Zero-knowledge setting"](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md)). Zero-knowledge verification is in progress at Nethermind. Treat amount privacy as unproven and use test assets only.
+- **Proofs are not yet zero-knowledge.** OpenZeppelin's confidential token v0.8.0 verifier accepts only the non-zk UltraHonk flavour, so OpenZeppelin does not guarantee that proofs keep balances and amounts private ([package README, "Zero-knowledge setting"](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md)). The v0.8.0 audit (finding CR-03) showed how much this can matter: before a fix, public proofs alone could reveal balances and, after about 700 proofs, an account's viewing secret. We use the fixed circuits, but the fix closes that one leak and does not make proofs zero-knowledge. Nethermind's verifier now supports zero-knowledge proofs; OpenZeppelin's token does not use it yet. Details and sources: [FINDINGS.md](FINDINGS.md#2-the-privacy-gap-to-know-about). Treat amount privacy as unproven and use test assets only.
 
 - The SDK does not check on chain that a registered public key matches the derived keys. This is the SDK's documented gap.
 - The public RPC keeps events for about 7 days. Balance state is cached per browser, and the auditor view covers the retained window.

@@ -653,7 +653,7 @@ function Privacy() {
               <a className="underline" href="https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md" target="_blank" rel="noreferrer">
                 package README
               </a>
-              ). Zero-knowledge verification is in progress at Nethermind; adopting it changes the prover and verifier dependency, not the circuits.
+              ). Nethermind's verifier now supports zero-knowledge proofs, but OpenZeppelin's token does not use it yet.
             </>
           }
         />
