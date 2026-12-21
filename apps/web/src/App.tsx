@@ -22,6 +22,7 @@ const EmployeeHome = lazy(() => import("./pages/employee").then((m) => ({ defaul
 const Landing = lazy(() => import("./pages/landing").then((m) => ({ default: m.Landing })));
 const Treasury = lazy(() => import("./pages/money").then((m) => ({ default: m.Treasury })));
 const Wallet = lazy(() => import("./pages/money").then((m) => ({ default: m.Wallet })));
+const Invest = lazy(() => import("./pages/invest").then((m) => ({ default: m.Invest })));
 const CreateWorkspace = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.CreateWorkspace })));
 const Join = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.Join })));
 const JoinWithCode = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.JoinWithCode })));
@@ -50,6 +51,7 @@ const NAV: { to: string; label: string; roles: Role[] }[] = [
   { to: "/expenses", label: "Expenses", roles: ["owner", "manager", "employee", "auditor"] },
   { to: "/people", label: "Team", roles: ["owner", "manager", "employee", "auditor"] },
   { to: "/wallet", label: "My wallet", roles: ["manager", "employee"] },
+  { to: "/invest", label: "Invest", roles: ["manager", "employee"] },
   { to: "/reports", label: "Reports", roles: ["owner", "manager", "auditor"] },
   { to: "/audit", label: "Audit", roles: ["owner", "manager", "auditor"] },
   { to: "/admin", label: "Admin", roles: ["owner"] },
@@ -126,6 +128,7 @@ function WorkspaceRoutes() {
       <Route path="/expenses" element={<RoleRoute path="/expenses"><Expenses /></RoleRoute>} />
       <Route path="/people" element={<RoleRoute path="/people"><People /></RoleRoute>} />
       <Route path="/wallet" element={<RoleRoute path="/wallet"><Wallet /></RoleRoute>} />
+      <Route path="/invest" element={<RoleRoute path="/invest"><Invest /></RoleRoute>} />
       <Route path="/reports" element={<RoleRoute path="/reports"><Reports /></RoleRoute>} />
       <Route path="/audit" element={<RoleRoute path="/audit"><Audit /></RoleRoute>} />
       <Route path="/admin" element={<RoleRoute path="/admin"><Admin /></RoleRoute>} />
@@ -178,7 +181,7 @@ function NoWorkspace() {
 type NavItem = (typeof NAV)[number];
 const GROUPS: { label: string | null; paths: string[] }[] = [
   { label: null, paths: ["/"] },
-  { label: "Money", paths: ["/treasury", "/payroll", "/expenses", "/wallet"] },
+  { label: "Money", paths: ["/treasury", "/payroll", "/expenses", "/wallet", "/invest"] },
   { label: "Company", paths: ["/people"] },
   { label: "Records", paths: ["/reports", "/audit"] },
   { label: "Testing", paths: ["/admin"] },
@@ -341,7 +344,7 @@ function Shell({ children }: { children: React.ReactNode }) {
 function visibleNav(workspace: ReturnType<typeof useSession>["workspace"]): NavItem[] {
   const role = workspace?.me.role;
   if (!role) return [];
-  return NAV.filter((n) => (workspace?.me.status === "offboarding" ? ["/", "/wallet"].includes(n.to) : n.roles.includes(role)));
+  return NAV.filter((n) => (workspace?.me.status === "offboarding" ? ["/", "/wallet", "/invest"].includes(n.to) : n.roles.includes(role)));
 }
 
 /** The grouped page navigation: full labels in the sidebar and sheet, icons with tooltips in the rail. */

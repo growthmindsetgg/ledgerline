@@ -23,6 +23,7 @@ An employee who unwraps a whole salary in one go reveals it. The wallet page say
 - **Server keys:** the agent and two operators per workspace, encrypted at rest with `LEDGERLINE_DATA_KEY` (or a generated `.secrets/data-key`).
   - The agent can add and remove allowlist members and write audit anchors. It cannot move funds.
   - The operators can spend only what the owner grants with `set_spender`, until expiry. Revoking ends that at once. The contract refuses replays (3506), revoked allowances (3504) and expired ones (3505); `pnpm judge` shows the first two on chain.
+- **SIP keys:** the keeper (holds only XLM; can call `execute`, which does nothing unless a plan is due and every check passes) and two feed updaters with separate keys, so one stolen key cannot move both feeds. They come from `LEDGERLINE_SIP_*` environment variables on Vercel, or `.local/sip-<name>-secrets.json` locally (gitignored). The test-asset issuer and the pool funder are kept in the same file and are not used by the server.
 - **No secret is committed.** Shared-contract admin keys, the data key and the local database live in `.secrets/`, `.local/` and `data/`, all gitignored.
 - **The live site** keeps its admin keys, data key and cron secret as sensitive Vercel environment variables (not readable back from the dashboard), with a local copy in `.hosted/` (gitignored). Its database is Turso; amounts and server keys in it are encrypted with that data key, as locally.
 
@@ -42,8 +43,15 @@ An employee who unwraps a whole salary in one go reveals it. The wallet page say
 | Company token | admin, config, freeze, clawback | The company owner |
 | Company allowlist | admin: owner; manager: workspace agent | |
 | AuditAnchor | writer per stream, set once at registration | The workspace agent |
+| SIP | none: no admin, no upgrade; venue, feeds, tUSDC and assets fixed at deploy | Each plan's terms: only its owner, by signature |
+| SIP mock feeds | updater (sets the simulated prices) | Feed keys A and B, held by the API |
+| Test assets (`tGOLDTEST`, `tSILVERTEST`, `tSTOCKTEST`) | classic issuer | SIP setup key in `.local/` |
 
 On the canonical testnet deployment the deployer key has not been burned, because this is testnet. Production would move the verifier manager to a multisig or burn it.
+
+## Recurring buys (SIP)
+
+The SIP contract pulls an employee's public tUSDC under a standing allowance they sign (capped, at most about 180 days). It can only buy the asset named in the employee's signed terms, through the router fixed at deploy, and only send it to the same employee; it fails unless the employee received at least `min_out`, worked out from two feeds that must be fresh (10 minutes) and agree within 1%. Nothing may stay in the contract after a run. The employer has no function in it. `pnpm judge:sip` shows each refusal on chain. Remaining risks: if both feed keys are stolen, a buy can happen at whatever price the two feeds agree on (still capped by the plan's maximum price, if the employee set one), losing at most one period's amount per plan each period until the feeds are fixed or the employee pauses; the buys and their amounts are public on Stellar.
 
 ## Known gaps
 

@@ -28,6 +28,7 @@ const SECTIONS = [
   { id: "expenses", title: "Expense claims" },
   { id: "privacy", title: "Who sees what" },
   { id: "audit", title: "Audit trail and reports" },
+  { id: "invest", title: "Recurring buys (Invest)" },
   { id: "testing", title: "Testing tools" },
   { id: "stack", title: "Under the hood" },
   { id: "limits", title: "Limits, plainly" },
@@ -89,6 +90,7 @@ export function Docs({ inApp = false }: { inApp?: boolean }) {
             <Expenses />
             <Privacy />
             <Audit />
+            <Invest />
             <Testing />
             <Stack />
             <Limits />
@@ -713,6 +715,26 @@ function Audit() {
           </li>
         </ol>
       </Figure>
+    </Section>
+  );
+}
+
+function Invest() {
+  return (
+    <Section id="invest" title="Recurring buys (Invest)">
+      <P>
+        <Say
+          plain="Employees and managers can set up a recurring buy: a test asset, an amount of tUSDC, and every 1, 2 or 4 weeks. They can change, skip, pause or stop it at any time, and nobody else can, including the employer. The assets are made up for testing and their prices are simulated. Unlike pay, these buys are public on Stellar: the amount, the asset and the account."
+          tech={
+            <>
+              The SIP contract (no admin, no upgrade) pulls exactly the plan amount with <code>transfer_from</code> under the employee's capped tUSDC allowance, swaps on
+              Soroswap testnet and checks the employee received at least <code>min_out</code>, worked out from two SEP-40 feeds that must agree within 1% and be at most
+              10 minutes old. A keeper holding only XLM calls <code>execute</code> every 2 minutes; it can run a due buy or not run it, nothing else.{" "}
+              <code>pnpm judge:sip</code> shows an honest buy and each refusal on testnet.
+            </>
+          }
+        />
+      </P>
     </Section>
   );
 }

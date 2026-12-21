@@ -1,6 +1,6 @@
 # Build spec: adjustable SIP
 
-**Status: a spec. Nothing here is built.** Owner: growth. Background and the hacks behind these rules: [INVESTING-PLAN.md](INVESTING-PLAN.md).
+**Status: built on testnet (21 December 2026).** Contract `contracts/sip`, setup `pnpm sip:setup`, keeper `/api/cron/sip`, Invest screen `/invest`. `pnpm judge:sip` passed 18 of 18 checks: [deployments/sip-run.json](../deployments/sip-run.json). Test assets and simulated prices only. Owner: growth. Background and the hacks behind these rules: [INVESTING-PLAN.md](INVESTING-PLAN.md).
 
 An employee sets up a recurring buy of a stock or commodity token from their own money, and can change or stop it at any time. Everything runs on testnet with **clearly labelled test assets**, because we found no listed stock tokens or stock price feeds on Stellar.
 
