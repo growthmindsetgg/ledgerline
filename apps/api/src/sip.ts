@@ -1,0 +1,326 @@
+/**
+ * The adjustable SIP keeper (contracts/sip, docs/SIP-SPEC.md).
+ *
+ * Each tick (Vercel cron /api/cron/sip, or an interval in the local server):
+ *  1. moves the two mock price feeds a little, independently, around each test asset's base
+ *     price. These prices are SIMULATED: there is no real market behind the test assets;
+ *  2. finds plans on chain, asks `quote` for each due one and submits `execute` when it passes.
+ * The keeper key holds only XLM. Stolen, it can run a due buy on the employee's own terms, or not.
+ *
+ * `sip_plans` and `sip_runs` are caches for the screens (plan ids, the last skip reason, buy
+ * transaction hashes). The chain is the record: plan terms, status and totals are read from it.
+ * Nothing here writes to the audit log or notifies anyone: the employer sees nothing of a plan.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Keypair, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
+import {
+  SIP_FEED_DECIMALS,
+  TESTNET,
+  feedAssetScVal,
+  planCount,
+  prepareInvoke,
+  readPlan,
+  readQuote,
+  secretSigner,
+  sipArgs,
+  sipErrorCode,
+  sipRead,
+  type SipDeployment,
+  type SipQuote,
+} from "@ledgerline/core";
+import { LOCAL_DIR } from "@ledgerline/core/node";
+import bundled from "../../../deployments/sip-testnet.json" with { type: "json" };
+import { withLock } from "./chain.ts";
+import { now, type DB } from "./db.ts";
+import { errMsg } from "./util.ts";
+
+const net = TESTNET;
+
+/** The SIP deployment that spends `tusdc`: env, then a local one, then the committed (hosted) one. */
+export function sipDeploymentFor(tusdc: string): SipDeployment | null {
+  const candidates: SipDeployment[] = [];
+  const env = process.env.LEDGERLINE_SIP_DEPLOYMENT;
+  if (env) candidates.push(JSON.parse(env) as SipDeployment);
+  if (!process.env.VERCEL) {
+    for (const n of ["local", "canonical", "hosted"]) {
+      const p = join(LOCAL_DIR, `sip-${n}.json`);
+      if (existsSync(p)) candidates.push(JSON.parse(readFileSync(p, "utf8")) as SipDeployment);
+    }
+  }
+  candidates.push(bundled as unknown as SipDeployment);
+  return candidates.find((c) => c.underlying?.contractId === tusdc) ?? null;
+}
+
+export interface KeeperKeys {
+  keeper: string;
+  feedA: string;
+  feedB: string;
+}
+
+/** Keeper and feed-updater secrets: environment variables, or .local/ for local development. Null if absent or not matching. */
+export function keeperKeys(dep: SipDeployment): KeeperKeys | null {
+  let k: Partial<KeeperKeys> = {
+    keeper: process.env.LEDGERLINE_SIP_KEEPER_SECRET,
+    feedA: process.env.LEDGERLINE_SIP_FEED_A_SECRET,
+    feedB: process.env.LEDGERLINE_SIP_FEED_B_SECRET,
+  };
+  if (!k.keeper && !process.env.VERCEL) {
+    const p = join(LOCAL_DIR, `sip-${dep.appDeployment}-secrets.json`);
+    if (existsSync(p)) {
+      const s = JSON.parse(readFileSync(p, "utf8")) as { keeper: string; feedA: string; feedB: string };
+      k = { keeper: s.keeper, feedA: s.feedA, feedB: s.feedB };
+    }
+  }
+  if (!k.keeper || !k.feedA || !k.feedB) return null;
+  const pk = (s: string) => {
+    try {
+      return Keypair.fromSecret(s).publicKey();
+    } catch {
+      return null;
+    }
+  };
+  if (pk(k.keeper) !== dep.keeper || pk(k.feedA) !== dep.feeds.a.updater || pk(k.feedB) !== dep.feeds.b.updater) {
+    console.warn("[sip] keeper or feed secrets do not match the SIP deployment; keeper disabled");
+    return null;
+  }
+  return k as KeeperKeys;
+}
+
+// ----- simulated feed prices ---------------------------------------------------------
+
+const SCALE = 10n ** BigInt(SIP_FEED_DECIMALS);
+/** Each feed stays within 0.3% of the base price, so the two never differ by more than 0.6% (the contract allows 1%). */
+const MAX_DEV_PPM = 3_000;
+const STEP_PPM = 1_000;
+/** Skip a feed that was written less than this long ago (overlapping cron runs). */
+const MIN_UPDATE_GAP_SECS = 60;
+
+export function basePriceUnits(basePrice: string): bigint {
+  const [w, f = ""] = basePrice.split(".");
+  return BigInt(w!) * SCALE + BigInt((f + "0".repeat(SIP_FEED_DECIMALS)).slice(0, SIP_FEED_DECIMALS) || "0");
+}
+
+/** One step of a mean-reverting random walk, kept within MAX_DEV_PPM of `base`. */
+export function nextSimulatedPrice(last: bigint | null, base: bigint, rand: () => number = Math.random): bigint {
+  const lastDev = last && last > 0n ? Number(((last - base) * 1_000_000n) / base) : 0;
+  let dev = Math.round(lastDev * 0.6 + (rand() * 2 - 1) * STEP_PPM);
+  dev = Math.max(-MAX_DEV_PPM, Math.min(MAX_DEV_PPM, dev));
+  return base + (base * BigInt(dev)) / 1_000_000n;
+}
+
+async function lastPrice(feed: string, asset: string): Promise<{ price: bigint; timestamp: number } | null> {
+  const v = scValToNative(await sipRead(feed, "lastprice", [feedAssetScVal(asset)], net)) as { price: bigint; timestamp: bigint } | null;
+  return v ? { price: BigInt(v.price), timestamp: Number(v.timestamp) } : null;
+}
+
+export interface FeedPrice {
+  asset: string;
+  a: { price: string; timestamp: number } | null;
+  b: { price: string; timestamp: number } | null;
+}
+
+/** Both feeds' latest prices for every asset (feed decimals: 14). */
+export async function readPrices(dep: SipDeployment): Promise<FeedPrice[]> {
+  return Promise.all(
+    dep.assets.map(async (a) => {
+      const [pa, pb] = await Promise.all([lastPrice(dep.feeds.a.id, a.contractId), lastPrice(dep.feeds.b.id, a.contractId)]);
+      const fmt = (p: typeof pa) => (p ? { price: p.price.toString(), timestamp: p.timestamp } : null);
+      return { asset: a.contractId, a: fmt(pa), b: fmt(pb) };
+    }),
+  );
+}
+
+async function updateFeed(dep: SipDeployment, feed: string, secret: string): Promise<string | null> {
+  const signer = secretSigner(secret, net);
+  return withLock(signer.publicKey, async () => {
+    const lasts = await Promise.all(dep.assets.map((a) => lastPrice(feed, a.contractId)));
+    const ts = Math.floor(Date.now() / 1000) - 10;
+    if (lasts.every((l) => l && ts - l.timestamp < MIN_UPDATE_GAP_SECS)) return null;
+    const prices = dep.assets.map((a, i) => nextSimulatedPrice(lasts[i]?.price ?? null, basePriceUnits(a.basePrice)));
+    const p = await prepareInvoke(
+      feed,
+      "set_prices",
+      [xdr.ScVal.scvVec(dep.assets.map((a) => feedAssetScVal(a.contractId))), xdr.ScVal.scvVec(prices.map(sipArgs.i128)), sipArgs.u64(ts)],
+      signer,
+      net,
+    );
+    const r = await p.submit();
+    if (!r.ok) throw new Error(`feed update failed on chain (tx ${r.hash})`);
+    return r.hash;
+  });
+}
+
+// ----- plans ---------------------------------------------------------------------------
+
+interface CachedPlan {
+  plan_id: number;
+  owner: string;
+  status: string;
+  next_run_at: number | null;
+}
+
+/** Add plans created since the last tick to the cache. */
+async function syncPlans(db: DB, dep: SipDeployment): Promise<void> {
+  const known = (db.prepare("SELECT COALESCE(MAX(plan_id), 0) AS n FROM sip_plans WHERE sip = ?").get(dep.sip) as { n: number }).n;
+  const count = await planCount(dep.sip, net);
+  for (let id = Number(known) + 1; id <= count && id <= Number(known) + 50; id++) {
+    const p = await readPlan(dep.sip, id, net);
+    db.prepare("INSERT OR IGNORE INTO sip_plans (sip, plan_id, owner, status, checked_at) VALUES (?, ?, ?, ?, ?)").run(dep.sip, id, p.owner, p.status, now());
+  }
+}
+
+/**
+ * When the keeper should next look at a plan, from a fresh quote. The owner can change a plan at any time (edit,
+ * skip, pause, resume), so the Invest screen calls this with what it just read; otherwise a resumed or rescheduled
+ * plan would wait for the keeper's old date.
+ */
+export function rescheduleFromQuote(db: DB, sip: string, planId: number, owner: string, planStatus: string, q: SipQuote): void {
+  const nowSecs = Math.floor(Date.now() / 1000);
+  const status = planStatus === "cancelled" || q.reason === 3 ? "cancelled" : q.reason === 2 ? "paused" : q.reason === 5 ? "ended" : "active";
+  const next = q.ok ? nowSecs : q.reason === 4 || q.reason === 6 || q.reason === 7 ? q.nextRunAt : status === "paused" || status === "ended" ? nowSecs + 3_600 : nowSecs;
+  db.prepare("INSERT OR IGNORE INTO sip_plans (sip, plan_id, owner, status, checked_at) VALUES (?, ?, ?, ?, ?)").run(sip, planId, owner, status, now());
+  db.prepare("UPDATE sip_plans SET status = ?, next_run_at = ? WHERE sip = ? AND plan_id = ?").run(status, next, sip, planId);
+}
+
+/** Cache a buy (from the keeper, or found in the contract's events) for the screens. */
+export function cacheRun(db: DB, sip: string, r: { planId: number; owner: string; period: number; tx: string; amountIn: bigint; amountOut: bigint; at: string }): void {
+  db.prepare(
+    "INSERT OR IGNORE INTO sip_runs (sip, plan_id, owner, period, tx_hash, amount_in, amount_out, ran_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(sip, r.planId, r.owner, r.period, r.tx, r.amountIn.toString(), r.amountOut.toString(), r.at);
+}
+
+export interface TickResult {
+  skipped?: string;
+  feeds?: (string | null)[];
+  checked: number;
+  bought: { planId: number; tx: string }[];
+  errors: string[];
+}
+
+const MAX_PLANS_PER_TICK = 40;
+
+export async function sipTick(db: DB, tusdc: string): Promise<TickResult> {
+  const out: TickResult = { checked: 0, bought: [], errors: [] };
+  const dep = sipDeploymentFor(tusdc);
+  if (!dep) return { ...out, skipped: "no SIP deployment for this tUSDC" };
+  const keys = keeperKeys(dep);
+  if (!keys) return { ...out, skipped: "keeper secrets not configured" };
+
+  // 1. Simulated prices, both feeds at once (separate keys).
+  out.feeds = await Promise.all(
+    [
+      [dep.feeds.a.id, keys.feedA],
+      [dep.feeds.b.id, keys.feedB],
+    ].map(([feed, secret]) =>
+      updateFeed(dep, feed!, secret!).catch((e) => {
+        out.errors.push(`feed: ${errMsg(e)}`);
+        return null;
+      }),
+    ),
+  );
+
+  // 2. Due plans: quote, then execute.
+  try {
+    await syncPlans(db, dep);
+  } catch (e) {
+    out.errors.push(`sync: ${errMsg(e)}`);
+  }
+  const nowSecs = Math.floor(Date.now() / 1000);
+  const due = db
+    // Also any plan not looked at for an hour, in case its owner changed it outside the Invest screen.
+    .prepare(
+      "SELECT plan_id, owner, status, next_run_at FROM sip_plans WHERE sip = ? AND status != 'cancelled' AND (next_run_at IS NULL OR next_run_at <= ? OR checked_at IS NULL OR checked_at < ?) ORDER BY checked_at LIMIT ?",
+    )
+    .all(dep.sip, nowSecs, new Date(Date.now() - 3_600_000).toISOString(), MAX_PLANS_PER_TICK) as unknown as CachedPlan[];
+  const keeper = secretSigner(keys.keeper, net);
+  for (const p of due) {
+    out.checked++;
+    try {
+      const q = await readQuote(dep.sip, p.plan_id, net);
+      let reason = q.reason;
+      const status = q.reason === 3 ? "cancelled" : q.reason === 2 ? "paused" : q.reason === 5 ? "ended" : "active";
+      if (q.ok) {
+        const r = await withLock(keeper.publicKey, async () => {
+          try {
+            const prepared = await prepareInvoke(dep.sip, "execute", [sipArgs.u64(p.plan_id)], keeper, net);
+            return await prepared.submit();
+          } catch (e) {
+            reason = sipErrorCode(e) ?? reason;
+            return null;
+          }
+        });
+        if (r?.ok) {
+          const [spent, got] = scValToNative(r.returnValue!) as [bigint, bigint];
+          cacheRun(db, dep.sip, { planId: p.plan_id, owner: p.owner, period: q.period, tx: r.hash, amountIn: BigInt(spent), amountOut: BigInt(got), at: now() });
+          out.bought.push({ planId: p.plan_id, tx: r.hash });
+          reason = 0;
+        } else if (r && !r.ok) {
+          out.errors.push(`plan ${p.plan_id}: execute failed on chain (tx ${r.hash})`);
+        }
+      }
+      // After a buy, or when waiting for a later period: look again at the next period. Paused or ended (it can
+      // be resumed or extended): hourly. Any other refusal (feeds, allowance, balance): at the next tick.
+      let after: number | null = null;
+      if (reason === 0 && q.ok) after = await readQuote(dep.sip, p.plan_id, net).then((x) => x.nextRunAt, () => null);
+      else if (status === "paused" || status === "ended") after = nowSecs + 3_600;
+      else if (q.reason === 4 || q.reason === 6 || q.reason === 7) after = q.nextRunAt;
+      db.prepare("UPDATE sip_plans SET status = ?, last_reason = ?, next_run_at = ?, checked_at = ? WHERE sip = ? AND plan_id = ?").run(
+        status,
+        reason,
+        after,
+        now(),
+        dep.sip,
+        p.plan_id,
+      );
+    } catch (e) {
+      out.errors.push(`plan ${p.plan_id}: ${errMsg(e)}`);
+    }
+  }
+  if (out.errors.length) console.warn("[sip] tick:", out.errors.join("; "));
+  return out;
+}
+
+export function startSipKeeper(db: DB, tusdc: string, everyMs: number): () => void {
+  const h = setInterval(() => void sipTick(db, tusdc).catch((e) => console.error("[sip]", e)), everyMs);
+  return () => clearInterval(h);
+}
+
+// ----- history from chain events ----------------------------------------------------------
+
+/** How far back each instance has already looked for an owner's buys, so later views only read new ledgers. */
+const scannedTo = new Map<string, number>();
+/** The public RPC reads at most 10,000 ledgers (about 14 hours) per getEvents call. */
+const EVENT_CHUNK = 10_000;
+
+/**
+ * Buys of `owner` found in the contract's events, cached into sip_runs. The keeper caches its own buys as it makes
+ * them; this fills in buys made by any other runner. The first view on an instance reads back about 42 hours
+ * (three calls); later views read only the ledgers since.
+ */
+export async function refreshRunsFromEvents(db: DB, dep: SipDeployment, owner: string): Promise<void> {
+  const server = new rpc.Server(net.rpcUrl);
+  const latest = (await server.getLatestLedger()).sequence;
+  const key = `${dep.sip}:${owner}`;
+  const topic = [xdr.ScVal.scvSymbol("sip_bought").toXDR("base64"), sipArgs.addr(owner).toXDR("base64")];
+  let from = Math.max(1, scannedTo.get(key) ?? latest - 3 * EVENT_CHUNK);
+  for (let calls = 0; from <= latest && calls < 4; calls++) {
+    const to = Math.min(latest, from + EVENT_CHUNK - 1);
+    const res = await server.getEvents({ startLedger: from, endLedger: to + 1, filters: [{ type: "contract", contractIds: [dep.sip], topics: [topic] }], limit: 200 });
+    for (const ev of res.events) {
+      const v = scValToNative(ev.value) as { id: bigint; period: bigint; amount_in: bigint; amount_out: bigint };
+      cacheRun(db, dep.sip, {
+        planId: Number(v.id),
+        owner,
+        period: Number(v.period),
+        tx: ev.txHash,
+        amountIn: BigInt(v.amount_in),
+        amountOut: BigInt(v.amount_out),
+        at: ev.ledgerClosedAt,
+      });
+    }
+    from = to + 1;
+  }
+  // Re-read the last few ledgers next time, in case the newest one was still closing.
+  scannedTo.set(key, Math.max(1, from - 5));
+}

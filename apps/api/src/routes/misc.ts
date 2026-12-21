@@ -152,17 +152,19 @@ miscRoutes.post("/workspaces/:ws/audit/anchor", requireUser, requireMember("owne
 // ----- not-yet-integrated modules ---------------------------------------------------
 
 /**
- * Designed, not integrated. Listed so the UI can show them honestly, with the
- * interface Ledgerline would call. No partner protocol is called today.
+ * Modules beside payroll and expenses, listed so the UI can show them honestly. The SIP runs on
+ * testnet (test assets, simulated prices); the others are designed, not integrated: no partner
+ * protocol is called for them.
  */
 miscRoutes.get("/modules", (c) =>
   c.json([
     {
       key: "sip",
-      name: "Employee savings plans (SIP)",
-      status: "stub",
-      interface: "schedule(employee, amount, cadence, destination) -> planId; contributions are confidential transfers to a savings account the employee controls",
-      note: "Needs an investment destination on Stellar; none is integrated.",
+      name: "Adjustable SIP (recurring buys of test assets)",
+      status: "testnet",
+      interface:
+        "SIP contract (contracts/sip): create(owner, terms) -> id; update(id, terms); skip_next | pause | resume | cancel(id), all signed by the employee; execute(id) by anyone, at most one buy per period; quote(id) -> { ok, reason }. Funded from the employee's public tUSDC through a capped, expiring allowance.",
+      note: "Built on Stellar testnet with test assets (tGOLDTEST, tSILVERTEST, tSTOCKTEST) and simulated prices from two mock SEP-40 feeds; buys go through Soroswap testnet pools Ledgerline funded. Each buy is public. The employer has no function and no view. See docs/SIP-SPEC.md and GET /api/sip/config.",
     },
     {
       key: "lending",

@@ -293,8 +293,11 @@ export async function sacAllowanceEntry(token: string, from: string, spender: st
   const r = await server.getLedgerEntries(key);
   const e = r.entries[0];
   if (!e) return null;
-  const v = scValToNative(e.val.contractData().val()) as { amount: bigint; expiration_ledger: number };
-  return { amount: BigInt(v.amount), expirationLedger: Number(v.expiration_ledger) };
+  // The SAC stores AllowanceValue { amount, live_until_ledger } (checked on testnet, 21 Dec 2026).
+  const v = scValToNative(e.val.contractData().val()) as { amount: bigint; live_until_ledger?: number; expiration_ledger?: number };
+  const until = Number(v.live_until_ledger ?? v.expiration_ledger);
+  if (!Number.isFinite(until)) throw new Error("unexpected allowance entry shape");
+  return { amount: BigInt(v.amount), expirationLedger: until };
 }
 
 export interface PreparedTx {
