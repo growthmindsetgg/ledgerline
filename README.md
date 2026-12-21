@@ -74,7 +74,7 @@ Details, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md). What 
 | Claude receipt extraction | **Integrated, optional.** Used when `ANTHROPIC_API_KEY` is set; otherwise a rule-based parser reads text receipts and the text layer of digital PDFs (pdf.js). The deterministic receipt checks run on that text, or on the model's verbatim transcript for photos. See the note under Known limitations. |
 | tUSDC | Classic Stellar asset plus its SAC, issued by our deployment so anyone can use the faucet. Circle's testnet USDC is not used. |
 | Hosting | **Vercel** (static web app, one Node function, two crons) with **Turso** (libSQL) storage. Locally the same API runs as a Node server on `node:sqlite`. See [AGENTS.md](AGENTS.md#hosting-on-vercel). |
-| Employee savings (SIP), lending, yield | **Not integrated.** `GET /api/modules` documents each interface. No partner protocol is called; the employee page lists them under "What's planned". The design for trading, lending, tokenized stocks and an adjustable SIP is a plan, not code. |
+| Employee savings (SIP), lending, yield | **Not integrated.** `GET /api/modules` documents each interface. No partner protocol is called; the employee page lists them under "What's planned". The design for trading, lending, tokenized stocks and an adjustable SIP is a plan, not code: [docs/INVESTING-PLAN.md](docs/INVESTING-PLAN.md), [docs/SIP-SPEC.md](docs/SIP-SPEC.md). |
 
 ## Deployed contracts (Stellar testnet)
 
@@ -139,7 +139,7 @@ packages/core     wallet, workspace helpers, policy engine, audit chain (shared)
 contracts/        AuditAnchor (Rust) and prebuilt wasm for all contracts
 scripts/          judge.ts, deploy-testnet.ts
 deployments/      canonical testnet deployment and evidence run
-docs/             ARCHITECTURE.md, SECURITY.md, DEMO.md, AI-AGENTS.md
+docs/             ARCHITECTURE.md, SECURITY.md, DEMO.md, AI-AGENTS.md, INVESTING-PLAN.md, SIP-SPEC.md
 ```
 
 Third-party code: OpenZeppelin `stellar-contracts` (MIT) and `stellar-confidential-token-sdk` (MIT), both used as pinned dependencies.
