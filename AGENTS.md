@@ -22,6 +22,8 @@ pnpm dev:api        # http://localhost:8787 (first start on a fresh clone: see b
 pnpm dev:web        # http://localhost:5173, open this one
 ```
 
+**Adjustable SIP.** `pnpm judge:sip` runs one honest buy through Soroswap testnet and each refusal in [docs/SIP-SPEC.md](docs/SIP-SPEC.md) on chain, about 7 minutes, and writes `deployments/sip-run.json` (hosted) or `.local/sip-<name>-run.json`. It needs the SIP keys from `pnpm sip:setup`, which issues the test assets, deploys the feeds and the SIP, and funds the pools for one app deployment (`--deployment hosted|canonical|local`, default hosted). Public ids go to `deployments/sip-testnet.json` (hosted) or `.local/sip-<name>.json`; keys only to `.local/sip-<name>-secrets.json`. Keep that file: without it the feeds cannot be updated and the keeper cannot run.
+
 **First start on a fresh clone.** No admin keys are committed, so the first run of `pnpm judge` or `pnpm dev:api` deploys your own copy of the shared contracts to testnet into `.local/`. It takes one to two minutes. Both commands share that copy, and later runs reuse it. While it deploys, the web app shows "Can't reach the Ledgerline server" until the API prints `listening`.
 
 ## Check it
@@ -29,8 +31,9 @@ pnpm dev:web        # http://localhost:5173, open this one
 ```sh
 pnpm typecheck      # core, api, web, scripts
 pnpm test           # policy engine (13) and API (auth, RBAC, offboarding, audit chain, extraction, leases)
-pnpm test:contracts # AuditAnchor and SealedPay (needs Rust; optional)
+pnpm test:contracts # AuditAnchor, SealedPay and the SIP (needs Rust; optional)
 pnpm judge:sealed   # SealedPay on testnet with real proofs, and 8 attacks it must refuse
+pnpm judge:sip      # the SIP on testnet: one Soroswap buy and every refusal in docs/SIP-SPEC.md
 ```
 
 ## Environment variables
@@ -49,6 +52,9 @@ None are required. None hold secrets that ship with the repo.
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | unset | Use a Turso (libSQL) database instead of the SQLite file. Set on Vercel by the Turso integration. |
 | `LEDGERLINE_DEPLOYMENT`, `LEDGERLINE_DEPLOYER_SECRET`, `LEDGERLINE_ISSUER_SECRET` | unset | The deployment JSON and its two admin keys, instead of `.local/` or `.secrets/`. All three or none. Hosted instance only. |
 | `CRON_SECRET` | unset | Bearer token Vercel sends to the cron routes. Required on Vercel. |
+| `LEDGERLINE_SIP_KEEPER_SECRET`, `LEDGERLINE_SIP_FEED_A_SECRET`, `LEDGERLINE_SIP_FEED_B_SECRET` | `.local/sip-<name>-secrets.json` (not on Vercel) | The SIP keeper (holds only XLM) and the two feed updater keys. All three or none; their public keys must match the SIP deployment. Without them the Invest screen works but no buys run. |
+| `LEDGERLINE_SIP_DEPLOYMENT` | `deployments/sip-testnet.json` or `.local/sip-*.json` | SIP deployment JSON, used only when its tUSDC matches the app's. |
+| `LEDGERLINE_SIP_KEEPER`, `SIP_KEEPER_EVERY_MS` | on, `120000` | `off` stops the local server's SIP keeper; how often it runs. |
 
 ## Hosting on Vercel
 
@@ -70,7 +76,7 @@ How the hosted API differs from `pnpm dev:api` (details in [docs/ARCHITECTURE.md
 - The deployment comes from environment variables and is never deployed on a cold start. Create one with `pnpm deploy:testnet --hosted` (writes `.hosted/`, gitignored), then add its JSON and keys, a fresh `LEDGERLINE_DATA_KEY` and `CRON_SECRET` as sensitive variables with `vercel env add`. Keep `.hosted/`: without the data key the encrypted columns cannot be read.
 - Work for one Stellar account is serialized across instances by leases in the `locks` table, not only in process.
 - Payments and operator setup run after the response through `waitUntil` (`background()` in `apps/api/src/util.ts`).
-- Vercel crons call `/api/cron/payroll` every minute (scheduled runs, plus marking payments abandoned for 20 minutes for review) and `/api/cron/anchor` every 5 minutes.
+- Vercel crons call `/api/cron/payroll` every minute (scheduled runs, plus marking payments abandoned for 20 minutes for review) `/api/cron/anchor` every 5 minutes and `/api/cron/sip` every 2 minutes (updates the two simulated price feeds, then runs due SIP buys; does nothing until the three SIP keys are set).
 
 ## Layout
 
@@ -78,7 +84,8 @@ How the hosted API differs from `pnpm dev:api` (details in [docs/ARCHITECTURE.md
 - `apps/api`: Hono API.
 - `apps/web`: React app.
 - `contracts/audit-anchor`, `contracts/sealed-pay`: Rust contracts. Rebuilding sealed-pay changes its hash: update `contracts/wasm/`, `SHA256SUMS` and `SEALED_PAY_WASM_SHA256` in `packages/core/src/sealed.ts` together.
-- `scripts/`: judge, contract deploy and the Vercel build.
+- `contracts/sip`: the adjustable SIP contract; `contracts/sip-mock-feed` and `contracts/sip-mock-venue` are its test mocks.
+- `scripts/`: judge, SealedPay judge, contract deploy, SIP setup and judge, and the Vercel build.
 - `docs/`: `ARCHITECTURE.md`, `SECURITY.md`, `DEMO.md`.
 
 ## Rules for changes

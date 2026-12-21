@@ -12,9 +12,10 @@ import "./vercel-env.ts";
 import { getRequestListener } from "@hono/node-server";
 import { buildApp } from "./app.ts";
 import { anchorTick } from "./audit.ts";
-import { useLeases } from "./chain.ts";
+import { chainContext, useLeases } from "./chain.ts";
 import { leaseStore, openDb } from "./db.ts";
 import { payrollTick, recoverInterruptedPayments } from "./routes/payroll.ts";
+import { sipTick } from "./sip.ts";
 
 for (const name of ["TURSO_DATABASE_URL", "LEDGERLINE_DATA_KEY", "LEDGERLINE_DEPLOYMENT", "CRON_SECRET"]) {
   if (!process.env[name]) throw new Error(`${name} is not set (see AGENTS.md, "Hosting on Vercel")`);
@@ -38,6 +39,13 @@ const app = buildApp(db, (app) => {
     if (!fromCron(c.req.header("authorization"))) return c.json({ error: "cron only" }, 401);
     await anchorTick(db);
     return c.json({ ok: true });
+  });
+  // Adjustable SIP keeper: simulated feed prices, then quote-and-execute for due plans. Does nothing
+  // (200) until LEDGERLINE_SIP_KEEPER_SECRET and the two feed secrets are set.
+  app.get("/api/cron/sip", async (c) => {
+    if (!fromCron(c.req.header("authorization"))) return c.json({ error: "cron only" }, 401);
+    const ctx = await chainContext();
+    return c.json({ ok: true, ...(await sipTick(db, ctx.d.underlying.contractId)) });
   });
 });
 

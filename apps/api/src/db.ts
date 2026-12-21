@@ -301,6 +301,33 @@ CREATE TABLE IF NOT EXISTS ai_usage (
   outcome TEXT NOT NULL CHECK (outcome IN ('ok','refused','error','fallback'))
 );
 CREATE INDEX IF NOT EXISTS ai_usage_workspace_day ON ai_usage (workspace_id, day);
+-- Adjustable SIP (sip.ts): caches for the employee's screens only. The chain is the record
+-- (plan terms, status and totals live in the SIP contract); these hold plan ids the keeper
+-- has seen, the last skip reason, and buy transaction hashes.
+CREATE TABLE IF NOT EXISTS sip_plans (
+  sip TEXT NOT NULL,
+  plan_id INTEGER NOT NULL,
+  owner TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  last_reason INTEGER,
+  next_run_at INTEGER,
+  checked_at TEXT,
+  PRIMARY KEY (sip, plan_id)
+);
+CREATE INDEX IF NOT EXISTS sip_plans_owner ON sip_plans (sip, owner);
+CREATE TABLE IF NOT EXISTS sip_runs (
+  sip TEXT NOT NULL,
+  plan_id INTEGER NOT NULL,
+  owner TEXT NOT NULL,
+  period INTEGER NOT NULL,
+  tx_hash TEXT NOT NULL,
+  amount_in TEXT NOT NULL,
+  amount_out TEXT NOT NULL,
+  ran_at TEXT NOT NULL,
+  -- One buy per transaction. Not (plan, period): a schedule change renumbers the periods.
+  PRIMARY KEY (sip, tx_hash)
+);
+CREATE INDEX IF NOT EXISTS sip_runs_owner ON sip_runs (sip, owner);
 `;
 
 /** The subset of node:sqlite's API the app uses; also implemented over a remote libSQL (Turso) database. */

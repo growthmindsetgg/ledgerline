@@ -1,0 +1,19 @@
+[package]
+name = "sip"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Adjustable systematic investment plan: an employee's recurring buy of a listed asset, executed by anyone within the employee's signed terms."
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = "30.0.0"
+
+[dev-dependencies]
+soroban-sdk = { version = "30.0.0", features = ["testutils"] }
+sip-mock-feed = { path = "../sip-mock-feed" }
+sip-mock-venue = { path = "../sip-mock-venue" }

@@ -1,0 +1,17 @@
+[package]
+name = "sip-mock-venue"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "TEST ONLY: a swap venue with the Soroswap router interface that can be told to deliver less than it claims."
+license = "MIT"
+
+[lib]
+crate-type = ["rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = "30.0.0"
+
+[dev-dependencies]
+soroban-sdk = { version = "30.0.0", features = ["testutils"] }

@@ -1,0 +1,159 @@
+{
+  "ranAt": "2026-12-21T05:41:18.333Z",
+  "seconds": 431,
+  "deployment": "hosted",
+  "sip": "CB4CQPTHWV5RWL2MVSXFFBLPUJ4PVLPQCUNBLJN2I5M3DHZQQFGIEKVZ",
+  "attackSip": "CAWA52W6IJKWPAZP75BJ5W47OWWT4AYWYOEOB32C25KKUTHTHO2I3TBA",
+  "venue": "CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD",
+  "note": "Test assets and simulated prices on Stellar testnet. Refusals were prepared while the call would pass, then submitted after the attack; the reason is the contract's own error from simulating the same call afterwards.",
+  "accounts": {
+    "keeper": "GDGMYPPBYHLICDGYF4I2LXU3HJ4OSQAJVD2F7LS6S2T7K3FHLJM4S2X5",
+    "ana": "GCILJ3ELAUID7AQFJAKXNTUPJBP45LZIGQBVI4SZIPIPVP2PVRRR7C5K",
+    "ravi": "GBO2I5YQBGA6IES4SMAC4VNRETZVGMAAOXXYP6CY6FZ4VOREGYKZ44NU"
+  },
+  "passed": true,
+  "steps": [
+    {
+      "step": "Ana creates a plan: 25 tUSDC of tGOLDTEST every week, 1% slippage",
+      "expected": "created",
+      "result": "plan 3",
+      "pass": true,
+      "tx": "50282dc9955aba70ebc4dec911268b6b6d5256a6ee153ef6f0ca83bdc21a6e3b",
+      "link": "https://stellar.expert/explorer/testnet/tx/50282dc9955aba70ebc4dec911268b6b6d5256a6ee153ef6f0ca83bdc21a6e3b"
+    },
+    {
+      "step": "Keeper runs the buy (quote, then execute)",
+      "expected": "Ana receives at least min_out; nothing stays in the contract",
+      "result": "Ana received 0.3114 tGOLDTEST for 25 tUSDC (min_out 0.3096, feed low 79.92); SIP holds 0",
+      "pass": true,
+      "tx": "261dc9ba315ccd9f0ae394a191b98ee1b5b498321b21d512bc868ca3abafad04",
+      "link": "https://stellar.expert/explorer/testnet/tx/261dc9ba315ccd9f0ae394a191b98ee1b5b498321b21d512bc868ca3abafad04"
+    },
+    {
+      "step": "Second runner submits the same period's buy",
+      "expected": "Refused",
+      "result": "refused on chain. Why: Already bought this period (contract error #6)",
+      "pass": true,
+      "tx": "1e52f69883a0496938e97a0bc4faa2283b3c9ec84ec7db54a6e68029a1e9220c",
+      "link": "https://stellar.expert/explorer/testnet/tx/1e52f69883a0496938e97a0bc4faa2283b3c9ec84ec7db54a6e68029a1e9220c"
+    },
+    {
+      "step": "Plan started 3.5 weeks ago, never run; two runs submitted",
+      "expected": "One buy only",
+      "result": "first run bought; second refused; plan shows 1 run(s), period 3",
+      "pass": true,
+      "tx": "66a7a1b904d588354e99ecb5aee9c944a0aeb965607d949a9116b70113a4b5f1",
+      "link": "https://stellar.expert/explorer/testnet/tx/66a7a1b904d588354e99ecb5aee9c944a0aeb965607d949a9116b70113a4b5f1"
+    },
+    {
+      "step": "  the second run of that plan",
+      "expected": "Refused",
+      "result": "refused on chain. Why: Already bought this period (contract error #6)",
+      "pass": true,
+      "tx": "ba2ab99d59fb242452dc9fed7eece222a53c31f75b32da4d39e4db3d7696b451",
+      "link": "https://stellar.expert/explorer/testnet/tx/ba2ab99d59fb242452dc9fed7eece222a53c31f75b32da4d39e4db3d7696b451"
+    },
+    {
+      "step": "Ravi creates a plan on the attack instance",
+      "expected": "created",
+      "result": "plan 2",
+      "pass": true,
+      "tx": "de6bc59e9c41417ce05ecdfab8f2a36d8bfcb097622c9beba21473c7319e0e92",
+      "link": "https://stellar.expert/explorer/testnet/tx/de6bc59e9c41417ce05ecdfab8f2a36d8bfcb097622c9beba21473c7319e0e92"
+    },
+    {
+      "step": "Feed A moves 100 times up",
+      "expected": "Refused: feeds disagree",
+      "result": "refused on chain. Why: The two price feeds disagree by more than 1% (contract error #10)",
+      "pass": true,
+      "tx": "fee68631e83829d8e67efc376a8f979a4396f71556a49e8d40b256d2b3d6ac0a",
+      "link": "https://stellar.expert/explorer/testnet/tx/fee68631e83829d8e67efc376a8f979a4396f71556a49e8d40b256d2b3d6ac0a"
+    },
+    {
+      "step": "Feed B moves 100 times down",
+      "expected": "Refused: feeds disagree",
+      "result": "refused on chain. Why: The two price feeds disagree by more than 1% (contract error #10)",
+      "pass": true,
+      "tx": "ed1d80ef83d1f17aede17e55675c0c3acfb69c93025fcc5e18ba6a5300ba2f01",
+      "link": "https://stellar.expert/explorer/testnet/tx/ed1d80ef83d1f17aede17e55675c0c3acfb69c93025fcc5e18ba6a5300ba2f01"
+    },
+    {
+      "step": "Feed B stops updating (last price 11 minutes old)",
+      "expected": "Refused: stale",
+      "result": "refused on chain. Why: A price feed is out of date (older than 10 minutes) (contract error #9)",
+      "pass": true,
+      "tx": "836aeccf58fdc12a56f6e0d8b83c051741b02136349cc056cf9f3e9fccc0dd1d",
+      "link": "https://stellar.expert/explorer/testnet/tx/836aeccf58fdc12a56f6e0d8b83c051741b02136349cc056cf9f3e9fccc0dd1d"
+    },
+    {
+      "step": "Venue delivers half of what it reports",
+      "expected": "Refused, money returned",
+      "result": "refused on chain. Why: The venue delivered less than the minimum, so nothing was bought (contract error #13)",
+      "pass": true,
+      "tx": "98f9957809a9c4fdd753577284b1a042832497b3472c7c478c5f223944d24712",
+      "link": "https://stellar.expert/explorer/testnet/tx/98f9957809a9c4fdd753577284b1a042832497b3472c7c478c5f223944d24712"
+    },
+    {
+      "step": "Venue delivers nothing",
+      "expected": "Refused, money returned",
+      "result": "refused on chain. Why: The venue delivered less than the minimum, so nothing was bought (contract error #13)",
+      "pass": true,
+      "tx": "dfeb6e154401296d71d62e8eff3fc3a9aad9b0bb0391dd53aa5c3632c14065e2",
+      "link": "https://stellar.expert/explorer/testnet/tx/dfeb6e154401296d71d62e8eff3fc3a9aad9b0bb0391dd53aa5c3632c14065e2"
+    },
+    {
+      "step": "Ravi's money after the venue attacks",
+      "expected": "Unchanged",
+      "result": "tUSDC 1,000 before, 1,000 after; tGOLDTEST 0",
+      "pass": true
+    },
+    {
+      "step": "Keeper runs after Ravi pauses",
+      "expected": "Refused",
+      "result": "refused on chain. Why: Paused (contract error #2)",
+      "pass": true,
+      "tx": "4c465c181b8b6da86d3e8de74ca1e724a4e4b656938563acfe3c56c009e80a25",
+      "link": "https://stellar.expert/explorer/testnet/tx/4c465c181b8b6da86d3e8de74ca1e724a4e4b656938563acfe3c56c009e80a25"
+    },
+    {
+      "step": "Ravi resumes; the keeper's next run buys (honest mock venue)",
+      "expected": "Bought",
+      "result": "resumed (d21878bc…), then bought 0.3125 tGOLDTEST",
+      "pass": true,
+      "tx": "3b6151fa3aa0f95fb09b6cc28534f1e7cdc12e7d7704d8896e24b296bea4bd86",
+      "link": "https://stellar.expert/explorer/testnet/tx/3b6151fa3aa0f95fb09b6cc28534f1e7cdc12e7d7704d8896e24b296bea4bd86"
+    },
+    {
+      "step": "Keeper runs after Ravi cancels",
+      "expected": "Refused",
+      "result": "refused on chain. Why: Stopped (contract error #3)",
+      "pass": true,
+      "tx": "e1e06e4163ce36814d53cee3613e9e7b1201c177ea107417c955771307ee2db8",
+      "link": "https://stellar.expert/explorer/testnet/tx/e1e06e4163ce36814d53cee3613e9e7b1201c177ea107417c955771307ee2db8"
+    },
+    {
+      "step": "Keeper runs after end_at",
+      "expected": "Refused",
+      "result": "refused on chain. Why: Ended (contract error #5)",
+      "pass": true,
+      "tx": "1ffe3c908ebaa1a936e19768af8c3ae35152dfc2ffee980138f10f29bfb8289e",
+      "link": "https://stellar.expert/explorer/testnet/tx/1ffe3c908ebaa1a936e19768af8c3ae35152dfc2ffee980138f10f29bfb8289e"
+    },
+    {
+      "step": "employer (the company owner) tries to raise Ravi's amount to 400 tUSDC",
+      "expected": "Refused: not signed by the employee",
+      "result": "refused on chain: Ravi did not sign; amount is still 25",
+      "pass": true,
+      "tx": "f672d2c687175dfb85d51af789799cfc872599d251dfca014313ba13266a0564",
+      "link": "https://stellar.expert/explorer/testnet/tx/f672d2c687175dfb85d51af789799cfc872599d251dfca014313ba13266a0564"
+    },
+    {
+      "step": "stranger tries to raise Ravi's amount to 400 tUSDC",
+      "expected": "Refused: not signed by the employee",
+      "result": "refused on chain: Ravi did not sign; amount is still 25",
+      "pass": true,
+      "tx": "8e0cdbd1fa43dcea2be5e918c4a426e86bc9e26ed218e27f398a320201488218",
+      "link": "https://stellar.expert/explorer/testnet/tx/8e0cdbd1fa43dcea2be5e918c4a426e86bc9e26ed218e27f398a320201488218"
+    }
+  ]
+}

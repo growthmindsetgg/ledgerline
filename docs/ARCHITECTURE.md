@@ -30,9 +30,11 @@ Packages:
 | `apps/api` | Hono API, scheduler, operator payments, audit anchoring. |
 | `apps/web` | React app: onboarding, treasury, payroll, expenses, people, reports, audit. `/admin` (owner only) holds the testing tools: the specimen invoice checks and the browser self-test. |
 | `contracts/audit-anchor` | Soroban contract, 8 tests. |
-| `contracts/wasm` | Prebuilt wasm for all six contracts, with SHA-256 sums, so nobody needs Rust to run the project. |
+| `contracts/sip` | Adjustable SIP contract (no admin, no upgrade), 29 tests. `contracts/sip-mock-feed` and `contracts/sip-mock-venue` are test-only mocks: a SEP-40 feed with simulated prices and a venue that can lie. See section 10. |
+| `contracts/wasm` | Prebuilt wasm for all nine contracts, with SHA-256 sums, so nobody needs Rust to run the project. |
 | `scripts/judge.ts` | Headless end-to-end run on testnet. |
 | `scripts/deploy-testnet.ts` | Deploys the shared contracts (into `.local/` by default). |
+| `scripts/sip-setup.ts`, `scripts/judge-sip.ts` | `pnpm sip:setup` sets up the SIP on testnet; `pnpm judge:sip` runs one honest buy and every refusal on chain. |
 
 ## 2. Keys and who holds them
 
@@ -44,6 +46,8 @@ Packages:
 | Agent (per workspace) | API, encrypted at rest | Allowlist manager (adds and removes members), audit anchor writer. Cannot move funds. |
 | Payroll operator, expense operator (per workspace) | API, encrypted at rest | Spend only from the confidential allowance the owner grants, until it runs out or expires. The token contract enforces both. |
 | Deployer, issuer | Whoever deployed the shared contracts (`.local/secrets.json` on a fresh clone) | Auditor registry manager; testnet faucet for tUSDC. |
+| SIP keeper | API (env `LEDGERLINE_SIP_KEEPER_SECRET`, or `.local/sip-<name>-secrets.json` locally). Holds only XLM. | Calls `execute` on due plans. Can only run a due buy on the employee's own signed terms, or not run it. |
+| SIP feed updaters A and B | API (env `LEDGERLINE_SIP_FEED_A_SECRET`, `LEDGERLINE_SIP_FEED_B_SECRET`) | Write the simulated prices of the two mock feeds. Separate keys, so one stolen key cannot move both feeds; the contract refuses a buy when they differ by more than 1%. |
 
 The server never holds a key that can spend the treasury directly.
 
@@ -88,6 +92,7 @@ SQLite tables (see `apps/api/src/db.ts`):
 - employees (salary encrypted), payroll_runs, payroll_items (tx hash per payslip)
 - expense_policies (limits encrypted), uploads (SHA-256 per receipt), expenses (policy checks, decision, payment error, tx hash)
 - subscriptions, audit_events (hash chain, anchor tx), notifications
+- sip_plans, sip_runs: caches for the Invest screen (plan ids the keeper has seen, the last skip reason, buy transaction hashes). The SIP contract is the record of every plan.
 
 ## 6. Failure handling
 
@@ -112,7 +117,8 @@ SQLite tables (see `apps/api/src/db.ts`):
 | Expenses: extraction, policy, review queue, confidential reimbursement | Built, on chain |
 | Audit log with on-chain anchor; auditor decryption | Built, on chain |
 | Reports, CSV export, subscriptions tracker | Built (off chain) |
-| Employee savings (SIP), lending, yield | **Not integrated.** `GET /api/modules` returns each interface; no partner protocol is called. |
+| Adjustable SIP (recurring buys) | Built, on testnet, with test assets and simulated prices. Section 10. |
+| Lending, yield | **Not integrated.** `GET /api/modules` returns each interface; no partner protocol is called. |
 
 ## 8. Hosting on Vercel
 
@@ -124,7 +130,7 @@ The live site (https://ledgerline-stellar.vercel.app) runs the same API code as 
 | Deploys its own contracts on first start | Reads the deployment and admin keys from environment variables; refuses to deploy on a cold start |
 | `withLock` queue per account, in process | The same queue plus a lease per account in the database |
 | Fire-and-forget payments | `waitUntil`, so the function stays alive until the payment settles (max 800 s) |
-| `setInterval` scheduler and anchor job | Vercel crons: payroll every minute, anchor every 5 minutes, guarded by `CRON_SECRET` |
+| `setInterval` scheduler, anchor job and SIP keeper | Vercel crons: payroll every minute, anchor every 5 minutes, SIP keeper every 2 minutes, guarded by `CRON_SECRET` |
 | bb.js parameters in `~/.bb-crs` | Shipped with the function and copied to `/tmp` on a cold start |
 
 Measured on the live site (17 Dec 2026): a server-side register proof takes about 2.5 s cold and 1.2 s warm on one vCPU (231 MB). The browser self-test (then at `/lab`, now on `/admin`) completed in 106 s. A full company setup, an operator-paid expense, an operator-paid payroll run and cron anchoring were run in a browser against it.
@@ -136,3 +142,26 @@ Measured on the live site (17 Dec 2026): a server-side register proof takes abou
 - **S3, capped operator:** passed. Spend within the allowance works. Over-allowance replay is refused (3506), revoked is refused (3504), expired is refused (3505).
 - **S5, browser proving:** passed. Register takes about 8 to 10 s, transfer about 15 s, withdraw about 14 s, with `crossOriginIsolated` on.
 - **S4, smart-account holder:** not attempted. Holders are G-accounts.
+
+## 10. Adjustable SIP
+
+An employee's recurring buy of a test asset from their own public tUSDC. Spec and decisions: [SIP-SPEC.md](SIP-SPEC.md). Everything is on testnet: the assets (`tGOLDTEST`, `tSILVERTEST`, `tSTOCKTEST`) are issued by Ledgerline and their prices are **simulated**.
+
+```
+ Employee's browser                          Stellar testnet
+  ├─ Withdraw: private balance to public tUSDC   ├─ SIP contract (ours; no admin, no upgrade)
+  ├─ changeTrust for the test asset              │    venue = Soroswap router (fixed)
+  ├─ tUSDC.approve(SIP, cap, expiry ≤ ~180 days)  │    feeds = mock feed A, mock feed B (fixed)
+  └─ create / update / skip_next / pause /        │    assets = the three test assets (fixed)
+     resume / cancel, signed by the employee      ├─ Soroswap pools tUSDC/asset (funded by us)
+                                                  └─ mock SEP-40 feeds A and B
+ API keeper (cron every 2 min) ──────────────────▶   1. set_prices on A and B (simulated, separate keys)
+                                                     2. quote(id), then execute(id) for due plans
+```
+
+- **One run of `execute`:** check the plan is active, started and not ended; work out the period number and refuse if it was used or skipped; mark it used; read both feeds (fresh within 10 minutes, within 1% of each other); `min_out` = amount at the lower price less slippage, rounded up, and at least what `max_price` allows; pull exactly the amount with `transfer_from`; authorize only the one nested tUSDC transfer to the Soroswap pair; swap with the SIP contract as recipient; forward everything that arrived to the employee and refund any unspent input; measure the employee's balance change and fail if it is under `min_out`; fail if anything is left in the contract. A failure undoes the whole run.
+- **Two SIP instances.** The app's instance is fixed to the Soroswap router. A second instance, fixed to the mock venue and two feeds only the judge script writes, exists for `pnpm judge:sip`'s attacks (moved feeds, a lying venue), so attacks never touch the live feeds.
+- **Who sees what.** The buy is public on chain: amount spent, asset and recipient. The employer has no function in the contract and no API route shows anyone else's plans.
+- **What is cached.** `sip_plans` and `sip_runs` speed up the Invest screen. Terms, status and totals are read from the contract each time.
+- **Known limits.** Soroswap testnet has no arbitrage, so every buy moves its pool away from the simulated price for good; the pools hold 400,000 tUSDC each, so a 25 tUSDC buy moves one by under 0.01%. If both feeds are wrong in the same way, a buy happens at a bad price; the loss is limited to one period's amount per plan.
+- **Schedule changes.** The contract counts the period of the last buy as used under a new schedule only if that buy falls inside it. So an owner who signs a new `start_at` later than their last buy can make the next buy due at once. Only the owner can do this, within their own allowance. The Invest screen never does it: a new frequency starts at the last buy, so the next buy is one new period later. That also restarts the yearly step-up count from the last buy.

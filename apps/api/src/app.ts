@@ -10,6 +10,7 @@ import { expenseRoutes } from "./routes/expenses.ts";
 import { miscRoutes } from "./routes/misc.ts";
 import { payrollRoutes } from "./routes/payroll.ts";
 import { sealedRoutes } from "./routes/sealed.ts";
+import { sipRoutes } from "./routes/sip.ts";
 import { workspaceRoutes } from "./routes/workspaces.ts";
 
 /** `extra` adds routes ahead of the API's own (the Vercel entry's cron routes). */
@@ -41,5 +42,6 @@ export function buildApp(db: DB, extra?: (app: Hono<AppEnv>) => void): Hono<AppE
   app.route("/api", miscRoutes);
   app.route("/api", alertRoutes);
   app.route("/api", adminRoutes);
+  app.route("/api", sipRoutes);
   return app;
 }

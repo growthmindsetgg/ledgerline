@@ -1,13 +1,15 @@
 /**
  * The employee's Overview: their pay, claims waiting to be paid, and their own money, on one page.
  * Everything here is real data: the balance is decrypted in this browser (useBalances), payslips come
- * from /payroll/mine and claims from /expenses (which the API scopes to the employee). The two
- * "Planned" panels are labelled as such and carry no figures or controls.
+ * from /payroll/mine and claims from /expenses (which the API scopes to the employee). The Invest card
+ * reads the employee's own SIP plans (/sip/mine); the one "Planned" panel is labelled as such and carries
+ * no figures or controls.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ChevronRight, FileUp, PiggyBank, TrendingUp } from "lucide-react";
+import { ChevronRight, FileUp, PiggyBank } from "lucide-react";
 import { Amount, Button, LoadError, PageHeader, PanelTitle, Sheet, SkeletonRows, StatusPill, TxLink, buttonCls, fmtDate, useAction, useLoad, useToast } from "../components/ui";
+import { formatAmount, sipReason } from "@ledgerline/core";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 import { SubmitExpense } from "./expenses";
@@ -236,6 +238,8 @@ export function EmployeeHome() {
         </section>
       </div>
 
+      <InvestCard />
+
       {/* Ideas for later, folded away so a first visit is about pay and claims, not features that don't exist yet. */}
       <details className="group">
         <summary className="inline-flex min-h-10 cursor-pointer list-none items-center gap-1.5 rounded-lg text-sm font-medium text-ink-soft hover:text-ink [&::-webkit-details-marker]:hidden">
@@ -244,9 +248,6 @@ export function EmployeeHome() {
         </summary>
         <p className="mt-1 text-[13px] text-ink-faint">Not built yet, and not on testnet.</p>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:gap-6 md:grid-cols-2">
-          <Planned icon={<TrendingUp className="size-4" strokeWidth={1.6} />} title="Recurring buys of tokenized stocks">
-            You'll pick an amount and a schedule, and Ledgerline will buy tokenized stocks from your private balance each time, like a SIP. Not available on testnet yet.
-          </Planned>
           <Planned icon={<PiggyBank className="size-4" strokeWidth={1.6} />} title="Stake USDC">
             You'll be able to put idle USDC from your balance into a lending pool to earn interest, and take it back whenever you like. Not available on testnet yet.
           </Planned>
@@ -297,6 +298,47 @@ function Row({ label, children, last = false }: { label: string; children: React
       <dt className="text-ink-soft">{label}</dt>
       <dd>{children}</dd>
     </div>
+  );
+}
+
+interface SipMineSummary {
+  enabled: boolean;
+  plans: { plan: { id: number; status: string; terms: { amount: string } }; quote: { ok: boolean; reason: number; nextRunAt: number } | null }[];
+}
+
+/** The employee's recurring buys (the adjustable SIP), in one card. Their own plans only. */
+function InvestCard() {
+  const mine = useLoad(() => api<SipMineSummary>("/api/sip/mine"), []);
+  const data = mine.data;
+  if (data && !data.enabled) return null;
+  const live = (data?.plans ?? []).filter((p) => p.plan.status !== "cancelled" && p.quote?.reason !== 5);
+  const next = live
+    .filter((p) => p.plan.status === "active" && p.quote)
+    .map((p) => p.quote!)
+    .sort((a, b) => a.nextRunAt - b.nextRunAt)[0];
+  return (
+    <section className={cardCls} aria-labelledby="invest-title">
+      <PanelTitle
+        id="invest-title"
+        title="Invest"
+        help="Recurring buys of test assets from your public tUSDC, through a contract only your signature can change. Testnet only: the assets are made up and their prices are simulated."
+        aside={<Link to="/invest" className={linkCls}>{live.length ? "Manage plans" : "Start a plan"}</Link>}
+      />
+      {mine.error && !data ? (
+        <div className="mt-3"><LoadError what="your plans" error={mine.error} onRetry={() => void mine.reload()} /></div>
+      ) : !data ? (
+        <div className="mt-3"><SkeletonRows rows={1} label="Loading your plans" /></div>
+      ) : (
+        <p className="mt-2 text-sm text-ink-soft">
+          {live.length === 0
+            ? "No plans yet. Pick a test asset, an amount and every 1, 2 or 4 weeks; change, skip, pause or stop it at any time."
+            : `${live.length} ${live.length === 1 ? "plan" : "plans"}, ${formatAmount(live.reduce((s, p) => s + BigInt(p.plan.terms.amount), 0n))} tUSDC a period in total. ${
+                next ? (next.ok ? "A buy is due now." : next.reason === 6 || next.reason === 7 || next.reason === 4 ? `Next buy ${fmtDate(next.nextRunAt * 1000)}.` : `Waiting: ${sipReason(next.reason)}.`) : ""
+              }`}{" "}
+          <span className="text-ink">This buy is public on Stellar.</span>
+        </p>
+      )}
+    </section>
   );
 }
 

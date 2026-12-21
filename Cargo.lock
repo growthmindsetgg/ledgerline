@@ -1666,6 +1666,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "sip"
+version = "0.1.0"
+dependencies = [
+ "sip-mock-feed",
+ "sip-mock-venue",
+ "soroban-sdk 30.0.0",
+]
+
+[[package]]
+name = "sip-mock-feed"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk 30.0.0",
+]
+
+[[package]]
+name = "sip-mock-venue"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk 30.0.0",
+]
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
