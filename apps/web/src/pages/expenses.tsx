@@ -38,7 +38,7 @@ import {
 } from "../components/ui";
 import { PROOF_WHY } from "../lib/proof-text";
 import { api } from "../lib/api";
-import { approveSealed, signClaim, withdrawApproval } from "../lib/sealed";
+import { approveCheckedClaim, checkClaimForApproval, signClaim, withdrawApproval, type CheckedClaim } from "../lib/sealed";
 import { can, useSession } from "../lib/session";
 
 const CATEGORIES = ["meals", "travel", "lodging", "software", "office", "equipment", "other"];
@@ -118,6 +118,7 @@ export function Expenses() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [keptId, setKeptId] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<Expense | null>(null);
+  const [approving, setApproving] = useState<Expense | null>(null);
   const ws = workspace?.id;
   const { data: items, error, reload } = useLoad(() => (ws ? api<Expense[]>(`/api/workspaces/${ws}/expenses`) : Promise.resolve([] as Expense[])), [ws]);
   const load = useCallback(async () => {
@@ -246,6 +247,7 @@ export function Expenses() {
                         setOpenId(e.id);
                       }}
                       onReject={() => setRejecting(e)}
+                      onApproveSealed={() => setApproving(e)}
                       onDone={load}
                       unrecorded={unrecorded[e.id] ?? null}
                       onUnrecorded={(tx) => setUnrecorded(e.id, tx)}
@@ -261,6 +263,16 @@ export function Expenses() {
 
       {canClaim && <SubmitExpense open={claimOpen} onClose={() => setClaimOpen(false)} onSubmitted={() => setClaimOpen(false)} onDone={load} />}
       <RejectSheet e={rejecting} onClose={() => setRejecting(null)} onDone={load} />
+      <ApproveSealedSheet
+        e={approving}
+        onClose={() => setApproving(null)}
+        onApproved={(x) => {
+          setPicked(tab);
+          setKeptId(x.id);
+          setOpenId(x.id);
+        }}
+        onDone={load}
+      />
       {isOwner && (
         <Sheet
           side
@@ -407,7 +419,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
   async function signSubmitted(id: string, amount: bigint, what: string, w: ConfidentialWallet | null) {
     try {
       if (!w) throw new Error("Unlock your wallet first.");
-      const tx = await signClaim(w, workspace!.id, id, amount);
+      const tx = await signClaim(w, workspace!, id, amount);
       toast({ text: `${what} Signed and sent for review.`, tx });
     } catch (e) {
       toast({ tone: "error", text: `${what} Saved, but not sent yet: ${humanError(e)} Open it and choose Sign and send.` });
@@ -520,6 +532,7 @@ function ExpenseRow({
   onToggle,
   onApproved,
   onReject,
+  onApproveSealed,
   onDone,
   unrecorded,
   onUnrecorded,
@@ -531,6 +544,7 @@ function ExpenseRow({
   onToggle: () => void;
   onApproved: () => void;
   onReject: () => void;
+  onApproveSealed: () => void;
   onDone: () => Promise<void>;
   unrecorded: Unrecorded | null;
   onUnrecorded: (u: Unrecorded | null) => void;
@@ -545,17 +559,15 @@ function ExpenseRow({
   const mine = !showEmployee;
   const sign = useAction(async () => {
     if (!wallet) throw new Error("Unlock your wallet first.");
-    const tx = await signClaim(wallet, workspace!.id, e.id, BigInt(e.amount));
+    const tx = await signClaim(wallet, workspace!, e.id, BigInt(e.amount));
     toast({ text: `Signed ${e.vendor}, ${amount} tUSDC, and sent it for review.`, tx });
     await onDone();
   });
   const approve = useAction(async () => {
-    if (sealed) {
-      if (!wallet) throw new Error("Unlock your wallet first: approving a sealed claim takes your signature.");
-      await approveSealed(wallet, workspace!.id, e);
-    }
+    // A sealed claim is signed only from the confirmation sheet, after the approver has seen the full payee address.
+    if (sealed) return onApproveSealed();
     await api(`${base}/approve`, { body: {} });
-    toast({ tone: "info", text: `Approved ${e.vendor}, ${amount} tUSDC. ${sealed ? "The sealed-claims contract" : "The expense operator"} is paying it now.` });
+    toast({ tone: "info", text: `Approved ${e.vendor}, ${amount} tUSDC. The expense operator is paying it now.` });
     onApproved();
     await onDone();
   });
@@ -755,7 +767,7 @@ function ExpenseRow({
                 {unsigned && mine && <Button onClick={() => sign.run()} busy={sign.busy}>Sign and send</Button>}
                 {reviewer && sealed && !unsigned && e.status === "flagged" && (
                   <p className="text-xs leading-relaxed text-ink-soft">
-                    Sealed claim. Your browser checks that the amount on chain is {amount} tUSDC for {e.payee_address ? shortAddress(e.payee_address) : e.employee_name}, then asks for your signature. The server can't pay it without that.
+                    Sealed claim. Your browser checks that the claim on chain is for {amount} tUSDC and pays the wallet the owner approved for {e.employee_name}, then shows you the full address before asking for your signature. The contract won't pay it without that signature.
                   </p>
                 )}
                 {reviewer && e.status === "flagged" && (
@@ -787,7 +799,70 @@ function ExpenseRow({
   );
 }
 
-const shortAddress = (a: string) => `${a.slice(0, 5)}…${a.slice(-5)}`;
+/**
+ * Approving a sealed claim: the browser opens the claim on chain and checks it pays the claimant's
+ * owner-approved wallet, then shows the approver the amount and the full address. Only "Sign approval"
+ * signs, and only the claim that was checked.
+ */
+function ApproveSealedSheet({ e, onClose, onApproved, onDone }: { e: Expense | null; onClose: () => void; onApproved: (e: Expense) => void; onDone: () => Promise<void> }) {
+  const { workspace, wallet } = useSession();
+  const toast = useToast();
+  const [checked, setChecked] = useState<CheckedClaim | null>(null);
+  const showing = useRef<string | null>(null);
+  const check = useAction(async (x: Expense) => {
+    if (!wallet) throw new Error("Unlock your wallet first: approving a sealed claim takes your signature.");
+    const c = await checkClaimForApproval(wallet, workspace!, x);
+    if (showing.current === x.id) setChecked(c); // never show one claim's check under another
+  });
+  const { run: runCheck, setError: setCheckError } = check;
+  useEffect(() => {
+    showing.current = e?.id ?? null;
+    setChecked(null);
+    setCheckError(null);
+    if (e) void runCheck(e);
+  }, [e]); // runCheck is recreated each render; the check runs once per claim opened
+  const sign = useAction(async (x: Expense, c: CheckedClaim) => {
+    await approveCheckedClaim(wallet!, workspace!, c);
+    await api(`/api/workspaces/${workspace!.id}/expenses/${x.id}/approve`, { body: {} });
+    toast({ tone: "info", text: `Approved ${x.vendor}, ${fmt(x.amount)} tUSDC. The sealed-claims contract is paying it now.` });
+    onApproved(x);
+    await onDone();
+    return true;
+  });
+  const close = () => {
+    if (sign.busy) return;
+    setChecked(null);
+    sign.setError(null);
+    onClose();
+  };
+  return (
+    <Sheet open={e !== null} onClose={close} title="Approve sealed claim" description={e ? `${e.vendor}, ${fmtDate(e.expense_date)}` : undefined}>
+      {e && (
+        <div className="space-y-4">
+          {check.busy && <p role="status" className="text-sm text-ink-soft">Checking the claim on chain…</p>}
+          {check.error && <Notice tone="error">{check.error}</Notice>}
+          {checked && (
+            <>
+              <p className="text-sm text-ink">
+                Pays <span className="font-medium tabular-nums">{fmt(checked.amount)} tUSDC</span> to {checked.claimant}&rsquo;s wallet:
+              </p>
+              <div className="well rounded-[10px] px-3 py-2.5 font-mono text-xs leading-relaxed break-all text-ink">{checked.payee}</div>
+              <p className="text-xs leading-relaxed text-ink-soft">
+                Checked on chain: the claim holds this amount and pays this address, which is the wallet the owner approved for {checked.claimant}. Check the
+                address with them if you're unsure. Once you sign, the contract pays exactly this, once.
+              </p>
+            </>
+          )}
+          {sign.error && <Notice tone="error">{sign.error}</Notice>}
+          <div className="flex flex-wrap gap-2">
+            <Button busy={sign.busy} disabled={!checked} onClick={async () => { if (checked && (await sign.run(e, checked))) close(); }}>Sign approval</Button>
+            <Button variant="quiet" disabled={sign.busy} onClick={close}>Cancel</Button>
+          </div>
+        </div>
+      )}
+    </Sheet>
+  );
+}
 
 function RejectSheet({ e, onClose, onDone }: { e: Expense | null; onClose: () => void; onDone: () => Promise<void> }) {
   const { workspace, wallet } = useSession();
@@ -801,7 +876,7 @@ function RejectSheet({ e, onClose, onDone }: { e: Expense | null; onClose: () =>
   }, [e]);
   const reject = useAction(async (x: Expense) => {
     // An approval on chain keeps the claim payable, so it is withdrawn there first.
-    if (x.sealed_status === "filed") await withdrawApproval(wallet, workspace!.id, x.id);
+    if (x.sealed_status === "filed") await withdrawApproval(wallet, workspace!, x.id);
     await api(`/api/workspaces/${workspace!.id}/expenses/${x.id}/reject`, { body: { reason } });
     toast({ text: `Rejected ${x.vendor}, ${fmt(x.amount)} tUSDC. ${x.employee_name} has been told why.` });
     await onDone();
