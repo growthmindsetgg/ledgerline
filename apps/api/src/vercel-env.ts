@@ -13,6 +13,7 @@ if (process.env.VERCEL) {
   process.env.HOME = "/tmp";
   const here = dirname(fileURLToPath(import.meta.url));
   process.env.LEDGERLINE_CIRCUITS_DIR = join(here, "circuits");
+  process.env.LEDGERLINE_WASM_DIR = join(here, "wasm");
   const shipped = join(here, ".bb-crs");
   if (existsSync(shipped) && !existsSync("/tmp/.bb-crs/bn254_g2.dat")) cpSync(shipped, "/tmp/.bb-crs", { recursive: true });
 }

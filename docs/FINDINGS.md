@@ -55,7 +55,7 @@ Prior work to read: [ACAN](https://github.com/phoenix-2203/acan) (confidential v
 
 | # | Work | Why | State |
 | --- | --- | --- | --- |
-| 1 | Reviewed expenses through SealedPay | A hacked server cannot change or redirect them | Built, in [#1](https://github.com/growthmindsetgg/ledgerline/pull/1) |
+| 1 | Reviewed expenses through SealedPay | Once filed and signed, a hacked server cannot change a claim's amount or payee (substituting a claim or approver is left to the full-address checks; contract not audited) | Built, in [#1](https://github.com/growthmindsetgg/ledgerline/pull/1) |
 | 2 | Adjustable SIP on test assets | Employees invest from their pay | Planned. Owner: growth |
 | 3 | Payroll through SealedPay | A hacked server can still spend the payroll allowance on any allowlisted account | Planned |
 | 4 | CI on every pull request | Nothing runs the tests automatically today | Planned |

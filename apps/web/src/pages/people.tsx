@@ -28,6 +28,7 @@ import {
 } from "../components/ui";
 import { api } from "../lib/api";
 import { loadAuditorSecret } from "../lib/identity";
+import { isOnChainApprover } from "../lib/sealed";
 import { can, useSession } from "../lib/session";
 
 interface Member { user_id: string; display_name: string; stellar_address: string; role: string; status: string; onchain_status: string; approved_address?: string | null }
@@ -45,12 +46,32 @@ type Dialog =
 const needsApproval = (m: Member) =>
   m.status === "active" && (m.role === "manager" || m.role === "employee") && m.onchain_status === "pending" && m.approved_address !== m.stellar_address;
 
+/**
+ * With sealed claims on, an approver signs only a claim that pays the claimant's owner-approved wallet, and only
+ * managers with an approved wallet can be approvers. Members already on chain from before wallet approvals
+ * have no approval yet, so the owner can approve their current wallet here too.
+ */
+const needsSealedApproval = (m: Member) =>
+  m.status === "active" && (m.role === "manager" || m.role === "employee") && m.onchain_status !== "pending" && m.approved_address !== m.stellar_address;
+
 const roleName = (r: string) => r.charAt(0).toUpperCase() + r.slice(1);
 
 export function People() {
-  const { workspace, identity } = useSession();
+  const { workspace, identity, wallet } = useSession();
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const ws = workspace?.id;
+  const sealedContract = workspace?.sealed?.status === "ready" ? workspace.sealed.contract : null;
+  // Offboarding doesn't touch the SealedPay contract: an approver stays one on chain until the owner signs the removal.
+  const [approverOnChain, setApproverOnChain] = useState(false);
+  const offboarding = dialog?.kind === "offboard" ? dialog.member : null;
+  useEffect(() => {
+    setApproverOnChain(false);
+    if (!offboarding || !sealedContract) return;
+    if (!wallet) return setApproverOnChain(offboarding.role === "manager");
+    isOnChainApprover(wallet, sealedContract, offboarding.stellar_address)
+      .then(setApproverOnChain)
+      .catch(() => setApproverOnChain(offboarding.role === "manager")); // can't tell: say it anyway for a manager
+  }, [offboarding, sealedContract, wallet]);
   const manages = workspace?.me.role === "owner" || workspace?.me.role === "manager";
   const team = useLoad(async () => {
     if (!ws) return new Promise<{ members: Member[]; employees: Employee[]; invites: Invite[] }>(() => {});
@@ -112,7 +133,7 @@ export function People() {
                 const payAction = canManage && active ? (!emp ? (m.role === "auditor" ? null : "Set pay") : emp.active ? "Change pay" : null) : null;
                 const actions = canManage ? (
                   <>
-                    {isOwner && needsApproval(m) && (
+                    {isOwner && (needsApproval(m) || (!!sealedContract && needsSealedApproval(m))) && (
                       <Button size="sm" onClick={() => setDialog({ kind: "approve", member: m })}>Approve wallet</Button>
                     )}
                     {payAction && (
@@ -222,7 +243,11 @@ export function People() {
               variant="primary"
               confirmLabel="Approve wallet"
               keepLabel="Not now"
-              doneText={`Approved ${dialog.member.display_name}'s wallet. They can finish wallet setup now.`}
+              doneText={
+                dialog.member.onchain_status === "pending"
+                  ? `Approved ${dialog.member.display_name}'s wallet. They can finish wallet setup now.`
+                  : `Approved ${dialog.member.display_name}'s wallet. Their sealed claims can be approved now${dialog.member.role === "manager" ? ", and you can add them as an approver on the Treasury page" : ""}.`
+              }
               onDone={afterChange}
               onCancel={close}
             />
@@ -236,12 +261,20 @@ export function People() {
         title={dialog?.kind === "offboard" ? `Offboard ${dialog.member.display_name}?` : "Offboard"}
         description={dialog?.kind === "offboard" ? `Takes ${dialog.member.display_name} off payroll. They can still cash out.` : undefined}
       >
+        {dialog?.kind === "offboard" && approverOnChain && (
+          <div className="mb-4">
+            <Notice tone="info">
+              {dialog.member.display_name} is an approver on the sealed-claims contract, and offboarding doesn't change that on chain. After
+              offboarding, open Treasury and choose Update approvers to remove them. Approvals they already gave stay valid until a claim is rejected.
+            </Notice>
+          </div>
+        )}
         {dialog?.kind === "offboard" && (
           <ConfirmAction
             path={`/api/workspaces/${workspace.id}/members/${dialog.member.user_id}/offboard`}
             confirmLabel="Confirm offboarding"
             keepLabel="Keep"
-            doneText={`Offboarded ${dialog.member.display_name}. They're off payroll and can still cash out.`}
+            doneText={`Offboarded ${dialog.member.display_name}. They're off payroll and can still cash out.${approverOnChain ? " They are still an approver on chain: open Treasury and choose Update approvers." : ""}`}
             onDone={afterChange}
             onCancel={close}
           />

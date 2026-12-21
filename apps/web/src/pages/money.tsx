@@ -32,6 +32,7 @@ import {
   useToast,
 } from "../components/ui";
 import { api } from "../lib/api";
+import { applyApprovers, approverChanges, finishSealedSetup, startSealedSetup, type ApproverChange } from "../lib/sealed";
 import { useSummaryLoad } from "./reports";
 import { useSession } from "../lib/session";
 import { PROOF_WHY, type ProofKind } from "../lib/proof-text";
@@ -497,6 +498,7 @@ export function Treasury() {
     [],
   );
   const seenPayroll = useCallback((a: Allowance | null | undefined, f: boolean) => seen("Payroll operator")(a, f), [seen]);
+  const seenSealed = useCallback((a: Allowance | null | undefined, f: boolean) => seen("Sealed claims")(a, f), [seen]);
   const seenExpense = useCallback((a: Allowance | null | undefined, f: boolean) => seen("Expense operator")(a, f), [seen]);
   if (!workspace || !wallet || !identity) return null;
   const changed = async () => {
@@ -530,7 +532,7 @@ export function Treasury() {
             title="Company balance"
             balances={balances}
             error={error}
-            parts={[allowancePart("Payroll operator"), allowancePart("Expense operator")]}
+            parts={[allowancePart("Payroll operator"), allowancePart("Expense operator"), ...(workspace.sealed?.status === "ready" ? [allowancePart("Sealed claims")] : [])]}
             note={setAside > 0n ? <>Plus <Amount units={setAside} /> tUSDC set aside in operator allowances.</> : undefined}
           />
         </div>
@@ -543,6 +545,7 @@ export function Treasury() {
           <div className="mt-2 divide-y divide-rule">
             <AllowanceRow label="Payroll operator" spender={workspace.payrollOperator} ready={workspace.operatorsStatus} available={privateTotal(balances)} onChanged={changed} onLoaded={seenPayroll} />
             <AllowanceRow label="Expense operator" spender={workspace.expenseOperator} ready={workspace.operatorsStatus} available={privateTotal(balances)} onChanged={changed} onLoaded={seenExpense} />
+            <SealedClaims available={privateTotal(balances)} onChanged={changed} onLoaded={seenSealed} />
           </div>
         </section>
         <section className="surface min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 lg:col-span-12" aria-labelledby="out-title">
@@ -641,6 +644,125 @@ export function Treasury() {
         />
       </Sheet>
     </div>
+  );
+}
+
+/**
+ * Sealed claims: off, or an allowance held by the SealedPay contract instead of a server key. Also keeps
+ * the contract's approver list in step with who is an owner or manager here. Every approver change is
+ * shown to the owner, with each full address, before it is signed.
+ */
+function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | null; onChanged: () => Promise<void>; onLoaded: (a: Allowance | null | undefined, failed: boolean) => void }) {
+  const { workspace, wallet, identity, refresh } = useSession();
+  const toast = useToast();
+  const [changes, setChanges] = useState<ApproverChange[]>([]);
+  /** What the owner is reviewing: exactly these changes are signed if they confirm. */
+  const [review, setReview] = useState<{ contract: string; changes: ApproverChange[]; setup: boolean } | null>(null);
+  const contract = workspace?.sealed?.status === "ready" ? workspace.sealed.contract : null;
+  const check = useCallback(async () => {
+    if (wallet && workspace && contract) setChanges(await approverChanges(wallet, workspace, contract));
+  }, [wallet, workspace, contract]);
+  useEffect(() => {
+    check().catch((e) => console.error(e)); // only an update offer: the contract enforces its own list
+  }, [check]);
+  const finish = async (c: string, reviewed: ApproverChange[]) => {
+    await finishSealedSetup(wallet!, workspace!, c, reviewed);
+    setReview(null);
+    toast({ text: "Sealed claims are on. Grant the contract an allowance to pay from." });
+    await refresh();
+  };
+  const setup = useAction(async () => {
+    const started = await startSealedSetup(wallet!, workspace!);
+    if (started.changes.length === 0) await finish(started.contract, []);
+    else setReview({ contract: started.contract, changes: started.changes, setup: true });
+  });
+  const confirm = useAction(async () => {
+    if (!review) return;
+    if (review.setup) return finish(review.contract, review.changes);
+    await applyApprovers(wallet!, workspace!, review.contract, review.changes);
+    setReview(null);
+    toast({ text: "Approvers updated." });
+    await check();
+  });
+  if (!workspace || !wallet) return null;
+  const sheet = (
+    <Sheet
+      open={!!review}
+      onClose={() => !confirm.busy && setReview(null)}
+      title="Check the approver changes"
+      description="Your wallet signs these on the sealed-claims contract. An approver can approve claims the contract then pays, so check each address with the person before you confirm."
+    >
+      {review && (
+        <div className="space-y-4">
+          <ApproverChangeList changes={review.changes} />
+          {review.setup && <p className="text-xs leading-relaxed text-ink-soft">Sealed claims switch on once these are signed. If you cancel, nothing is switched on and you can choose Turn on again.</p>}
+          {confirm.error && <Notice tone="error">{confirm.error}</Notice>}
+          <div className="flex flex-wrap gap-2">
+            <Button busy={confirm.busy} onClick={() => void confirm.run()}>
+              {`Sign ${review.changes.length} change${review.changes.length === 1 ? "" : "s"}`}
+            </Button>
+            <Button variant="quiet" disabled={confirm.busy} onClick={() => setReview(null)}>Cancel</Button>
+          </div>
+        </div>
+      )}
+    </Sheet>
+  );
+  if (!contract)
+    return (
+      <div className="py-4 last:pb-0">
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <h3 className="text-sm font-medium">Sealed claims</h3>
+          <Button variant="quiet" busy={setup.busy} disabled={workspace.operatorsStatus !== "ready"} onClick={() => void setup.run()}>Turn on</Button>
+        </div>
+        <p className="mt-1 text-sm text-ink-soft">
+          {setup.busy
+            ? identity?.kind === "wallet"
+              ? "Setting up the contract. Approve the registration in your wallet; you'll then check the approvers before signing them."
+              : "Setting up the contract and signing with the demo key. This takes about a minute."
+            : "Claims you or a manager approve are paid by a contract that needs that person's signature. Once a claim is filed and signed, the server can't change its amount or payee. The contract is not audited."}
+        </p>
+        {setup.error && <div className="mt-3"><Notice tone="error">{setup.error}</Notice></div>}
+        {sheet}
+      </div>
+    );
+  return (
+    <div>
+      <AllowanceRow label="Sealed claims" spender={contract} ready="ready" available={available} onChanged={onChanged} onLoaded={onLoaded} />
+      {changes.length > 0 && (
+        <div className="mb-4 rounded-xl border border-warn/30 bg-warn-soft px-3.5 py-3 text-sm">
+          <p className="text-ink">
+            {changes.map((c) => `${c.name} ${c.allowed ? "can't approve on chain yet" : "can still approve on chain"}`).join(". ")}.
+          </p>
+          <div className="mt-2.5">
+            <Button size="sm" variant="quiet" onClick={() => setReview({ contract, changes, setup: false })}>Update approvers</Button>
+          </div>
+        </div>
+      )}
+      {sheet}
+    </div>
+  );
+}
+
+const roleLabel = (r: string) => r.charAt(0).toUpperCase() + r.slice(1);
+
+/** Each approver change with the person's name, role and full address, so the owner can check it before signing. */
+function ApproverChangeList({ changes }: { changes: ApproverChange[] }) {
+  return (
+    <ul className="m-0 list-none space-y-2.5 p-0">
+      {changes.map((c) => (
+        <li key={c.address} className="rounded-[10px] border border-rule px-3 py-2.5 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <span className="font-medium">{c.name}</span> <span className="text-ink-soft">{roleLabel(c.role)}</span>
+            </span>
+            <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${c.allowed ? "bg-ok-soft text-ok" : "bg-alert-soft text-alert"}`}>
+              {c.allowed ? "Add as approver" : "Remove as approver"}
+            </span>
+          </div>
+          <div className="well mt-2 rounded-[8px] px-2.5 py-2 font-mono text-xs leading-relaxed break-all text-ink">{c.address}</div>
+        </li>
+      ))}
+    </ul>
   );
 }
 

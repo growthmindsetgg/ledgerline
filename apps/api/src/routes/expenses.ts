@@ -15,8 +15,11 @@
  * - Nobody approves their own claim.
  * - Payment goes through the expense operator's confidential allowance, which
  *   the owner sets on chain; the contract refuses anything beyond it.
+ * - With sealed claims on (routes/sealed.ts), a claim a person must approve is
+ *   paid through the SealedPay contract instead, which refuses it without that
+ *   person's own signature over the amount.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -26,12 +29,14 @@ import { appendAudit } from "../audit.ts";
 import { payeeFor, pinPayee } from "../approvals.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { withLock } from "../chain.ts";
-import { decAmount, encAmount } from "../crypto.ts";
+import { decAmount, decrypt, encAmount } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { CATEGORIES, extractReceipt, type Extraction } from "../extract.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
+import { sealedAccount, sealedChain, sealedClaim, type SealedClaimRow } from "../sealed-service.ts";
 import { background, body, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
-import { getWorkspace, operatorWallet, ownerAddress, verifyTx } from "../workspace-service.ts";
+import { getWorkspace, operatorWallet, ownerAddress, publicKeyOf, verifyTx, type WorkspaceRow } from "../workspace-service.ts";
+import { requireChainApproval, requireNoChainApproval } from "./sealed.ts";
 
 export const expenseRoutes = new Hono<AppEnv>();
 const MAX_UPLOAD = 8 * 1024 * 1024;
@@ -172,7 +177,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
 
   // Lookups, decision and insert in one write transaction, so two near-identical claims submitted at once
   // cannot both pass the duplicate and monthly checks.
-  const { result, status } = tx(db, () => {
+  const { result, status, sealed } = tx(db, () => {
     const duplicate = !!upload && !!db.prepare("SELECT 1 FROM expenses WHERE workspace_id = ? AND file_sha256 = ? AND status != 'rejected'").get(wsId, upload.sha256);
     const similarClaim = findSimilarClaim(db, wsId, user.id, b.vendor, b.date, amount);
 
@@ -245,11 +250,14 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
       decision: result.decision,
       failedChecks: result.checks.filter((k) => !k.pass).map((k) => k.rule),
     });
-    if (status === "flagged") notify(db, wsId, membersWithRole(db, wsId, "owner", "manager").filter((u) => u !== user.id), "expense", `${user.display_name} submitted an expense for review`, "/expenses");
-    return { result, status };
+    // A sealed claim reaches the reviewers once its claimant has signed it on chain.
+    const sealed = status === "flagged" && sealedAccount(db, wsId)?.status === "ready";
+    if (sealed) db.prepare("INSERT INTO sealed_claims (expense_id, claim_id, status) VALUES (?, ?, 'offered')").run(id, randomBytes(32).toString("hex"));
+    if (status === "flagged" && !sealed) notify(db, wsId, membersWithRole(db, wsId, "owner", "manager").filter((u) => u !== user.id), "expense", `${user.display_name} submitted an expense for review`, "/expenses");
+    return { result, status, sealed };
   });
   if (status === "approved") background(payExpense(db, wsId, id, "expense-agent (policy auto-approval)"));
-  return c.json({ id, status, decision: result.decision, summary: result.summary, checks: result.checks });
+  return c.json({ id, status, decision: result.decision, summary: result.summary, checks: result.checks, sealed });
 });
 
 // ----- list & decide ---------------------------------------------------------------
@@ -260,8 +268,9 @@ expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) 
   const rows = c
     .get("db")
     .prepare(
-      `SELECT e.*, u.display_name AS employee_name, d.display_name AS decided_by_name, p.address AS payee_address FROM expenses e
+      `SELECT e.*, u.display_name AS employee_name, d.display_name AS decided_by_name, p.address AS payee_address, s.status AS sealed_status FROM expenses e
        JOIN users u ON u.id = e.employee_user_id LEFT JOIN users d ON d.id = e.decided_by LEFT JOIN expense_payees p ON p.expense_id = e.id
+       LEFT JOIN sealed_claims s ON s.expense_id = e.id
        WHERE e.workspace_id = ? ${own ? "AND e.employee_user_id = ?" : ""} ORDER BY e.created_at DESC LIMIT 200`,
     )
     .all(...[c.req.param("ws"), ...(own ? [m.user_id] : [])]) as ({ amount_enc: string; policy_json: string } & Record<string, unknown>)[];
@@ -282,12 +291,24 @@ function monthTotal(db: DB, wsId: string, userId: string, category: string, date
   return rows.reduce((s, r) => s + decAmount(r.amount_enc), 0n);
 }
 
-function loadExpense(db: DB, wsId: string, id: string) {
-  const e = db.prepare("SELECT * FROM expenses WHERE id = ? AND workspace_id = ?").get(id, wsId) as
-    | { id: string; status: string; employee_user_id: string; policy_decision: string; amount_enc: string; category: string; expense_date: string }
-    | undefined;
+interface ExpenseRow { id: string; status: string; employee_user_id: string; policy_decision: string; amount_enc: string; category: string; expense_date: string }
+
+export function loadExpense(db: DB, wsId: string, id: string): ExpenseRow {
+  const e = db.prepare("SELECT * FROM expenses WHERE id = ? AND workspace_id = ?").get(id, wsId) as ExpenseRow | undefined;
   if (!e) throw new HTTPException(404, { message: "expense not found" });
   return e;
+}
+
+/** Would approving this claim now break its per-claim or monthly limit? Throws 409 if so. */
+export function checkLimits(db: DB, wsId: string, e: ExpenseRow): void {
+  const p = loadPolicy(db, wsId, e.category);
+  if (!p) return;
+  const amount = decAmount(e.amount_enc);
+  if (amount > p.perClaimMax)
+    throw new HTTPException(409, { message: `approving would pay ${formatAmount(amount)}, over the ${formatAmount(p.perClaimMax)} per-claim limit; reject it, or change the policy first` });
+  const after = monthTotal(db, wsId, e.employee_user_id, e.category, e.expense_date, SPENT, e.id) + amount;
+  if (after > p.monthlyMax)
+    throw new HTTPException(409, { message: `approving would take this person's ${e.category} for the month to ${formatAmount(after)}, over the ${formatAmount(p.monthlyMax)} limit` });
 }
 
 expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireMember("owner", "manager"), async (c) => {
@@ -298,20 +319,13 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireM
   if (e.status !== "flagged") throw new HTTPException(409, { message: `expense is ${e.status}` });
   const { note } = await body(c, z.object({ note: z.string().max(200).optional() }));
   const wsId = c.req.param("ws");
+  await requireChainApproval(db, wsId, e.id);
   // Re-check the limits on the number that will be paid, against what is approved now, in the same write
   // transaction as the approval: claims that each passed at submit cannot together overshoot the month.
   tx(db, () => {
     const cur = loadExpense(db, wsId, e.id);
     if (cur.status !== "flagged") throw new HTTPException(409, { message: `expense is ${cur.status}` });
-    const p = loadPolicy(db, wsId, cur.category);
-    if (p) {
-      const amount = decAmount(cur.amount_enc);
-      if (amount > p.perClaimMax)
-        throw new HTTPException(409, { message: `approving would pay ${formatAmount(amount)}, over the ${formatAmount(p.perClaimMax)} per-claim limit; reject it, or change the policy first` });
-      const after = monthTotal(db, wsId, cur.employee_user_id, cur.category, cur.expense_date, SPENT, cur.id) + amount;
-      if (after > p.monthlyMax)
-        throw new HTTPException(409, { message: `approving would take this person's ${cur.category} for the month to ${formatAmount(after)}, over the ${formatAmount(p.monthlyMax)} limit` });
-    }
+    checkLimits(db, wsId, cur);
     db.prepare("UPDATE expenses SET status = 'approved', decided_by = ?, decision_reason = ? WHERE id = ?").run(c.get("user").id, note ?? "approved by supervisor", e.id);
     appendAudit(db, wsId, actorOf(c), "expense.approved", e.id, { note: note ?? null });
   });
@@ -324,6 +338,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/reject", requireUser, requireMe
   const e = loadExpense(db, c.req.param("ws"), c.req.param("id"));
   if (!["flagged", "approved", "failed"].includes(e.status)) throw new HTTPException(409, { message: `expense is ${e.status}` });
   const { reason } = await body(c, z.object({ reason: z.string().min(2).max(200) }));
+  await requireNoChainApproval(db, c.req.param("ws"), e.id);
   db.prepare("UPDATE expenses SET status = 'rejected', file_sha256 = NULL, decided_by = ?, decision_reason = ? WHERE id = ?").run(c.get("user").id, reason, e.id);
   appendAudit(db, c.req.param("ws"), actorOf(c), "expense.rejected", e.id, { reason });
   notify(db, c.req.param("ws"), [e.employee_user_id], "expense", `Your expense was rejected: ${reason}`, "/expenses");
@@ -345,6 +360,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/paid", requireUser, requireMemb
   const ws = getWorkspace(db, c.req.param("ws"));
   const e = loadExpense(db, ws.id, c.req.param("id"));
   if (!["approved", "failed"].includes(e.status)) throw new HTTPException(409, { message: `expense is ${e.status}` });
+  if (sealedClaim(db, e.id)) throw new HTTPException(409, { message: "a sealed claim is paid through its contract; paying it from the treasury too would pay it twice" });
   const { tx: hash } = await body(c, z.object({ tx: z.string() }));
   await verifyTx(hash, ownerAddress(db, ws), ws.token_contract);
   db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = 'owner', payment_error = NULL WHERE id = ?").run(hash, e.id);
@@ -353,23 +369,50 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/paid", requireUser, requireMemb
   return c.json({ ok: true });
 });
 
-/** Reimburse through the expense operator's allowance. Leaves the claim approved (owner can pay directly) if the allowance is short. */
+/**
+ * Pay a sealed claim through its contract. The contract pays each claim once, so after an interrupted
+ * payment the chain says whether it went through. If it had, the paying transaction is looked up (from the
+ * hash in the earlier attempt's error, else the contract's events) and recorded; null only if it can't be found.
+ */
+async function paySealed(db: DB, ws: WorkspaceRow, s: SealedClaimRow, to: string, amount: bigint, lastError: string | null): Promise<string | null> {
+  const account = sealedAccount(db, ws.id)!;
+  const onChain = await sealedChain().readClaim(ws, account.contract, s.claim_id);
+  if (onChain?.status === "paid") {
+    const hint = /\(tx ([0-9a-f]{64})\)/.exec(lastError ?? "")?.[1] ?? null;
+    try {
+      return (await sealedChain().paidTx?.(ws, account.contract, s.claim_id, hint)) ?? null;
+    } catch {
+      return null; // the claim is paid either way; only the link is missing
+    }
+  }
+  if (onChain?.status !== "approved") throw new Error("this claim is not approved on chain");
+  return sealedChain().pay(ws, account, ownerAddress(db, ws), s.claim_id, to, amount, decrypt(s.blinding_enc!));
+}
+
+async function payFromOperator(db: DB, ws: WorkspaceRow, to: string, amount: bigint): Promise<string> {
+  const op = await operatorWallet(ws, "expense");
+  return withLock(op.address, () => op.payFromAllowance(ownerAddress(db, ws), to, amount));
+}
+
+/** Reimburse through the expense operator's allowance, or the SealedPay contract for a sealed claim. Leaves the claim approved (owner can pay directly) if the allowance is short. */
 export async function payExpense(db: DB, wsId: string, id: string, actor: string): Promise<void> {
   const ws = getWorkspace(db, wsId);
   const claimed = db.prepare("UPDATE expenses SET status = 'paying', paying_since = ? WHERE id = ? AND status IN ('approved','failed')").run(now(), id);
   if (claimed.changes === 0) return;
-  const e = db.prepare("SELECT e.* FROM expenses e WHERE e.id = ?").get(id) as { amount_enc: string; employee_user_id: string };
+  const e = db.prepare("SELECT e.* FROM expenses e WHERE e.id = ?").get(id) as { amount_enc: string; employee_user_id: string; payment_error: string | null };
+  const sealed = sealedClaim(db, id);
+  const via = sealed ? "sealed-pay" : "expense-operator";
   try {
     if (ws.operators_status !== "ready") throw new Error(`expense operator not ready (${ws.operators_status})`);
     // Paid to the address pinned at submission, checked against the owner-approved wallet: never the live users row.
     const to = payeeFor(db, wsId, id, e.employee_user_id);
-    const op = await operatorWallet(ws, "expense");
-    const hash = await withLock(op.address, () => op.payFromAllowance(ownerAddress(db, ws), to, decAmount(e.amount_enc)));
-    db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = 'expense-operator', payment_error = NULL WHERE id = ?").run(hash, id);
-    appendAudit(db, wsId, actor, "expense.paid", id, { tx: hash, via: "expense-operator", operator: op.address });
+    const amount = decAmount(e.amount_enc);
+    const hash = sealed ? await paySealed(db, ws, sealed, to, amount, e.payment_error) : await payFromOperator(db, ws, to, amount);
+    db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = ?, payment_error = NULL WHERE id = ?").run(hash, via, id);
+    appendAudit(db, wsId, actor, "expense.paid", id, { tx: hash, via, operator: publicKeyOf(ws.expense_operator_secret_enc) });
     notify(db, wsId, [e.employee_user_id], "expense", "Your expense was reimbursed (confidential)", "/wallet");
   } catch (err) {
-    const { msg, stop: short } = operatorPaymentError(err, "expense");
+    const { msg, stop: short } = operatorPaymentError(err, sealed ? "sealed claims" : "expense");
     // Allowance missing, short or expired: refused before anything was sent, so the claim stays approved and payable.
     // Other errors: mark failed for review.
     db.prepare("UPDATE expenses SET status = ?, payment_error = ? WHERE id = ?").run(short ? "approved" : "failed", msg, id);

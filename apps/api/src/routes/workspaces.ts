@@ -21,6 +21,7 @@ import { chainContext, withLock } from "../chain.ts";
 import { decrypt, encrypt } from "../crypto.ts";
 import { now, tx } from "../db.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
+import { sealedAccount } from "../sealed-service.ts";
 import { background, body, membersWithRole, newId, notify } from "../util.ts";
 import {
   agentSigner,
@@ -179,6 +180,7 @@ workspaceRoutes.get("/workspaces/:ws", requireUser, requireMember(), async (c) =
   const db = c.get("db");
   const ws = getWorkspace(db, c.req.param("ws"));
   const ctx = await chainContext();
+  const sealed = sealedAccount(db, ws.id);
   return c.json({
     id: ws.id,
     name: ws.name,
@@ -189,6 +191,7 @@ workspaceRoutes.get("/workspaces/:ws", requireUser, requireMember(), async (c) =
     payrollOperator: publicKeyOf(ws.payroll_operator_secret_enc),
     expenseOperator: publicKeyOf(ws.expense_operator_secret_enc),
     operatorsStatus: operatorStatusOf(db, ws),
+    sealed: sealed ? { contract: sealed.contract, status: sealed.status } : null,
     nextPayrollAt: ws.next_payroll_at,
     payrollAuto: !!ws.payroll_auto,
     me: { ...c.get("member"), wallet_approved: walletApproved(db, ws.id, c.get("member"), c.get("user").stellar_address) },

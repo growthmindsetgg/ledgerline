@@ -55,11 +55,13 @@ export const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e
  * A payment failure from an operator, in words the owner can act on.
  * `stop` is true when every later payment by this operator would fail the same way.
  */
-export function operatorPaymentError(e: unknown, operator: "payroll" | "expense"): { msg: string; stop: boolean } {
+export function operatorPaymentError(e: unknown, operator: "payroll" | "expense" | "sealed claims"): { msg: string; stop: boolean } {
   const name = e instanceof Error ? e.name : "";
   const raw = errMsg(e);
+  // A sealed claim can only be paid by its contract, so the treasury is not a way out for it.
+  const elsewhere = operator === "sealed claims" ? "" : "pay from the treasury or ";
   if (e instanceof InsufficientBalanceError)
-    return { msg: `the ${operator} operator's allowance has ${formatAmount(e.available)} left; pay from the treasury or grant a larger allowance on the Treasury page`, stop: true };
+    return { msg: `the ${operator} operator's allowance has ${formatAmount(e.available)} left; ${elsewhere}grant a larger allowance on the Treasury page`, stop: true };
   if (name === "DelegationNotFoundError" || /Error\(Contract, #3504\)|DelegationNotFound/.test(raw))
     return { msg: `the ${operator} operator has no allowance; grant one on the Treasury page`, stop: true };
   if (name === "DelegationExpiredError" || /Error\(Contract, #3505\)|DelegationExpired/.test(raw))

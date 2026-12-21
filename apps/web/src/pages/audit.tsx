@@ -80,6 +80,7 @@ export function Audit() {
     const names: Record<string, string> = Object.fromEntries(members.map((m) => [m.stellar_address, m.display_name]));
     names[workspace.payrollOperator] = "Payroll operator";
     names[workspace.expenseOperator] = "Expense operator";
+    if (workspace.sealed) names[workspace.sealed.contract] = "Sealed claims contract";
     const appTx = new Map<string, BookRecord>();
     for (const r of runs) for (const i of r.items) if (i.tx_hash) appTx.set(i.tx_hash, { what: `Payroll ${r.period_label}, ${i.display_name}`, amount: i.amount });
     for (const e of expenses) if (e.tx_hash) appTx.set(e.tx_hash, { what: `Expense ${e.vendor}, ${e.employee_name}`, amount: e.amount });

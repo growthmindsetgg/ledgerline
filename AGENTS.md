@@ -29,7 +29,8 @@ pnpm dev:web        # http://localhost:5173, open this one
 ```sh
 pnpm typecheck      # core, api, web, scripts
 pnpm test           # policy engine (13) and API (auth, RBAC, offboarding, audit chain, extraction, leases)
-pnpm test:contracts # AuditAnchor (needs Rust; optional)
+pnpm test:contracts # AuditAnchor and SealedPay (needs Rust; optional)
+pnpm judge:sealed   # SealedPay on testnet with real proofs, and 8 attacks it must refuse
 ```
 
 ## Environment variables
@@ -76,7 +77,7 @@ How the hosted API differs from `pnpm dev:api` (details in [docs/ARCHITECTURE.md
 - `packages/core`: shared library (wallet, workspace helpers, policy engine, audit chain).
 - `apps/api`: Hono API.
 - `apps/web`: React app.
-- `contracts/audit-anchor`: Rust contract.
+- `contracts/audit-anchor`, `contracts/sealed-pay`: Rust contracts. Rebuilding sealed-pay changes its hash: update `contracts/wasm/`, `SHA256SUMS` and `SEALED_PAY_WASM_SHA256` in `packages/core/src/sealed.ts` together.
 - `scripts/`: judge, contract deploy and the Vercel build.
 - `docs/`: `ARCHITECTURE.md`, `SECURITY.md`, `DEMO.md`.
 

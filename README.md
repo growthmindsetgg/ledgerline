@@ -71,6 +71,7 @@ Details, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md). What 
 | OpenZeppelin confidential token suite v0.8.0 (verifier, auditor registry, factory, compliant token, allowlist) | **Integrated**, deployed by us from the pinned tag |
 | `stellar-confidential-token-sdk` (MIT, commit `aad1706`), bb.js 0.87.0 | **Integrated**, proofs made in the browser and in Node |
 | AuditAnchor contract | **Ours**, Rust, 8 tests |
+| SealedPay contract ([`contracts/sealed-pay`](contracts/sealed-pay/src/lib.rs)) | **Ours**, Rust, 8 tests. Optional per company (Treasury, **Sealed claims**). Pays a claim only if a person approved that exact hidden amount and payee on chain: once a claim is filed and signed, the server cannot change its amount or payee. A hacked server could still try to substitute a different claim or approver, which the approver's and owner's full-address checks are there to catch ([SECURITY.md](docs/SECURITY.md#sealed-claims-what-a-hacked-server-can-and-cannot-do)). **Not audited.** `pnpm judge:sealed` runs it on testnet with 8 attacks that must all be refused, in 2 to 5 minutes. |
 | Claude receipt extraction | **Integrated, optional.** Used when `ANTHROPIC_API_KEY` is set; otherwise a rule-based parser reads text receipts and the text layer of digital PDFs (pdf.js). The deterministic receipt checks run on that text, or on the model's verbatim transcript for photos. See the note under Known limitations. |
 | tUSDC | Classic Stellar asset plus its SAC, issued by our deployment so anyone can use the faucet. Circle's testnet USDC is not used. |
 | Hosting | **Vercel** (static web app, one Node function, two crons) with **Turso** (libSQL) storage. Locally the same API runs as a Node server on `node:sqlite`. See [AGENTS.md](AGENTS.md#hosting-on-vercel). |
@@ -136,8 +137,8 @@ Run of 17 Dec 2026: 27 transactions in 234 s.
 apps/web          React app (Vite, Tailwind)
 apps/api          Hono API, SQLite, scheduler, operator payments, audit anchoring
 packages/core     wallet, workspace helpers, policy engine, audit chain (shared)
-contracts/        AuditAnchor (Rust) and prebuilt wasm for all contracts
-scripts/          judge.ts, deploy-testnet.ts
+contracts/        AuditAnchor and SealedPay (Rust), and prebuilt wasm for all contracts
+scripts/          judge.ts, sealed-pay.ts, deploy-testnet.ts
 deployments/      canonical testnet deployment and evidence run
 docs/             ARCHITECTURE.md, SECURITY.md, DEMO.md, AI-AGENTS.md, INVESTING-PLAN.md, SIP-SPEC.md
 ```
