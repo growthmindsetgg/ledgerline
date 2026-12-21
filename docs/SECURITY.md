@@ -31,6 +31,28 @@ An employee who unwraps a whole salary in one go reveals it. The wallet page say
 - **Expense policy** is deterministic code (`packages/core/src/policy.ts`, 17 tests). Claude's output only fills form fields. Receipt text is treated as untrusted data, and the system prompt tells the model to ignore instructions written on receipts. Even a manipulated extraction cannot approve anything: hard limits reject, low confidence or edited fields need a human, and auto-approval needs every check to pass.
 - **Separation of duties:** nobody can approve their own claim. Managers can invite employees only. Only the owner changes policy, pays from the treasury, grants allowances or offboards.
 - **On-chain caps:** operator payments cannot exceed the allowance. A compromised API can at most spend the remaining allowances, and only to accounts on the company allowlist.
+- **Sealed claims (optional).** When the owner turns them on, a claim that needs a person's approval is paid by the SealedPay contract, from its own allowance. The server cannot pay it without that approval; see below.
+
+## Sealed claims: what a hacked server can and cannot do
+
+The employee signs a claim holding a sealed amount (`amount*G + blinding*H`) and their own address. The approver's browser reads that claim from the chain, checks that it opens to the amount and address on screen, and signs it. The contract then releases only a transfer of that amount to that address, once.
+
+| A hacked API, holding all its keys, tries to | Result |
+| --- | --- |
+| Pay a claim nobody approved, or pay one twice | Refused by the contract (4006) |
+| Change the amount | Refused by the contract (4007) |
+| Send the approved amount to someone else | Refused by the token: the proof is bound to the payee (3506) |
+| Use the contract's allowance without the contract | Refused: the token asks the contract, which never agreed |
+| Show an approver a false amount or address | Their browser refuses to sign |
+
+What it does **not** cover:
+
+- Claims the policy auto-approves still use the expense operator. A hacked server can spend what is left of that allowance, so keep it small and give SealedPay the larger one.
+- Payroll still uses the payroll operator.
+- The checks run in the web app. Someone who can replace the web app's own code can change what it checks; a separate wallet still shows each transaction before it is signed.
+- A fake receipt, or an approver who agrees to one.
+- The server knows claim amounts and blinding factors (encrypted at rest).
+- Approver rights live on chain. After a manager leaves or changes role, the owner must choose **Update approvers** on Treasury.
 
 ## Privileged roles in the shared contracts
 
@@ -41,6 +63,7 @@ An employee who unwraps a whole salary in one go reveals it. The wallet page say
 | Factory | deploys company tokens | Anyone |
 | Company token | admin, config, freeze, clawback | The company owner |
 | Company allowlist | admin: owner; manager: workspace agent | |
+| SealedPay (one per company) | owner: chooses approvers and grants the allowance. No upgrade function | The company owner |
 | AuditAnchor | writer per stream, set once at registration | The workspace agent |
 
 On the canonical testnet deployment the deployer key has not been burned, because this is testnet. Production would move the verifier manager to a multisig or burn it.

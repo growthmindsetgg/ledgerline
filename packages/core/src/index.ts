@@ -14,3 +14,4 @@ export * from "./wallet.ts";
 export * from "./signature.ts";
 export * from "./workspace.ts";
 export * from "./policy.ts";
+export * from "./sealed.ts";

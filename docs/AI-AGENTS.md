@@ -29,7 +29,7 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 
 **Spending caps**
 - Each operator can spend only from a confidential allowance the owner grants with an expiry (default 30 days). Revoking returns the unspent balance at once.
-- A compromised server can at most spend what remains of the two allowances, and only to allowlisted accounts.
+- A compromised server can at most spend what remains of the two allowances, and only to allowlisted accounts. With sealed claims on, claims that a person approves use a third allowance it cannot spend by itself ([SECURITY.md](SECURITY.md#sealed-claims-what-a-hacked-server-can-and-cannot-do)).
 - If an allowance is short or expired, nothing is sent: the claim stays approved and the owner can pay it from the treasury.
 
 **What can still happen without a person**

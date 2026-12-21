@@ -247,6 +247,26 @@ CREATE TABLE IF NOT EXISTS expense_payees (
   address TEXT NOT NULL,
   pinned_at TEXT NOT NULL
 );
+
+-- The workspace's SealedPay contract and its confidential key (sealed-service.ts). No row: the owner has not turned it on.
+CREATE TABLE IF NOT EXISTS sealed_accounts (
+  workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id),
+  contract TEXT NOT NULL,
+  secret_enc TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending','ready')),
+  created_at TEXT NOT NULL
+);
+
+-- A claim that goes through SealedPay: its random on-chain id and the opening of its sealed amount.
+-- 'offered' until the employee has signed it on chain. Whether it is approved or paid is read from the chain.
+CREATE TABLE IF NOT EXISTS sealed_claims (
+  expense_id TEXT PRIMARY KEY REFERENCES expenses(id),
+  claim_id TEXT NOT NULL UNIQUE,
+  blinding_enc TEXT,
+  commitment TEXT,
+  status TEXT NOT NULL CHECK (status IN ('offered','filed')),
+  filed_tx TEXT
+);
 CREATE INDEX IF NOT EXISTS alert_outbox_workspace ON alert_outbox (workspace_id, created_at);
 
 -- Test-dollar faucet calls per client IP per hour (routes/chain.ts). The IP is stored only as a keyed hash.

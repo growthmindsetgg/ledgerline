@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["contracts/audit-anchor"]
+members = ["contracts/audit-anchor", "contracts/sealed-pay"]
 
 [profile.release]
 opt-level = "z"

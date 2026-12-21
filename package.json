@@ -8,10 +8,11 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "build:contracts": "stellar contract build --package audit-anchor",
-    "test:contracts": "cargo test -p audit-anchor",
+    "build:contracts": "stellar contract build --package audit-anchor && stellar contract build --package sealed-pay",
+    "test:contracts": "cargo test --workspace",
     "deploy:testnet": "tsx scripts/deploy-testnet.ts",
     "judge": "tsx scripts/judge.ts",
+    "judge:sealed": "tsx scripts/sealed-pay.ts",
     "dev:api": "pnpm --filter @ledgerline/api dev",
     "dev:web": "pnpm --filter @ledgerline/web dev",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.scripts.json",

@@ -29,6 +29,8 @@ export interface WorkspaceInfo {
   payrollOperator: string;
   expenseOperator: string;
   operatorsStatus: string;
+  /** The SealedPay contract that pays claims a person approved, once the owner has set it up. */
+  sealed: { contract: string; status: "pending" | "ready" } | null;
   nextPayrollAt: string | null;
   payrollAuto: boolean;
   me: { role: Role; status: Membership["status"]; onchain_status: Membership["onchain_status"]; user_id: string; wallet_approved?: boolean };

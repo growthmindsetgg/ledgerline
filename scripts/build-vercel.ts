@@ -111,6 +111,10 @@ for (const f of readdirSync(join(sdkDir, "circuits"))) {
   if (f.endsWith(".json") && f !== "manifest.json") cpSync(join(sdkDir, "circuits", f), join(FUNC, "circuits", f));
 }
 
+// The SealedPay contract, deployed per workspace when its owner turns sealed claims on.
+mkdirSync(join(FUNC, "wasm"), { recursive: true });
+cpSync(join(ROOT, "contracts", "wasm", "sealed_pay.wasm"), join(FUNC, "wasm", "sealed_pay.wasm"));
+
 // bb.js proving parameters (vercel-env.ts seeds /tmp from this copy on cold start).
 const crs = join(homedir(), ".bb-crs");
 if (!existsSync(join(crs, "bn254_g1.dat"))) throw new Error(`no ${crs}: start the API (pnpm dev:api) once so bb.js downloads it`);

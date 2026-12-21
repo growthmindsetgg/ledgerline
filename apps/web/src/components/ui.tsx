@@ -541,12 +541,23 @@ export function useAction<A extends unknown[], R>(fn: (...a: A) => Promise<R>) {
 }
 
 /** Turn chain and API errors into a sentence that says what to do. */
+/** SealedPay contract errors (contracts/sealed-pay/src/lib.rs). */
+const SEALED_ERRORS: Record<string, string> = {
+  4003: "Your wallet isn't an approver on the sealed-claims contract yet. The owner can add it on the Treasury page.",
+  4004: "You can't approve your own claim. The contract refused it.",
+  4005: "The sealed amount changed since you opened this claim. Nothing was approved.",
+  4006: "This claim was already decided on chain. Reload the page to see where it stands.",
+  4007: "The payment didn't match the approved amount, so the contract refused it. Nothing was paid.",
+};
+
 export function humanError(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
   if (/Error\(Contract, #3504\)|DelegationNotFound/.test(m)) return "No live allowance for this operator. The owner needs to grant one on the Treasury page.";
   if (/Error\(Contract, #3505\)|DelegationExpired/.test(m)) return "The operator's allowance has expired. The owner needs to grant a new one.";
   if (e instanceof InsufficientBalanceError)
     return `Not enough in the private balance: this needs ${formatAmount(e.needed)} tUSDC and ${formatAmount(e.available)} is available. Add funds on Treasury first.`;
+  const sealed = /Error\(Contract, #(400\d)\)/.exec(m)?.[1];
+  if (sealed && SEALED_ERRORS[sealed]) return SEALED_ERRORS[sealed];
   if (/op_underfunded|underfunded/i.test(m)) return "Not enough public tUSDC in this account. Request test funds first.";
   if (/op_no_trust|trustline/i.test(m)) return "This account needs a tUSDC trustline first.";
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return "Could not reach Ledgerline or the Stellar network. Check your connection and try again.";

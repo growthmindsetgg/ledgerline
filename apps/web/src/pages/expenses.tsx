@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { formatAmount, parseAmount } from "@ledgerline/core";
+import { formatAmount, parseAmount, type ConfidentialWallet } from "@ledgerline/core";
 import { CategoryBar } from "../components/charts";
 import {
   Amount,
@@ -38,6 +38,7 @@ import {
 } from "../components/ui";
 import { PROOF_WHY } from "../lib/proof-text";
 import { api } from "../lib/api";
+import { approveSealed, signClaim, withdrawApproval } from "../lib/sealed";
 import { can, useSession } from "../lib/session";
 
 const CATEGORIES = ["meals", "travel", "lodging", "software", "office", "equipment", "other"];
@@ -49,10 +50,12 @@ interface Expense {
   decision_reason: string | null; payment_error: string | null; decided_by_name: string | null; tx_hash: string | null; paid_via: string | null; file_name: string | null; checks: Check[];
   /** The address fixed when the claim was submitted (null on claims from before pinning). */
   payee_address?: string | null;
+  /** Set on claims paid through the SealedPay contract: 'offered' until the claimant signs it, then 'filed'. */
+  sealed_status?: "offered" | "filed" | null;
 }
 interface Extraction { vendor: string | null; amount: string | null; date: string | null; category: string; description: string | null; confidence: number; source: string; model?: string; notes?: string }
 interface Policy { category: string; perClaimMax: string; monthlyMax: string; receiptRequiredOver: string; autoApproveUnder: string }
-type SubmitResult = { status: string; summary: string; checks: Check[] };
+type SubmitResult = { id: string; status: string; summary: string; checks: Check[]; sealed?: boolean };
 type TabId = "review" | "all";
 
 /** A typed amount as a plain decimal the API accepts ("12." -> "12", ".5" -> "0.5"); "" when it is not one. */
@@ -353,7 +356,7 @@ function policyHint(p: Policy | undefined) {
 const EMPTY_FORM = { vendor: "", amount: "", date: "", category: "other", description: "" };
 
 export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: boolean; onClose: () => void; onSubmitted: () => void; onDone: () => Promise<void> }) {
-  const { workspace } = useSession();
+  const { workspace, wallet } = useSession();
   const toast = useToast();
   const [file, setFile] = useState<File | null>(null);
   const [text, setText] = useState("");
@@ -386,7 +389,8 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
       body: { uploadId: proposal?.uploadId, ...form, amount: normAmount(form.amount), description: form.description || undefined },
     });
     const what = `${form.vendor}, ${fmt(units!)} tUSDC.`;
-    toast({
+    if (r.sealed) await signSubmitted(r.id, units!, what, wallet);
+    else toast({
       tone: r.status === "rejected" ? "error" : r.status === "approved" ? "ok" : "info",
       text: `${what} ${r.summary.replace(/\.?$/, ".")}${r.status === "approved" ? " Paying now." : ""}`,
     });
@@ -399,6 +403,16 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
     onSubmitted();
     await onDone();
   });
+  /** The claim is saved either way: if signing fails or is declined, the row offers it again. */
+  async function signSubmitted(id: string, amount: bigint, what: string, w: ConfidentialWallet | null) {
+    try {
+      if (!w) throw new Error("Unlock your wallet first.");
+      const tx = await signClaim(w, workspace!.id, id, amount);
+      toast({ text: `${what} Signed and sent for review.`, tx });
+    } catch (e) {
+      toast({ tone: "error", text: `${what} Saved, but not sent yet: ${humanError(e)} Open it and choose Sign and send.` });
+    }
+  }
   const x = proposal?.extraction;
   const edited =
     !!x && (form.vendor !== (x.vendor ?? "") || form.amount !== (x.amount ?? "") || form.date !== (x.date ?? "") || form.category !== x.category || form.description !== (x.description ?? ""));
@@ -526,15 +540,28 @@ function ExpenseRow({
   const base = `/api/workspaces/${workspace!.id}/expenses/${e.id}`;
   const amount = fmt(e.amount);
   const [notFound, setNotFound] = useState(false);
+  const sealed = !!e.sealed_status;
+  const unsigned = e.sealed_status === "offered" && e.status === "flagged";
+  const mine = !showEmployee;
+  const sign = useAction(async () => {
+    if (!wallet) throw new Error("Unlock your wallet first.");
+    const tx = await signClaim(wallet, workspace!.id, e.id, BigInt(e.amount));
+    toast({ text: `Signed ${e.vendor}, ${amount} tUSDC, and sent it for review.`, tx });
+    await onDone();
+  });
   const approve = useAction(async () => {
+    if (sealed) {
+      if (!wallet) throw new Error("Unlock your wallet first: approving a sealed claim takes your signature.");
+      await approveSealed(wallet, workspace!.id, e);
+    }
     await api(`${base}/approve`, { body: {} });
-    toast({ tone: "info", text: `Approved ${e.vendor}, ${amount} tUSDC. The expense operator is paying it now.` });
+    toast({ tone: "info", text: `Approved ${e.vendor}, ${amount} tUSDC. ${sealed ? "The sealed-claims contract" : "The expense operator"} is paying it now.` });
     onApproved();
     await onDone();
   });
   const retry = useAction(async () => {
     await api(`${base}/pay`, { method: "POST" });
-    toast({ tone: "info", text: `The expense operator is paying ${e.vendor}, ${amount} tUSDC.` });
+    toast({ tone: "info", text: `Paying ${e.vendor}, ${amount} tUSDC.` });
     await onDone();
   });
   // Record an owner treasury payment. The money has already moved, so a failure here keeps the hash and offers
@@ -582,7 +609,7 @@ function ExpenseRow({
     onUnrecorded({ tx, confirmed: true });
     await record.run(tx);
   });
-  const err = approve.error ?? retry.error ?? payDirect.error ?? record.error;
+  const err = sign.error ?? approve.error ?? retry.error ?? payDirect.error ?? record.error;
   const source = { manual: "manual entry", rules: "the built-in parser", claude: "Claude", none: "manual entry" }[e.ai_source] ?? e.ai_source;
   const receipt = e.file_name === "pasted-text.txt" ? "pasted as text" : (e.file_name ?? "none");
   const detailsId = `claim-${e.id}`;
@@ -637,7 +664,7 @@ function ExpenseRow({
         <td className={`${td} hidden sm:table-cell`}>
           <span className="flex flex-wrap items-center gap-2">
             {status}
-            {reviewer && e.status === "flagged" && !open && (
+            {reviewer && e.status === "flagged" && !open && !unsigned && (
               <Button size="sm" variant="quiet" busy={approve.busy} onClick={(ev) => { ev.stopPropagation(); void approve.run(); }}>
                 Approve and pay
               </Button>
@@ -676,8 +703,8 @@ function ExpenseRow({
                   Fields from {source}{e.edited ? ", edited by the employee" : ""}. Receipt {receipt}.
                   {e.decided_by_name && ` Decided by ${e.decided_by_name}.`}
                 </p>
-                {e.tx_hash && <p>Paid by {e.paid_via}: <TxLink hash={e.tx_hash} label="view transaction" /></p>}
-                {e.status === "paying" && <p className="text-ink-soft">The expense operator is paying this claim…</p>}
+                {e.tx_hash && <p>Paid by {e.paid_via === "sealed-pay" ? "the sealed-claims contract" : e.paid_via}: <TxLink hash={e.tx_hash} label="view transaction" /></p>}
+                {e.status === "paying" && <p className="text-ink-soft">{sealed ? "The sealed-claims contract" : "The expense operator"} is paying this claim…</p>}
                 {unrecorded && (
                   <div role="status" className="rounded-xl border border-warn/30 bg-warn-soft px-3.5 py-2.5 text-sm">
                     {!recordable ? (
@@ -720,16 +747,27 @@ function ExpenseRow({
                     )}
                   </div>
                 )}
+                {unsigned && (
+                  <p className="text-ink-soft">
+                    {mine ? "Not sent yet. Sign it with your wallet to send it for review." : `Waiting for ${e.employee_name} to sign this claim.`}
+                  </p>
+                )}
+                {unsigned && mine && <Button onClick={() => sign.run()} busy={sign.busy}>Sign and send</Button>}
+                {reviewer && sealed && !unsigned && e.status === "flagged" && (
+                  <p className="text-xs leading-relaxed text-ink-soft">
+                    Sealed claim. Your browser checks that the amount on chain is {amount} tUSDC for {e.payee_address ? shortAddress(e.payee_address) : e.employee_name}, then asks for your signature. The server can't pay it without that.
+                  </p>
+                )}
                 {reviewer && e.status === "flagged" && (
                   <div className="flex flex-wrap gap-2">
-                    <Button onClick={() => approve.run()} busy={approve.busy}>Approve and pay</Button>
+                    <Button onClick={() => approve.run()} busy={approve.busy} disabled={unsigned}>Approve and pay</Button>
                     <Button variant="danger" onClick={onReject}>Reject</Button>
                   </div>
                 )}
                 {reviewer && canPay && (
                   <div className="flex flex-wrap gap-2">
-                    <Button variant="quiet" onClick={() => retry.run()} busy={retry.busy} disabled={payDirect.busy}>Pay with expense operator</Button>
-                    {workspace!.me.role === "owner" && <Button variant="quiet" onClick={() => payDirect.run()} busy={payDirect.busy} disabled={retry.busy}>Pay from treasury now</Button>}
+                    <Button variant="quiet" onClick={() => retry.run()} busy={retry.busy} disabled={payDirect.busy}>{sealed ? "Pay approved claim" : "Pay with expense operator"}</Button>
+                    {workspace!.me.role === "owner" && !sealed && <Button variant="quiet" onClick={() => payDirect.run()} busy={payDirect.busy} disabled={retry.busy}>Pay from treasury now</Button>}
                   </div>
                 )}
                 {payDirect.busy && (
@@ -749,8 +787,10 @@ function ExpenseRow({
   );
 }
 
+const shortAddress = (a: string) => `${a.slice(0, 5)}…${a.slice(-5)}`;
+
 function RejectSheet({ e, onClose, onDone }: { e: Expense | null; onClose: () => void; onDone: () => Promise<void> }) {
-  const { workspace } = useSession();
+  const { workspace, wallet } = useSession();
   const toast = useToast();
   const [reason, setReason] = useState("");
   const [tried, setTried] = useState(false);
@@ -760,6 +800,8 @@ function RejectSheet({ e, onClose, onDone }: { e: Expense | null; onClose: () =>
     if (e) field.current?.focus();
   }, [e]);
   const reject = useAction(async (x: Expense) => {
+    // An approval on chain keeps the claim payable, so it is withdrawn there first.
+    if (x.sealed_status === "filed") await withdrawApproval(wallet, workspace!.id, x.id);
     await api(`/api/workspaces/${workspace!.id}/expenses/${x.id}/reject`, { body: { reason } });
     toast({ text: `Rejected ${x.vendor}, ${fmt(x.amount)} tUSDC. ${x.employee_name} has been told why.` });
     await onDone();
