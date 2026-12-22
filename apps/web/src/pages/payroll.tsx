@@ -244,8 +244,8 @@ export function Payroll() {
       ) : null}
       {runs ? <RunLifecycle run={current} workspace={workspace} team={team} /> : runsQ.error ? null : <RunSteps steps={LOADING_STEPS} label="Pay run progress, loading" />}
 
-      <div className="mt-8 grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
-        <div className="min-w-0 lg:col-span-8">
+      <div className="mt-8 grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
+        <div className="min-w-0 xl:col-span-8">
           {current ? (
             <CurrentRun run={current} isOwner={isOwner} reload={reloadRuns} months={months} perMonth={perMonth} allowance={allowance} workspace={workspace} />
           ) : (
@@ -473,7 +473,7 @@ function ScheduleCard({ workspace, isOwner, allowance }: { workspace: WorkspaceI
   } else if (allowance.state === "reading") pill = <span className="text-xs text-ink-faint">Checking…</span>;
   else pill = <StatusPill status="registered" />;
   return (
-    <section className="surface min-w-0 self-start rounded-[14px] p-5 min-[1600px]:p-6 lg:col-span-4" aria-labelledby="sched-title">
+    <section className="surface min-w-0 self-start rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-4" aria-labelledby="sched-title">
       <PanelTitle id="sched-title" title="Payday" />
       <dl className="mt-3 text-sm">
         <div className="flex min-h-12 items-center justify-between gap-4 border-b border-rule">

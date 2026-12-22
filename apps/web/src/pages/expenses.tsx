@@ -175,8 +175,8 @@ export function Expenses() {
         primary={canClaim ? newClaim : undefined}
       />
 
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-6">
-        <div className="min-w-0 lg:col-span-8">
+      <div className="grid grid-cols-1 gap-8 xl:grid-cols-12 xl:gap-6">
+        <div className="min-w-0 xl:col-span-8">
           {reviewer && (
             <div className="mb-4">
               <Tabs<TabId>
@@ -283,7 +283,7 @@ export function Expenses() {
 
 /** A side panel: claims by outcome, and what was paid by category, from the claims on this page. */
 function ClaimsSummary({ items }: { items: Expense[] | undefined }) {
-  const panel = "surface h-fit min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 lg:col-span-4";
+  const panel = "surface h-fit min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-4";
   if (items === undefined) {
     return (
       <section className={panel} aria-label="Claims so far" aria-busy>
@@ -299,11 +299,13 @@ function ClaimsSummary({ items }: { items: Expense[] | undefined }) {
   const byCategory: Record<string, string> = {};
   for (const e of paid) byCategory[e.category] = (BigInt(byCategory[e.category] ?? "0") + BigInt(e.amount)).toString();
   const line = (label: string, xs: Expense[], dot: string) => (
-    <div className="flex min-h-12 items-center gap-3 border-b border-rule text-sm last:border-b-0">
+    <div className="flex min-h-14 items-center gap-3 border-b border-rule text-sm last:border-b-0">
       <span className={`size-1.5 shrink-0 rounded-full ${dot}`} aria-hidden />
-      <dt className="flex-1 text-ink-soft">{label}</dt>
-      <dd className="text-xs text-ink-faint tabular-nums">{xs.length} {xs.length === 1 ? "claim" : "claims"}</dd>
-      <dd className="w-24 text-right font-medium tabular-nums"><Amount units={sum(xs)} /></dd>
+      <dt className="min-w-0 flex-1 text-ink-soft">
+        {label}
+        <span className="block text-xs text-ink-faint tabular-nums">{xs.length} {xs.length === 1 ? "claim" : "claims"}</span>
+      </dt>
+      <dd className="text-right font-medium tabular-nums"><Amount units={sum(xs)} /></dd>
     </div>
   );
   if (items.length === 0) {
@@ -667,8 +669,8 @@ function ExpenseRow({
                   <span className="mt-0.5 block max-w-[34rem] text-[13px] leading-snug text-alert">
                     Rejected{e.decided_by_name ? ` by ${e.decided_by_name}` : ""}: {reason}
                   </span>
-                ) : (
-                  <span className="block max-w-[16rem] truncate text-xs text-ink-soft sm:max-w-[22rem]" title={reason}>{reason}</span>
+                ) : open ? null : (
+                  <span className="mt-0.5 line-clamp-2 max-w-[34rem] text-xs leading-snug text-ink-soft" title={reason}>{reason}</span>
                 ))}
             </span>
           </span>
@@ -695,7 +697,10 @@ function ExpenseRow({
           <td colSpan={5} className="border-b border-rule px-3 pt-1 pb-5">
             <div className="grid gap-5 md:grid-cols-2">
               <div>
-                {e.decision_reason && <p className="text-ink">{e.decision_reason}</p>}
+                {/* A rejection is in the row above, and a held claim's reasons are the checks listed below. */}
+                {e.decision_reason && e.status !== "rejected" && !(e.status === "flagged" && e.checks.some((c) => !c.pass && c.severity !== "note")) && (
+                  <p className="text-ink">{e.decision_reason}</p>
+                )}
                 {e.payment_error && e.status !== "paid" && !unrecordedTx && <p className="mt-1 text-alert">{humanError(e.payment_error)}</p>}
                 {e.checks.some((c) => !c.pass) && (
                   <ul className="mt-3 space-y-1.5">

@@ -55,6 +55,7 @@ Then open **Upload invoice** again and paste a hotel folio:
 Hilton Garden Inn Austin Downtown
 Arrival 2026-12-09  Departure 2026-12-11
 Room 2 nights @ 179.00
+Taxes and fees 42.96
 Date: 2026-12-11
 TOTAL DUE $400.96
 ```
