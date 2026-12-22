@@ -39,6 +39,8 @@ export interface ReceiptRisk {
   currency?: string | null;
   /** The name on a "Bill to" / "Sold to" / "Customer" line, if any. Absent on older uploads. */
   billedTo?: string | null;
+  /** Why the reading itself needs a person: a refund hint, or a total that couldn't be confirmed. Null or absent when it doesn't. */
+  doubt?: string | null;
 }
 
 export interface Extraction {
@@ -220,6 +222,7 @@ function confirmByTranscript(ai: Extraction & { transcript?: string | null }): E
     ...x,
     confidence: Math.min(x.confidence, TRANSCRIPT_CAP),
     notes: [x.notes, why].filter(Boolean).join("; "),
+    risk: { ...(x.risk ?? NO_RISK()), doubt: why },
   });
   if (!transcript?.trim()) return cap({ ...rest, textFrom: null }, "the receipt's text could not be read back to confirm the total");
   const rules = extractWithRules(transcript.slice(0, 20_000));
@@ -246,7 +249,7 @@ function crossCheck(ai: Extraction, rules: Extraction): Extraction {
     amount,
     confidence: hint ? Math.min(ai.confidence, 0.5) : ai.confidence,
     notes: hint ? [ai.notes, REFUND_NOTE].filter(Boolean).join("; ") : ai.notes,
-    risk: { instructions, refund: a.refund || r.refund, totalsIssue, currency: r.currency ?? a.currency ?? null, billedTo: r.billedTo ?? a.billedTo ?? null },
+    risk: { instructions, refund: a.refund || r.refund, totalsIssue, currency: r.currency ?? a.currency ?? null, billedTo: r.billedTo ?? a.billedTo ?? null, doubt: r.doubt ?? a.doubt ?? null },
   };
 }
 
@@ -551,7 +554,7 @@ export function extractWithRules(text: string): Extraction {
     confidence,
     source: "rules",
     notes: notes.join("; ") || undefined,
-    risk: { instructions: instructions.map((l) => l.slice(0, 200)), refund, totalsIssue, currency, billedTo },
+    risk: { instructions: instructions.map((l) => l.slice(0, 200)), refund, totalsIssue, currency, billedTo, doubt: refundHint ? REFUND_NOTE : null },
   };
 }
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { evaluateExpense, vendorKey, type CategoryPolicy, type ExpenseClaim } from "./policy.ts";
+import { evaluateExpense, isCalendarDate, vendorKey, type CategoryPolicy, type ExpenseClaim } from "./policy.ts";
 import { parseAmount as A } from "./amounts.ts";
 
 const meals: CategoryPolicy = {
@@ -19,6 +19,16 @@ test("small, receipted, confident claim is auto-approved", () => {
 
 test("above auto-approve threshold needs a supervisor", () => {
   assert.equal(evaluateExpense({ ...base, amount: A("80") }, ctx).decision, "needs_approval");
+});
+
+test("with the automatic limit at the per-claim limit, everything within budget is approved, to the cent", () => {
+  const whole = { ...ctx, policy: { ...meals, autoApproveUnder: meals.perClaimMax } };
+  assert.equal(evaluateExpense({ ...base, amount: A("149.99") }, whole).decision, "auto_approve");
+  assert.equal(evaluateExpense({ ...base, amount: A("150") }, whole).decision, "auto_approve");
+  assert.equal(evaluateExpense({ ...base, amount: A("150.01") }, whole).decision, "reject");
+  // Within budget doesn't switch off the checks for a problem.
+  assert.equal(evaluateExpense({ ...base, amount: A("120"), hasReceipt: false }, whole).decision, "needs_approval");
+  assert.equal(evaluateExpense({ ...base, amount: A("120"), similarClaim: { submittedOn: "2026-12-10", sameEmployee: true } }, whole).decision, "needs_approval");
 });
 
 test("exactly at the threshold is not auto-approved", () => {
@@ -45,8 +55,30 @@ test("missing receipt above threshold routes to a human even when small", () => 
   assert.equal(evaluateExpense({ ...base, amount: A("20"), hasReceipt: false }, ctx).decision, "auto_approve");
 });
 
-test("low extraction confidence blocks automatic payment", () => {
-  assert.equal(evaluateExpense({ ...base, confidence: 0.6 }, ctx).decision, "needs_approval");
+test("typed or corrected details are noted, and never send a claim within budget to a manager", () => {
+  const r = evaluateExpense({ ...base, confidence: 0, edits: ['vendor "INVOICE" → "Harbourlight"', "category other → meals"] }, ctx);
+  assert.equal(r.decision, "auto_approve");
+  assert.deepEqual(r.checks.filter((c) => !c.pass).map((c) => [c.rule, c.severity]), [["fields_edited", "note"], ["extraction_confidence", "note"]]);
+});
+
+test("claiming more than the receipt's total needs a person; claiming less doesn't", () => {
+  const up = evaluateExpense({ ...base, printedTotal: A("24.50") }, ctx);
+  assert.equal(up.decision, "needs_approval");
+  assert.ok(up.checks.some((c) => c.rule === "amount_matches_receipt" && !c.pass));
+  assert.equal(evaluateExpense({ ...base, printedTotal: A("42.50") }, ctx).decision, "auto_approve");
+  assert.equal(evaluateExpense({ ...base, printedTotal: A("60") }, ctx).decision, "auto_approve");
+});
+
+test("a reading that couldn't be trusted needs a person", () => {
+  const r = evaluateExpense({ ...base, readingDoubt: "the receipt mentions a refund or credit" }, ctx);
+  assert.equal(r.decision, "needs_approval");
+  assert.match(r.summary, /mentions a refund/);
+});
+
+test("other claims waiting for review don't hold up one that is within budget", () => {
+  const r = evaluateExpense(base, { ...ctx, pendingThisMonth: A("390") });
+  assert.equal(r.decision, "auto_approve");
+  assert.ok(r.checks.some((c) => c.rule === "monthly_max_incl_pending" && !c.pass && c.severity === "note"));
 });
 
 test("unknown category needs a supervisor", () => {
@@ -56,6 +88,11 @@ test("unknown category needs a supervisor", () => {
 test("future or stale dates need a human", () => {
   assert.equal(evaluateExpense({ ...base, date: "2027-01-10" }, ctx).decision, "needs_approval");
   assert.equal(evaluateExpense({ ...base, date: "2026-06-01" }, ctx).decision, "needs_approval");
+});
+
+test("a date that isn't on the calendar needs a person", () => {
+  for (const date of ["2026-11-31", "2026-13-01", "2026-02-29"]) assert.equal(evaluateExpense({ ...base, date }, ctx).decision, "needs_approval", date);
+  assert.ok(isCalendarDate("2028-02-29") && !isCalendarDate("2026-02-29") && !isCalendarDate("12/12/2026"));
 });
 
 test("zero or negative amounts are rejected", () => {

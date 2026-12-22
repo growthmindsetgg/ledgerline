@@ -538,7 +538,7 @@ function Expenses() {
           steps={[
             { title: "Upload", plain: "A photo, a PDF, or pasted text.", tech: "Bytes sniffed for type; SHA-256 per workspace for duplicates." },
             { title: "Read", plain: "The details are read off the receipt.", tech: "Typed text / PDF text layer in code; photos via Claude + transcript." },
-            { title: "Confirm", plain: "The employee checks the details. Changes are noted.", tech: "Edited fields cap confidence at 0.5 and are listed for the reviewer." },
+            { title: "Confirm", plain: "The employee checks the details. Changes are noted.", tech: "Edited fields are recorded on the claim as a note; they don't hold it." },
             { title: "Check", plain: "Fixed rules check limits, duplicates and the receipt itself.", tech: "evaluateExpense: hard and soft checks with the company's policy." },
           ]}
         />
@@ -547,7 +547,7 @@ function Expenses() {
           <li>
             <Box title="Paid automatically" tone="ok">
               <Say
-                plain="Every check passed and it's under the auto-approve amount. Paid privately right away."
+                plain="It's within budget and nothing looks wrong. Paid privately right away."
                 tech="auto_approve → expense operator pays from its capped allowance; a shortfall leaves it approved and unpaid, with the reason."
               />
             </Box>
@@ -573,13 +573,12 @@ function Expenses() {
           title="Sent to a person when"
           items={[
             "there is no photo, scan or PDF above the receipt threshold (typed text doesn't count)",
-            "the reading is unsure, or the employee changed a field",
-            "it is at or above the auto-approve amount",
+            "it claims more than the receipt's total",
+            "the owner set a lower automatic limit for that category",
             "it looks like an earlier claim, or its totals don't add up",
             "the receipt contains instructions aimed at a reviewer or the AI",
             "it is in another currency, or billed to someone else",
             "the vendor name looks made up, or the date is in the future or too old",
-            "claims already waiting would take the month over its limit",
           ]}
         />
       </div>
@@ -830,8 +829,8 @@ function Limits() {
         <li>The full flow was tested with a development wallet. No third-party wallet extension has been run end to end yet.</li>
         <li>The public Stellar RPC keeps events for about 7 days, which limits how far back the auditor view reaches.</li>
         <li>
-          On the live site no AI key is configured: typed receipts and digital PDFs are read automatically, and for photos the employee types the details and a
-          person checks them.
+          On the live site no AI key is configured: typed receipts and digital PDFs are read automatically, and for photos the employee types the
+          details, and nobody checks them against the picture unless a manager does.
         </li>
         <li>Anyone can create a company on the live site. Treat everything on it as public test data.</li>
       </ul>

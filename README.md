@@ -51,9 +51,11 @@ pnpm dev:web     # terminal 2, open http://localhost:5173
 1. Claude (`claude-opus-5-5`, structured outputs) only fills form fields. Receipt text is treated as untrusted data.
 2. The policy engine in `packages/core/src/policy.ts` (17 tests) decides:
    - **Rejects:** over the per-claim or monthly limit, duplicate receipt.
-   - **Sends to a human:** no receipt file, date out of range, confidence under 0.8, any field the employee edited, at or above the auto-approve amount.
+   - **Approves within budget:** anything under the category limits, unless something looks wrong. The owner can set a lower amount per category, or review everything.
+   - **Sends to a human:** no receipt file where one is required, a likely duplicate, an amount above the receipt's total, totals that don't add up, another currency, someone else's bill, text aimed at the reviewer, a date out of range.
+   - **Notes on the record:** details the employee typed or corrected, and photos that couldn't be read.
    - Nobody can approve their own claim.
-3. Auto-approved claims are paid by the expense operator, which can only spend the confidential allowance the owner granted, until it expires. When the allowance is short, the payment is refused before anything is sent (the contract would refuse it too), and the claim waits with the reason shown.
+3. Automatically approved claims are paid by the expense operator, which can only spend the confidential allowance the owner granted, until it expires. When the allowance is short, the payment is refused before anything is sent (the contract would refuse it too), and the claim waits with the reason shown.
 
 ## Privacy: what is hidden and what is not
 

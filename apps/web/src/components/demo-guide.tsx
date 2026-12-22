@@ -120,7 +120,7 @@ const STEPS: {
       <>
         As {nm(c.employee, "the employee")}, copy the coffee receipt below. On the Overview, choose <b>Upload invoice</b> (or <b>New claim</b> on Expenses),{" "}
         <b>Paste receipt text instead</b>, paste it, choose <b>Read receipt</b> and <b>Submit claim</b>: the expense operator pays it from its allowance. Copy the
-        hotel folio and do the same, change any field and submit: it goes to review. A claim of 5,000 in equipment is rejected outright.
+        hotel folio and do the same and submit: it goes to review, because lodging needs a receipt file. A claim of 5,000 in equipment is rejected outright.
       </>
     ),
   },

@@ -127,6 +127,9 @@ const RULE_WORDS: Record<string, string> = {
   receipt_present: "receipt missing",
   date_reasonable: "date outside the policy window",
   extraction_confidence: "low extraction confidence",
+  budget_moved: "moved to another category or month",
+  reading_doubt: "the receipt needs a second look",
+  amount_matches_receipt: "claimed more than the receipt's total",
   monthly_max_incl_pending: "over the monthly budget with claims waiting for review",
   currency_usd: "receipt not in USD",
   billed_to_matches: "receipt billed to someone else",
@@ -249,7 +252,7 @@ export function messageFor(
       const reasons = failed.map((r) => RULE_WORDS[r] ?? r.replace(/_/g, " ")).join(", ");
       const claim = `${x.who} uploaded an expense claim (${x.category}${x.vendor ? `, ${x.vendor}` : ""})`;
       if (d.decision === "auto_approve")
-        return { subject: "Expense claim uploaded", body: `${claim}. It passed every policy check and was approved automatically.`, path: "/expenses" };
+        return { subject: "Expense claim uploaded", body: `${claim}. It is within budget and was approved automatically.`, path: "/expenses" };
       if (d.decision === "reject")
         return {
           subject: over ? "Over-budget expense claim rejected" : "Expense claim rejected by policy",

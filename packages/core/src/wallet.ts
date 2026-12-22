@@ -46,7 +46,7 @@ import {
 } from "stellar-confidential-token-sdk";
 import { TESTNET, type NetworkConfig } from "./network.ts";
 import type { Deployments } from "./deployments.ts";
-import { rpcServer, secretSigner, submitOperations } from "./tx.ts";
+import { reportingSigner, rpcServer, secretSigner, submitOperations, type SentTx } from "./tx.ts";
 
 export type CircuitName = "register" | "transfer" | "withdraw" | "set_spender" | "spender_transfer";
 export type ProverFactory = (name: CircuitName) => CircuitProver;
@@ -424,8 +424,8 @@ export class ConfidentialWallet {
   }
 
   /** As a spender: pay `to` out of `owner`'s allowance. Refused on chain past the cap or expiry. */
-  async payFromAllowance(owner: string, to: string, amount: bigint): Promise<string> {
-    return this.submitAllowancePayment(await this.proveAllowancePayment(owner, to, amount));
+  async payFromAllowance(owner: string, to: string, amount: bigint, onSigned?: (tx: SentTx) => void | Promise<void>): Promise<string> {
+    return this.submitAllowancePayment(await this.proveAllowancePayment(owner, to, amount), onSigned);
   }
 
   /**
@@ -454,8 +454,10 @@ export class ConfidentialWallet {
     return { owner, to, amount, witness, proof };
   }
 
-  async submitAllowancePayment(p: PreparedAllowancePayment): Promise<string> {
-    const r = await submitSpenderTransfer(this.client, this.signer, this.address, p.owner, p.to, p.witness, p.proof);
+  /** `onSigned` runs after signing and before sending, so the caller can note the hash first. */
+  async submitAllowancePayment(p: PreparedAllowancePayment, onSigned?: (tx: SentTx) => void | Promise<void>): Promise<string> {
+    const signer = onSigned ? reportingSigner(this.signer, onSigned, this.net) : this.signer;
+    const r = await submitSpenderTransfer(this.client, signer, this.address, p.owner, p.to, p.witness, p.proof);
     return r.hash;
   }
 

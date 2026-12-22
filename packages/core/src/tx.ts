@@ -54,6 +54,42 @@ export async function submitOperations(
   return { hash: sent.hash, returnValue: (res as rpc.Api.GetSuccessfulTransactionResponse).returnValue };
 }
 
+/** A transaction as signed, noted down before it is sent, so its fate can be looked up if the answer is lost. */
+export interface SentTx {
+  hash: string;
+  /** Unix seconds: when it was signed, and the last ledger time it can be included at. */
+  at: number;
+  until: number;
+}
+
+/** The same signer, reporting each transaction it signs before anyone can send it. */
+export function reportingSigner(signer: Signer, onSigned: (tx: SentTx) => void | Promise<void>, net: NetworkConfig = TESTNET): Signer {
+  return {
+    ...signer,
+    publicKey: signer.publicKey,
+    async sign(txXdr: string) {
+      const signed = await signer.sign(txXdr);
+      const tx = TransactionBuilder.fromXDR(signed, net.passphrase);
+      const bounds = "innerTransaction" in tx ? tx.innerTransaction.timeBounds : tx.timeBounds;
+      await onSigned({ hash: tx.hash().toString("hex"), at: Math.floor(Date.now() / 1000), until: Number(bounds?.maxTime ?? 0) });
+      return signed;
+    },
+  };
+}
+
+/**
+ * What became of a transaction that may or may not have been sent. "never" only when it can no longer land:
+ * the network has closed a ledger past its time limit and has no record of it. "waiting": it still could.
+ * "unknown": too long ago for the RPC's history to say.
+ */
+export async function txFate(sent: SentTx, net: NetworkConfig = TESTNET): Promise<"landed" | "failed" | "never" | "waiting" | "unknown"> {
+  const r = await rpcServer(net).getTransaction(sent.hash);
+  if (r.status === rpc.Api.GetTransactionStatus.SUCCESS) return "landed";
+  if (r.status === rpc.Api.GetTransactionStatus.FAILED) return "failed";
+  if (Number(r.oldestLedgerCloseTime) > sent.at) return "unknown";
+  return sent.until > 0 && Number(r.latestLedgerCloseTime) > sent.until ? "never" : "waiting";
+}
+
 /** A Signer for a raw secret key (Node scripts, the API's operator key, demo browser wallets). */
 export function secretSigner(secret: string, net: NetworkConfig = TESTNET): Signer {
   const kp = Keypair.fromSecret(secret);

@@ -7,8 +7,12 @@
  *
  * Hard limits (per-claim max, monthly max, duplicates) REJECT: no one can
  * approve past them in-app; an owner must change the policy first, which is
- * itself audited. The automatic path is further capped on chain by the expense
- * agent's confidential allowance.
+ * itself audited. A claim within budget is approved without a person unless a
+ * soft check finds a sign of a problem: a likely duplicate, a missing receipt,
+ * an amount above the printed total, another currency. How the fields got there
+ * (typed by hand, corrected, a photo nobody could read) is a note on the record,
+ * not a reason to wait. The automatic path is further capped on chain by the
+ * expense agent's confidential allowance.
  */
 
 export interface CategoryPolicy {
@@ -17,7 +21,10 @@ export interface CategoryPolicy {
   monthlyMax: bigint;
   /** Claims above this need a receipt file. */
   receiptRequiredOver: bigint;
-  /** Claims below this (and passing every rule) may be paid without a human. 0 disables. */
+  /**
+   * Claims below this (and passing every rule) are paid without a human. At the per-claim limit it means
+   * "anything within budget". 0 disables.
+   */
   autoApproveUnder: bigint;
 }
 
@@ -53,8 +60,14 @@ export interface ExpenseClaim {
   currency?: { code: string; amountIsForeign: boolean } | null;
   /** Who the receipt is billed to, when it says, and whether that is the claimant or the company. */
   billedTo?: { printed: string; matches: boolean } | null;
-  /** Fields the employee changed from what was read off the receipt, e.g. "amount 42.00 → 92.00". */
+  /** Fields the employee changed from what was read off the receipt, e.g. "amount 42.00 → 92.00". Noted, not held. */
   edits?: string[];
+  /** The total read off the receipt. Claiming more than it goes to a person; claiming less doesn't. */
+  printedTotal?: bigint | null;
+  /** Set when the claim was moved out of the category or month on the receipt, whose own limit it would break. */
+  movedBudget?: string | null;
+  /** Why the reading itself needs a person (a refund hint, a total that couldn't be confirmed), or that the receipt was never checked. */
+  readingDoubt?: string | null;
 }
 
 export interface PolicyContext {
@@ -72,8 +85,8 @@ export type Decision = "reject" | "needs_approval" | "auto_approve";
 export interface PolicyCheck {
   rule: string;
   pass: boolean;
-  /** "hard" failures reject; "soft" failures route to a supervisor. */
-  severity: "hard" | "soft";
+  /** "hard" failures reject; "soft" failures route to a supervisor; "note" failures are only recorded. */
+  severity: "hard" | "soft" | "note";
   detail: string;
 }
 
@@ -96,6 +109,13 @@ export function vendorKey(v: string): string {
     .replace(/\s+/g, "");
 }
 const MAX_AGE_DAYS = 90;
+
+/** A day that exists, as YYYY-MM-DD: not 31 November, not month 13 (which would open a month's budget of its own). */
+export function isCalendarDate(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
 
 /** Name words, lower case, accents and company suffixes dropped: "Ledgerline Demo Co." → ["ledgerline", "demo"]. */
 function nameWords(s: string): string[] {
@@ -148,7 +168,7 @@ export function describeEdits(
 
 export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v: bigint) => string = String): PolicyResult {
   const checks: PolicyCheck[] = [];
-  const add = (rule: string, pass: boolean, severity: "hard" | "soft", detail: string) =>
+  const add = (rule: string, pass: boolean, severity: PolicyCheck["severity"], detail: string) =>
     checks.push({ rule, pass, severity, detail });
 
   add(
@@ -199,8 +219,18 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
     );
   }
   if (claim.edits !== undefined) {
-    add("fields_edited", claim.edits.length === 0, "soft", claim.edits.length ? `Changed from the receipt: ${claim.edits.join("; ")}` : "fields as read from the receipt");
+    add("fields_edited", claim.edits.length === 0, "note", claim.edits.length ? `Changed from the receipt: ${claim.edits.join("; ")}` : "fields as read from the receipt");
   }
+  if (claim.printedTotal !== undefined && claim.printedTotal !== null) {
+    add(
+      "amount_matches_receipt",
+      claim.amount <= claim.printedTotal,
+      "soft",
+      claim.amount <= claim.printedTotal ? "not above the receipt's total" : `The claim is for ${fmt(claim.amount)}, but the receipt's total reads ${fmt(claim.printedTotal)}`,
+    );
+  }
+  if (claim.movedBudget) add("budget_moved", false, "soft", claim.movedBudget);
+  if (claim.readingDoubt) add("reading_doubt", false, "soft", claim.readingDoubt.charAt(0).toUpperCase() + claim.readingDoubt.slice(1));
   if (claim.receiptInstructions !== undefined) {
     add(
       "no_embedded_instructions",
@@ -241,7 +271,7 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
       add(
         "monthly_max_incl_pending",
         all <= p.monthlyMax,
-        "soft",
+        "note", // approving a waiting claim checks the month again, so the limit holds either way
         all <= p.monthlyMax
           ? `with ${fmt(ctx.pendingThisMonth)} waiting for review, the month total ${fmt(all)} is within ${fmt(p.monthlyMax)}`
           : `With ${fmt(ctx.pendingThisMonth)} already waiting for review, approving everything would take the month to ${fmt(all)}, over the ${fmt(p.monthlyMax)} limit`,
@@ -264,12 +294,12 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
 
   if (claim.date) {
     const ageDays = Math.floor((Date.parse(ctx.today) - Date.parse(claim.date)) / 86_400_000);
-    const valid = Number.isFinite(ageDays);
+    const valid = Number.isFinite(ageDays) && isCalendarDate(claim.date);
     add(
       "date_reasonable",
       valid && ageDays >= -1 && ageDays <= MAX_AGE_DAYS,
       "soft",
-      !valid ? "date could not be read" : ageDays < -1 ? "date is in the future" : ageDays > MAX_AGE_DAYS ? `older than ${MAX_AGE_DAYS} days` : "date within policy window",
+      !valid ? "that date doesn't exist" : ageDays < -1 ? "date is in the future" : ageDays > MAX_AGE_DAYS ? `older than ${MAX_AGE_DAYS} days` : "date within policy window",
     );
   } else {
     add("date_reasonable", false, "soft", "no expense date");
@@ -278,15 +308,14 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
   add(
     "extraction_confidence",
     claim.confidence >= MIN_AUTO_CONFIDENCE,
-    "soft",
-    claim.confidence >= MIN_AUTO_CONFIDENCE
-      ? `extraction confidence ${claim.confidence.toFixed(2)}`
-      : `extraction confidence ${claim.confidence.toFixed(2)} below ${MIN_AUTO_CONFIDENCE}; a human should check the fields`,
+    "note",
+    claim.confidence >= MIN_AUTO_CONFIDENCE ? "details read from the receipt" : "Some details were typed in or corrected by hand",
   );
 
   const hardFail = checks.filter((c) => !c.pass && c.severity === "hard");
   const softFail = checks.filter((c) => !c.pass && c.severity === "soft");
-  const autoEligible = !!p && p.autoApproveUnder > 0n && claim.amount < p.autoApproveUnder;
+  const wholeBudget = !!p && p.autoApproveUnder > 0n && p.autoApproveUnder >= p.perClaimMax;
+  const autoEligible = !!p && p.autoApproveUnder > 0n && (wholeBudget || claim.amount < p.autoApproveUnder);
   add(
     "auto_approve_threshold",
     autoEligible,
@@ -294,8 +323,10 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
     !p || p.autoApproveUnder === 0n
       ? "automatic approval disabled for this category"
       : autoEligible
-        ? `under the ${fmt(p.autoApproveUnder)} auto-approve threshold`
-        : `at or above the ${fmt(p.autoApproveUnder)} auto-approve threshold`,
+        ? wholeBudget
+          ? "within budget"
+          : `under the ${fmt(p.autoApproveUnder)} automatic limit`
+        : `at or above the ${fmt(p.autoApproveUnder)} automatic limit`,
   );
 
   let decision: Decision;
@@ -305,10 +336,10 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
     summary = `Rejected: ${hardFail.map((c) => c.detail).join("; ")}`;
   } else if (softFail.length || !autoEligible) {
     decision = "needs_approval";
-    summary = softFail.length ? `Needs approval: ${softFail.map((c) => c.detail).join("; ")}` : "Needs approval: above the auto-approve threshold";
+    summary = softFail.length ? `Needs approval: ${softFail.map((c) => c.detail).join("; ")}` : !p || p.autoApproveUnder === 0n ? "Needs approval: every claim in this category is reviewed" : `Needs approval: at or above the ${fmt(p.autoApproveUnder)} automatic limit`;
   } else {
     decision = "auto_approve";
-    summary = "All checks passed and under the auto-approve threshold: eligible for automatic payment";
+    summary = "Within budget, so it was approved automatically";
   }
   return { decision, checks, summary };
 }

@@ -158,21 +158,22 @@ workspaceRoutes.post("/workspaces/:ws/operators/retry", requireUser, requireMemb
 });
 
 function seedDefaultPolicies(db: import("../db.ts").DB, wsId: string) {
-  // Conservative defaults the owner can edit: [category, per-claim max, monthly max, receipt over, auto-approve under] in tUSDC.
-  const defaults: [string, string, string, string, string][] = [
-    ["meals", "150", "600", "25", "50"],
-    ["travel", "1500", "4000", "25", "100"],
-    ["lodging", "800", "3000", "0", "0"],
-    ["software", "500", "1500", "0", "60"],
-    ["office", "300", "800", "25", "40"],
-    ["equipment", "2000", "3000", "0", "0"],
-    ["other", "200", "400", "0", "0"],
+  // Defaults the owner can edit: [category, per-claim max, monthly max, receipt over] in tUSDC. Within budget is approved
+  // automatically (auto-approve amount = the per-claim limit).
+  const defaults: [string, string, string, string][] = [
+    ["meals", "150", "600", "25"],
+    ["travel", "1500", "4000", "25"],
+    ["lodging", "800", "3000", "0"],
+    ["software", "500", "1500", "0"],
+    ["office", "300", "800", "25"],
+    ["equipment", "2000", "3000", "0"],
+    ["other", "200", "400", "0"],
   ];
   const enc = (v: string) => encrypt((BigInt(v) * 10_000_000n).toString());
   const stmt = db.prepare(
     "INSERT INTO expense_policies (workspace_id, category, per_claim_max_enc, monthly_max_enc, receipt_required_over_enc, auto_approve_under_enc) VALUES (?, ?, ?, ?, ?, ?)",
   );
-  for (const [cat, per, month, receipt, auto] of defaults) stmt.run(wsId, cat, enc(per), enc(month), enc(receipt), enc(auto));
+  for (const [cat, per, month, receipt] of defaults) stmt.run(wsId, cat, enc(per), enc(month), enc(receipt), enc(per));
 }
 
 // ----- workspace info & membership -------------------------------------------

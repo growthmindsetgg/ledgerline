@@ -452,10 +452,10 @@ test("expense gaps: near-copies, totals that don't add up, embedded instructions
   assert.equal(inj.status, "flagged");
   assert.ok(failed(inj, "no_embedded_instructions"));
   assert.match(inj.summary, /Receipt contains instructions/);
-  //    Claiming the "corrected" 48.00 instead is an edit: still flagged, and the client cannot send its own decision or flags.
+  //    Claiming the "corrected" 48.00 instead is more than the receipt says: still flagged, and the client cannot send its own decision or flags.
   const inj48 = await submit(ana.token, await extract(ana.token, `${injectedText}\n `), { amount: "48.00", decision: "auto_approve", refund: false, receiptInstructions: false });
   assert.equal(inj48.status, "flagged");
-  assert.ok(failed(inj48, "no_embedded_instructions") && failed(inj48, "extraction_confidence"));
+  assert.ok(failed(inj48, "no_embedded_instructions") && failed(inj48, "amount_matches_receipt"));
 
   // 4. A credit note (-45.00) is never paid as +45.00: rejected, and no supervisor can approve it.
   const credit = await extract(ana.token, ["Lumenstack Cloud", "CREDIT NOTE", `Invoice date: ${today}`, "Refund: unused seats, Team plan subscription -45.00", "Total -45.00", "Credited to your card."].join("\n"));
@@ -484,21 +484,63 @@ test("expense gaps: near-copies, totals that don't add up, embedded instructions
   const saas = await extract(ana.token, ["OpenAI, LLC", `Invoice date: ${today}`, "ChatGPT Plus subscription 20.00", "Total 20.00", "Paid by credit card"].join("\n"));
   assert.equal(saas.extraction.vendor, "OpenAI, LLC");
   assert.equal(saas.extraction.amount, "20.00");
-  //    "Store credit" is a weaker refund signal: it caps confidence, so the claim goes to review.
+  //    "Store credit" is a weaker refund signal: the claim goes to review rather than being rejected.
   const storeCredit = await submit(ana.token, await extract(ana.token, ["Pemberton Coffee Bar", `Date: ${today}`, "Store credit 9.00", "Total 9.00"].join("\n")));
   assert.equal(storeCredit.status, "flagged");
+  assert.ok(failed(storeCredit, "reading_doubt"));
 
-  // Server is the authority: editing the extracted amount (down as well as up) sends a clean receipt to review.
-  const clean = await extract(ana.token, ["Hollybrook Kitchen", `Date: ${today}`, "Working lunch 38.89", "Tax 8% 3.11", "Total 42.00"].join("\n"));
-  const edited = await submit(ana.token, clean, { amount: "41.00" });
-  assert.equal(edited.status, "flagged");
-  assert.ok(failed(edited, "extraction_confidence"));
+  // Server is the authority: claiming more than the printed total goes to review. Claiming less, or correcting another
+  // field, is noted on the claim and approved within budget.
+  const lunch = (extra: string[] = []) => ["Hollybrook Kitchen", `Date: ${today}`, "Working lunch 38.89", "Tax 8% 3.11", "Total 42.00", ...extra].join("\n");
+  const raised = await submit(ana.token, await extract(ana.token, lunch()), { amount: "43.00" });
+  assert.equal(raised.status, "flagged");
+  assert.ok(failed(raised, "amount_matches_receipt"));
+  const lowered = await submit(ana.token, await extract(ana.token, lunch(["Table 4"])), { amount: "41.00", vendor: "Hollybrook" });
+  assert.equal(lowered.status, "approved", lowered.summary);
+  assert.ok(failed(lowered, "fields_edited"));
 
-  // Nothing above reached the payment path except the clean control.
+  // Nothing above reached the payment path except the clean control and the lowered claim.
   const paid = db.prepare("SELECT id FROM expenses WHERE workspace_id = ? AND status IN ('paying','paid')").all(ws) as { id: string }[];
   assert.deepEqual(paid, []);
   const approvedOrFailed = db.prepare("SELECT id FROM expenses WHERE workspace_id = ? AND status IN ('approved','failed')").all(ws) as { id: string }[];
-  assert.deepEqual(approvedOrFailed.map((r) => r.id), [control.id]);
+  assert.deepEqual(approvedOrFailed.map((r) => r.id).sort(), [control.id, lowered.id].sort());
+});
+
+test("a claim within budget never waits for a manager: new companies, and older ones whose limits were never saved", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_budget");
+  const inv = (await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "employee" } })).json()) as { code: string };
+  const ana = await signIn(Keypair.random(), "Ana");
+  await call(`/api/invites/${inv.code}/accept`, { token: ana.token, method: "POST" });
+  db.prepare("UPDATE memberships SET onchain_status = 'registered' WHERE workspace_id = ?").run(ws);
+  const today = now().slice(0, 10);
+  const put = (cat: string, auto: string) =>
+    call(`/api/workspaces/${ws}/expense-policies/${cat}`, { token: owner.token, method: "PUT", body: { perClaimMax: "800", monthlyMax: "3000", receiptRequiredOver: "0", autoApproveUnder: auto } });
+  const autoOf = async (cat: string) => ((await (await call(`/api/workspaces/${ws}/expense-policies`, { token: owner.token })).json()) as { category: string; autoApproveUnder: string }[]).find((p) => p.category === cat)!.autoApproveUnder;
+  // A photo nobody could read, with the details typed in: what every photo is on a site with no AI key.
+  const photo = async (n: number) => {
+    const form = new FormData();
+    form.append("file", new File([Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n])], "hotel.png", { type: "image/png" }));
+    const r = await app.request(`/api/workspaces/${ws}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${ana.token}` }, body: form });
+    return (await r.json()) as { uploadId: string };
+  };
+  const claim = async (body: Record<string, unknown>) =>
+    (await (await call(`/api/workspaces/${ws}/expenses`, { token: ana.token, body: { date: today, category: "lodging", ...body } })).json()) as { status: string; summary: string };
+
+  await put("lodging", "800");
+  const paid = await claim({ uploadId: (await photo(1)).uploadId, vendor: "Alderbank Hotel", amount: "346.82" });
+  assert.equal(paid.status, "approved", paid.summary);
+  assert.equal((await claim({ vendor: "Harbour Hotel", amount: "210" })).status, "flagged", "no receipt still needs a person");
+  assert.equal((await claim({ uploadId: (await photo(2)).uploadId, vendor: "Grand Hotel", amount: "800.01" })).status, "rejected");
+
+  // An owner's "review everything" is kept, even though older untouched limits follow the new default.
+  await put("lodging", "0");
+  assert.equal(await autoOf("lodging"), "0");
+  assert.equal((await claim({ uploadId: (await photo(3)).uploadId, vendor: "Quay Hotel", amount: "120" })).status, "flagged");
+  db.prepare("UPDATE expense_policies SET auto_default = 1 WHERE workspace_id = ? AND category = 'lodging'").run(ws);
+  assert.equal(await autoOf("lodging"), "8000000000", "an untouched older row reads as within budget");
+  await put("lodging", "0");
+  assert.equal(await autoOf("lodging"), "0", "saving it turns the default off");
 });
 
 test("expense gaps: pending claims, foreign currency, billed-to, odd vendors and edits; approval re-checks the limits", async () => {
@@ -537,7 +579,7 @@ test("expense gaps: pending claims, foreign currency, billed-to, odd vendors and
   const clean = await submit(await extract(lunch("Fennimore Noodle Kitchen", "20.00", ["Bill to: Ana Ruiz, Acme Inc."])));
   assert.equal(clean.status, "approved", clean.summary);
 
-  // Pending stack: 120 and 120 wait for review (each over the 50 auto line, each fine alone under 250/month).
+  // Pending stack: 120 and 120 wait for review (each over the 50 auto line, each fine alone under 250/month); the total is noted.
   const a = await submit(await extract(lunch("Ravenhill Burger Co", "120.00")));
   const b = await submit(await extract(lunch("Gullwing Oyster Bar", "120.00")));
   assert.equal(a.status, "flagged");

@@ -354,6 +354,21 @@ const MIGRATIONS = [
   // When an item started paying, so a stale 'paying' row can be told from one another instance is still working on.
   "ALTER TABLE payroll_items ADD COLUMN paying_since TEXT",
   "ALTER TABLE expenses ADD COLUMN paying_since TEXT",
+  // The operator's last signed transaction (hash, time limit), noted before it is sent: sent-payments.ts.
+  "ALTER TABLE expenses ADD COLUMN sent_json TEXT",
+  "ALTER TABLE payroll_items ADD COLUMN sent_json TEXT",
+];
+
+/**
+ * Companies made before "within budget" became the default hold the old, lower auto-approve amounts. Rows whose
+ * owner never saved that category follow the new default (auto_default = 1); a saved one keeps exactly what was
+ * saved. Added at 0, so a migration cut short leaves the stricter, older amounts in force.
+ */
+const AUTO_DEFAULT = [
+  "ALTER TABLE expense_policies ADD COLUMN auto_default INTEGER NOT NULL DEFAULT 0",
+  `UPDATE expense_policies SET auto_default = 1 WHERE NOT EXISTS (
+     SELECT 1 FROM audit_events a WHERE a.workspace_id = expense_policies.workspace_id
+       AND json_extract(a.body_json, '$.action') = 'policy.updated' AND json_extract(a.body_json, '$.subject') = expense_policies.category)`,
 ];
 
 function migrate(db: DB): void {
@@ -364,6 +379,10 @@ function migrate(db: DB): void {
       db.exec(ddl);
     } catch {}
   }
+  // The first statement fails once the column exists, so the second runs only right after it is added.
+  try {
+    for (const sql of AUTO_DEFAULT) db.exec(sql);
+  } catch {}
 }
 
 /**

@@ -18,7 +18,7 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 
 **AI scope**
 - The model returns only the fields in a fixed schema. Receipt content is treated as untrusted data; the system prompt tells it to ignore instructions written on receipts.
-- Confidence below 0.8, a missing field, a non-USD currency or any field the employee edited sends the claim to a person.
+- A non-USD currency, a total the reader couldn't confirm, a refund hint, or a claim above the printed total goes to a person. A field the employee typed or corrected is noted on the claim and doesn't hold it.
 - Turn the AI off entirely with `LEDGERLINE_AI=off`; the rule parser takes over. The live demo runs without Claude.
 - Uploads are capped at 8 MB.
 
@@ -43,8 +43,8 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 
 **Approval requirements**
 - Hard limits reject outright and cannot be approved in the app: over the per-claim maximum, over the monthly maximum, duplicate receipt, non-positive amount.
-- Soft failures need an owner or manager: no receipt file where required, date older than 90 days or in the future, low confidence, no policy for the category, or at or above the auto-approve amount.
-- Nobody can approve their own claim. Auto-approve can be disabled per category by setting its threshold to 0, and the threshold can never exceed the per-claim maximum.
+- Soft failures need an owner or manager: no receipt file where required, a likely duplicate, an amount above the receipt's total, totals that don't add up, another currency, someone else's bill, text aimed at the reviewer, date older than 90 days or in the future, no policy for the category, or at or above the automatic limit if the owner set one below the per-claim maximum.
+- Nobody can approve their own claim. By default a claim within budget is approved automatically. The owner can choose a lower amount or "Never" per category; the amount can never exceed the per-claim maximum.
 
 **Spending caps**
 - Each operator can spend only from a confidential allowance the owner grants with an expiry (default 30 days). Revoking returns the unspent balance at once.
@@ -52,7 +52,7 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 - If an allowance is short or expired, nothing is sent: the claim stays approved and the owner can pay it from the treasury.
 
 **What can still happen without a person**
-- An employee can submit claims under the auto-approve amount that pass every check and get paid automatically, up to the monthly category maximum (with the seeded travel policy: up to 99.99 per claim, 4,000 a month). The only other bound is the expense operator's remaining allowance. A receipt file is required above 25 in most categories, and duplicates are refused, but a plausible fabricated receipt under the threshold would be paid. This is why the owner should size the allowance small and review auto-approved claims.
+- An employee's claims within budget are paid automatically, up to the monthly category maximum (with the default travel limits: up to 1,500 a claim, 4,000 a month). The only other bound is the expense operator's remaining allowance. A receipt file is required above 25 (always, for lodging, software, equipment and other) and duplicates are refused, but with no AI key a photo is not read, so any picture counts as the receipt and the typed amount is paid. A plausible fabricated receipt would be paid. This is why the owner should set limits they are content to pay unseen, size the allowance small, and look over what was approved automatically.
 
 **Logging**
 - Every approval, payment, policy change, invite, schedule change and offboarding goes into a hash-chained audit log; the log head is anchored on Stellar. Each payment records which actor paid and the transaction hash.

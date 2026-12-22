@@ -43,7 +43,7 @@ import { can, useSession } from "../lib/session";
 
 const CATEGORIES = ["meals", "travel", "lodging", "software", "office", "equipment", "other"];
 
-interface Check { rule: string; pass: boolean; severity: "hard" | "soft"; detail: string }
+interface Check { rule: string; pass: boolean; severity: "hard" | "soft" | "note"; detail: string }
 interface Expense {
   id: string; employee_user_id: string; employee_name: string; vendor: string; expense_date: string; amount: string; category: string;
   description: string | null; ai_source: string; edited: number; ai_confidence: number; policy_decision: string; status: string;
@@ -268,8 +268,8 @@ export function Expenses() {
             <span className="inline-flex items-center gap-1">
               Limits per category.
               <Info label="How the spending policy works">
-                Claims over a per-claim or monthly limit are rejected outright. Claims under the auto-approve amount that pass every check are paid by
-                the expense operator without review, within its on-chain allowance. Set auto-approve to 0 to review everything.
+                A claim over a limit is rejected. Within budget, it is approved and paid without a manager, unless something looks wrong: a likely
+                duplicate, a missing receipt, another currency, or an amount above the receipt's total. The expense operator's allowance caps the total.
               </Info>
             </span>
           }
@@ -343,11 +343,15 @@ function ClaimsSummary({ items }: { items: Expense[] | undefined }) {
   );
 }
 
-/** "Meals: auto-approved under 50.00, receipt needed over 25.00, limit 75.00 per claim and 300.00 a month." */
-function policyHint(p: Policy | undefined) {
-  if (!p) return undefined;
-  const auto = BigInt(p.autoApproveUnder) > 0n ? `auto-approved under ${fmt(p.autoApproveUnder)}` : "every claim is reviewed";
-  return `${sentence(p.category)}: ${auto}, receipt needed over ${fmt(p.receiptRequiredOver)}, limit ${fmt(p.perClaimMax)} per claim and ${fmt(p.monthlyMax)} a month (tUSDC).`;
+/** Every claim the limits allow is approved without a manager. The same test as packages/core/src/policy.ts. */
+const withinBudgetAuto = (p: Policy) => BigInt(p.autoApproveUnder) > 0n && BigInt(p.autoApproveUnder) >= BigInt(p.perClaimMax);
+
+/** One line under the claim form: what happens to a claim of this amount, and what it still needs. */
+function whatNext(p: Policy, units: bigint | null, hasFile: boolean) {
+  const limits = `${sentence(p.category)}: up to ${fmt(p.perClaimMax)} a claim, ${fmt(p.monthlyMax)} a month.`;
+  if (!units || units > BigInt(p.perClaimMax)) return limits;
+  if (units > BigInt(p.receiptRequiredOver) && !hasFile) return `${limits} Attach a photo or PDF of the receipt, or a manager has to check this one.`;
+  return units < BigInt(p.autoApproveUnder) || withinBudgetAuto(p) ? `${limits} Approved automatically unless something looks wrong.` : `${limits} A manager reviews this one.`;
 }
 
 const EMPTY_FORM = { vendor: "", amount: "", date: "", category: "other", description: "" };
@@ -363,14 +367,24 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
   const [tried, setTried] = useState(false);
   const policies = useLoad(() => api<Policy[]>(`/api/workspaces/${workspace!.id}/expense-policies`), [workspace?.id]);
 
-  const extract = useAction(async () => {
+  const upload = async (f: File | null) => {
     const fd = new FormData();
-    if (file) fd.append("file", file);
+    if (f) fd.append("file", f);
     if (text.trim()) fd.append("text", text);
     const r = await api<{ uploadId: string; duplicate: boolean; extraction: Extraction }>(`/api/workspaces/${workspace!.id}/expenses/extract`, { body: fd });
     setProposal(r);
-    const x = r.extraction;
-    setForm({ vendor: x.vendor ?? "", amount: x.amount ?? "", date: x.date ?? "", category: x.category, description: x.description ?? "" });
+    return r;
+  };
+  /** Reads the receipt and fills in what it found; anything it couldn't read keeps what was typed. */
+  const extract = useAction(async (f: File | null) => {
+    const x = (await upload(f)).extraction;
+    setForm((was) => ({
+      vendor: x.vendor ?? was.vendor,
+      amount: x.amount ?? was.amount,
+      date: x.date ?? was.date,
+      category: x.source === "none" ? was.category : x.category,
+      description: x.description ?? was.description,
+    }));
   });
   const units = unitsOf(form.amount);
   const policy = policies.data?.find((p) => p.category === form.category);
@@ -382,8 +396,10 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
   };
   const overLimit = units && policy && units > BigInt(policy.perClaimMax) ? `Over the ${policy.category} limit of ${fmt(policy.perClaimMax)} tUSDC per claim. This claim will be rejected.` : null;
   const submit = useAction(async () => {
+    // A receipt that was added but never read still goes with the claim.
+    const receipt = proposal ?? (file || text.trim() ? await upload(file) : null);
     const r = await api<SubmitResult>(`/api/workspaces/${workspace!.id}/expenses`, {
-      body: { uploadId: proposal?.uploadId, ...form, amount: normAmount(form.amount), description: form.description || undefined },
+      body: { uploadId: receipt?.uploadId, ...form, amount: normAmount(form.amount), description: form.description || undefined },
     });
     const what = `${form.vendor}, ${fmt(units!)} tUSDC.`;
     if (r.sealed) await signSubmitted(r.id, units!, what, wallet);
@@ -411,16 +427,14 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
     }
   }
   const x = proposal?.extraction;
-  const edited =
-    !!x && (form.vendor !== (x.vendor ?? "") || form.amount !== (x.amount ?? "") || form.date !== (x.date ?? "") || form.category !== x.category || form.description !== (x.description ?? ""));
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const showPaste = pasteOpen || text.length > 0;
   const close = () => {
-    // The file input remounts empty when the drawer reopens, so drop the file it no longer shows.
+    // The file input remounts empty when the drawer reopens, so drop the file it no longer shows, and its reading.
+    if (file) setProposal(null);
     setFile(null);
     onClose();
   };
-  const source = x ? (x.source === "claude" ? "Read by Claude" : x.source === "rules" ? "Read by the built-in text parser" : "Not read automatically") : "";
   const show = (k: keyof typeof errors) => (k === "amount" && amountParse ? amountParse : tried ? errors[k] : null);
 
   return (
@@ -436,21 +450,24 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
         </>
       }
     >
-      <form onSubmit={(e) => { e.preventDefault(); if (file || text.trim()) void extract.run(); }} className="space-y-4">
+      <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) void extract.run(file); }} className="space-y-4">
         <Field label="Receipt" hint="Image, PDF or text, up to 8 MB">
-          <input type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="block w-full text-sm text-ink-soft file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-veil file:px-3.5 file:py-1.5 file:text-sm file:font-medium file:text-ink hover:file:bg-veil-2" />
+          <input type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); setProposal(null); if (f) void extract.run(f); }} className="block w-full text-sm text-ink-soft file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-veil file:px-3.5 file:py-1.5 file:text-sm file:font-medium file:text-ink hover:file:bg-veil-2" />
         </Field>
         {showPaste ? (
           <Field label="Receipt text">
-            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} className={`${inputCls} font-mono text-[13px] leading-relaxed`} placeholder={"Blue Bottle Coffee\n2026-12-15\nTOTAL $18.40"} />
+            <textarea value={text} onChange={(e) => { setText(e.target.value); setProposal(null); }} rows={4} className={`${inputCls} font-mono text-[13px] leading-relaxed`} placeholder={"Blue Bottle Coffee\n2026-12-15\nTOTAL $18.40"} />
           </Field>
         ) : null}
         <div className="flex flex-wrap items-center gap-3">
-          <Button busy={extract.busy} disabled={!file && !text.trim()}>Read receipt</Button>
+          {showPaste ? <Button variant="quiet" busy={extract.busy} disabled={!text.trim()}>Read receipt</Button> : null}
           <button
             type="button"
             onClick={() => {
-              if (showPaste) setText("");
+              if (showPaste) {
+                setText("");
+                if (text) setProposal(null);
+              }
               setPasteOpen(!showPaste);
             }}
             className="text-sm text-ink-soft underline decoration-ink/30 underline-offset-[3px] hover:text-ink hover:decoration-ink"
@@ -458,7 +475,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
             {showPaste ? "Remove pasted text" : "Paste receipt text instead"}
           </button>
         </div>
-        {!file && !text.trim() && <p className="text-xs text-ink-faint">Choose a file or paste the receipt text to read it, or fill in the fields below yourself.</p>}
+        {extract.busy && <p role="status" className="text-sm text-ink-soft">Reading the receipt…</p>}
         {extract.error && <Notice tone="error">{extract.error}</Notice>}
       </form>
 
@@ -474,23 +491,13 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
       >
         {x && (
           <div className="space-y-1.5 text-sm">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className={`rounded-full px-2 py-0.5 text-xs font-medium tabular-nums ${x.confidence >= 0.8 ? "bg-ok-soft text-ok" : "bg-lift text-ink-soft"}`}>
-                {Math.round(x.confidence * 100)}% confidence
-              </span>
-              <span className="text-xs text-ink-faint">{source}{x.source === "claude" ? ` (${x.model ?? "model"})` : ""}</span>
+            <p className="flex flex-wrap items-center gap-1.5 text-ink-soft">
+              {x.source === "none" ? "Receipt attached. Fill in the details." : "Read from the receipt. Check the details."}
               {x.notes ? <Info label="About the reading">{x.notes}.</Info> : null}
-            </div>
+            </p>
             {proposal?.duplicate && <p className="font-medium text-alert">This receipt was already claimed.</p>}
           </div>
         )}
-        <p className={`text-xs ${edited ? "text-warn" : "text-ink-faint"}`}>
-          {edited
-            ? "Edited after reading: this claim goes to a reviewer."
-            : x
-              ? "Editing any field sends the claim to a reviewer."
-              : "Claims typed in by hand always go to a reviewer."}
-        </p>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Vendor" error={show("vendor")}><Input value={form.vendor} onChange={set("vendor")} /></Field>
           <Field label="Amount (tUSDC)" error={show("amount") ?? overLimit}><Input inputMode="decimal" value={form.amount} onChange={set("amount")} placeholder="0.00" /></Field>
@@ -498,7 +505,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
           <Field label="Category"><Select value={form.category} onChange={set("category")}>{CATEGORIES.map((c) => <option key={c} value={c}>{sentence(c)}</option>)}</Select></Field>
         </div>
         {policy ? (
-          <p className="-mt-1 text-xs text-ink-faint">{policyHint(policy)}</p>
+          <p className="-mt-1 text-xs text-ink-faint">{whatNext(policy, units, !!file)}</p>
         ) : policies.error ? (
           <p className="-mt-1 text-xs text-ink-faint">Couldn't load the spending policy, so its limits aren't shown here. They still apply.</p>
         ) : null}
@@ -589,6 +596,12 @@ function ExpenseRow({
     await onDone();
   });
   const payDirect = useAction(async () => {
+    // The operator's last attempt may have landed with its answer lost: then the claim is paid already.
+    const now = await api<{ status: string }>(`${base}/check-payment`, { method: "POST" });
+    if (now.status === "paid") {
+      toast({ text: `${e.vendor} had already been paid by the expense operator. It's marked paid now.` });
+      return onDone();
+    }
     const members = await api<{ user_id: string; stellar_address: string | null }[]>(`/api/workspaces/${workspace!.id}/members`);
     // Pay the address fixed when the claim was submitted; older claims fall back to the member's wallet.
     const to = e.payee_address ?? members.find((m) => m.user_id === e.employee_user_id)?.stellar_address;
@@ -688,7 +701,7 @@ function ExpenseRow({
                   <ul className="mt-3 space-y-1.5">
                     {e.checks.filter((c) => !c.pass).map((c) => (
                       <li key={c.rule} className="flex gap-2">
-                        <span className={c.severity === "hard" ? "text-alert" : "text-warn"} aria-label="failed">{c.severity === "hard" ? "✕" : "!"}</span>
+                        <span className={c.severity === "hard" ? "text-alert" : c.severity === "soft" ? "text-warn" : "text-ink-faint"} aria-label={c.severity === "note" ? "note" : "failed"}>{c.severity === "hard" ? "✕" : c.severity === "soft" ? "!" : "·"}</span>
                         <span className="text-ink-soft">{c.detail}</span>
                       </li>
                     ))}
@@ -912,32 +925,57 @@ function RejectSheet({ e, onClose, onDone }: { e: Expense | null; onClose: () =>
 
 function PolicyEditor() {
   const { workspace } = useSession();
+  const toast = useToast();
   const { data: rows, error, reload } = useLoad(() => api<Policy[]>(`/api/workspaces/${workspace!.id}/expense-policies`), [workspace?.id]);
   const done = useCallback(async () => {
     await reload();
   }, [reload]);
+  const reviewed = rows?.filter((p) => !withinBudgetAuto(p)) ?? [];
+  const allAuto = useAction(async () => {
+    for (const p of reviewed) await savePolicy(workspace!.id, p.category, { ...policyText(p), autoApproveUnder: toText(p.perClaimMax) });
+    toast({ text: "Claims within budget are now approved automatically in every category." });
+    await reload();
+  });
   if (error && !rows) return <LoadError what="the spending policy" error={error} onRetry={() => void reload()} />;
   if (!rows) return <SkeletonRows rows={4} label="Loading the spending policy" />;
-  return <div className="divide-y divide-rule">{rows.map((p) => <PolicyRow key={p.category} p={p} onDone={done} />)}</div>;
+  return (
+    <>
+      {reviewed.length > 0 && (
+        <div className="well mb-4 rounded-xl px-3.5 py-3 text-sm">
+          <p className="text-ink-soft">{reviewed.length === rows.length ? "Some claims within budget wait for a manager." : `Some ${reviewed.map((p) => p.category).join(", ")} claims within budget wait for a manager.`}</p>
+          <Button size="sm" variant="quiet" className="mt-2.5" busy={allAuto.busy} onClick={() => void allAuto.run()}>Approve everything within budget</Button>
+          {allAuto.error && <p role="alert" className="mt-2 text-xs text-alert">{allAuto.error}</p>}
+        </div>
+      )}
+      <div className="divide-y divide-rule">{rows.map((p) => <PolicyRow key={`${p.category}:${p.perClaimMax}:${p.monthlyMax}:${p.receiptRequiredOver}:${p.autoApproveUnder}`} p={p} onDone={done} />)}</div>
+    </>
+  );
 }
 
 const POLICY_FIELDS = [
   ["perClaimMax", "Per claim"],
   ["monthlyMax", "Per month"],
   ["receiptRequiredOver", "Receipt over"],
-  ["autoApproveUnder", "Auto-approve under"],
+  ["autoApproveUnder", "Under"],
 ] as const;
+type PolicyText = Record<(typeof POLICY_FIELDS)[number][0], string>;
+type AutoMode = "budget" | "under" | "never";
+
+const toText = (u: string) => (Number(BigInt(u)) / 1e7).toString();
+const policyText = (p: Policy): PolicyText => ({ perClaimMax: toText(p.perClaimMax), monthlyMax: toText(p.monthlyMax), receiptRequiredOver: toText(p.receiptRequiredOver), autoApproveUnder: toText(p.autoApproveUnder) });
+const savePolicy = (ws: string, category: string, v: PolicyText) =>
+  api(`/api/workspaces/${ws}/expense-policies/${category}`, { method: "PUT", body: Object.fromEntries(POLICY_FIELDS.map(([k]) => [k, normAmount(v[k]) || "0"])) });
 
 function PolicyRow({ p, onDone }: { p: Policy; onDone: () => Promise<void> }) {
   const { workspace } = useSession();
   const toast = useToast();
-  const toText = (u: string) => (Number(BigInt(u)) / 1e7).toString();
-  const [v, setV] = useState({ perClaimMax: toText(p.perClaimMax), monthlyMax: toText(p.monthlyMax), receiptRequiredOver: toText(p.receiptRequiredOver), autoApproveUnder: toText(p.autoApproveUnder) });
-  const errs = Object.fromEntries(POLICY_FIELDS.map(([k]) => [k, parseAmountInput(v[k]).error ?? (v[k].trim() === "" ? "Enter an amount, or 0." : null)])) as Record<keyof typeof v, string | null>;
+  const [v, setV] = useState(() => policyText(p));
+  const [mode, setMode] = useState<AutoMode>(withinBudgetAuto(p) ? "budget" : BigInt(p.autoApproveUnder) > 0n ? "under" : "never");
+  const fields = POLICY_FIELDS.filter(([k]) => k !== "autoApproveUnder" || mode === "under");
+  const errs = Object.fromEntries(fields.map(([k]) => [k, parseAmountInput(v[k]).error ?? (v[k].trim() === "" ? "Enter an amount, or 0." : null)])) as Partial<Record<keyof PolicyText, string | null>>;
   const invalid = Object.values(errs).some(Boolean);
   const save = useAction(async () => {
-    const body = Object.fromEntries(POLICY_FIELDS.map(([k]) => [k, normAmount(v[k]) || "0"]));
-    await api(`/api/workspaces/${workspace!.id}/expense-policies/${p.category}`, { method: "PUT", body });
+    await savePolicy(workspace!.id, p.category, { ...v, autoApproveUnder: mode === "budget" ? v.perClaimMax : mode === "never" ? "0" : v.autoApproveUnder });
     toast({ text: `${sentence(p.category)} policy saved.` });
     await onDone();
   });
@@ -948,11 +986,20 @@ function PolicyRow({ p, onDone }: { p: Policy; onDone: () => Promise<void> }) {
         <Button variant="quiet" size="sm" busy={save.busy} onClick={() => !invalid && save.run()}>Save</Button>
       </div>
       <div className="grid grid-cols-2 gap-3">
-        {POLICY_FIELDS.map(([k, label]) => (
+        {fields.map(([k, label]) => (
           <Field key={k} label={label} error={errs[k]}>
             <Input className="text-right" inputMode="decimal" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
           </Field>
         ))}
+        <div className={mode === "under" ? "order-first col-span-2" : ""}>
+          <Field label="Approve automatically">
+            <Select value={mode} onChange={(e) => setMode(e.target.value as AutoMode)}>
+              <option value="budget">Within budget</option>
+              <option value="under">Under an amount</option>
+              <option value="never">Never</option>
+            </Select>
+          </Field>
+        </div>
       </div>
       {save.error && <p role="alert" className="mt-2 text-xs text-alert">{save.error}</p>}
     </div>

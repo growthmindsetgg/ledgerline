@@ -1,0 +1,569 @@
+/**
+ * Spending limits on expenses, in and out, through the real routes and with no network.
+ *
+ * In:  what may enter as approved. Per claim, per month, claims waiting together, across people,
+ *      categories and months, and several at the same moment.
+ * Out: what may leave through the expense operator. The allowance missing, short, expired or exactly
+ *      enough, payments racing each other, retries, and the rule that no claim is paid twice.
+ *
+ * The chain is a fake allowance that refuses what the contract refuses, so these tests are about what the
+ * server does with each answer. That the contract itself holds the cap is checked by `pnpm judge` on testnet.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import net from "node:net";
+import { randomBytes } from "node:crypto";
+import { Keypair, StrKey } from "@stellar/stellar-sdk";
+import { ConfidentialWallet, InsufficientBalanceError, parseAmount, type SentTx } from "@ledgerline/core";
+
+// Any connection attempt is recorded and refused: nothing here may reach a network.
+const dialled: string[] = [];
+globalThis.fetch = (async (u: unknown) => {
+  dialled.push(String(u instanceof Request ? u.url : u));
+  throw new Error("no network in this test");
+}) as typeof fetch;
+net.Socket.prototype.connect = function (this: net.Socket, ...a: unknown[]) {
+  dialled.push(JSON.stringify(a[0]));
+  this.destroy(new Error("no network in this test"));
+  return this;
+} as typeof net.Socket.prototype.connect;
+
+// A made-up deployment, so the server never looks for (or deploys) a real one.
+const issuer = Keypair.random();
+const contract = () => StrKey.encodeContract(randomBytes(32));
+Object.assign(process.env, {
+  LEDGERLINE_DB: ":memory:",
+  LEDGERLINE_DATA_KEY: Buffer.alloc(32, 7).toString("base64"),
+  LEDGERLINE_AI: "off",
+  LEDGERLINE_DEPLOYER_SECRET: Keypair.random().secret(),
+  LEDGERLINE_ISSUER_SECRET: issuer.secret(),
+  LEDGERLINE_DEPLOYMENT: JSON.stringify({
+    network: "testnet",
+    deployedAt: "2026-12-01T00:00:00.000Z",
+    ozStellarContracts: "test",
+    underlying: { asset: `tUSDC:${issuer.publicKey()}`, contractId: contract(), issuer: issuer.publicKey() },
+    verifier: contract(),
+    auditorRegistry: contract(),
+    factory: contract(),
+    auditAnchor: contract(),
+    wasmHashes: {},
+    txs: [],
+  }),
+});
+const { openDb, now } = await import("./db.ts");
+const { buildApp } = await import("./app.ts");
+const { sep53Digest } = await import("./auth.ts");
+const { decAmount, encAmount, encrypt } = await import("./crypto.ts");
+const { textPdf } = await import("./pdf.ts");
+const { verifyAudit } = await import("./audit.ts");
+const { payExpense } = await import("./routes/expenses.ts");
+const { recoverInterruptedPayments } = await import("./routes/payroll.ts");
+const { setTxFate } = await import("./sent-payments.ts");
+
+const db = openDb(":memory:");
+const app = buildApp(db);
+const $ = parseAmount;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const today = now().slice(0, 10);
+
+// ----- the fake chain: one allowance per operator wallet ------------------------------------------
+
+interface Allowance {
+  left: bigint | null; // null: never granted, or revoked
+  expired: boolean;
+  /** Transfers that landed: the only record of money that left. */
+  sent: { to: string; amount: bigint; tx: string }[];
+  /** For the next calls: fail before anything is sent, or land and lose the answer. */
+  faults: ("before" | "after" | null)[];
+  busy: number;
+  mostBusy: number;
+}
+const chain = new Map<string, Allowance>();
+const allowanceOf = (operator: string): Allowance => {
+  let a = chain.get(operator);
+  if (!a) chain.set(operator, (a = { left: null, expired: false, sent: [], faults: [], busy: 0, mostBusy: 0 }));
+  return a;
+};
+const named = (name: string, msg: string) => Object.assign(new Error(msg), { name });
+ConfidentialWallet.prototype.payFromAllowance = async function (_owner: string, to: string, amount: bigint, onSigned?: (tx: SentTx) => void | Promise<void>) {
+  const a = allowanceOf(this.address);
+  a.mostBusy = Math.max(a.mostBusy, ++a.busy);
+  try {
+    await pause(2);
+    if (a.left === null) throw named("DelegationNotFoundError", "no delegation (never set, or revoked)");
+    if (a.expired) throw named("DelegationExpiredError", "delegation expired");
+    const read = a.left;
+    if (read < amount) throw new InsufficientBalanceError(amount, read);
+    await pause(5); // the proof is made against the allowance as read
+    const fault = a.faults.shift() ?? null;
+    if (a.left !== read) throw new Error("simulation failed: the proof does not match the current allowance");
+    const tx = randomBytes(32).toString("hex");
+    await onSigned?.({ hash: tx, at: Math.floor(Date.now() / 1000), until: Math.floor(Date.now() / 1000) + 180 });
+    if (fault === "before") throw new Error("fetch failed");
+    a.left -= amount;
+    a.sent.push({ to, amount, tx });
+    if (fault === "after") throw new Error(`confidential_transfer_from confirmation timed out (tx ${tx})`);
+    return tx;
+  } finally {
+    a.busy--;
+  }
+};
+
+/** What the chain says about a noted transaction: it landed, or (once `settledChain`) it never will. */
+let settledChain = true;
+setTxFate(async (t) => ([...chain.values()].some((a) => a.sent.some((s) => s.tx === t.hash)) ? "landed" : settledChain ? "never" : "waiting"));
+
+// ----- people, companies and claims ------------------------------------------------------------------
+
+type Person = { kp: Keypair; ip: string; token: string; id: string };
+type Reply = { status: number; json: Record<string, any> };
+let people = 0;
+const call = async (who: Person | null, path: string, body?: unknown, method = body === undefined ? "GET" : "POST", ip = who?.ip): Promise<Reply> => {
+  const res = await app.request(`/api${path}`, {
+    method,
+    headers: { ...(body instanceof FormData ? {} : { "content-type": "application/json" }), ...(ip ? { "x-forwarded-for": ip } : {}), ...(who ? { authorization: `Bearer ${who.token}` } : {}) },
+    body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+  });
+  return { status: res.status, json: (await res.json()) as Record<string, any> };
+};
+async function person(name: string): Promise<Person> {
+  const kp = Keypair.random();
+  const ip = `198.51.100.${++people}`; // one address each, so the sign-in limit never comes into it
+  const ch = await call(null, "/auth/challenge", { address: kp.publicKey() }, "POST", ip);
+  const signature = kp.sign(sep53Digest(ch.json.message)).toString("base64");
+  const r = await call(null, "/auth/verify", { address: kp.publicKey(), signature, displayName: name }, "POST", ip);
+  return { kp, ip, token: r.json.token, id: r.json.user.id };
+}
+
+interface Company {
+  id: string;
+  owner: Person;
+  manager: Person;
+  staff: Person[];
+  allowance: Allowance;
+}
+let companies = 0;
+/** A company with its operators ready. Meals: 100 a claim, 150 a month, automatic under 50, no receipt file needed. */
+async function company(staff: number, limits: Record<string, string> = {}): Promise<Company> {
+  const id = `ws_limits_${++companies}`;
+  const [owner, manager] = [await person("Olivia"), await person("Mina")];
+  const crew = await Promise.all(Array.from({ length: staff }, (_, i) => person(`Ana ${i + 1}`)));
+  const operator = Keypair.random();
+  const k = encrypt(Keypair.random().secret());
+  db.prepare(
+    `INSERT INTO workspaces (id, name, owner_user_id, token_contract, policy_contract, auditor_id, from_ledger, agent_secret_enc, payroll_operator_secret_enc, expense_operator_secret_enc, operators_status, created_at)
+     VALUES (?, 'Acme', ?, ?, ?, 1, 1, ?, ?, ?, 'ready', ?)`,
+  ).run(id, owner.id, contract(), contract(), k, k, encrypt(operator.secret()), now());
+  for (const [p, role] of [[owner, "owner"], [manager, "manager"], ...crew.map((p) => [p, "employee"] as const)] as const)
+    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, onchain_status, created_at) VALUES (?, ?, ?, 'registered', ?)").run(id, p.id, role, now());
+  const c = { id, owner, manager, staff: crew, allowance: allowanceOf(operator.publicKey()) };
+  for (const cat of ["meals", "travel"]) await setLimits(c, cat, limits);
+  return c;
+}
+async function setLimits(c: Company, category: string, limits: Record<string, string> = {}): Promise<void> {
+  const r = await call(c.owner, `/workspaces/${c.id}/expense-policies/${category}`, { perClaimMax: "100", monthlyMax: "150", receiptRequiredOver: "100", autoApproveUnder: "50", ...limits }, "PUT");
+  assert.equal(r.status, 200, r.json.error);
+}
+
+/** A row as the server would have left it, so a test can start from any state whatever the policy decides today. */
+let seeded = 0;
+function seed(c: Company, who: Person, amount: string, status: string, o: { category?: string; date?: string } = {}): string {
+  const id = `exp_seed_${++seeded}`;
+  db.prepare(
+    `INSERT INTO expenses (id, workspace_id, employee_user_id, vendor, expense_date, amount_enc, category, ai_source, policy_decision, ai_confidence, policy_json, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'manual', ?, 1, '[]', ?, ?)`,
+  ).run(id, c.id, who.id, `Seeded Shop ${seeded}`, o.date ?? today, encAmount($(amount)), o.category ?? "meals", status === "rejected" ? "reject" : "needs_approval", status, now());
+  return id;
+}
+
+let shops = 0;
+/** Upload a clean digital receipt and submit exactly what was read from it, unless `edit` says otherwise. */
+async function claim(c: Company, who: Person, amount: string, edit: Record<string, unknown> = {}): Promise<Reply> {
+  const form = new FormData();
+  const lines = [`Hollybrook Kitchen ${++shops}`, `Date: ${today}`, `Lunch ${amount}`, `Total ${amount}`];
+  form.append("file", new File([new Uint8Array(textPdf(lines))], "receipt.pdf", { type: "application/pdf" }));
+  const up = await call(who, `/workspaces/${c.id}/expenses/extract`, form);
+  assert.equal(up.status, 200, up.json.error);
+  const { vendor, amount: read, date, category } = up.json.extraction;
+  assert.equal(read, amount);
+  return call(who, `/workspaces/${c.id}/expenses`, { uploadId: up.json.uploadId, vendor, amount: read, date, category, ...edit });
+}
+const typed = (c: Company, who: Person, body: Record<string, unknown>) => call(who, `/workspaces/${c.id}/expenses`, { vendor: `Typed Shop ${++shops}`, date: today, category: "meals", ...body });
+const at = (c: Company, id: string, tail: string) => `/workspaces/${c.id}/expenses/${id}/${tail}`;
+const approve = (c: Company, id: string) => call(c.manager, at(c, id, "approve"), {});
+const pay = (c: Company, id: string) => call(c.manager, at(c, id, "pay"), {});
+const failed = (r: Reply, rule: string) => (r.json.checks as { rule: string; pass: boolean }[]).some((k) => k.rule === rule && !k.pass);
+
+const row = (id: string) => db.prepare("SELECT status, tx_hash, payment_error FROM expenses WHERE id = ?").get(id) as { status: string; tx_hash: string | null; payment_error: string | null };
+/** Wait for every payment in this company to finish, then return the claim. */
+async function settled(c: Company, id: string) {
+  // Seeded rows are left out: one seeded as 'paying' stays that way.
+  const waiting = () => (db.prepare("SELECT count(*) AS n FROM expenses WHERE workspace_id = ? AND id NOT LIKE 'exp_seed_%' AND (status = 'paying' OR (status = 'approved' AND payment_error IS NULL))").get(c.id) as { n: number }).n;
+  for (let i = 0; i < 400 && (waiting() || row(id).status === "paying"); i++) await pause(5);
+  return { ...row(id) };
+}
+const out = (c: Company) => c.allowance.sent.reduce((s, t) => s + t.amount, 0n);
+/** What counts against one person's month in one category. */
+const committed = (c: Company, who: Person, category = "meals") =>
+  (db.prepare("SELECT amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND category = ? AND status IN ('approved','paying','paid','failed')").all(c.id, who.id, category) as { amount_enc: string }[]).reduce((s, r) => s + decAmount(r.amount_enc), 0n);
+
+// ===== in ================================================================================================
+
+test("in: the per-claim limit is exact to the cent, and nobody can approve past it", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  const atLimit = await claim(c, ana, "100.00");
+  assert.notEqual(atLimit.json.decision, "reject", atLimit.json.summary);
+  assert.ok(!failed(atLimit, "per_claim_max"));
+
+  const c2 = await company(1);
+  const over = await claim(c2, c2.staff[0]!, "100.01");
+  assert.equal(over.json.status, "rejected");
+  assert.ok(failed(over, "per_claim_max"));
+  for (const who of [c2.manager, c2.owner]) assert.equal((await call(who, at(c2, over.json.id, "approve"), {})).status, 409);
+  assert.equal((await pay(c2, over.json.id)).status, 409);
+  assert.equal(row(over.json.id).status, "rejected");
+});
+
+test("in: a month may be filled exactly, and one cent more is refused", async () => {
+  const c = await company(2);
+  const [ana, ben] = c.staff as [Person, Person];
+  seed(c, ana, "110.01", "paid");
+  const fits = await claim(c, ana, "39.99");
+  assert.equal(fits.json.status, "approved", fits.json.summary);
+  assert.equal(committed(c, ana), $("150"));
+
+  seed(c, ben, "110.01", "paid");
+  const over = await claim(c, ben, "40.00");
+  assert.equal(over.json.status, "rejected");
+  assert.ok(failed(over, "monthly_max"));
+});
+
+test("in: approved, paying, paid and failed claims all use up the month; rejected ones do not", async () => {
+  const c = await company(5);
+  for (const [i, status] of (["approved", "paying", "paid", "failed"] as const).entries()) {
+    const who = c.staff[i]!;
+    seed(c, who, "95", status);
+    seed(c, who, "50", status);
+    const r = await claim(c, who, "5.01");
+    assert.equal(r.json.status, "rejected", `${status} claims must count`);
+    assert.ok(failed(r, "monthly_max"));
+  }
+  const eve = c.staff[4]!;
+  seed(c, eve, "95", "rejected");
+  seed(c, eve, "95", "rejected");
+  assert.equal((await claim(c, eve, "20.00")).json.status, "approved");
+});
+
+test("in: claims waiting together cannot all be approved past the month", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  const waiting = ["60", "50", "45", "40", "30"].map((a) => seed(c, ana, a, "flagged"));
+  const answers: number[] = [];
+  for (const id of waiting) answers.push((await approve(c, id)).status);
+  // 60 + 50 = 110; 45 would make 155 (refused); 40 makes exactly 150; nothing fits after that.
+  assert.deepEqual(answers, [200, 200, 409, 200, 409]);
+  assert.equal(committed(c, ana), $("150"));
+});
+
+test("in: a clean claim within budget is approved while others wait; the waiting ones then have to fit in what is left", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  const [a, b] = [seed(c, ana, "80", "flagged"), seed(c, ana, "50", "flagged")];
+  const r = await claim(c, ana, "20.01");
+  assert.equal(r.json.decision, "auto_approve", r.json.summary);
+  assert.ok(failed(r, "monthly_max_incl_pending"), "the record still notes it");
+  assert.equal((await approve(c, a)).status, 200);
+  assert.equal((await approve(c, b)).status, 409, "20.01 + 80 + 50 is over 150");
+});
+
+test("in: two approvals at the same moment cannot both pass when only one fits", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  const [a, b] = [seed(c, ana, "80", "flagged"), seed(c, ana, "80", "flagged")];
+  const answers = await Promise.all([approve(c, a), approve(c, b), call(c.owner, at(c, a, "approve"), {}), call(c.owner, at(c, b, "approve"), {})]);
+  assert.equal(answers.filter((r) => r.status === 200).length, 1);
+  assert.equal(committed(c, ana), $("80"));
+});
+
+test("in: a burst of clean claims submitted at once stops at the month", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  const rs = await Promise.all(Array.from({ length: 8 }, () => claim(c, ana, "40.00")));
+  assert.equal(rs.filter((r) => r.json.status === "approved").length, 3, "3 x 40 = 120; a fourth would be 160");
+  assert.ok(rs.filter((r) => r.json.status !== "approved").every((r) => r.json.status === "rejected"));
+  assert.equal(committed(c, ana), $("120"));
+});
+
+test("in: each person has their own month, and one person's claims never use up another's", async () => {
+  const c = await company(2);
+  const [ana, ben] = c.staff as [Person, Person];
+  seed(c, ana, "100", "paid");
+  seed(c, ana, "50", "paid");
+  seed(c, ana, "100", "flagged");
+  assert.equal((await claim(c, ana, "10.00")).json.status, "rejected");
+  assert.equal((await claim(c, ben, "10.00")).json.status, "approved");
+});
+
+test("in: each category has its own month; moving a receipt to another category or month needs a person", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  seed(c, ana, "100", "paid");
+  seed(c, ana, "50", "paid");
+  assert.equal((await claim(c, ana, "10.00")).json.status, "rejected", "meals are full");
+  // Travel still has room. A meal receipt relabelled as travel, or dated last month, must not slip through on its own.
+  const relabelled = await claim(c, ana, "10.00", { category: "travel" });
+  assert.notEqual(relabelled.json.decision, "auto_approve", relabelled.json.summary);
+  const lastMonth = new Date(Date.parse(`${today.slice(0, 7)}-01`) - 86_400_000).toISOString().slice(0, 10);
+  const backdated = await claim(c, ana, "10.00", { date: lastMonth });
+  assert.notEqual(backdated.json.decision, "auto_approve", backdated.json.summary);
+  // A genuine travel claim is unaffected by the meals total: seeded, then approved by a person.
+  assert.equal((await approve(c, seed(c, ana, "90", "flagged", { category: "travel" }))).status, 200);
+});
+
+test("in: a month that is not on the calendar cannot open a fresh budget", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  seed(c, ana, "100", "paid");
+  seed(c, ana, "50", "paid");
+  const r = await typed(c, ana, { amount: "90", date: `${today.slice(0, 4)}-13-01` });
+  // Refusing it outright is fine; so is refusing to approve it. Paying it is not: this person's month is full.
+  if (r.status === 200) await approve(c, r.json.id);
+  assert.equal(committed(c, ana), $("150"));
+});
+
+test("in: malformed and extreme amounts are refused, never rounded into something payable", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  for (const amount of ["-5", "+5", "1e3", "49.999", "0x10", "5,00", " 5", "", "NaN", 5]) assert.equal((await typed(c, ana, { amount })).status, 400, JSON.stringify(amount));
+  for (const amount of ["0", "0.00", "9".repeat(60)]) assert.equal((await typed(c, ana, { amount })).json.status, "rejected", amount);
+  assert.equal(committed(c, ana), 0n);
+});
+
+test("in: lowering a limit stops claims that were already waiting", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  const id = seed(c, ana, "90", "flagged");
+  await setLimits(c, "meals", { perClaimMax: "80", monthlyMax: "150" });
+  assert.equal((await approve(c, id)).status, 409);
+  await setLimits(c, "meals", { perClaimMax: "80", monthlyMax: "80", autoApproveUnder: "0" });
+  const id2 = seed(c, ana, "79", "flagged");
+  seed(c, ana, "2", "paid");
+  assert.equal((await approve(c, id2)).status, 409);
+  assert.equal(committed(c, ana), $("2"));
+});
+
+// ===== out ===============================================================================================
+
+test("out: exactly enough allowance pays the claim to the claimant's wallet and leaves nothing", async () => {
+  const c = await company(2);
+  const [ana, ben] = c.staff as [Person, Person];
+  c.allowance.left = $("40");
+  const r = await claim(c, ana, "40.00");
+  const e = await settled(c, r.json.id);
+  assert.equal(e.status, "paid", e.payment_error ?? "");
+  assert.deepEqual(c.allowance.sent, [{ to: ana.kp.publicKey(), amount: $("40"), tx: e.tx_hash }]);
+  assert.equal(c.allowance.left, 0n);
+  // The next one is approved but not paid: there is nothing left to pay it from.
+  const next = await settled(c, (await claim(c, ben, "0.01")).json.id);
+  assert.equal(next.status, "approved");
+  assert.match(next.payment_error ?? "", /allowance has 0\.00 left/);
+  assert.equal(out(c), $("40"));
+});
+
+for (const [what, set, fix, says] of [
+  ["missing", () => {}, (a: Allowance) => (a.left = $("40")), /no allowance/],
+  ["short by a cent", (a: Allowance) => (a.left = $("39.99")), (a: Allowance) => (a.left = $("40")), /allowance has 39\.99 left/],
+  ["expired", (a: Allowance) => ((a.left = $("500")), (a.expired = true)), (a: Allowance) => (a.expired = false), /has expired/],
+] as [string, (a: Allowance) => void, (a: Allowance) => void, RegExp][]) {
+  test(`out: allowance ${what}: nothing leaves, the claim stays owed and still counts, and is paid once after the owner fixes it`, async () => {
+    const c = await company(1);
+    const [ana] = c.staff as [Person];
+    set(c.allowance);
+    const before = c.allowance.left;
+    const id = (await claim(c, ana, "40.00")).json.id as string;
+    let e = await settled(c, id);
+    assert.equal(e.status, "approved");
+    assert.match(e.payment_error ?? "", says);
+    assert.deepEqual([c.allowance.sent.length, c.allowance.left], [0, before]);
+    // Retrying changes nothing while the allowance is as it was.
+    assert.equal((await pay(c, id)).status, 202);
+    e = await settled(c, id);
+    assert.equal(e.status, "approved");
+    assert.equal(c.allowance.sent.length, 0);
+    assert.equal(committed(c, ana), $("40"), "owed money uses up the month");
+
+    fix(c.allowance);
+    assert.equal((await pay(c, id)).status, 202);
+    e = await settled(c, id);
+    assert.equal(e.status, "paid", e.payment_error ?? "");
+    assert.equal(c.allowance.sent.length, 1);
+    assert.equal((await pay(c, id)).status, 409, "a paid claim cannot be paid again");
+  });
+}
+
+test("out: two payments racing for an allowance that covers one: one is paid, the other waits", async () => {
+  const c = await company(2);
+  c.allowance.left = $("45");
+  const [a, b] = await Promise.all(c.staff.map((p) => claim(c, p, "40.00")));
+  await settled(c, a!.json.id);
+  const states = [await settled(c, a!.json.id), await settled(c, b!.json.id)].map((e) => e.status).sort();
+  assert.deepEqual(states, ["approved", "paid"]);
+  assert.equal(out(c), $("40"));
+  assert.equal(c.allowance.left, $("5"));
+  assert.equal(c.allowance.mostBusy, 1, "one operator wallet never makes two payments at once");
+});
+
+test("out: the same claim paid from many places at once is paid once", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  c.allowance.left = $("1000");
+  const id = seed(c, ana, "90", "flagged");
+  await approve(c, id);
+  await Promise.all([...Array.from({ length: 6 }, () => pay(c, id)), ...Array.from({ length: 6 }, () => payExpense(db, c.id, id, "test")), approve(c, id)]);
+  const e = await settled(c, id);
+  assert.equal(e.status, "paid");
+  assert.equal(c.allowance.sent.length, 1);
+  assert.equal(c.allowance.left, $("910"));
+});
+
+test("out: a payment that failed before it was sent is paid once on retry", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  c.allowance.left = $("100");
+  c.allowance.faults.push("before");
+  const id = (await claim(c, ana, "40.00")).json.id as string;
+  assert.equal((await settled(c, id)).status, "failed");
+  assert.equal(c.allowance.sent.length, 0);
+  await Promise.all([pay(c, id), pay(c, id)]);
+  assert.equal((await settled(c, id)).status, "paid");
+  assert.equal(c.allowance.sent.length, 1);
+});
+
+test("out: a payment that landed but whose answer was lost is not sent again on retry", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  c.allowance.left = $("100");
+  c.allowance.faults.push("after");
+  const id = (await claim(c, ana, "40.00")).json.id as string;
+  assert.equal((await settled(c, id)).status, "failed");
+  assert.equal(c.allowance.sent.length, 1, "the money has left");
+  await pay(c, id);
+  assert.deepEqual(await settled(c, id), { status: "paid", tx_hash: c.allowance.sent[0]!.tx, payment_error: null });
+  assert.equal(c.allowance.sent.length, 1, `paid ${c.allowance.sent.length} times`);
+});
+
+test("out: a lost payment that landed can't be rejected, and the owner's check before paying from the treasury records it", async () => {
+  const c = await company(2);
+  const [ana, ben] = c.staff as [Person, Person];
+  c.allowance.left = $("100");
+  c.allowance.faults.push("after");
+  const a = (await claim(c, ana, "40.00")).json.id as string;
+  assert.equal((await settled(c, a)).status, "failed");
+  assert.equal((await call(c.manager, at(c, a, "reject"), { reason: "not ours" })).status, 409);
+  assert.equal(row(a).status, "paid");
+  c.allowance.faults.push("after");
+  const b = (await claim(c, ben, "30.00")).json.id as string;
+  assert.equal((await settled(c, b)).status, "failed");
+  assert.deepEqual((await call(c.owner, at(c, b, "check-payment"), {})).json, { status: "paid" });
+  assert.equal(c.allowance.sent.length, 2);
+});
+
+test("out: while the last attempt could still land, nothing is sent again", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  c.allowance.left = $("100");
+  c.allowance.faults.push("before");
+  const id = (await claim(c, ana, "40.00")).json.id as string;
+  assert.equal((await settled(c, id)).status, "failed");
+  settledChain = false;
+  try {
+    await pay(c, id);
+    const e = await settled(c, id);
+    assert.equal(e.status, "failed");
+    assert.match(e.payment_error ?? "", /may still go through/);
+    assert.equal(c.allowance.sent.length, 0);
+  } finally {
+    settledChain = true;
+  }
+  await pay(c, id);
+  assert.equal((await settled(c, id)).status, "paid");
+  assert.equal(c.allowance.sent.length, 1);
+});
+
+test("out: a payment cut off by a restart after it landed is not sent again on retry", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  c.allowance.left = $("60");
+  // The server stopped between the transfer landing and the claim being marked paid.
+  const id = seed(c, ana, "40", "paying");
+  c.allowance.sent.push({ to: ana.kp.publicKey(), amount: $("40"), tx: "ab".repeat(32) });
+  db.prepare("UPDATE expenses SET sent_json = ? WHERE id = ?").run(JSON.stringify({ hash: "ab".repeat(32), at: 1, until: 2 }), id); // noted before it was sent
+  recoverInterruptedPayments(db);
+  assert.equal(row(id).status, "failed");
+  assert.match(row(id).payment_error ?? "", /check the chain/);
+  await pay(c, id);
+  await settled(c, id);
+  assert.equal(c.allowance.sent.length, 1, `paid ${c.allowance.sent.length} times`);
+});
+
+test("out: a claim rejected while its payment is starting ends up either rejected and unpaid, or paid and not rejected", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  c.allowance.left = $("100");
+  const id = seed(c, ana, "40", "approved");
+  const [rejected] = await Promise.all([call(c.owner, at(c, id, "reject"), { reason: "not ours" }), pay(c, id)]);
+  await settled(c, id);
+  await pause(30);
+  const paidOut = c.allowance.sent.length;
+  assert.ok((rejected.status === 200) !== (paidOut === 1), `reject answered ${rejected.status}, payments sent: ${paidOut}, final status: ${row(id).status}`);
+});
+
+test("out: only approved claims can be paid, and a paid one cannot be approved, rejected or recorded again", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  c.allowance.left = $("500");
+  for (const status of ["flagged", "rejected", "paying"]) {
+    const id = seed(c, ana, "1", status);
+    assert.equal((await pay(c, id)).status, 409, status);
+    await payExpense(db, c.id, id, "test");
+    assert.equal(c.allowance.sent.length, 0, status);
+  }
+  const id = seed(c, ana, "20", "flagged");
+  assert.equal((await call(ana, at(c, id, "pay"), {})).status, 403, "employees cannot start a payment");
+  await approve(c, id);
+  assert.equal((await settled(c, id)).status, "paid");
+  assert.equal((await approve(c, id)).status, 409);
+  assert.equal((await call(c.owner, at(c, id, "reject"), { reason: "changed my mind" })).status, 409);
+  assert.equal((await call(c.owner, at(c, id, "paid"), { tx: "cd".repeat(32) })).status, 409);
+  assert.equal(c.allowance.sent.length, 1);
+});
+
+test("in and out: a storm of claims, approvals, retries and failures never breaks a limit", async () => {
+  const c = await company(4);
+  c.allowance.left = $("400");
+  let x = 20261222;
+  const rnd = (n: number) => (x = (x * 48271) % 2147483647) % n;
+  const claims = await Promise.all(c.staff.flatMap((p) => Array.from({ length: 10 }, () => claim(c, p, `${5 + rnd(110)}.${String(rnd(100)).padStart(2, "0")}`))));
+  const ids = claims.map((r) => r.json.id as string);
+  // Failures before sending only: what happens after a lost answer has its own test.
+  for (let i = 0; i < 12; i++) c.allowance.faults.push(rnd(3) === 0 ? "before" : null);
+  for (let round = 0; round < 3; round++) {
+    await Promise.all(ids.flatMap((id) => [approve(c, id), pay(c, id)]).sort(() => rnd(3) - 1));
+    await settled(c, ids[0]!);
+  }
+  assert.ok(out(c) <= $("400"), "never more than the allowance");
+  assert.equal(c.allowance.left, $("400") - out(c));
+  assert.equal(c.allowance.mostBusy, 1);
+  for (const p of c.staff) assert.ok(committed(c, p) <= $("150"), `${committed(c, p)} is over this person's month`);
+  // Every transfer belongs to one paid claim, for its exact amount, to its claimant.
+  const paid = db.prepare("SELECT e.tx_hash, e.amount_enc, u.stellar_address AS payee FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.workspace_id = ? AND e.status = 'paid'").all(c.id) as { tx_hash: string; amount_enc: string; payee: string }[];
+  const key = (t: { tx: string; to: string; amount: bigint }) => `${t.tx} ${t.to} ${t.amount}`;
+  assert.deepEqual(paid.map((r) => key({ tx: r.tx_hash, to: r.payee, amount: decAmount(r.amount_enc) })).sort(), c.allowance.sent.map(key).sort());
+  assert.ok(paid.length >= 5, `only ${paid.length} payments were made: the storm did not test much`);
+  assert.equal(verifyAudit(db, c.id).ok, true);
+});
+
+test("no test above touched the network", () => {
+  assert.deepEqual(dialled, []);
+});

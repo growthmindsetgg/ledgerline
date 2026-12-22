@@ -67,7 +67,7 @@ export function Company() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Company" lede={`${workspace.name}'s team, invoices, spending limits and details.`} />
+      <PageHeader title="Company settings" />
 
       <div className="grid grid-cols-1 gap-3 sm:gap-6 xl:grid-cols-12">
         <section className={`${cardCls} self-start xl:col-span-4`} aria-labelledby="details-title">
@@ -130,7 +130,7 @@ export function Company() {
         <PanelTitle
           id="limits-title"
           title="Spending limits"
-          help="Per person. A claim over a limit is rejected. One under the auto-approve amount is paid without review."
+          help="Per person. A claim over a limit is rejected. One within budget is paid without a manager, unless something looks wrong."
           aside={isOwner ? <Link to="/expenses?policy=1" className={linkCls}>Edit limits</Link> : undefined}
         />
         {limits.error && !limits.data ? (

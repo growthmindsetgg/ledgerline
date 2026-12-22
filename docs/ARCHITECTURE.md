@@ -60,8 +60,8 @@ The server never holds a key that can spend the treasury directly.
 **D2. The AI cannot bypass limits.** Three layers enforce this:
 1. Claude only proposes fields. The deterministic policy engine (`packages/core/src/policy.ts`) decides:
    - Hard rules reject: per-claim limit, monthly limit, duplicate receipt, non-positive amount.
-   - Soft rules send the claim to a human: no receipt file, date outside the policy window, extraction confidence below 0.8, at or above the auto-approve threshold, no category policy.
-   - Edited or hand-entered claims get confidence 0.5, so they always go to a human.
+   - Soft rules send the claim to a human: no receipt file where required, a likely duplicate, an amount above the printed total, totals that don't add up, another currency, a date outside the policy window, no category policy.
+   - Anything else within budget is approved. Edited or hand-entered details are recorded on the claim as a note.
    - Nobody approves their own claim.
 2. An auto-approved claim is paid by the expense operator, which can only spend its on-chain allowance.
 3. A shortfall leaves the claim approved and unpaid, with the reason shown. It is never partly paid.
@@ -100,7 +100,7 @@ SQLite tables (see `apps/api/src/db.ts`):
 | --- | --- |
 | Operator allowance missing, short or expired | Refused before anything is sent. Expense stays approved; payroll stops and notifies the owner. Message says what to do. |
 | Contract refusal (replay, revoked allowance, not allowlisted) | Simulation fails, nothing lands, the item is marked failed with the reason. |
-| API restart mid-payment | Local server: on start, items left "paying" are marked for review ("check the chain before retrying"). Vercel: the payroll cron marks only items claimed more than 20 minutes ago, longer than any function can run. |
+| API restart mid-payment | Local server: on start, items left "paying" are marked for review; a retry looks up the transaction noted before it was sent, and pays again only if that one can no longer land. Vercel: the payroll cron marks only items claimed more than 20 minutes ago, longer than any function can run. |
 | Two server instances acting for one account (Vercel) | A lease row per Stellar account in `locks`; the second waits up to 2 minutes, then reports the account busy. Audit appends retry on a sequence conflict; transactions start with `BEGIN IMMEDIATE`. |
 | Duplicate receipt | SHA-256 per workspace; hard reject. |
 | Background task failure | Logged and recorded in the database. A process-level handler keeps one failed payment from taking the server down. |

@@ -74,7 +74,7 @@ function cardsFor(role: string, company: string): Card[] {
         lede: "Upload, check, submit. The rules do the rest.",
         points: [
           { icon: ReceiptText, text: <>Choose <b>Upload invoice</b>. Ledgerline reads the vendor, amount and date; you check them before you submit.</> },
-          { icon: FileCheck2, text: <>Small receipted claims are approved automatically. Others wait for a manager; fakes and duplicates are stopped.</> },
+          { icon: FileCheck2, text: <>Claims within budget are approved automatically. A manager checks the ones that look wrong.</> },
           { icon: Wallet, text: <>Approved claims are paid to the wallet the owner approved.</> },
         ],
       },

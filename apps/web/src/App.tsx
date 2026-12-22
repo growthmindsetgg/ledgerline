@@ -51,7 +51,7 @@ const NAV: { to: string; label: string; roles: Role[] }[] = [
   { to: "/treasury", label: "Treasury", roles: ["owner"] },
   { to: "/payroll", label: "Payroll", roles: ["owner", "manager"] },
   { to: "/expenses", label: "Expenses", roles: ["owner", "manager", "employee", "auditor"] },
-  { to: "/company", label: "Company", roles: ["owner", "manager"] },
+  { to: "/company", label: "Settings", roles: ["owner", "manager"] },
   { to: "/people", label: "Team", roles: ["owner", "manager", "employee", "auditor"] },
   { to: "/wallet", label: "My wallet", roles: ["manager", "employee"] },
   { to: "/invest", label: "Invest", roles: ["manager", "employee"] },

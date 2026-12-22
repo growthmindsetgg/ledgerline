@@ -22,6 +22,7 @@ import { withLock } from "../chain.ts";
 import { decAmount, encAmount } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { background, body, errMsg, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
+import { landedAttempt, noteSent } from "../sent-payments.ts";
 import { getWorkspace, operatorWallet, ownerAddress, verifyTx } from "../workspace-service.ts";
 
 export const payrollRoutes = new Hono<AppEnv>();
@@ -184,8 +185,16 @@ payrollRoutes.get("/workspaces/:ws/payroll/runs/:run", requireUser, requireMembe
 );
 
 /** Owner-signed path, step 1: claim an item before proving, so two tabs cannot pay it twice. */
-payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/items/:item/start", requireUser, requireMember("owner"), (c) => {
+payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/items/:item/start", requireUser, requireMember("owner"), async (c) => {
   const db = c.get("db");
+  // The operator may have paid it already, with the answer lost: then this is the record, not a second payment.
+  const own = db.prepare("SELECT * FROM payroll_items WHERE id = ? AND run_id = ? AND status = 'failed'").get(c.req.param("item"), c.req.param("run")) as ItemRow | undefined;
+  const landed = own ? await landedAttempt(db, "payroll_items", own.id) : null;
+  if (own && landed) {
+    itemPaid(db, c.req.param("ws"), own, landed, actorOf(c), { method: "operator", found: "after a lost answer" });
+    refreshRunStatus(db, own.run_id);
+    throw new HTTPException(409, { message: "the payroll operator had already paid this one; it is marked paid now" });
+  }
   const r = db
     .prepare("UPDATE payroll_items SET status = 'paying', paying_since = ?, error = NULL WHERE id = ? AND run_id = ? AND status IN ('pending','failed')")
     .run(now(), c.req.param("item"), c.req.param("run"));
@@ -237,10 +246,10 @@ export async function executeRunWithOperator(db: DB, wsId: string, runId: string
       if (claimed.changes === 0) continue;
       refreshRunStatus(db, runId);
       try {
-        const hash = await operator.payFromAllowance(owner, item.recipient_address, decAmount(item.amount_enc));
-        db.prepare("UPDATE payroll_items SET status = 'paid', tx_hash = ? WHERE id = ?").run(hash, item.id);
-        appendAudit(db, wsId, actor, "payroll.item_paid", item.id, { run: runId, to: item.recipient_address, tx: hash, method: "operator", operator: operator.address });
-        notifyPaid(db, wsId, item);
+        const hash =
+          (await landedAttempt(db, "payroll_items", item.id)) ??
+          (await operator.payFromAllowance(owner, item.recipient_address, decAmount(item.amount_enc), noteSent(db, "payroll_items", item.id)));
+        itemPaid(db, wsId, item, hash, actor, { method: "operator", operator: operator.address });
       } catch (e) {
         const { msg, stop } = operatorPaymentError(e, "payroll");
         db.prepare("UPDATE payroll_items SET status = 'failed', error = ? WHERE id = ?").run(msg, item.id);
@@ -253,6 +262,12 @@ export async function executeRunWithOperator(db: DB, wsId: string, runId: string
     }
   });
   refreshRunStatus(db, runId);
+}
+
+function itemPaid(db: DB, wsId: string, item: ItemRow, hash: string, actor: string, how: Record<string, unknown>) {
+  db.prepare("UPDATE payroll_items SET status = 'paid', tx_hash = ?, error = NULL WHERE id = ?").run(hash, item.id);
+  appendAudit(db, wsId, actor, "payroll.item_paid", item.id, { run: item.run_id, to: item.recipient_address, tx: hash, ...how });
+  notifyPaid(db, wsId, item);
 }
 
 function notifyPaid(db: DB, wsId: string, item: ItemRow) {
@@ -309,17 +324,18 @@ export function startPayrollScheduler(db: DB, everyMs = 60_000): () => void {
 }
 
 /**
- * Items left 'paying' by a crash may or may not have landed. Mark them for review, never auto-retry.
+ * Items left 'paying' by a crash may or may not have landed. Mark them for review, never auto-retry. A retry looks up
+ * the transaction noted before it was sent (sent-payments.ts), so it can't pay twice.
  * The Node server runs this at start-up, when nothing else can be paying. On Vercel other instances may be
  * mid-payment, so the cron passes `olderThanMs` and only rows claimed longer ago than any function can run are touched.
  */
 export function recoverInterruptedPayments(db: DB, olderThanMs = 0): void {
   const cutoff = new Date(Date.now() - olderThanMs).toISOString();
   const r = db
-    .prepare("UPDATE payroll_items SET status = 'failed', error = 'interrupted; check the chain before retrying' WHERE status = 'paying' AND tx_hash IS NULL AND (paying_since IS NULL OR paying_since <= ?)")
+    .prepare("UPDATE payroll_items SET status = 'failed', error = 'interrupted; paying again will check the chain first' WHERE status = 'paying' AND tx_hash IS NULL AND (paying_since IS NULL OR paying_since <= ?)")
     .run(cutoff);
   const e = db
-    .prepare("UPDATE expenses SET status = 'failed', payment_error = 'payment interrupted; check the chain before retrying' WHERE status = 'paying' AND (paying_since IS NULL OR paying_since <= ?)")
+    .prepare("UPDATE expenses SET status = 'failed', payment_error = 'payment interrupted; Retry will check the chain first' WHERE status = 'paying' AND (paying_since IS NULL OR paying_since <= ?)")
     .run(cutoff);
   if (r.changes || e.changes) console.warn(`[recover] ${r.changes} payroll items and ${e.changes} expenses marked for review`);
 }

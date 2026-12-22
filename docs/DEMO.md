@@ -46,7 +46,7 @@ Date: 2026-12-15
 TOTAL $18.40
 ```
 
-All checks pass and the claim is under the meals auto-approve amount, so the **expense operator pays it from its allowance**. Its status goes from `paying` to `paid`.
+The claim is within the meals budget and nothing looks wrong, so the **expense operator pays it from its allowance**. Its status goes from `paying` to `paid`.
 
 Then open **Upload invoice** again and paste a hotel folio:
 
@@ -58,7 +58,7 @@ Date: 2026-12-11
 TOTAL DUE $400.96
 ```
 
-Change any field and submit. It goes to review, and shows under **Pending bill payments** on her Overview: lodging is never auto-approved, there is no receipt file, and edited fields lower confidence. The expanded claim lists each check.
+Submit it. It goes to review, and shows under **Pending bill payments** on her Overview: lodging always needs a receipt file, and pasted text isn't one. With a photo or PDF attached it would be approved automatically, because it is within budget. The expanded claim lists each check.
 
 To see a hard limit, submit a claim of 5,000 in "equipment". It is rejected outright.
 
