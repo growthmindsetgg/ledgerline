@@ -19,6 +19,7 @@ import {
   MemoryStore,
   SpenderWallet,
   StateEngine,
+  StateUnverifiedError,
   addressToField,
   buildRegisterWitness,
   buildSetSpenderWitness,
@@ -45,7 +46,7 @@ import {
 } from "stellar-confidential-token-sdk";
 import { TESTNET, type NetworkConfig } from "./network.ts";
 import type { Deployments } from "./deployments.ts";
-import { secretSigner, submitOperations } from "./tx.ts";
+import { rpcServer, secretSigner, submitOperations } from "./tx.ts";
 
 export type CircuitName = "register" | "transfer" | "withdraw" | "set_spender" | "spender_transfer";
 export type ProverFactory = (name: CircuitName) => CircuitProver;
@@ -135,6 +136,11 @@ export function confidentialKeysFromRoot(root: Uint8Array, token: string, accoun
   return deriveKeys(sk, addrF);
 }
 
+/** How long to wait for a lagging RPC node: about a second between tries, up to about 15. */
+const CATCH_UP_TRIES = 15;
+const CATCH_UP_MS = 1000;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 export class ConfidentialWallet {
   readonly address: string;
   readonly signer: Signer;
@@ -178,6 +184,80 @@ export class ConfidentialWallet {
     return new Asset(code, issuer);
   }
 
+  // ----- staying in step with the network -------------------------------------
+
+  private queue: Promise<unknown> = Promise.resolve();
+  private moving = 0;
+
+  /** True while a payment, allowance change or withdrawal is being made. Background refreshes wait for it. */
+  get busy(): boolean {
+    return this.moving > 0;
+  }
+
+  /**
+   * Sync the local balance, at least past `ledger`. The public RPC is several nodes, and the one that
+   * answers can be a few seconds behind the one that confirmed our transaction: it then reports the
+   * balance from before it, consistently, as if nothing had happened. So wait for the ledger we need,
+   * and retry a read that landed between two nodes. One sync at a time: they share the stored state.
+   */
+  private sync(ledger = 0) {
+    const run = async () => {
+      for (let i = 0; ; i++) {
+        try {
+          const s = await this.engine.sync();
+          if (s.syncedLedger >= ledger || i >= CATCH_UP_TRIES) return s;
+        } catch (e) {
+          if (!(e instanceof StateUnverifiedError) || i >= CATCH_UP_TRIES) throw e;
+        }
+        await sleep(CATCH_UP_MS);
+      }
+    };
+    const p = this.queue.then(run, run);
+    this.queue = p.catch(() => {});
+    return p;
+  }
+
+  /** The ledger a landed transaction is in; 0 when the node asked doesn't say. */
+  protected async ledgerOf(hash: string): Promise<number> {
+    const res = await rpcServer(this.net).getTransaction(hash).catch(() => null);
+    return res && "ledger" in res && typeof res.ledger === "number" ? res.ledger : 0;
+  }
+
+  /**
+   * After our own transaction landed: sync past its ledger, so the next step sees its effect. A network
+   * that is still behind is not a failure of the transaction, so it isn't reported as one.
+   */
+  private async settle(hash: string): Promise<void> {
+    const ledger = await this.ledgerOf(hash);
+    try {
+      await this.sync(ledger);
+    } catch (e) {
+      if (!(e instanceof StateUnverifiedError)) throw e;
+    }
+  }
+
+  /** The spendable opening to prove from, once the network agrees with it. */
+  private async openingForProof() {
+    for (let i = 0; ; i++) {
+      try {
+        return await this.engine.spendableForProof();
+      } catch (e) {
+        if (!(e instanceof StateUnverifiedError) || i >= CATCH_UP_TRIES) throw e;
+        await sleep(CATCH_UP_MS);
+        await this.sync();
+      }
+    }
+  }
+
+  private async move<T>(fn: () => Promise<T>): Promise<T> {
+    this.moving++;
+    try {
+      return await fn();
+    } finally {
+      this.moving--;
+    }
+  }
+
   // ----- onboarding ---------------------------------------------------------
 
   /** Add a trustline for tUSDC so the account can hold and withdraw it. Idempotent. */
@@ -214,7 +294,7 @@ export class ConfidentialWallet {
     const registered = await this.client.isRegistered(this.address);
     const publicBalance = await this.publicBalance();
     if (!registered) return { registered, spendable: 0n, receiving: 0n, publicBalance };
-    const s = await this.engine.sync();
+    const s = await this.sync();
     return { registered, spendable: s.spendable.v, receiving: s.receiving.v, publicBalance };
   }
 
@@ -226,14 +306,16 @@ export class ConfidentialWallet {
   // ----- money movement -------------------------------------------------------
 
   /** Move public tUSDC into this account's confidential balance (public amount), then merge. */
-  async deposit(amount: bigint): Promise<{ depositTx: string; mergeTx: string }> {
-    assertPositive(amount);
-    const pub = (await this.publicBalance()) ?? 0n;
-    if (pub < amount) throw new InsufficientBalanceError(amount, pub);
-    const d = await submitDeposit(this.client, this.signer, this.address, this.address, amount);
-    const m = await submitMerge(this.client, this.signer, this.address);
-    await this.engine.sync();
-    return { depositTx: d.hash, mergeTx: m.hash };
+  deposit(amount: bigint): Promise<{ depositTx: string; mergeTx: string }> {
+    return this.move(async () => {
+      assertPositive(amount);
+      const pub = (await this.publicBalance()) ?? 0n;
+      if (pub < amount) throw new InsufficientBalanceError(amount, pub);
+      const d = await submitDeposit(this.client, this.signer, this.address, this.address, amount);
+      const m = await submitMerge(this.client, this.signer, this.address);
+      await this.settle(m.hash);
+      return { depositTx: d.hash, mergeTx: m.hash };
+    });
   }
 
   /** Fold received funds into the spendable balance (no proof needed). */
@@ -241,55 +323,59 @@ export class ConfidentialWallet {
     const b = await this.balances();
     if (b.receiving === 0n) return null;
     const r = await submitMerge(this.client, this.signer, this.address);
-    await this.engine.sync();
+    await this.settle(r.hash);
     return r.hash;
   }
 
   /** Confidential transfer: the amount is hidden on chain; the auditor can decrypt it. */
-  async pay(to: string, amount: bigint): Promise<string> {
-    assertPositive(amount);
-    assertAccount(to);
-    await this.merge();
-    const opening = await this.engine.spendableForProof();
-    if (opening.v < amount) throw new InsufficientBalanceError(amount, opening.v);
-    const recipient = await this.client.confidentialBalance(to);
-    if (!recipient) throw new Error(`recipient ${to} is not registered on this workspace token`);
-    const mine = await this.client.confidentialBalance(this.address);
-    if (!mine) throw new Error("this account is not registered on the workspace token");
-    const w = buildTransferWitness({
-      keys: this.keys,
-      v: opening.v,
-      r: opening.r,
-      amount,
-      pvkB: recipient.viewingPublicKey,
-      kAudR: await this.client.auditorKey(recipient.auditorId),
-      kAudS: await this.client.auditorKey(mine.auditorId),
+  pay(to: string, amount: bigint): Promise<string> {
+    return this.move(async () => {
+      assertPositive(amount);
+      assertAccount(to);
+      await this.merge();
+      const opening = await this.openingForProof();
+      if (opening.v < amount) throw new InsufficientBalanceError(amount, opening.v);
+      const recipient = await this.client.confidentialBalance(to);
+      if (!recipient) throw new Error(`recipient ${to} is not registered on this workspace token`);
+      const mine = await this.client.confidentialBalance(this.address);
+      if (!mine) throw new Error("this account is not registered on the workspace token");
+      const w = buildTransferWitness({
+        keys: this.keys,
+        v: opening.v,
+        r: opening.r,
+        amount,
+        pvkB: recipient.viewingPublicKey,
+        kAudR: await this.client.auditorKey(recipient.auditorId),
+        kAudS: await this.client.auditorKey(mine.auditorId),
+      });
+      const { proof } = await this.opts.provers("transfer").prove(w.inputs);
+      const r = await submitTransfer(this.client, this.signer, this.address, to, w, proof);
+      await this.engine.setSpendable(w.next);
+      return r.hash;
     });
-    const { proof } = await this.opts.provers("transfer").prove(w.inputs);
-    const r = await submitTransfer(this.client, this.signer, this.address, to, w, proof);
-    await this.engine.setSpendable(w.next);
-    return r.hash;
   }
 
   /** Withdraw confidential funds back to public tUSDC. The amount becomes public. */
-  async withdraw(amount: bigint): Promise<string> {
-    assertPositive(amount);
-    await this.ensureTrustline();
-    await this.merge();
-    const opening = await this.engine.spendableForProof();
-    if (opening.v < amount) throw new InsufficientBalanceError(amount, opening.v);
-    const mine = await this.client.confidentialBalance(this.address);
-    const w = buildWithdrawWitness({
-      keys: this.keys,
-      v: opening.v,
-      r: opening.r,
-      amount,
-      kAudS: await this.client.auditorKey(mine!.auditorId),
+  withdraw(amount: bigint): Promise<string> {
+    return this.move(async () => {
+      assertPositive(amount);
+      await this.ensureTrustline();
+      await this.merge();
+      const opening = await this.openingForProof();
+      if (opening.v < amount) throw new InsufficientBalanceError(amount, opening.v);
+      const mine = await this.client.confidentialBalance(this.address);
+      const w = buildWithdrawWitness({
+        keys: this.keys,
+        v: opening.v,
+        r: opening.r,
+        amount,
+        kAudS: await this.client.auditorKey(mine!.auditorId),
+      });
+      const { proof } = await this.opts.provers("withdraw").prove(w.inputs);
+      const r = await submitWithdraw(this.client, this.signer, this.address, this.address, amount, w, proof);
+      await this.engine.setSpendable(w.next);
+      return r.hash;
     });
-    const { proof } = await this.opts.provers("withdraw").prove(w.inputs);
-    const r = await submitWithdraw(this.client, this.signer, this.address, this.address, amount, w, proof);
-    await this.engine.setSpendable(w.next);
-    return r.hash;
   }
 
   // ----- capped operator (on-chain allowance) ---------------------------------
@@ -299,33 +385,37 @@ export class ConfidentialWallet {
    * `liveUntilLedger`. The chain refuses any spend above it or after expiry.
    * One delegation per (owner, spender): call revokeSpender first to resize.
    */
-  async setSpender(spender: string, amount: bigint, liveUntilLedger: number): Promise<string> {
-    assertPositive(amount);
-    await this.merge();
-    const opening = await this.engine.spendableForProof();
-    if (opening.v < amount) throw new InsufficientBalanceError(amount, opening.v);
-    const spenderAcct = await this.client.confidentialBalance(spender);
-    if (!spenderAcct) throw new Error(`spender ${spender} is not registered on this workspace token`);
-    const mine = await this.client.confidentialBalance(this.address);
-    const w = buildSetSpenderWitness({
-      keys: this.keys,
-      v: opening.v,
-      r: opening.r,
-      amount,
-      spender,
-      yOp: spenderAcct.spendingKey,
-      kAudS: await this.client.auditorKey(mine!.auditorId),
+  setSpender(spender: string, amount: bigint, liveUntilLedger: number): Promise<string> {
+    return this.move(async () => {
+      assertPositive(amount);
+      await this.merge();
+      const opening = await this.openingForProof();
+      if (opening.v < amount) throw new InsufficientBalanceError(amount, opening.v);
+      const spenderAcct = await this.client.confidentialBalance(spender);
+      if (!spenderAcct) throw new Error(`spender ${spender} is not registered on this workspace token`);
+      const mine = await this.client.confidentialBalance(this.address);
+      const w = buildSetSpenderWitness({
+        keys: this.keys,
+        v: opening.v,
+        r: opening.r,
+        amount,
+        spender,
+        yOp: spenderAcct.spendingKey,
+        kAudS: await this.client.auditorKey(mine!.auditorId),
+      });
+      const { proof } = await this.opts.provers("set_spender").prove(w.inputs);
+      const r = await submitSetSpender(this.client, this.signer, this.address, spender, liveUntilLedger, w, proof);
+      await this.settle(r.hash);
+      return r.hash;
     });
-    const { proof } = await this.opts.provers("set_spender").prove(w.inputs);
-    const r = await submitSetSpender(this.client, this.signer, this.address, spender, liveUntilLedger, w, proof);
-    await this.engine.sync();
-    return r.hash;
   }
 
-  async revokeSpender(spender: string): Promise<string> {
-    const r = await submitRevokeSpender(this.client, this.signer, this.address, spender);
-    await this.engine.sync();
-    return r.hash;
+  revokeSpender(spender: string): Promise<string> {
+    return this.move(async () => {
+      const r = await submitRevokeSpender(this.client, this.signer, this.address, spender);
+      await this.settle(r.hash);
+      return r.hash;
+    });
   }
 
   /** The owner's view of an allowance it granted (null if none). */
