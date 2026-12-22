@@ -30,7 +30,10 @@ An employee who unwraps a whole salary in one go reveals it. The wallet page say
 ## Enforced limits
 
 - **Expense policy** is deterministic code (`packages/core/src/policy.ts`, 22 tests). Claude's output only fills form fields. Receipt text is treated as untrusted data, and the system prompt tells the model to ignore instructions written on receipts. Even a manipulated extraction cannot approve anything: hard limits reject, low confidence or edited fields need a human, and auto-approval needs every check to pass.
-- **Separation of duties:** nobody can approve their own claim. Managers can invite employees only. Only the owner changes policy, pays from the treasury, grants allowances or offboards.
+- **Separation of duties:** nobody can approve their own claim. Managers can invite employees only, and can set pay for employees only: the owner sets a manager's pay. The owner is told when a manager changes someone's pay, starts a pay run or closes one. Only the owner changes policy, pays from the treasury, grants allowances or offboards.
+- **One receipt, one payment:** a claim is compared with earlier ones by the file, by what was typed and by what the server read on the receipt, so another vendor or amount typed over the same receipt sends it to a person. So does a receipt a reviewer already turned down. A "Bill to" name is compared with the name the person had when they joined, not one they changed later.
+- **One payday, one run:** each payday is claimed by one scheduler round, must lie in the future when it is saved, and skips anyone no longer on payroll. A payment whose answer was lost is looked up on Stellar before anything is sent again.
+- **Invites** work once, for 14 days, and can be cancelled. The audit log records a fingerprint of the code, never the code. Managers see only invites for employees.
 - **On-chain caps:** operator payments cannot exceed the allowance. A compromised API can at most spend the remaining allowances, and only to accounts on the company allowlist.
 - **Sealed claims (optional).** When the owner turns them on, a claim that needs a person's approval is paid by the SealedPay contract, from its own allowance. The contract pays a claim only after an approver's own signature on chain; once a claim is filed and signed, the server cannot change its amount or payee. The SealedPay contract is ours and is **not audited**; see below.
 
@@ -96,7 +99,7 @@ The SIP contract pulls an employee's public tUSDC under a standing allowance the
 - The public RPC keeps events for about 7 days. Balance state is cached per browser, and the auditor view covers the retained window.
 - The server can read salaries and claim amounts (D5 in ARCHITECTURE.md). Client-side encryption with a workspace key would remove that.
 - Owner-signed payments are checked on chain for success, sender and contract. The recipient and amount are encrypted, so they are verified through the auditor view, not by the server.
-- Sessions are bearer tokens valid for 7 days, stored in `localStorage`.
+- Sessions are bearer tokens valid for 7 days, stored in `localStorage`. Signing out ends the session on the server too.
 - The live site is an open testnet demo: anyone can create a company, and its faucet mints test dollars for anyone. Rate limits, counted in the database and keyed by a keyed hash of the IP or user id: the faucet allows 30 calls an hour per IP; sign-in 60 challenges and 60 verifications per 10 minutes per IP; reading receipts and submitting claims 30 each per 10 minutes per user; workspace creation 10 an hour per user (drafts, which fund an account from Friendbot, also 30 an hour per IP). Other routes have no limit of their own; production should add one at the edge too. Claude receipt reading has a per-company daily token budget (`AI_DAILY_TOKEN_CAP`, default 200,000). Details: [AI-AGENTS.md](AI-AGENTS.md).
 
 ## Reporting

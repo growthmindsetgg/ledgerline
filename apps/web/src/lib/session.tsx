@@ -86,9 +86,9 @@ function signIn(id: Identity): Promise<string> {
 }
 
 async function signInOnce(id: Identity): Promise<string> {
-  const ch = await api<{ message: string }>("/api/auth/challenge", { body: { address: id.publicKey } });
+  const ch = await api<{ message: string; nonce: string }>("/api/auth/challenge", { body: { address: id.publicKey } });
   const { token } = await api<{ token: string }>("/api/auth/verify", {
-    body: { address: id.publicKey, signature: await signMessage(id, ch.message), displayName: id.name },
+    body: { address: id.publicKey, signature: await signMessage(id, ch.message), displayName: id.name, nonce: ch.nonce },
   });
   saveToken(id.publicKey, token);
   return token;
@@ -123,23 +123,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setWorkspace(info);
   }, []);
 
-  const loadMe = useCallback(async (id: Identity) => {
-    let token = loadToken(id.publicKey);
-    if (!token) token = await signIn(id);
-    setSessionToken(token);
-    try {
+  const loadMe = useCallback(async (id: Identity): Promise<Membership[]> => {
+    // Signing in can wait on a wallet prompt. If another person was chosen meanwhile, this one changes nothing.
+    const left = () => identityRef.current?.publicKey !== id.publicKey;
+    const load = async (token: string): Promise<Membership[]> => {
+      if (left()) return [];
+      setSessionToken(token);
       const me = await api<{ user: SessionValue["user"]; memberships: Membership[] }>("/api/me");
+      if (left()) return [];
       setUser(me.user);
       setMemberships(me.memberships);
       return me.memberships;
+    };
+    try {
+      return await load(loadToken(id.publicKey) ?? (await signIn(id)));
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
-        setSessionToken(await signIn(id));
-        const me = await api<{ user: SessionValue["user"]; memberships: Membership[] }>("/api/me");
-        setUser(me.user);
-        setMemberships(me.memberships);
-        return me.memberships;
-      }
+      if (e instanceof ApiError && e.status === 401) return load(await signIn(id));
       throw e;
     }
   }, []);
@@ -185,6 +184,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // Inside the try: a company that couldn't be loaded is an error to retry, not "you have no company yet".
         if (target) await showWorkspace(id, await sturdy(() => api<WorkspaceInfo>(`/api/workspaces/${target}`)));
       } catch (e) {
+        if (identityRef.current?.publicKey !== id.publicKey) return []; // switched person meanwhile
         setLoadError({ message: e instanceof Error ? e.message : String(e), unreachable: !(e instanceof ApiError) || e.status >= 500 });
         throw e;
       }
@@ -282,7 +282,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } else {
       const again = await signMessageRaw(id, message);
       if (!Buffer.from(again).equals(Buffer.from(root)))
-        throw new Error("This wallet gave two different signatures for the same message, so it can't hold confidential keys safely. Use Freighter or a demo account.");
+        throw new Error("This wallet signed the same message in two different ways, so it can't keep private amounts safely. Use Freighter or a demo account.");
     }
     if (identityRef.current?.publicKey !== id.publicKey || workspaceRef.current?.id !== ws.id) return;
     walletKeys.current.set(`${id.publicKey}:${token}`, keys);

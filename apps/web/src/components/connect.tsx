@@ -20,9 +20,9 @@ export async function walletSignIn(address: string, walletId: string, name = "")
     addWalletIdentity(known.name, address, walletId);
     return;
   }
-  const { message } = await api<{ message: string }>("/api/auth/challenge", { body: { address } });
+  const { message, nonce } = await api<{ message: string; nonce: string }>("/api/auth/challenge", { body: { address } });
   const signature = await signMessage({ kind: "wallet", name: as, publicKey: address, walletId }, message);
-  const { token, user } = await api<{ token: string; user: { display_name: string } }>("/api/auth/verify", { body: { address, signature, displayName: as } });
+  const { token, user } = await api<{ token: string; user: { display_name: string } }>("/api/auth/verify", { body: { address, signature, displayName: as, nonce } });
   saveToken(address, token);
   addWalletIdentity(user.display_name, address, walletId);
 }
