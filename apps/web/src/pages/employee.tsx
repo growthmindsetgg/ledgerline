@@ -2,13 +2,12 @@
  * The employee's Overview: their pay, claims waiting to be paid, and their own money, on one page.
  * Everything here is real data: the balance is decrypted in this browser (useBalances), payslips come
  * from /payroll/mine and claims from /expenses (which the API scopes to the employee). The Invest card
- * reads the employee's own SIP plans (/sip/mine); the one "Planned" panel is labelled as such and carries
- * no figures or controls.
+ * reads the employee's own SIP plans (/sip/mine).
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ChevronRight, FileUp, PiggyBank } from "lucide-react";
-import { Amount, Button, LoadError, PageHeader, PanelTitle, Sheet, SkeletonRows, StatusPill, TxLink, buttonCls, fmtDate, useAction, useLoad, useToast } from "../components/ui";
+import { FileUp } from "lucide-react";
+import { Amount, Button, LoadError, PageHeader, PanelTitle, Sheet, SkeletonRows, StatusPill, TxLink, buttonCls, fmtDate, useLoad, useToast } from "../components/ui";
 import { formatAmount, sipReason } from "@ledgerline/core";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
@@ -30,7 +29,6 @@ interface Claim {
 }
 
 const PENDING = ["flagged", "approved", "paying", "failed"];
-const inFlight = (c: Claim) => c.status === "paying" || (c.status === "approved" && !c.payment_error);
 const cardCls = "surface rounded-[14px] p-5 min-[1600px]:p-6";
 const linkCls = "text-sm font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink";
 
@@ -54,25 +52,6 @@ export function EmployeeHome() {
   const claims = useLoad(() => (ws ? api<Claim[]>(`/api/workspaces/${ws}/expenses`) : Promise.resolve([] as Claim[])), [ws]);
   const [sheet, setSheet] = useState<Panel>(null);
   const [busy, setBusy] = useState(false);
-  const refreshing = useAction(async () => {
-    await Promise.all([reload(), pay.reload(), claims.reload()]);
-  });
-
-  // Auto-approved claims are paid in the background: poll while one is in flight, for at most ~3 minutes.
-  const polls = useRef(0);
-  const busyPaying = !!claims.data?.some(inFlight);
-  const reloadClaims = claims.reload;
-  useEffect(() => {
-    if (!busyPaying) {
-      polls.current = 0;
-      return;
-    }
-    const h = setInterval(() => {
-      if (++polls.current > 60) clearInterval(h);
-      else void reloadClaims();
-    }, 3000);
-    return () => clearInterval(h);
-  }, [busyPaying, reloadClaims]);
 
   // When a claim the page was waiting on gets paid, say so and refresh the balance it landed in.
   const seen = useRef<Map<string, Claim> | null>(null);
@@ -119,14 +98,12 @@ export function EmployeeHome() {
     <div className="space-y-6">
       <PageHeader
         title="Overview"
-        lede={`Hi ${first}. Your pay, claims and money at ${workspace.name}.`}
-        help="Your balance is decrypted in this browser with keys derived from your Stellar key. On chain, others can see that you were paid, never how much. Only you and the company auditor can read your amounts."
+        lede={`Hi ${first}.`}
         primary={canClaim ? upload : !registered ? <Link to="/setup" className={buttonCls("primary")}>Set up your private wallet</Link> : undefined}
         actions={
           <>
             <Button variant="quiet" disabled={!registered} onClick={() => setSheet("send")}>Transfer</Button>
             <Button variant="quiet" disabled={!registered} onClick={() => setSheet("withdraw")}>Withdraw</Button>
-            <Button variant="ghost" busy={refreshing.busy} onClick={() => void refreshing.run()}>Refresh</Button>
           </>
         }
       />
@@ -135,7 +112,6 @@ export function EmployeeHome() {
         <div className="min-w-0 lg:col-span-8">
           <BalanceHero
             title="My balance"
-            balanceMeta="Yours, readable only by you and the auditor"
             balances={balances}
             error={error}
             emptyText="Nothing here yet. Your pay and reimbursements land here."
@@ -167,7 +143,7 @@ export function EmployeeHome() {
           <PanelTitle
             id="pending-title"
             title={pending.length ? `Pending bill payments (${pending.length})` : "Pending bill payments"}
-            help="Invoices and receipts you claimed that haven't been paid yet. Small claims that pass company policy are paid automatically; the rest wait for a manager."
+            help="Claims within budget are paid automatically. The rest wait for a manager."
             aside={!offboarding ? <Link to="/expenses" className={linkCls}>All claims</Link> : undefined}
           />
           {claims.error && !claims.data ? (
@@ -177,7 +153,7 @@ export function EmployeeHome() {
           ) : pending.length === 0 ? (
             <div className="mt-3">
               <p className="text-sm text-ink-soft">
-                Nothing waiting.{canClaim ? " Upload an invoice and it's checked against company policy; small claims are paid automatically." : ""}
+                Nothing waiting.
               </p>
               {canClaim ? (
                 <Button variant="quiet" size="sm" className="mt-3" onClick={() => setSheet("claim")}>Upload invoice</Button>
@@ -240,20 +216,6 @@ export function EmployeeHome() {
       </div>
 
       <InvestCard />
-
-      {/* Ideas for later, folded away so a first visit is about pay and claims, not features that don't exist yet. */}
-      <details className="group">
-        <summary className="inline-flex min-h-10 cursor-pointer list-none items-center gap-1.5 rounded-lg text-sm font-medium text-ink-soft hover:text-ink [&::-webkit-details-marker]:hidden">
-          <ChevronRight className="size-4 transition-transform duration-[120ms] group-open:rotate-90" aria-hidden />
-          What's planned
-        </summary>
-        <p className="mt-1 text-[13px] text-ink-faint">Not built yet, and not on testnet.</p>
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:gap-6 md:grid-cols-2">
-          <Planned icon={<PiggyBank className="size-4" strokeWidth={1.6} />} title="Stake USDC">
-            You'll be able to put idle USDC from your balance into a lending pool to earn interest, and take it back whenever you like. Not available on testnet yet.
-          </Planned>
-        </div>
-      </details>
 
       {canClaim && (
         <SubmitExpense
@@ -340,23 +302,5 @@ function InvestCard() {
         </p>
       )}
     </section>
-  );
-}
-
-/** A feature that isn't built yet: what it will do, in one sentence. No figures, no buttons. */
-function Planned({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
-  return (
-    <div className="surface flex gap-3.5 rounded-[14px] p-5">
-      <span className="key-tile grid size-9 shrink-0 place-items-center rounded-[10px] border bg-card text-ink-soft" aria-hidden>
-        {icon}
-      </span>
-      <div className="min-w-0">
-        <h3 className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
-          {title}
-          <StatusPill status="planned" />
-        </h3>
-        <p className="mt-1 text-[13px] leading-relaxed text-ink-soft">{children}</p>
-      </div>
-    </div>
   );
 }

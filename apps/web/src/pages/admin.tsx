@@ -58,7 +58,6 @@ export function Admin() {
       <PageHeader
         title="Admin"
         lede={`Testing tools for the owner of ${workspace.name}. Nothing here changes your payroll, claims or balances.`}
-        help={<>Only the company owner sees this page. The invoice checks run on the server as a dry run; the self-test makes its own throwaway company on testnet.</>}
       />
       <InvoiceChecks wsId={workspace.id} />
       <SelfTest />

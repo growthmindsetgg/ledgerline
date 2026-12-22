@@ -34,7 +34,6 @@ import {
 import { api } from "../lib/api";
 import { onLive, sameData } from "../lib/live";
 import { applyApprovers, approverChanges, finishSealedSetup, startSealedSetup, type ApproverChange } from "../lib/sealed";
-import { useSummaryLoad } from "./reports";
 import { useSession } from "../lib/session";
 import { PROOF_WHY, type ProofKind } from "../lib/proof-text";
 
@@ -148,7 +147,7 @@ export function BalanceHero({
     // Before the private wallet is set up the balance cannot be read: show a dash, not a zero.
     { label: "Confidential balance", meta: balanceMeta, units: balances ? (balances.registered ? balances.spendable + balances.receiving : null) : undefined },
     ...(parts ?? []),
-    { label: "Public tUSDC", meta: "Not in the private balance yet, visible on chain", units: balances ? balances.publicBalance : undefined },
+    { label: "Public tUSDC", meta: "Not private yet, visible on chain", units: balances ? balances.publicBalance : undefined },
   ];
   const known = rows.every((r) => r.units !== undefined);
   const total = rows.reduce((a, r) => a + (r.units ?? 0n), 0n);
@@ -158,7 +157,7 @@ export function BalanceHero({
       <PanelTitle
         id="balance-title"
         title={title}
-        help="Encrypted on chain and decrypted in this browser. Anyone can see this account exists; only you and the workspace auditor can read the amount. Public tUSDC is visible to anyone on chain."
+        help="Decrypted in this browser. Anyone can see this account exists; only you and the company auditor can read the amount."
       />
       <div className="mt-3 text-[2rem] leading-10 font-medium tracking-[-0.03em] sm:text-[2.5rem] sm:leading-[48px]">
         {balances && !balances.registered ? (
@@ -177,9 +176,7 @@ export function BalanceHero({
           </>
         ) : balances && balances.receiving > 0n ? (
           <>Includes <Amount units={balances.receiving} /> just received.</>
-        ) : balances ? (
-          <>Encrypted on chain. Only you and the company auditor can read it.</>
-        ) : error ? (
+        ) : balances ? null : error ? (
           "Couldn't decrypt the balance."
         ) : (
           "Decrypting in this browser…"
@@ -208,7 +205,7 @@ export function BalanceHero({
             )}
           </div>
         )}
-        <ul className="m-0 mt-4 grid list-none gap-x-10 p-0 md:grid-cols-2">
+        {known && total === 0n ? null : <ul className="m-0 mt-4 grid list-none gap-x-10 p-0 md:grid-cols-2">
           {rows.map((r, i) => (
             <li key={r.label} className="flex min-h-12 items-center gap-2.5 border-t border-rule py-2 text-sm">
               <span className={`size-2 shrink-0 rounded-[2px] ${LEGEND_BG[i % LEGEND_BG.length]}`} aria-hidden />
@@ -221,7 +218,7 @@ export function BalanceHero({
               </span>
             </li>
           ))}
-        </ul>
+        </ul>}
       </div>
       {error && <div className="mt-5"><Notice tone="error">{error}</Notice></div>}
     </section>
@@ -507,7 +504,7 @@ export function TransferForm({
 
 /** Owner: company treasury, faucet, wrap/unwrap, and the two operator allowances. */
 export function Treasury() {
-  const { workspace, wallet, identity, refresh } = useSession();
+  const { workspace, wallet, identity } = useSession();
   const toast = useToast();
   const { balances, error, reload } = useBalances();
   const [fundOpen, setFundOpen] = useState(false);
@@ -517,10 +514,6 @@ export function Treasury() {
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [withdrawBusy, setWithdrawBusy] = useState(false);
   const [allow, setAllow] = useState<Record<string, { a: Allowance | null | undefined; failed: boolean }>>({});
-  const summary = useSummaryLoad();
-  const refreshing = useAction(async () => {
-    await Promise.all([refresh(), reload()]);
-  });
   const seen = useCallback(
     (label: string) => (a: Allowance | null | undefined, failed: boolean) =>
       setAllow((m) => (m[label]?.a === a && m[label]?.failed === failed ? m : { ...m, [label]: { a, failed } })),
@@ -545,11 +538,9 @@ export function Treasury() {
     <div>
       <PageHeader
         title="Treasury"
-        help="Move public tUSDC into your company's private balance. Payroll and reimbursements draw from it; amounts stay encrypted on chain."
         actions={
           <>
             <Button variant="quiet" onClick={() => setWithdrawOpen(true)}>Withdraw</Button>
-            <Button variant="ghost" busy={refreshing.busy} onClick={() => void refreshing.run()}>Refresh</Button>
           </>
         }
         primary={<Button onClick={() => setFundOpen(true)}>Add funds</Button>}
@@ -569,33 +560,12 @@ export function Treasury() {
           <PanelTitle
             id="allow-title"
             title="Operator allowances"
-            help="Payroll and approved expenses can be paid by server operators without you signing each payment. Each operator can only spend from a confidential allowance you grant here, until it runs out or expires. The token contract enforces both limits. Granting sets the amount aside from your balance; revoking returns whatever is left."
+            help="Operators pay payroll and approved claims without you signing each one. Each can spend only what you set aside here, until it runs out or expires. Revoking returns what is left."
           />
           <div className="mt-2 divide-y divide-rule">
             <AllowanceRow label="Payroll operator" spender={workspace.payrollOperator} ready={workspace.operatorsStatus} available={privateTotal(balances)} onChanged={changed} onLoaded={seenPayroll} />
             <AllowanceRow label="Expense operator" spender={workspace.expenseOperator} ready={workspace.operatorsStatus} available={privateTotal(balances)} onChanged={changed} onLoaded={seenExpense} />
             <SealedClaims available={privateTotal(balances)} onChanged={changed} onLoaded={seenSealed} />
-          </div>
-        </section>
-        <section className="surface min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 lg:col-span-12" aria-labelledby="out-title">
-          <PanelTitle id="out-title" title="Paid out of the treasury, last 6 months" />
-          <div className="mt-4">
-            {summary.data ? (
-              <StackedBars
-                months={summary.data.trend.map((t) => t.month)}
-                series={[
-                  { key: "payroll", label: "Payroll", color: "seal" },
-                  { key: "expenses", label: "Expenses", color: "series-2" },
-                ]}
-                values={[summary.data.trend.map((t) => BigInt(t.payroll)), summary.data.trend.map((t) => BigInt(t.expenses))]}
-                rangeLabel={summary.data.trend.length ? `${monthShort(summary.data.trend[0]!.month, true)} to ${monthShort(summary.data.trend[summary.data.trend.length - 1]!.month, true)}` : undefined}
-                empty={<p className="max-w-[40ch] text-sm text-ink-soft">Your payroll and expenses appear here, month by month, after the first payment.</p>}
-              />
-            ) : summary.error ? (
-              <LoadError what="the payment history" error={summary.error} onRetry={() => void summary.reload()} />
-            ) : (
-              <span className="skeleton block h-[208px] rounded-lg" aria-hidden />
-            )}
           </div>
         </section>
       </div>
@@ -748,7 +718,7 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
             ? identity?.kind === "wallet"
               ? "Setting up the contract. Approve the registration in your wallet; you'll then check the approvers before signing them."
               : "Setting up the contract and signing with the demo key. This takes about a minute."
-            : "Claims you or a manager approve are paid by a contract that needs that person's signature. Once a claim is filed and signed, the server can't change its amount or payee. The contract is not audited."}
+            : "Approved claims are paid by a contract, so the server can't change the amount or who is paid. The contract is not audited."}
         </p>
         {setup.error && <div className="mt-3"><Notice tone="error">{setup.error}</Notice></div>}
         {sheet}
@@ -1052,9 +1022,6 @@ export function Wallet() {
   const [withdrawBusy, setWithdrawBusy] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
   const [sendBusy, setSendBusy] = useState(false);
-  const refreshing = useAction(async () => {
-    await Promise.all([reload(), payLoad.reload()]);
-  });
   if (!workspace || !wallet) return null;
   const pay = payLoad.data;
   const months = lastSixMonths();
@@ -1066,12 +1033,10 @@ export function Wallet() {
     <div>
       <PageHeader
         title="My wallet"
-        help="Your balance is decrypted here with keys derived from your Stellar key. On chain, others see that you were paid, not how much."
         actions={
           <>
             <Button variant="quiet" onClick={() => setSendOpen(true)} disabled={!balances?.registered}>Transfer</Button>
             <Button variant="quiet" onClick={() => setWithdrawOpen(true)}>Withdraw</Button>
-            <Button variant="ghost" busy={refreshing.busy} onClick={() => void refreshing.run()}>Refresh</Button>
           </>
         }
       />
@@ -1080,7 +1045,6 @@ export function Wallet() {
         <div className="min-w-0 lg:col-span-8">
           <BalanceHero
             title="My balance"
-            balanceMeta="Yours, readable only by you and the auditor"
             balances={balances}
             error={error}
             emptyText="Nothing here yet. Your pay and reimbursements land here."

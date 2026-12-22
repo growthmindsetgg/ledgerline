@@ -127,21 +127,6 @@ export function Expenses() {
   }, [reload]);
   const [unrecorded, setUnrecorded] = useUnrecorded(ws);
 
-  // Poll while a payment is being made, for at most ~3 minutes.
-  const polls = useRef(0);
-  const busyPaying = !!items?.some(inFlight);
-  useEffect(() => {
-    if (!busyPaying) {
-      polls.current = 0;
-      return;
-    }
-    const h = setInterval(() => {
-      if (++polls.current > 60) clearInterval(h);
-      else void reload();
-    }, 3000);
-    return () => clearInterval(h);
-  }, [busyPaying, reload]);
-
   // Say when a payment the page was waiting on finishes.
   const seen = useRef<Map<string, Expense> | null>(null);
   useEffect(() => {
@@ -186,7 +171,6 @@ export function Expenses() {
     <div>
       <PageHeader
         title="Expenses"
-        help="Upload a receipt and the assistant fills in the claim. Your company's policy, not the assistant, decides what happens."
         actions={isOwner ? <Button variant="quiet" onClick={() => setPolicyOpen(true)}>Spending policy</Button> : undefined}
         primary={canClaim ? newClaim : undefined}
       />

@@ -73,26 +73,6 @@ export function Home() {
   if (role === "employee" && !needsSetup) needs.push({ key: "claim", tone: "neutral", text: "Claim an expense", to: "/expenses" });
   if (role === "auditor") needs.push({ key: "audit", tone: "neutral", text: "Check on-chain payments against the books", to: "/audit" });
 
-  const details = (
-    <>
-      <span className="block font-medium text-ink">On chain</span>
-      <span className="mt-2 block">
-        Token{" "}
-        <a
-          className="font-mono break-all text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink"
-          target="_blank"
-          rel="noreferrer"
-          href={`https://stellar.expert/explorer/testnet/contract/${workspace.contracts.token}`}
-        >
-          {workspace.contracts.token.slice(0, 10)}…
-        </a>
-      </span>
-      <span className="mt-1 block">
-        Auditor <span className="font-mono text-ink">#{workspace.contracts.auditorId}</span>
-      </span>
-    </>
-  );
-
   // While setup is open (or still being checked) the setup bar's button is the one action on the page.
   // A company that has paid payroll once is up and running: revoking or letting an allowance expire
   // later reopens that checklist step but doesn't take the page's actions away.
@@ -104,7 +84,6 @@ export function Home() {
     <div className="space-y-6">
       <PageHeader
         title="Overview"
-        help={details}
         actions={showActions ? <Link to="/treasury" className={buttonCls("quiet")}>Add funds</Link> : undefined}
         primary={showActions ? <Link to="/payroll" className={buttonCls("primary")}>Prepare pay run</Link> : undefined}
       />
