@@ -10,7 +10,7 @@
  */
 import { createHash } from "node:crypto";
 import { Address, Keypair, xdr } from "@stellar/stellar-sdk";
-import { AUDIT_GENESIS, ChainClient, TESTNET, canonicalJson, secretSigner, type AuditEventBody } from "@ledgerline/core";
+import { AUDIT_GENESIS, NetworkClient, TESTNET, canonicalJson, secretSigner, type AuditEventBody } from "@ledgerline/core";
 import { enqueueAlert } from "./alerts.ts";
 import { chainContext, withLock } from "./chain.ts";
 import { decrypt } from "./crypto.ts";
@@ -111,7 +111,7 @@ export async function anchorWorkspace(db: DB, workspaceId: string): Promise<stri
   const ctx = await chainContext();
   const secret = decrypt(ws.anchor_writer_secret_enc);
   const signer = secretSigner(secret, TESTNET);
-  const client = new ChainClient({
+  const client = new NetworkClient({
     rpcUrl: TESTNET.rpcUrl,
     networkPassphrase: TESTNET.passphrase,
     contracts: { token: "", verifier: ctx.d.verifier, auditor: ctx.d.auditorRegistry },

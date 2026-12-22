@@ -19,10 +19,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Address, Asset, Keypair, Operation, xdr } from "@stellar/stellar-sdk";
-import { CIRCUIT_TYPE, ChainClient } from "stellar-confidential-token-sdk";
+import { CIRCUIT_TYPE } from "stellar-confidential-token-sdk";
 import type { Deployments } from "./deployments.ts";
 import { TESTNET, friendbotFund, type NetworkConfig } from "./network.ts";
-import { secretSigner, submitOperations } from "./tx.ts";
+import { NetworkClient, secretSigner, submitOperations } from "./tx.ts";
 import { REPO_ROOT, deploymentsPath, loadVk } from "./paths.ts";
 
 export interface DeploySecrets {
@@ -169,7 +169,7 @@ export async function deployShared(opts: {
   const factory = await create(factoryHash, [xdr.ScVal.scvBytes(tokenHash), xdr.ScVal.scvBytes(allowlistHash)], "factory");
   const auditAnchor = await create(anchorHash, [], "audit anchor");
 
-  const client = new ChainClient({
+  const client = new NetworkClient({
     rpcUrl: net.rpcUrl,
     networkPassphrase: net.passphrase,
     contracts: { token: "", verifier, auditor: auditorRegistry },

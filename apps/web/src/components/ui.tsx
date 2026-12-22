@@ -560,7 +560,7 @@ export function humanError(e: unknown): string {
   const sealed = /Error\(Contract, #(400\d)\)/.exec(m)?.[1];
   if (sealed && SEALED_ERRORS[sealed]) return SEALED_ERRORS[sealed];
   if (/op_underfunded|underfunded/i.test(m)) return "Not enough public tUSDC in this account. Request test funds first.";
-  if (/op_no_trust|trustline/i.test(m)) return "This account needs a tUSDC trustline first.";
+  if (/op_no_trust|NoTrust|trustline/i.test(m)) return "This account needs a tUSDC trustline first.";
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return "Could not reach Ledgerline or the Stellar network. Check your connection and try again.";
   if (/requires role/i.test(m)) {
     const need = /requires role: ([a-z ,]+?)(?: \(|$)/i.exec(m)?.[1]?.replace(/,? or /g, " or ").replace(/, /g, ", ");
@@ -568,7 +568,8 @@ export function humanError(e: unknown): string {
   }
   if (/no active employees registered/i.test(m)) return "Nobody can be paid yet. Set pay on Team for someone who has set up their wallet.";
   if (/txTooLate|tx_too_late/i.test(m)) return "The approval took too long, so the transaction expired. Nothing was sent. Try again.";
-  if (/NOT_FOUND/.test(m) && /\btx\b|transaction/i.test(m))
+  if (/ expired: the network was too busy/.test(m)) return "The network was too busy to include this in time. Nothing was sent. Try again.";
+  if (/confirmation timed out/.test(m) || (/NOT_FOUND/.test(m) && /\btx\b|transaction/i.test(m)))
     return "The network hasn't confirmed this transaction yet. It may still go through: check the explorer link before trying again.";
   if (/faucet amount must be/i.test(m)) return "Request between 1 and 10,000 tUSDC at a time.";
   if (/user (declined|rejected)|rejected by (the )?user|request (was )?declined/i.test(m)) return "You declined the request in your wallet. Nothing was sent.";

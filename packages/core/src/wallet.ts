@@ -15,7 +15,7 @@
  */
 import { Asset, Keypair, Operation, StrKey } from "@stellar/stellar-sdk";
 import {
-  ChainClient,
+  type ChainClient,
   MemoryStore,
   SpenderWallet,
   StateEngine,
@@ -46,7 +46,7 @@ import {
 } from "stellar-confidential-token-sdk";
 import { TESTNET, type NetworkConfig } from "./network.ts";
 import type { Deployments } from "./deployments.ts";
-import { reportingSigner, rpcServer, secretSigner, submitOperations, type SentTx } from "./tx.ts";
+import { NetworkClient, reportingSigner, rpcServer, secretSigner, submitOperations, type SentTx } from "./tx.ts";
 
 export type CircuitName = "register" | "transfer" | "withdraw" | "set_spender" | "spender_transfer";
 export type ProverFactory = (name: CircuitName) => CircuitProver;
@@ -161,7 +161,7 @@ export class ConfidentialWallet {
       this.keys = opts.keys;
     } else throw new Error("ConfidentialWallet needs a secret, or a signer with its confidential keys");
     this.address = this.signer.publicKey;
-    this.client = new ChainClient({
+    this.client = new NetworkClient({
       rpcUrl: this.net.rpcUrl,
       networkPassphrase: this.net.passphrase,
       contracts: {

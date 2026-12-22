@@ -5,7 +5,7 @@
  */
 import { Address, Asset, Operation, xdr } from "@stellar/stellar-sdk";
 import {
-  ChainClient,
+  type ChainClient,
   H,
   allowUser,
   auditSpenderTransfer,
@@ -22,11 +22,11 @@ import {
 } from "stellar-confidential-token-sdk";
 import type { Deployments } from "./deployments.ts";
 import { TESTNET, type NetworkConfig } from "./network.ts";
-import { submitOperations } from "./tx.ts";
+import { NetworkClient, submitOperations } from "./tx.ts";
 import type { WorkspaceContracts } from "./wallet.ts";
 
 export function chainClient(d: Deployments, token = "", net: NetworkConfig = TESTNET): ChainClient {
-  return new ChainClient({
+  return new NetworkClient({
     rpcUrl: net.rpcUrl,
     networkPassphrase: net.passphrase,
     contracts: { token, verifier: d.verifier, auditor: d.auditorRegistry },
