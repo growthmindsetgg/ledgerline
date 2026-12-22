@@ -7,10 +7,10 @@ import { GuidedContext } from "./components/guide-mode";
 import { Icon } from "./components/icons";
 import { ThemeToggle } from "./components/theme-toggle";
 import { WelcomeTour, openTour } from "./components/welcome-tour";
-import { Button, Info, Notice, Skeleton, buttonCls, fmtDateTime, humanError, sentence, shortAddr, useAction, useToast } from "./components/ui";
+import { Button, Info, Notice, Skeleton, buttonCls, fmtDateTime, humanError, sentence, useAction, useToast } from "./components/ui";
 import { api } from "./lib/api";
 import { onLive, sameData } from "./lib/live";
-import { listIdentities, loadIntent, saveIntent, type Identity } from "./lib/identity";
+import { endSession, listIdentities, loadIntent, saveIntent, type Identity } from "./lib/identity";
 import { deviceMemberships, useSession, type Membership, type Role } from "./lib/session";
 import "./shell.css";
 // Each page loads its own code on first visit, so the landing page and sign-in do not download the whole app.
@@ -280,7 +280,8 @@ function Shell({ children }: { children: React.ReactNode }) {
             <SideNav compact={!wide} />
           </div>
           {wide ? (
-            <div className="px-3 pt-2 pb-3">
+            // The rule is the edge the menu scrolls under when the window is short.
+            <div className="mx-3 border-t border-rule pt-2.5 pb-3">
               <div aria-hidden className="mb-1.5 px-2.5 text-xs font-medium text-ink-faint">Acting as</div>
               <AccountMenu {...accountProps} placement="up" trailing={<ThemeToggle className="shell-press shell-icon-key justify-center shrink-0" />} />
             </div>
@@ -302,8 +303,9 @@ function Shell({ children }: { children: React.ReactNode }) {
           </div>
         </NavSheet>
       )}
-      <div className="md:pl-16 lg:h-screen lg:pl-[248px]">
-        <div className="flex min-h-screen flex-col bg-sheet md:border-l md:border-rule lg:m-2 lg:ml-0 lg:h-[calc(100vh-1rem)] lg:min-h-0 lg:overflow-y-auto lg:rounded-2xl lg:border lg:border-rule" id="panel">
+      {/* flow-root and the panel's relative keep its margin and its hidden labels inside, so the window never scrolls beside the panel. */}
+      <div className="md:pl-16 lg:flow-root lg:h-screen lg:pl-[248px]">
+        <div className="flex min-h-screen flex-col bg-sheet md:border-l md:border-rule lg:relative lg:m-2 lg:ml-0 lg:h-[calc(100vh-1rem)] lg:min-h-0 lg:overflow-y-auto lg:rounded-2xl lg:border lg:border-rule" id="panel">
           <TopBar
             onMenu={() => setNavOpen(true)}
             menuOpen={navOpen}
@@ -362,7 +364,7 @@ function SideNav({ compact, onNavigate }: { compact: boolean; onNavigate?: () =>
         const group = items.filter((n) => g.paths.includes(n.to));
         if (group.length === 0) return null;
         return (
-          <div key={g.label ?? "top"} className={g.label ? (compact ? "mt-3 border-t border-rule pt-3" : "mt-6") : ""}>
+          <div key={g.label ?? "top"} className={g.label ? (compact ? "mt-3 border-t border-rule pt-3" : "mt-6 [@media(max-height:820px)]:mt-3.5") : ""}>
             {g.label && !compact ? <div className="mb-1.5 px-2.5 text-xs font-medium text-ink-faint">{g.label}</div> : null}
             <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
               {group.map((n) => (
@@ -576,8 +578,9 @@ function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: b
       </button>
       <div className="md:hidden"><Mark size={24} /></div>
       <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-2 text-sm font-medium md:flex">
-        {workspace ? <span className="truncate text-ink-faint">{workspace.name}</span> : null}
-        {workspace && page ? <span className="text-ink-faint/60" aria-hidden>/</span> : null}
+        {/* The full sidebar already names the company; the icon rail doesn't. */}
+        {workspace ? <span className="truncate text-ink-faint lg:hidden">{workspace.name}</span> : null}
+        {workspace && page ? <span className="text-ink-faint/60 lg:hidden" aria-hidden>/</span> : null}
         {page ? <span className="truncate text-ink" aria-current="page">{page}</span> : null}
       </nav>
       <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
@@ -627,18 +630,11 @@ function NetworkBadge() {
           className="pop shell-menu fixed top-14 right-2 left-2 z-50 rounded-xl border border-edge bg-lift-2 p-4 text-sm sm:absolute sm:top-full sm:right-0 sm:left-auto sm:mt-2 sm:w-[20rem]"
         >
           <p className="text-ink">
-            <span className="font-medium">Practice network.</span> <span className="text-ink-soft">tUSDC are test tokens with no value; nothing here costs money.</span>
+            <span className="font-medium">Practice network.</span> <span className="text-ink-soft">tUSDC are test dollars with no value. Nothing here costs money.</span>
           </p>
           {identity?.kind === "demo" ? (
-            <p className="mt-2 text-ink-soft">Demo keys live in this browser; clearing site data removes them.</p>
+            <p className="mt-2 text-ink-soft">Your demo accounts are saved in this browser only. Clearing its data removes them.</p>
           ) : null}
-          <Link
-            to="/docs"
-            onClick={() => setOpen(false)}
-            className="mt-3 inline-flex min-h-9 items-center font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink"
-          >
-            How Ledgerline works
-          </Link>
         </section>
       )}
     </div>
@@ -710,7 +706,7 @@ function Updates({ workspaceId }: { workspaceId: string }) {
         >
           <h2 className="border-b border-rule px-4 py-3 text-sm font-medium text-ink">Updates</h2>
           {notes.length === 0 ? (
-            <p className="px-4 py-6 text-sm text-ink-soft">No updates yet. Payments, claims and invites show up here.</p>
+            <p className="px-4 py-6 text-sm text-ink-soft">No updates yet.</p>
           ) : (
             <ul className="m-0 max-h-[min(26rem,70vh)] list-none overflow-y-auto p-1">
               {notes.slice(0, 20).map((n) => (
@@ -772,16 +768,12 @@ function WalletGate({ children }: { children: React.ReactNode }) {
     <div className="max-w-xl">
       <h1 className="flex items-center gap-1.5">
         Unlock your private balance
-        <Info label="Why sign?">
-          Amounts on {workspace.name}'s token are encrypted. Your keys for it are derived from one message signature from your wallet, kept encrypted in
-          this tab only, and never sent anywhere. Moving money still needs your wallet each time.
-          {registered ? "" : " This first time your wallet is asked twice, to check it signs consistently before the keys are registered on chain."}
-        </Info>
+        <Info label="Why sign?">Amounts here are private. Your signature unlocks them in this tab and is never sent anywhere.</Info>
       </h1>
       <p className="mt-1 text-sm text-ink-soft">
         {registered
-          ? "Approve one message in your wallet. You won't be asked again in this tab until you sign out."
-          : "Approve the same message twice in your wallet. The second one checks that it signs the same way every time."}
+          ? "Approve one message in your wallet. It doesn't move any money."
+          : "Approve the same message twice in your wallet. It doesn't move any money."}
       </p>
       <Button className="mt-6 min-h-11" busy={unlock.busy} onClick={() => unlock.run()}>Sign with your wallet</Button>
       {unlock.error && <div className="mt-4"><Notice tone="error">{unlock.error}</Notice></div>}
@@ -876,7 +868,7 @@ function AccountMenu({
   const people = listIdentities();
   const kind = identity.kind === "wallet" ? "Wallet" : "Demo account";
   const role = workspace?.me.role;
-  const viewLabel = !role ? shortAddr(identity.publicKey) : role === "owner" || role === "manager" ? "Business view" : role === "employee" ? "Employee view" : "Auditor view";
+  const viewLabel = !role ? kind : role === "owner" || role === "manager" ? "Business view" : role === "employee" ? "Employee view" : "Auditor view";
 
   // The active person's companies come from the live session; everyone else's from their saved session.
   const rows: ViewRow[] = [];
@@ -979,7 +971,10 @@ function AccountMenu({
               >
                 <KeyInitials name={p.name} size={24} shape="disc" />
                 <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                <span className="font-mono text-xs text-ink-soft" aria-hidden title={p.publicKey}>{p.publicKey.slice(-4)}</span>
+                {/* Only to tell two people with the same name apart. */}
+                {people.some((o) => o.name === p.name && o.publicKey !== p.publicKey) ? (
+                  <span className="font-mono text-xs text-ink-faint" aria-hidden title={p.publicKey}>{p.publicKey.slice(-4)}</span>
+                ) : null}
                 <Check className={`size-3.5 shrink-0 ${p.publicKey === identity.publicKey ? "text-ink" : "invisible"}`} aria-hidden />
               </button>
             ))}
@@ -1011,6 +1006,19 @@ function AccountMenu({
               Take the welcome tour
             </button>
           )}
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className={`${menuItemCls} px-2.5 text-ink-soft hover:text-ink focus-visible:text-ink`}
+            onClick={() => {
+              setOpen(false);
+              endSession(identity.publicKey);
+              void switchIdentity(null).then(() => nav("/"));
+            }}
+          >
+            Sign out
+          </button>
         </div>
       )}
       <button

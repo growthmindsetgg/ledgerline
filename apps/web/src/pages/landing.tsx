@@ -16,7 +16,7 @@ export function Landing() {
               Payroll in stablecoins. Amounts stay private.
             </h1>
             <p className="mt-5 max-w-[46ch] text-[1.125rem] leading-relaxed text-ink-soft">
-              Pay salaries and expenses in USDC on Stellar. The chain shows who was paid, never how much.
+              Pay salaries and expenses in USDC on Stellar. Others can see who was paid, never how much.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Link to="/demo" className={btnPrimary}>Try the demo</Link>
@@ -30,13 +30,13 @@ export function Landing() {
       <section aria-label="Features" className="border-t border-rule">
         <ul className="mx-auto grid max-w-[1200px] list-none gap-8 px-5 py-12 sm:px-6 md:grid-cols-3 md:gap-10 md:py-16">
           <Feature icon="/payroll" title="Payroll">
-            Pay the team from the treasury, or let an operator pay within a cap you set on chain.
+            Pay everyone in one run, or let it happen by itself within a limit you set.
           </Feature>
           <Feature icon="/expenses" title="Expenses with policy">
-            Receipts are read for you. Your spending policy, not the model, decides what gets paid.
+            Receipts are read for you. Your limits decide what gets paid.
           </Feature>
           <Feature icon="/audit" title="Auditor view">
-            Your auditor decrypts every payment and matches it to the books.
+            Your auditor can check every amount against your records.
           </Feature>
         </ul>
       </section>

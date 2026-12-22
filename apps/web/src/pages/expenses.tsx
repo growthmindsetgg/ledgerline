@@ -6,6 +6,7 @@ import {
   Amount,
   Button,
   buttonCls,
+  claimStatus,
   Empty,
   Field,
   Info,
@@ -25,6 +26,7 @@ import {
   humanError,
   inputCls,
   parseAmountInput,
+  plainReason,
   rowHover,
   sentence,
   tableCls,
@@ -36,7 +38,6 @@ import {
   useLoad,
   useToast,
 } from "../components/ui";
-import { PROOF_WHY } from "../lib/proof-text";
 import { api } from "../lib/api";
 import { approveCheckedClaim, checkClaimForApproval, signClaim, withdrawApproval, type CheckedClaim } from "../lib/sealed";
 import { can, useSession } from "../lib/session";
@@ -78,6 +79,12 @@ const fmt = (units: string | bigint) => formatAmount(BigInt(units));
 /** An approved claim whose payment is still being made (by the operator, right after approval). */
 const inFlight = (e: Expense) => e.status === "paying" || (e.status === "approved" && !e.payment_error);
 
+/** Approved, but the payment didn't happen: someone still has to pay it, so it stays with the claims to review. */
+const unpaid = (e: Expense) => e.status === "failed" || (e.status === "approved" && !!e.payment_error);
+
+/** Why a payment didn't go out, as a sentence: the server's own messages start in lower case. */
+const payProblem = (m: string) => sentence(humanError(m)).replace(/[^.!?]$/, "$&.");
+
 /** An owner treasury payment not recorded yet. `confirmed`: the wallet saw it succeed; otherwise it timed out unconfirmed. */
 type Unrecorded = { tx: string; confirmed: boolean };
 
@@ -117,7 +124,7 @@ export function Expenses() {
   const [policyOpen, setPolicyOpen] = useState(params.get("policy") === "1"); // "Edit limits" on Company opens it
   const [picked, setPicked] = useState<TabId | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [keptId, setKeptId] = useState<string | null>(null);
+  const [keptIds, setKeptIds] = useState<string[]>([]);
   const [rejecting, setRejecting] = useState<Expense | null>(null);
   const [approving, setApproving] = useState<Expense | null>(null);
   const ws = workspace?.id;
@@ -145,7 +152,7 @@ export function Expenses() {
           text: mine ? `You were reimbursed ${fmt(e.amount)} tUSDC for ${e.vendor}.` : `Paid ${fmt(e.amount)} tUSDC to ${e.employee_name} for ${e.vendor}.`,
           tx: e.tx_hash,
         });
-      else if (e.status !== "rejected") toast({ tone: "error", text: `${e.vendor} (${fmt(e.amount)} tUSDC) was not paid. ${humanError(e.payment_error ?? "The payment failed.")}` });
+      else if (e.status !== "rejected") toast({ tone: "error", text: `${e.vendor} (${fmt(e.amount)} tUSDC) was not paid. ${payProblem(e.payment_error ?? "The payment failed.")}` });
     }
   }, [items, user, toast]);
 
@@ -161,24 +168,29 @@ export function Expenses() {
   if (!workspace || !user) return null;
   const all = items ?? [];
   const reviewer = can(workspace, "owner", "manager");
-  const queue = all.filter((e) => e.status === "flagged" && e.employee_user_id !== user.id);
+  const queue = all.filter((e) => (e.status === "flagged" || unpaid(e)) && e.employee_user_id !== user.id);
   const canClaim = workspace.me.role !== "auditor" && workspace.me.onchain_status === "registered";
   const isOwner = workspace.me.role === "owner";
   const tab: TabId = picked ?? (queue.length ? "review" : "all");
-  // A claim just approved leaves the queue; keep it on the review tab so its payment outcome and fallbacks stay in view.
-  const rows = reviewer && tab === "review" ? all.filter((e) => queue.includes(e) || e.id === keptId) : all;
+  // A claim leaves the queue once it's approved or being paid; one opened here stays on the review tab, so its progress and outcome stay in view.
+  const rows = reviewer && tab === "review" ? all.filter((e) => queue.includes(e) || keptIds.includes(e.id)) : all;
+  const keep = (id: string) => {
+    setPicked(tab);
+    setKeptIds((ids) => (ids.includes(id) ? ids : [...ids, id]));
+  };
   const newClaim = <Button onClick={() => setClaimOpen(true)}>New claim</Button>;
 
   return (
     <div>
       <PageHeader
         title="Expenses"
+        help="Claims within the limits are paid automatically. Anything unusual waits for a person to check."
         actions={isOwner ? <Button variant="quiet" onClick={() => setPolicyOpen(true)}>Spending policy</Button> : undefined}
         primary={canClaim ? newClaim : undefined}
       />
 
       <div className="grid grid-cols-1 gap-8 xl:grid-cols-12 xl:gap-6">
-        <div className="min-w-0 xl:col-span-8">
+        <div className={`min-w-0 ${items?.length === 0 ? "xl:col-span-12" : "xl:col-span-8"}`}>
           {reviewer && (
             <div className="mb-4">
               <Tabs<TabId>
@@ -186,7 +198,7 @@ export function Expenses() {
                 value={tab}
                 onChange={(t) => {
                   setPicked(t);
-                  setKeptId(null);
+                  setKeptIds([]);
                 }}
                 items={[
                   { id: "review", label: "Needs review", count: queue.length },
@@ -227,10 +239,12 @@ export function Expenses() {
                       showEmployee={e.employee_user_id !== user.id}
                       reviewer={reviewer && e.employee_user_id !== user.id}
                       open={openId === e.id}
-                      onToggle={() => setOpenId((id) => (id === e.id ? null : e.id))}
+                      onToggle={() => {
+                        keep(e.id);
+                        setOpenId((id) => (id === e.id ? null : e.id));
+                      }}
                       onApproved={() => {
-                        setPicked(tab);
-                        setKeptId(e.id);
+                        keep(e.id);
                         setOpenId(e.id);
                       }}
                       onReject={() => setRejecting(e)}
@@ -245,7 +259,8 @@ export function Expenses() {
             </div>
           )}
         </div>
-        <ClaimsSummary items={items} />
+        {/* A failed first load already says so on the left; no placeholder beside it. */}
+        {!(error && items === undefined) && <ClaimsSummary items={items} />}
       </div>
 
       {canClaim && <SubmitExpense open={claimOpen} onClose={() => setClaimOpen(false)} onSubmitted={() => setClaimOpen(false)} onDone={load} />}
@@ -254,8 +269,7 @@ export function Expenses() {
         e={approving}
         onClose={() => setApproving(null)}
         onApproved={(x) => {
-          setPicked(tab);
-          setKeptId(x.id);
+          keep(x.id);
           setOpenId(x.id);
         }}
         onDone={load}
@@ -266,15 +280,7 @@ export function Expenses() {
           open={policyOpen}
           onClose={() => setPolicyOpen(false)}
           title="Spending policy"
-          description={
-            <span className="inline-flex items-center gap-1">
-              Limits per category.
-              <Info label="How the spending policy works">
-                A claim over a limit is rejected. Within budget, it is approved and paid without a manager, unless something looks wrong: a likely
-                duplicate, a missing receipt, another currency, or an amount above the receipt's total. The expense operator's allowance caps the total.
-              </Info>
-            </span>
-          }
+          help="A claim over a limit is rejected. Within it, it's paid automatically, unless something looks wrong, like a duplicate or a missing receipt."
         >
           <PolicyEditor />
         </Sheet>
@@ -285,6 +291,7 @@ export function Expenses() {
 
 /** A side panel: claims by outcome, and what was paid by category, from the claims on this page. */
 function ClaimsSummary({ items }: { items: Expense[] | undefined }) {
+  if (items?.length === 0) return null;
   const panel = "surface h-fit min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-4";
   if (items === undefined) {
     return (
@@ -296,53 +303,35 @@ function ClaimsSummary({ items }: { items: Expense[] | undefined }) {
   }
   const sum = (xs: Expense[]) => xs.reduce((a, e) => a + BigInt(e.amount), 0n);
   const waiting = items.filter((e) => e.status === "flagged");
+  const toPay = items.filter((e) => unpaid(e) || inFlight(e));
   const paid = items.filter((e) => e.status === "paid");
   const rejected = items.filter((e) => e.status === "rejected");
   const byCategory: Record<string, string> = {};
   for (const e of paid) byCategory[e.category] = (BigInt(byCategory[e.category] ?? "0") + BigInt(e.amount)).toString();
   const line = (label: string, xs: Expense[], dot: string) => (
-    <div className="flex min-h-14 items-center gap-3 border-b border-rule text-sm last:border-b-0">
+    <div className="flex min-h-11 items-center gap-3 border-b border-rule text-sm last:border-b-0">
       <span className={`size-1.5 shrink-0 rounded-full ${dot}`} aria-hidden />
       <dt className="min-w-0 flex-1 text-ink-soft">
-        {label}
-        <span className="block text-xs text-ink-faint tabular-nums">{xs.length} {xs.length === 1 ? "claim" : "claims"}</span>
+        {label} <span className="text-ink-faint tabular-nums">({xs.length})</span>
       </dt>
       <dd className="text-right font-medium tabular-nums"><Amount units={sum(xs)} /></dd>
     </div>
   );
-  if (items.length === 0) {
-    const steps = [
-      ["Receipt read", "Upload a receipt or paste its text; the fields are filled in for you."],
-      ["Policy checked", "Your spending policy, not the reading, decides: paid, sent to review, or rejected."],
-      ["Paid privately", "The expense operator pays approved claims from its allowance, amount encrypted."],
-    ];
-    return (
-      <section className={panel} aria-labelledby="claims-how">
-        <PanelTitle id="claims-how" title="How a claim is decided" />
-        <ol className="m-0 mt-3 list-none space-y-4 p-0">
-          {steps.map(([t, d], i) => (
-            <li key={t} className="flex gap-3">
-              <span className="grid size-6 shrink-0 place-items-center rounded-full bg-lift text-xs font-medium tabular-nums text-ink-soft" aria-hidden>{i + 1}</span>
-              <span>
-                <span className="block text-sm font-medium">{t}</span>
-                <span className="block text-[13px] leading-relaxed text-ink-soft">{d}</span>
-              </span>
-            </li>
-          ))}
-        </ol>
-      </section>
-    );
-  }
   return (
     <section className={panel} aria-labelledby="claims-sum">
       <PanelTitle id="claims-sum" title="Claims so far" />
       <dl className="mt-2">
         {line("Waiting for review", waiting, "bg-warn")}
+        {toPay.length > 0 && line("Waiting to be paid", toPay, "bg-warn")}
         {line("Paid", paid, "bg-ok")}
         {line("Rejected", rejected, "bg-alert")}
       </dl>
-      <h3 className="mt-6 mb-4 text-[13px] font-medium text-ink-soft">Paid by category</h3>
-      <CategoryBar compact data={byCategory} empty={<p className="text-sm text-ink-soft">Paid claims show up here by category.</p>} />
+      {paid.length > 0 && (
+        <>
+          <h3 className="mt-6 mb-4 text-[13px] font-medium text-ink-soft">Paid by category</h3>
+          <CategoryBar compact data={byCategory} empty={null} />
+        </>
+      )}
     </section>
   );
 }
@@ -350,12 +339,12 @@ function ClaimsSummary({ items }: { items: Expense[] | undefined }) {
 /** Every claim the limits allow is approved without a manager. The same test as packages/core/src/policy.ts. */
 const withinBudgetAuto = (p: Policy) => BigInt(p.autoApproveUnder) > 0n && BigInt(p.autoApproveUnder) >= BigInt(p.perClaimMax);
 
-/** One line under the claim form: what happens to a claim of this amount, and what it still needs. */
+/** One line under the claim form: the limits, then, once there is an amount, what happens to it or what it still needs. */
 function whatNext(p: Policy, units: bigint | null, hasFile: boolean) {
-  const limits = `${sentence(p.category)}: up to ${fmt(p.perClaimMax)} a claim, ${fmt(p.monthlyMax)} a month.`;
-  if (!units || units > BigInt(p.perClaimMax)) return limits;
-  if (units > BigInt(p.receiptRequiredOver) && !hasFile) return `${limits} Attach a photo or PDF of the receipt, or a manager has to check this one.`;
-  return units < BigInt(p.autoApproveUnder) || withinBudgetAuto(p) ? `${limits} Approved automatically unless something looks wrong.` : `${limits} A manager reviews this one.`;
+  if (!units) return `${sentence(p.category)}: up to ${fmt(p.perClaimMax)} a claim, ${fmt(p.monthlyMax)} a month.`;
+  if (units > BigInt(p.perClaimMax)) return null; // the amount field already says it is over the limit
+  if (units > BigInt(p.receiptRequiredOver) && !hasFile) return "Attach a photo or PDF of the receipt, or a manager has to check this one.";
+  return units < BigInt(p.autoApproveUnder) || withinBudgetAuto(p) ? "Paid automatically, unless something looks wrong." : "A manager checks this one.";
 }
 
 const EMPTY_FORM = { vendor: "", amount: "", date: "", category: "other", description: "" };
@@ -431,6 +420,8 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
     }
   }
   const x = proposal?.extraction;
+  // What the reader noticed (a refund, another currency); how it read the file is of no use here.
+  const notes = sentence((x?.notes ?? "").split("; ").filter((n) => !/text layer/i.test(n)).join("; "));
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const showPaste = pasteOpen || text.length > 0;
   const close = () => {
@@ -455,12 +446,12 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
       }
     >
       <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) void extract.run(file); }} className="space-y-4">
-        <Field label="Receipt" hint="Image, PDF or text, up to 8 MB">
+        <Field label="Receipt" hint="Photo or PDF, up to 8 MB">
           <input type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); setProposal(null); if (f) void extract.run(f); }} className="block w-full text-sm text-ink-soft file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-veil file:px-3.5 file:py-1.5 file:text-sm file:font-medium file:text-ink hover:file:bg-veil-2" />
         </Field>
         {showPaste ? (
           <Field label="Receipt text">
-            <textarea value={text} onChange={(e) => { setText(e.target.value); setProposal(null); }} rows={4} className={`${inputCls} font-mono text-[13px] leading-relaxed`} placeholder={"Blue Bottle Coffee\n2026-12-15\nTOTAL $18.40"} />
+            <textarea autoFocus value={text} onChange={(e) => { setText(e.target.value); setProposal(null); }} rows={4} className={`${inputCls} font-mono text-[13px] leading-relaxed`} placeholder={"Blue Bottle Coffee\n2026-12-15\nTOTAL $18.40"} />
           </Field>
         ) : null}
         <div className="flex flex-wrap items-center gap-3">
@@ -497,7 +488,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
           <div className="space-y-1.5 text-sm">
             <p className="flex flex-wrap items-center gap-1.5 text-ink-soft">
               {x.source === "none" ? "Receipt attached. Fill in the details." : "Read from the receipt. Check the details."}
-              {x.notes ? <Info label="About the reading">{x.notes}.</Info> : null}
+              {notes ? <Info label="About the reading">{notes}.</Info> : null}
             </p>
             {proposal?.duplicate && <p className="font-medium text-alert">This receipt was already claimed.</p>}
           </div>
@@ -509,9 +500,9 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
           <Field label="Category"><Select value={form.category} onChange={set("category")}>{CATEGORIES.map((c) => <option key={c} value={c}>{sentence(c)}</option>)}</Select></Field>
         </div>
         {policy ? (
-          <p className="-mt-1 text-xs text-ink-faint">{whatNext(policy, units, !!file)}</p>
+          <p className="-mt-1 text-xs text-ink-faint empty:hidden">{whatNext(policy, units, !!file)}</p>
         ) : policies.error ? (
-          <p className="-mt-1 text-xs text-ink-faint">Couldn't load the spending policy, so its limits aren't shown here. They still apply.</p>
+          <p className="-mt-1 text-xs text-ink-faint">Couldn't load the spending limits. They still apply.</p>
         ) : null}
         <Field label="What was it for?" optional><Input value={form.description} onChange={set("description")} maxLength={200} /></Field>
         {submit.error && <Notice tone="error">{submit.error}</Notice>}
@@ -563,7 +554,7 @@ function ExpenseRow({
     // A sealed claim is signed only from the confirmation sheet, after the approver has seen the full payee address.
     if (sealed) return onApproveSealed();
     await api(`${base}/approve`, { body: {} });
-    toast({ tone: "info", text: `Approved ${e.vendor}, ${amount} tUSDC. The expense operator is paying it now.` });
+    toast({ tone: "info", text: `Approved ${e.vendor}, ${amount} tUSDC. It's being paid now.` });
     onApproved();
     await onDone();
   });
@@ -626,8 +617,7 @@ function ExpenseRow({
     await record.run(tx);
   });
   const err = sign.error ?? approve.error ?? retry.error ?? payDirect.error ?? record.error;
-  const source = { manual: "manual entry", rules: "the built-in parser", claude: "Claude", none: "manual entry" }[e.ai_source] ?? e.ai_source;
-  const receipt = e.file_name === "pasted-text.txt" ? "pasted as text" : (e.file_name ?? "none");
+  const receipt = e.file_name === "pasted-text.txt" ? "Receipt pasted as text." : e.file_name ? `Receipt: ${e.file_name}.` : "No receipt attached.";
   const detailsId = `claim-${e.id}`;
   const unrecordedTx = unrecorded?.tx ?? null;
   const canPay = !unrecorded && (e.status === "approved" || e.status === "failed");
@@ -638,13 +628,13 @@ function ExpenseRow({
     payDirect.setError(null);
     setNotFound(false);
   };
-  const reason = (e.status === "rejected" || e.status === "flagged") && e.decision_reason ? e.decision_reason : null;
+  const reason = (e.status === "rejected" || e.status === "flagged") && e.decision_reason ? plainReason(e.decision_reason) : null;
   const status = unrecorded ? (
     <span className="inline-flex h-5 items-center gap-1.5 rounded-full bg-warn-soft px-2 text-xs font-medium whitespace-nowrap text-warn before:size-1.5 before:rounded-full before:bg-warn before:content-['']">
       {!recordable ? "Check payment" : unrecorded.confirmed ? "Not recorded" : "Not confirmed"}
     </span>
   ) : (
-    <StatusPill status={e.status} />
+    <StatusPill status={claimStatus(e)} />
   );
 
   return (
@@ -701,17 +691,17 @@ function ExpenseRow({
           <td colSpan={5} className="border-b border-rule px-3 pt-1 pb-5">
             <div className="grid gap-5 md:grid-cols-2">
               <div>
-                {/* A rejection is in the row above, and a held claim's reasons are the checks listed below. */}
-                {e.decision_reason && e.status !== "rejected" && !(e.status === "flagged" && e.checks.some((c) => !c.pass && c.severity !== "note")) && (
-                  <p className="text-ink">{e.decision_reason}</p>
+                {/* A rejection is in the row above, a held claim's reasons are the checks listed below, and the server's default note says nothing new. */}
+                {e.decision_reason && !/^approved by supervisor$/i.test(e.decision_reason) && e.status !== "rejected" && !(e.status === "flagged" && e.checks.some((c) => !c.pass && c.severity !== "note")) && (
+                  <p className="text-ink">{plainReason(e.decision_reason)}</p>
                 )}
-                {e.payment_error && e.status !== "paid" && !unrecordedTx && <p className="mt-1 text-alert">{humanError(e.payment_error)}</p>}
+                {e.payment_error && e.status !== "paid" && e.status !== "paying" && !unrecordedTx && <p className="mt-1 text-alert">{payProblem(e.payment_error)}</p>}
                 {e.checks.some((c) => !c.pass) && (
                   <ul className="mt-3 space-y-1.5">
                     {e.checks.filter((c) => !c.pass).map((c) => (
                       <li key={c.rule} className="flex gap-2">
                         <span className={c.severity === "hard" ? "text-alert" : c.severity === "soft" ? "text-warn" : "text-ink-faint"} aria-label={c.severity === "note" ? "note" : "failed"}>{c.severity === "hard" ? "✕" : c.severity === "soft" ? "!" : "·"}</span>
-                        <span className="text-ink-soft">{c.detail}</span>
+                        <span className="text-ink-soft">{sentence(c.detail)}</span>
                       </li>
                     ))}
                   </ul>
@@ -720,18 +710,17 @@ function ExpenseRow({
                   <details className="mt-2 text-ink-soft">
                     <summary className="cursor-pointer list-none text-sm text-ok [&::-webkit-details-marker]:hidden">✓ {e.checks.filter((c) => c.pass).length} checks passed</summary>
                     <ul className="mt-1.5 space-y-1 pl-4">
-                      {e.checks.filter((c) => c.pass).map((c) => <li key={c.rule}>{c.detail}</li>)}
+                      {e.checks.filter((c) => c.pass).map((c) => <li key={c.rule}>{sentence(c.detail)}</li>)}
                     </ul>
                   </details>
                 )}
               </div>
               <div className="space-y-3">
                 <p className="text-xs leading-relaxed text-ink-faint">
-                  Fields from {source}{e.edited ? ", edited by the employee" : ""}. Receipt {receipt}.
+                  {receipt}
                   {e.decided_by_name && ` Decided by ${e.decided_by_name}.`}
                 </p>
-                {e.tx_hash && <p>Paid by {e.paid_via === "sealed-pay" ? "the sealed-claims contract" : e.paid_via}: <TxLink hash={e.tx_hash} label="view transaction" /></p>}
-                {e.status === "paying" && <p className="text-ink-soft">{sealed ? "The sealed-claims contract" : e.paid_via === "owner" ? "The owner" : "The expense operator"} is paying this claim…</p>}
+                {e.tx_hash && <p><TxLink hash={e.tx_hash} label="View payment" /></p>}
                 {unrecorded && (
                   <div role="status" className="rounded-xl border border-warn/30 bg-warn-soft px-3.5 py-2.5 text-sm">
                     {!recordable ? (
@@ -740,7 +729,7 @@ function ExpenseRow({
                         <p className="mt-0.5 text-ink-soft">
                           {e.status === "paid" ? (
                             <>
-                              This claim was recorded as paid by {e.paid_via} (<TxLink hash={e.tx_hash} label="transaction" />), and the treasury{" "}
+                              This claim is already marked paid (<TxLink hash={e.tx_hash} label="transaction" />), and the treasury{" "}
                               {unrecorded.confirmed ? `also sent ${amount} tUSDC` : "also sent a payment the network hadn't confirmed"} (<TxLink hash={unrecorded.tx} label="transaction" />).{" "}
                               {unrecorded.confirmed ? `Settle the extra payment with ${e.employee_name} outside Ledgerline.` : "Check whether it went through."}
                             </>
@@ -755,10 +744,10 @@ function ExpenseRow({
                       </>
                     ) : (
                       <>
-                        <p className="font-medium text-warn">{unrecorded.confirmed ? "Paid on chain, not yet recorded" : "Sent, not confirmed yet"}</p>
+                        <p className="font-medium text-warn">{unrecorded.confirmed ? "Paid, but not recorded here yet" : "Sent, not confirmed yet"}</p>
                         <p className="mt-0.5 text-ink-soft">
                           {unrecorded.confirmed
-                            ? `The treasury sent ${amount} tUSDC to ${e.employee_name}. Don't pay it again: record it so the books match the chain.`
+                            ? `The treasury sent ${amount} tUSDC to ${e.employee_name}. Don't pay it again. Choose Record again to mark it paid.`
                             : `A payment of ${amount} tUSDC to ${e.employee_name} was sent but the network hadn't confirmed it. Check the transaction before paying again.`}{" "}
                           <TxLink hash={unrecorded.tx} label="View transaction" />
                         </p>
@@ -782,7 +771,7 @@ function ExpenseRow({
                 {unsigned && mine && <Button onClick={() => sign.run()} busy={sign.busy}>Sign and send</Button>}
                 {reviewer && sealed && !unsigned && e.status === "flagged" && (
                   <p className="text-xs leading-relaxed text-ink-soft">
-                    Sealed claim. Your browser checks that the claim on chain is for {amount} tUSDC and pays the wallet the owner approved for {e.employee_name}, then shows you the full address before asking for your signature. The contract won't pay it without that signature.
+                    Sealed claim: you'll see the exact amount and address before you sign.
                   </p>
                 )}
                 {reviewer && e.status === "flagged" && (
@@ -799,9 +788,8 @@ function ExpenseRow({
                 )}
                 {payDirect.busy && (
                   <p role="status" className="text-xs text-ink-soft">
-                    {identity?.kind === "wallet"
-                      ? "Approve in your wallet when it asks (up to 2 times: a merge of received funds, then the payment). Waiting for the ledger after each. " + PROOF_WHY.payment
-                      : "Sending up to 2 transactions with the demo key (a merge of received funds, then the payment) and waiting for the ledger. " + PROOF_WHY.payment}
+                    Paying privately. This takes about half a minute; keep this page open.
+                    {identity?.kind === "wallet" && " Your wallet may ask you to approve twice: once to collect money you received, once to pay."}
                   </p>
                 )}
                 {err && <Notice tone="error">{err}</Notice>}
@@ -839,7 +827,7 @@ function ApproveSealedSheet({ e, onClose, onApproved, onDone }: { e: Expense | n
   const sign = useAction(async (x: Expense, c: CheckedClaim) => {
     await approveCheckedClaim(wallet!, workspace!, c);
     await api(`/api/workspaces/${workspace!.id}/expenses/${x.id}/approve`, { body: {} });
-    toast({ tone: "info", text: `Approved ${x.vendor}, ${fmt(x.amount)} tUSDC. The sealed-claims contract is paying it now.` });
+    toast({ tone: "info", text: `Approved ${x.vendor}, ${fmt(x.amount)} tUSDC. It's being paid now.` });
     onApproved(x);
     await onDone();
     return true;
@@ -854,7 +842,7 @@ function ApproveSealedSheet({ e, onClose, onApproved, onDone }: { e: Expense | n
     <Sheet open={e !== null} onClose={close} title="Approve sealed claim" description={e ? `${e.vendor}, ${fmtDate(e.expense_date)}` : undefined}>
       {e && (
         <div className="space-y-4">
-          {check.busy && <p role="status" className="text-sm text-ink-soft">Checking the claim on chain…</p>}
+          {check.busy && <p role="status" className="text-sm text-ink-soft">Checking the claim…</p>}
           {check.error && <Notice tone="error">{check.error}</Notice>}
           {checked && (
             <>
@@ -863,8 +851,7 @@ function ApproveSealedSheet({ e, onClose, onApproved, onDone }: { e: Expense | n
               </p>
               <div className="well rounded-[10px] px-3 py-2.5 font-mono text-xs leading-relaxed break-all text-ink">{checked.payee}</div>
               <p className="text-xs leading-relaxed text-ink-soft">
-                Checked on chain: the claim holds this amount and pays this address, which is the wallet the owner approved for {checked.claimant}. Check the
-                address with them if you're unsure. Once you sign, the contract pays exactly this, once.
+                This is the wallet the owner approved for {checked.claimant}. Once you sign, exactly this amount is paid to it, once.
               </p>
             </>
           )}
@@ -964,7 +951,7 @@ function PolicyEditor() {
 const POLICY_FIELDS = [
   ["perClaimMax", "Per claim"],
   ["monthlyMax", "Per month"],
-  ["receiptRequiredOver", "Receipt over"],
+  ["receiptRequiredOver", "Receipt needed over"],
   ["autoApproveUnder", "Under"],
 ] as const;
 type PolicyText = Record<(typeof POLICY_FIELDS)[number][0], string>;

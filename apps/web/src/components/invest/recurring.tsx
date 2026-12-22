@@ -1,0 +1,624 @@
+/**
+ * Recurring buys (contracts/sip, docs/SIP-SPEC.md): plans that buy a test asset from the person's own
+ * public tUSDC. The browser signs every change with their key, straight to the contract: create, edit,
+ * skip next, pause, resume, stop, and the capped, expiring tUSDC allowance. A keeper runs due buys.
+ */
+import { useMemo, useState, type ReactNode } from "react";
+import { Asset, Operation, rpc } from "@stellar/stellar-sdk";
+import {
+  SIP_DEFAULT_SLIPPAGE_BPS,
+  SIP_MAX_ALLOWANCE_LEDGERS,
+  SIP_MAX_SLIPPAGE_BPS,
+  SIP_PERIODS,
+  formatAmount,
+  horizonUrl,
+  parseAmount,
+  prepareInvoke,
+  sipArgs,
+  sipReason,
+  sipUnits,
+  submitOperations,
+  termsToScVal,
+  type Balances,
+  type SipTerms,
+} from "@ledgerline/core";
+import { signingText } from "../../pages/money";
+import { api } from "../../lib/api";
+import { useSession } from "../../lib/session";
+import { Amount, Button, Field, Input, LoadError, Notice, PanelTitle, Select, Sheet, SkeletonRows, StatusPill, TxLink, fmtDate, fmtDateTime, humanError, parseAmountInput, tableCls, tableWrap, td, th, useAction, useLoad, useToast } from "../ui";
+import { Advanced } from "./parts";
+import { shortName, type SipAssetView, type SipConfig } from "./types";
+
+// ----- API shapes (bigints arrive as strings) ------------------------------------------------
+
+interface TermsView {
+  asset: string;
+  amount: string;
+  periodSecs: number;
+  startAt: number;
+  endAt: number;
+  maxSlippageBps: number;
+  maxPrice: string | null;
+  stepUpBps: number;
+  maxAmount: string;
+}
+interface PlanView {
+  id: number;
+  owner: string;
+  terms: TermsView;
+  status: "active" | "paused" | "cancelled";
+  lastPeriod: number | null;
+  skipPeriod: number | null;
+  runs: number;
+  totalIn: string;
+  totalOut: string;
+  lastRunAt: number;
+  createdAt: number;
+}
+interface QuoteView {
+  ok: boolean;
+  reason: number;
+  period: number;
+  amount: string;
+  minOut: string;
+  priceLow: string;
+  priceHigh: string;
+  nextRunAt: number;
+}
+interface Mine {
+  enabled: boolean;
+  sip?: string;
+  plans: { plan: PlanView; quote: QuoteView | null; lastSkip: { reason: number; at: string } | null }[];
+  runs: { plan_id: number; period: number; tx_hash: string; amount_in: string; amount_out: string; ran_at: string }[];
+  allowance: { amount: string; expirationLedger: number; latestLedger: number; expiresAt: string | null; expired: boolean } | null;
+}
+
+const DAY = 86_400;
+/** Ledgers are about 5 seconds apart on testnet. */
+const LEDGER_SECS = 5;
+const periodLabel = (secs: number) => SIP_PERIODS.find((p) => p.secs === secs)?.label ?? `Every ${Math.round(secs / DAY)} days`;
+const statusWord = (s: PlanView["status"], ended: boolean) => (s === "cancelled" ? "stopped" : ended ? "ended" : s);
+
+const cardCls = "surface rounded-[14px] p-5 min-[1600px]:p-6";
+
+export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: SipConfig; balances: Balances | null; onChanged: () => Promise<unknown>; onWithdraw: () => void }) {
+  const { wallet } = useSession();
+  const toast = useToast();
+  const mine = useLoad(() => api<Mine>("/api/sip/mine"), []);
+  const [sheet, setSheet] = useState<null | { kind: "new" } | { kind: "edit"; plan: PlanView } | { kind: "allowance" }>(null);
+  const [busy, setBusy] = useState(false);
+  const assets = cfg.assets ?? [];
+  const assetOf = (id: string) => assets.find((a) => a.contractId === id);
+  const refresh = async () => {
+    await Promise.all([mine.reload(), onChanged()]);
+  };
+
+  const act = useAction(async (label: string, method: string, id: number) => {
+    if (!wallet || !cfg.sip) return;
+    const r = await (await prepareInvoke(cfg.sip, method, [sipArgs.u64(id)], wallet.signer, wallet.net)).submit();
+    if (!r.ok) throw new Error(`That didn't go through, so your plan hasn't changed (tx ${r.hash}).`);
+    toast({ text: `${label}.`, tx: r.hash });
+    await mine.reload();
+  });
+
+  const allowance = mine.data?.allowance ?? null;
+  const allowanceLeft = allowance && !allowance.expired ? BigInt(allowance.amount) : 0n;
+  // Someone with no plans and no limit left has nothing to manage here yet.
+  const funded = !!mine.data && (mine.data.plans.some((p) => p.plan.status !== "cancelled") || allowanceLeft > 0n);
+
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+        <section className={`min-w-0 ${funded ? "xl:col-span-7" : "xl:col-span-12"}`} aria-labelledby="plans-title">
+          <PanelTitle
+            id="plans-title"
+            title="Recurring buys"
+            help="Buys a test asset for you on a schedule, within limits you set. Only you can change or stop a plan."
+            aside={
+              wallet ? (
+                <Button size="sm" variant="quiet" onClick={() => setSheet({ kind: "new" })} disabled={!assets.length}>
+                  New plan
+                </Button>
+              ) : undefined
+            }
+          />
+          {cfg.keeperConfigured === false ? <div className="mt-2"><Notice>Automatic buys are paused right now. Your plans stay as they are.</Notice></div> : null}
+          {act.error ? <div className="mt-2"><Notice tone="error">{act.error}</Notice></div> : null}
+          {mine.error && !mine.data ? (
+            <div className="mt-3"><LoadError what="your plans" error={mine.error} onRetry={() => void mine.reload()} /></div>
+          ) : !mine.data ? (
+            <div className="mt-3"><SkeletonRows rows={3} label="Loading your plans" /></div>
+          ) : mine.data.plans.length === 0 ? (
+            <div className={`${cardCls} mt-3`}>
+              <p className="text-sm text-ink-soft">No plans yet. Pick an asset, an amount and how often to buy.</p>
+            </div>
+          ) : (
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:gap-4">
+              {mine.data.plans.map(({ plan, quote, lastSkip }) => (
+                <PlanCard
+                  key={plan.id}
+                  plan={plan}
+                  quote={quote}
+                  lastSkip={lastSkip}
+                  asset={assetOf(plan.terms.asset)}
+                  busy={act.busy || !wallet}
+                  onEdit={() => setSheet({ kind: "edit", plan })}
+                  onAction={(label, method) => void act.run(label, method, plan.id)}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+
+        {funded ? (
+        <section className={`${cardCls} min-w-0 self-start xl:col-span-5`} aria-labelledby="funds-title">
+          <PanelTitle
+            id="funds-title"
+            title="Money for buys"
+            help="Plans spend your public tUSDC, up to the limit you set. When the limit runs out or ends, buying stops until you set a new one."
+          />
+          <dl className="mt-3 text-sm">
+            <Row label="Public tUSDC">{balances ? <Amount units={balances.publicBalance} /> : <span className="text-ink-faint">–</span>}</Row>
+            <Row label="Plans may still spend">
+              {mine.data ? <span className="tabular-nums">{formatAmount(allowanceLeft)} tUSDC</span> : <span className="text-ink-faint">–</span>}
+            </Row>
+            <Row label="Limit ends" last>
+              {allowance?.expiresAt && !allowance.expired ? `about ${fmtDate(allowance.expiresAt)}` : allowance?.expired ? <span className="text-alert">Ended</span> : <span className="text-ink-faint">Not set</span>}
+            </Row>
+          </dl>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button variant="quiet" size="sm" disabled={!wallet || !balances?.registered} onClick={onWithdraw}>
+              Add public tUSDC
+            </Button>
+            <Button variant="quiet" size="sm" disabled={!wallet} onClick={() => setSheet({ kind: "allowance" })}>
+              Change limit
+            </Button>
+          </div>
+        </section>
+        ) : null}
+      </div>
+
+      {!mine.data || mine.data.runs.length === 0 ? null : (
+        <section aria-labelledby="buys-title">
+          <PanelTitle id="buys-title" title="What your plans bought" />
+          <div className={`${tableWrap} mt-2`}>
+            <table className={tableCls}>
+              <thead>
+                <tr>
+                  <th className={th}>Date</th>
+                  <th className={th}>Asset</th>
+                  <th className={`${th} text-right`}>Spent</th>
+                  <th className={`${th} text-right`}>Received</th>
+                  <th className={`${th} hidden sm:table-cell`}>Transaction</th>
+                </tr>
+              </thead>
+              <tbody>
+                {mine.data.runs.map((r) => {
+                  const p = mine.data!.plans.find((x) => x.plan.id === r.plan_id)?.plan;
+                  const a = p ? assetOf(p.terms.asset) : undefined;
+                  return (
+                    <tr key={r.tx_hash}>
+                      <td className={`${td} tabular-nums`}>{fmtDateTime(r.ran_at)}</td>
+                      <td className={td}>
+                        {a?.name ?? "Test asset"}
+                        <div className="text-xs sm:hidden"><TxLink hash={r.tx_hash} label="View transaction" /></div>
+                      </td>
+                      <td className={`${td} text-right tabular-nums`}>{formatAmount(BigInt(r.amount_in))} tUSDC</td>
+                      <td className={`${td} text-right tabular-nums`}>{sipUnits(BigInt(r.amount_out))}</td>
+                      <td className={`${td} hidden sm:table-cell`}><TxLink hash={r.tx_hash} /></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {wallet && cfg.sip && cfg.underlying ? (
+        <>
+          <Sheet
+            open={sheet?.kind === "new" || sheet?.kind === "edit"}
+            side
+            onClose={() => !busy && setSheet(null)}
+            title={sheet?.kind === "edit" ? "Edit plan" : "New plan"}
+            help="Each buy is skipped if the price moved more than you accept, so you never pay far above the market price."
+            description={busy ? "Working… keep this open until it finishes." : "Test assets at simulated prices. Others can see these buys."}
+          >
+            {sheet?.kind === "new" || sheet?.kind === "edit" ? (
+              <PlanForm
+                sip={cfg.sip}
+                tusdc={cfg.underlying.contractId}
+                assets={assets}
+                plan={sheet.kind === "edit" ? sheet.plan : null}
+                allowanceLeft={allowanceLeft}
+                allowanceExpiresAt={allowance && !allowance.expired ? allowance.expiresAt : null}
+                onBusy={setBusy}
+                onDone={async () => {
+                  setSheet(null);
+                  await refresh();
+                }}
+              />
+            ) : null}
+          </Sheet>
+          <Sheet open={sheet?.kind === "allowance"} onClose={() => !busy && setSheet(null)} title="Change limit" description="The most your plans may take from your public tUSDC in total, until the limit ends.">
+            <AllowanceForm
+              sip={cfg.sip}
+              tusdc={cfg.underlying.contractId}
+              current={allowanceLeft}
+              onBusy={setBusy}
+              onDone={async () => {
+                setSheet(null);
+                await mine.reload();
+              }}
+            />
+          </Sheet>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function Row({ label, children, last = false }: { label: string; children: ReactNode; last?: boolean }) {
+  return (
+    <div className={`flex min-h-11 items-center justify-between gap-4 ${last ? "" : "border-b border-rule"}`}>
+      <dt className="text-ink-soft">{label}</dt>
+      <dd className="text-right">{children}</dd>
+    </div>
+  );
+}
+
+function PlanCard({
+  plan,
+  quote,
+  lastSkip,
+  asset,
+  busy,
+  onEdit,
+  onAction,
+}: {
+  plan: PlanView;
+  quote: QuoteView | null;
+  lastSkip: { reason: number; at: string } | null;
+  asset: SipAssetView | undefined;
+  busy: boolean;
+  onEdit: () => void;
+  onAction: (label: string, method: string) => void;
+}) {
+  const t = plan.terms;
+  const ended = quote?.reason === 5;
+  const stopped = plan.status === "cancelled";
+  const status = statusWord(plan.status, ended);
+  const amount = quote ? BigInt(quote.amount) : BigInt(t.amount);
+  let next: ReactNode;
+  if (stopped) next = "Stopped. It won't buy again.";
+  else if (ended) next = "Ended. Edit it to set a later end date.";
+  else if (plan.status === "paused") next = "Paused. Resume to buy again.";
+  else if (!quote) next = "Couldn't read the next buy.";
+  else if (quote.ok) next = <>Due now: {formatAmount(amount)} tUSDC, at least {sipUnits(BigInt(quote.minOut))} {shortName(asset)}</>;
+  else if (quote.reason === 6 || quote.reason === 7 || quote.reason === 4) {
+    // The contract's quote gives the start of the next period even when that period is the skipped one, so step past it here.
+    const nextPeriod = quote.nextRunAt >= t.startAt ? Math.floor((quote.nextRunAt - t.startAt) / t.periodSecs) : -1;
+    const skipped = plan.skipPeriod !== null && plan.skipPeriod === nextPeriod && quote.nextRunAt > Date.now() / 1000;
+    next = skipped ? (
+      <>
+        {fmtDateTime((quote.nextRunAt + t.periodSecs) * 1000)}, {formatAmount(amount)} tUSDC <span className="text-ink-soft">(the buy on {fmtDate(quote.nextRunAt * 1000)} is skipped)</span>
+      </>
+    ) : (
+      <>{fmtDateTime(quote.nextRunAt * 1000)}, {formatAmount(amount)} tUSDC</>
+    );
+  }
+  else next = <>Due, but waiting: {sipReason(quote.reason)}.</>;
+  const skipShown = lastSkip && lastSkip.reason !== 0 && lastSkip.reason !== 6 && lastSkip.reason !== 4 ? lastSkip : null;
+  return (
+    <article className={`${cardCls} min-w-0`} aria-label={`Plan for ${shortName(asset)}`}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
+            {asset?.name ?? "Unknown asset"}
+          </h3>
+          <p className="mt-0.5 text-xs text-ink-soft">
+            {formatAmount(BigInt(t.amount))} tUSDC {periodLabel(t.periodSecs).toLowerCase()}, until {fmtDate(t.endAt * 1000)}
+          </p>
+        </div>
+        <StatusPill status={status} />
+      </div>
+      <dl className="mt-3 text-sm">
+        <Row label="Next buy">{next}</Row>
+        {t.maxPrice ? <Row label="Highest price">{formatAmount(BigInt(t.maxPrice))} tUSDC</Row> : null}
+        {t.stepUpBps ? <Row label="Yearly raise">{(t.stepUpBps / 100).toFixed(1)}%, up to {formatAmount(BigInt(t.maxAmount))} tUSDC</Row> : null}
+        <Row label="Bought so far" last>
+          <span className="tabular-nums">
+            {plan.runs === 0 ? "Nothing yet" : `${sipUnits(BigInt(plan.totalOut))} for ${formatAmount(BigInt(plan.totalIn))} tUSDC`}
+          </span>
+        </Row>
+      </dl>
+      {skipShown ? <p className="mt-2 text-xs text-warn">Last skipped {fmtDateTime(skipShown.at)}: {sipReason(skipShown.reason)}.</p> : null}
+      {!stopped ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button size="sm" variant="quiet" disabled={busy} onClick={onEdit}>Edit</Button>
+          <Button size="sm" variant="quiet" disabled={busy || plan.status !== "active" || ended} onClick={() => onAction("Next buy skipped", "skip_next")}>Skip next</Button>
+          {plan.status === "paused" ? (
+            <Button size="sm" variant="quiet" disabled={busy} onClick={() => onAction("Plan resumed", "resume")}>Resume</Button>
+          ) : (
+            <Button size="sm" variant="quiet" disabled={busy || ended} onClick={() => onAction("Plan paused", "pause")}>Pause</Button>
+          )}
+          <Button
+            size="sm"
+            variant="danger"
+            disabled={busy}
+            onClick={() => {
+              if (window.confirm("Stop this plan for good? It won't buy again, and it can't be restarted. What you bought stays yours.")) onAction("Plan stopped", "cancel");
+            }}
+          >
+            Stop
+          </Button>
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
+/** Does `address` hold a trustline for this classic asset? */
+async function hasTrustline(address: string, code: string, issuer: string, net: Parameters<typeof horizonUrl>[0]): Promise<boolean> {
+  const res = await fetch(`${horizonUrl(net)}/accounts/${address}`);
+  if (!res.ok) throw new Error(`Couldn't check your account (${res.status}). Try again.`);
+  const acct = (await res.json()) as { balances: { asset_code?: string; asset_issuer?: string }[] };
+  return acct.balances.some((b) => b.asset_code === code && b.asset_issuer === issuer);
+}
+
+/** Approve the SIP contract for `amount` tUSDC until about `days` from now (at most ~180 days). */
+async function approveAllowance(wallet: NonNullable<ReturnType<typeof useSession>["wallet"]>, tusdc: string, sip: string, amount: bigint, days: number): Promise<string> {
+  const latest = (await new rpc.Server(wallet.net.rpcUrl).getLatestLedger()).sequence;
+  const ledgers = Math.min(SIP_MAX_ALLOWANCE_LEDGERS - 1_000, Math.ceil((days * DAY) / LEDGER_SECS));
+  const { addr, i128, u32 } = sipArgs;
+  const r = await (await prepareInvoke(tusdc, "approve", [addr(wallet.address), addr(sip), i128(amount), u32(latest + ledgers)], wallet.signer, wallet.net)).submit();
+  if (!r.ok) throw new Error(`The spending limit wasn't set, so nothing changed (tx ${r.hash}).`);
+  return r.hash;
+}
+
+const MAX_ALLOWANCE_DAYS = Math.floor((SIP_MAX_ALLOWANCE_LEDGERS * LEDGER_SECS) / DAY) - 1;
+
+function PlanForm({
+  sip,
+  tusdc,
+  assets,
+  plan,
+  allowanceLeft,
+  allowanceExpiresAt,
+  onBusy,
+  onDone,
+}: {
+  sip: string;
+  tusdc: string;
+  assets: SipAssetView[];
+  plan: PlanView | null;
+  allowanceLeft: bigint;
+  allowanceExpiresAt: string | null;
+  onBusy: (b: boolean) => void;
+  onDone: () => Promise<void>;
+}) {
+  const { wallet, identity } = useSession();
+  const toast = useToast();
+  const t = plan?.terms;
+  // The end date is a local calendar day; the plan ends at the end of that day, local time.
+  const toDateInput = (secs: number) => {
+    const d = new Date(secs * 1000);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const [asset, setAsset] = useState(t?.asset ?? assets[0]?.contractId ?? "");
+  const [amount, setAmount] = useState(t ? formatAmount(BigInt(t.amount)).replace(/,/g, "") : "25");
+  const [period, setPeriod] = useState(t?.periodSecs ?? SIP_PERIODS[0].secs);
+  const [slippage, setSlippage] = useState(((t?.maxSlippageBps ?? SIP_DEFAULT_SLIPPAGE_BPS) / 100).toString());
+  const [maxPrice, setMaxPrice] = useState(t?.maxPrice ? formatAmount(BigInt(t.maxPrice)).replace(/,/g, "") : "");
+  const [stepUp, setStepUp] = useState(t?.stepUpBps ? (t.stepUpBps / 100).toString() : "");
+  const [ceiling, setCeiling] = useState(t?.stepUpBps ? formatAmount(BigInt(t.maxAmount)).replace(/,/g, "") : "");
+  const [endDate, setEndDate] = useState(toDateInput(t?.endAt ?? Math.floor(Date.now() / 1000) + 365 * DAY));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState<string | null>(null);
+  const a = assets.find((x) => x.contractId === asset);
+
+  const parsed = useMemo(() => {
+    const errs: Record<string, string> = {};
+    const amt = parseAmountInput(amount);
+    let amountU = 0n;
+    if (amt.error) errs.amount = amt.error;
+    else if (!amt.value) errs.amount = "Enter an amount.";
+    else {
+      amountU = parseAmount(amt.value);
+      if (amountU <= 0n) errs.amount = "Enter more than zero.";
+    }
+    const slip = Number(slippage);
+    if (!Number.isFinite(slip) || slip < 0 || slip > SIP_MAX_SLIPPAGE_BPS / 100) errs.slippage = "Between 0% and 3%.";
+    let maxPriceU: bigint | null = null;
+    if (maxPrice.trim()) {
+      const mp = parseAmountInput(maxPrice);
+      if (mp.error || !mp.value) errs.maxPrice = mp.error ?? "Enter a price or leave it empty.";
+      else if ((maxPriceU = parseAmount(mp.value)) <= 0n) errs.maxPrice = "Enter more than zero.";
+    }
+    let stepBps = 0;
+    let ceilingU = 0n;
+    if (stepUp.trim()) {
+      const s = Number(stepUp);
+      if (!Number.isFinite(s) || s <= 0 || s > 50) errs.stepUp = "Between 0.1% and 50% a year, or leave it empty.";
+      else stepBps = Math.round(s * 100);
+      const c = parseAmountInput(ceiling);
+      if (c.error || !c.value) errs.ceiling = "Enter the highest amount it may reach.";
+      else if ((ceilingU = parseAmount(c.value)) < amountU) errs.ceiling = "This can't be below the amount per buy.";
+    }
+    const endAt = Math.floor(new Date(`${endDate}T23:59:59`).getTime() / 1000);
+    if (!Number.isFinite(endAt) || endAt <= Date.now() / 1000 + DAY) errs.endDate = "Pick a date at least a day from now.";
+    return { errs, amountU, slipBps: Math.round(slip * 100), maxPriceU, stepBps, ceilingU, endAt };
+  }, [amount, slippage, maxPrice, stepUp, ceiling, endDate]);
+
+  // The allowance this plan needs until the allowance's longest expiry (or the end date, if sooner).
+  const horizon = Math.min(parsed.endAt, Math.floor(Date.now() / 1000) + MAX_ALLOWANCE_DAYS * DAY);
+  const runs = Math.max(1, Math.ceil((horizon - Date.now() / 1000) / period));
+  const perRunMax = parsed.stepBps ? parsed.ceilingU : parsed.amountU;
+  const need = perRunMax * BigInt(runs);
+  const [allowanceText, setAllowanceText] = useState<string | null>(null);
+  const suggested = plan ? (allowanceLeft >= need ? allowanceLeft : need) : allowanceLeft + need;
+  const allowanceU = allowanceText === null ? suggested : parseAmountInput(allowanceText).value ? parseAmount(parseAmountInput(allowanceText).value) : 0n;
+  const allowanceDays = Math.min(MAX_ALLOWANCE_DAYS, Math.ceil((parsed.endAt - Date.now() / 1000) / DAY));
+  const changeAllowance = allowanceU !== allowanceLeft || !allowanceExpiresAt;
+  const limitError = allowanceText !== null && allowanceU <= 0n ? "Enter more than zero." : null;
+  const limitEnds = changeAllowance || !allowanceExpiresAt ? Date.now() + allowanceDays * DAY * 1000 : allowanceExpiresAt;
+
+  const submit = async () => {
+    if (!wallet || !a) return;
+    if (Object.keys(parsed.errs).length || limitError) {
+      setError("Fix the fields marked above.");
+      return;
+    }
+    setError(null);
+    setBusy(true);
+    onBusy(true);
+    try {
+      if (!plan || plan.terms.asset !== asset) {
+        setStep("Checking your account…");
+        if (!(await hasTrustline(wallet.address, a.code, a.issuer, wallet.net))) {
+          setStep(`Adding ${shortName(a)} to your account…`);
+          await submitOperations(wallet.signer, [Operation.changeTrust({ asset: new Asset(a.code, a.issuer) })], wallet.net);
+        }
+      }
+      if (changeAllowance && allowanceU > 0n) {
+        setStep("Setting the spending limit…");
+        await approveAllowance(wallet, tusdc, sip, allowanceU, allowanceDays);
+      }
+      const now = Math.floor(Date.now() / 1000);
+      const terms: SipTerms = {
+        asset,
+        amount: parsed.amountU,
+        periodSecs: period,
+        // A new plan starts now (a minute back, so the ledger's clock is past it). An edit keeps its schedule; a new
+        // frequency counts from the last buy, so the next buy is one new period after it, not straight away.
+        startAt: !plan ? now - 60 : period === plan.terms.periodSecs ? plan.terms.startAt : plan.lastRunAt > 0 ? plan.lastRunAt : now - 60,
+        endAt: parsed.endAt,
+        maxSlippageBps: parsed.slipBps,
+        maxPrice: parsed.maxPriceU,
+        stepUpBps: parsed.stepBps,
+        maxAmount: parsed.stepBps ? parsed.ceilingU : 0n,
+      };
+      setStep(plan ? "Saving your changes…" : "Creating the plan…");
+      const args = plan ? [sipArgs.u64(plan.id), termsToScVal(terms)] : [sipArgs.addr(wallet.address), termsToScVal(terms)];
+      const r = await (await prepareInvoke(sip, plan ? "update" : "create", args, wallet.signer, wallet.net)).submit();
+      if (!r.ok) throw new Error(`The plan wasn't saved (tx ${r.hash}). Try again.`);
+      toast({ text: plan ? "Plan updated. The change applies from the next buy." : `Plan created: ${formatAmount(parsed.amountU)} tUSDC of ${shortName(a)} ${periodLabel(period).toLowerCase()}. The first buy is due now.`, tx: r.hash });
+      await onDone();
+    } catch (e) {
+      setError(humanError(e));
+    } finally {
+      setBusy(false);
+      onBusy(false);
+      setStep(null);
+    }
+  };
+
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <Field label="Test asset">
+        <Select value={asset} onChange={(e) => setAsset(e.target.value)} disabled={busy}>
+          {assets.map((x) => (
+            <option key={x.contractId} value={x.contractId}>
+              {x.name}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Amount per buy (tUSDC)" error={parsed.errs.amount}>
+          <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} disabled={busy} autoFocus />
+        </Field>
+        <Field label="How often">
+          <Select value={period} onChange={(e) => setPeriod(Number(e.target.value))} disabled={busy}>
+            {SIP_PERIODS.map((p) => (
+              <option key={p.secs} value={p.secs}>
+                {p.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </div>
+      <Field label="End date" error={parsed.errs.endDate}>
+        <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} disabled={busy} />
+      </Field>
+      {limitError ? null : <p className="text-[13px] text-ink-soft">
+        Your plans may spend up to <span className="font-medium text-ink tabular-nums">{formatAmount(allowanceU)} public tUSDC</span> in total until about {fmtDate(limitEnds)}.
+      </p>}
+      <Advanced force={["slippage", "maxPrice", "stepUp", "ceiling"].some((k) => parsed.errs[k]) || !!limitError}>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Price change you accept (%)" hint="At most 3%." error={parsed.errs.slippage}>
+            <Input inputMode="decimal" value={slippage} onChange={(e) => setSlippage(e.target.value)} disabled={busy} />
+          </Field>
+          <Field label="Highest price (tUSDC)" optional hint="No buy above this." error={parsed.errs.maxPrice}>
+            <Input inputMode="decimal" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} disabled={busy} placeholder="No limit" />
+          </Field>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Raise each year (%)" optional error={parsed.errs.stepUp}>
+            <Input inputMode="decimal" value={stepUp} onChange={(e) => setStepUp(e.target.value)} disabled={busy} placeholder="None" />
+          </Field>
+          <Field label="Raise up to (tUSDC)" optional={!stepUp.trim()} error={stepUp.trim() ? parsed.errs.ceiling : undefined}>
+            <Input inputMode="decimal" value={ceiling} onChange={(e) => setCeiling(e.target.value)} disabled={busy || !stepUp.trim()} />
+          </Field>
+        </div>
+        <Field label="Spending limit for all your plans (tUSDC)" hint={`This plan needs about ${formatAmount(need)} by then.`} error={limitError}>
+          <Input inputMode="decimal" value={allowanceText ?? formatAmount(suggested).replace(/,/g, "")} onChange={(e) => setAllowanceText(e.target.value)} disabled={busy} />
+        </Field>
+      </Advanced>
+      {step ? <Notice>{step} {signingText(identity?.kind, { proof: false, n: plan ? 2 : 3, upTo: true, steps: plan ? "the spending limit if it changed, the plan" : "adding the asset if needed, the spending limit, the plan" })}</Notice> : null}
+      {error ? <Notice tone="error">{error}</Notice> : null}
+      <div className="flex justify-end gap-2">
+        <Button type="submit" busy={busy}>{plan ? "Save changes" : "Create plan"}</Button>
+      </div>
+    </form>
+  );
+}
+
+function AllowanceForm({ sip, tusdc, current, onBusy, onDone }: { sip: string; tusdc: string; current: bigint; onBusy: (b: boolean) => void; onDone: () => Promise<void> }) {
+  const { wallet } = useSession();
+  const toast = useToast();
+  const [amount, setAmount] = useState(formatAmount(current).replace(/,/g, ""));
+  const [days, setDays] = useState(String(MAX_ALLOWANCE_DAYS));
+  const save = useAction(async () => {
+    if (!wallet) return;
+    const p = parseAmountInput(amount);
+    if (p.error || !p.value) throw new Error(p.error ?? "Enter an amount, or 0 to stop all buying.");
+    const d = Math.max(1, Math.min(MAX_ALLOWANCE_DAYS, Math.floor(Number(days) || 0)));
+    onBusy(true);
+    try {
+      const hash = await approveAllowance(wallet, tusdc, sip, parseAmount(p.value), d);
+      toast({ text: parseAmount(p.value) === 0n ? "Limit removed. No plan can buy until you set one." : `Your plans may spend up to ${formatAmount(parseAmount(p.value))} tUSDC over about ${d} days.`, tx: hash });
+      await onDone();
+    } finally {
+      onBusy(false);
+    }
+  });
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save.run();
+      }}
+    >
+      <Field label="Spending limit (tUSDC)" hint="0 stops every plan from buying.">
+        <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} disabled={save.busy} autoFocus />
+      </Field>
+      <Field label="Ends in (days)" hint={`At most ${MAX_ALLOWANCE_DAYS} days.`}>
+        <Input inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} disabled={save.busy} />
+      </Field>
+      {save.error ? <Notice tone="error">{save.error}</Notice> : null}
+      <div className="flex justify-end">
+        <Button type="submit" busy={save.busy}>Save limit</Button>
+      </div>
+    </form>
+  );
+}

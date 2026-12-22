@@ -12,11 +12,11 @@ import {
   StatusPill,
   Tabs,
   TxLink,
-  buttonCls,
+  claimStatus,
   fmtDate,
+  plainReason,
   rowHover,
   sentence,
-  shortAddr,
   tableCls,
   tableWrap,
   td,
@@ -30,7 +30,7 @@ interface Member { user_id: string; display_name: string; stellar_address: strin
 interface Employee { user_id: string; title: string; salary: string; pay_frequency: string; active: number }
 interface Claim {
   id: string; employee_name: string; vendor: string; expense_date: string; amount: string; category: string; status: string;
-  decision_reason: string | null; decided_by_name: string | null; tx_hash: string | null; file_name: string | null; created_at: string;
+  payment_error?: string | null; decision_reason: string | null; decided_by_name: string | null; tx_hash: string | null; file_name: string | null; created_at: string;
 }
 interface Policy { category: string; perClaimMax: string; monthlyMax: string; receiptRequiredOver: string; autoApproveUnder: string }
 
@@ -63,6 +63,8 @@ export function Company() {
   if (!workspace) return null;
   const isOwner = workspace.me.role === "owner";
   const members = team.data?.members;
+  // With every category paid automatically within its limit, that column would repeat what the "i" says.
+  const someReviewed = !!limits.data?.some((p) => BigInt(p.autoApproveUnder) === 0n || BigInt(p.autoApproveUnder) < BigInt(p.perClaimMax));
   const named = (role: string) => members?.filter((m) => m.role === role).map((m) => m.display_name).join(", ");
 
   return (
@@ -79,10 +81,12 @@ export function Company() {
             <Detail label="Next payday">
               {workspace.nextPayrollAt ? `${fmtDate(workspace.nextPayrollAt)}${workspace.payrollAuto ? ", paid automatically" : ""}` : <span className="text-ink-soft">Not scheduled</span>}
             </Detail>
-            <Detail label="Payment operators"><StatusPill status={["ready", "pending"].includes(workspace.operatorsStatus) ? workspace.operatorsStatus : "failed"} /></Detail>
-            <Detail label="Token contract" last>
-              <a className="tabular-nums underline decoration-ink/25 underline-offset-[3px] hover:decoration-ink" href={TESTNET.explorerContract(workspace.contracts.token)} target="_blank" rel="noreferrer" title={workspace.contracts.token}>
-                {shortAddr(workspace.contracts.token)}
+            {workspace.operatorsStatus !== "ready" ? (
+              <Detail label="Payment operators"><StatusPill status={workspace.operatorsStatus === "pending" ? "setting_up" : "failed"} /></Detail>
+            ) : null}
+            <Detail label="Contract" last>
+              <a className="underline decoration-ink/25 underline-offset-[3px] hover:decoration-ink" href={TESTNET.explorerContract(workspace.contracts.token)} target="_blank" rel="noreferrer">
+                View
               </a>
             </Detail>
           </dl>
@@ -130,7 +134,7 @@ export function Company() {
         <PanelTitle
           id="limits-title"
           title="Spending limits"
-          help="Per person. A claim over a limit is rejected. One within budget is paid without a manager, unless something looks wrong."
+          help="Limits are per person. A claim over one is rejected. Within it, it's paid automatically, unless something looks wrong."
           aside={isOwner ? <Link to="/expenses?policy=1" className={linkCls}>Edit limits</Link> : undefined}
         />
         {limits.error && !limits.data ? (
@@ -145,7 +149,7 @@ export function Company() {
                   <th className={th}>Category</th>
                   <th className={`${th} text-right`}>Per claim</th>
                   <th className={`${th} text-right`}>Per month</th>
-                  <th className={`${th} hidden text-right sm:table-cell`}>Approved automatically</th>
+                  {someReviewed ? <th className={`${th} hidden text-right sm:table-cell`}>Approved automatically</th> : null}
                 </tr>
               </thead>
               <tbody>
@@ -154,9 +158,11 @@ export function Company() {
                     <td className={`${td} font-medium capitalize`}>{p.category}</td>
                     <td className={`${td} text-right tabular-nums`}><Amount units={p.perClaimMax} /></td>
                     <td className={`${td} text-right tabular-nums`}><Amount units={p.monthlyMax} /></td>
-                    <td className={`${td} hidden text-right text-ink-soft tabular-nums sm:table-cell`}>
-                      {BigInt(p.autoApproveUnder) === 0n ? "Never" : BigInt(p.autoApproveUnder) >= BigInt(p.perClaimMax) ? "Within budget" : <>Under <Amount units={p.autoApproveUnder} /></>}
-                    </td>
+                    {someReviewed ? (
+                      <td className={`${td} hidden text-right text-ink-soft tabular-nums sm:table-cell`}>
+                        {BigInt(p.autoApproveUnder) === 0n ? "Never" : BigInt(p.autoApproveUnder) >= BigInt(p.perClaimMax) ? "Within the limit" : <>Under <Amount units={p.autoApproveUnder} /></>}
+                      </td>
+                    ) : null}
                   </tr>
                 ))}
               </tbody>
@@ -171,7 +177,7 @@ export function Company() {
 function statusOf(m: Member): string {
   if (m.status !== "active" || m.role === "auditor") return m.status;
   if (m.onchain_status === "registered") return "active";
-  return m.role !== "owner" && m.approved_address !== m.stellar_address ? "needs_approval" : "pending";
+  return m.role !== "owner" && m.approved_address !== m.stellar_address ? "needs_approval" : "setting_up";
 }
 
 function Detail({ label, children, last = false }: { label: string; children: ReactNode; last?: boolean }) {
@@ -198,10 +204,7 @@ function Invoices({ claims, error, onRetry }: { claims: Claim[] | undefined; err
       ) : !claims ? (
         <div className="mt-3"><SkeletonRows rows={4} label="Loading the invoices" /></div>
       ) : claims.length === 0 ? (
-        <div className="mt-3">
-          <p className="text-sm text-ink-soft">No invoices yet. They show up here when someone claims one.</p>
-          <Link to="/expenses" className={`${buttonCls("quiet", "sm")} mt-3`}>Open Expenses</Link>
-        </div>
+        <p className="mt-3 text-sm text-ink-soft">No invoices yet.</p>
       ) : (
         <>
           <div className="mt-3">
@@ -242,19 +245,19 @@ function Invoices({ claims, error, onRetry }: { claims: Claim[] | undefined; err
                         <span className="block text-xs text-ink-faint">
                           <span className="capitalize">{c.category}</span>
                           <span className="md:hidden">, {c.employee_name}</span>
-                          {c.tx_hash ? <> · <TxLink hash={c.tx_hash} label="payment" /></> : null}
+                          {c.tx_hash ? <>, <TxLink hash={c.tx_hash} label="view payment" /></> : null}
                         </span>
                         {c.status === "rejected" && c.decision_reason ? (
-                          <span className="mt-0.5 block max-w-[40rem] text-[13px] leading-snug text-alert">{c.decided_by_name ? `${c.decided_by_name}: ` : ""}{c.decision_reason}</span>
+                          <span className="mt-0.5 block max-w-[40rem] text-[13px] leading-snug text-alert">{c.decided_by_name ? `${c.decided_by_name}: ` : ""}{plainReason(c.decision_reason)}</span>
                         ) : null}
                       </td>
                       <td className={`${td} hidden text-ink-soft md:table-cell`}>{c.employee_name}</td>
                       <td className={`${td} hidden whitespace-nowrap text-ink-soft tabular-nums sm:table-cell`}>{fmtDate(c.expense_date)}</td>
                       <td className={`${td} text-right`}>
                         <span className="font-medium tabular-nums"><Amount units={c.amount} /></span>
-                        <span className="mt-1 block sm:hidden"><StatusPill status={c.status} /></span>
+                        <span className="mt-1 block sm:hidden"><StatusPill status={claimStatus(c)} /></span>
                       </td>
-                      <td className={`${td} hidden text-right sm:table-cell`}><StatusPill status={c.status} /></td>
+                      <td className={`${td} hidden text-right sm:table-cell`}><StatusPill status={claimStatus(c)} /></td>
                     </tr>
                   ))}
                 </tbody>

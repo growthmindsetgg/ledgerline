@@ -1,4 +1,5 @@
-import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { ArrowUpRight } from "lucide-react";
 import { InsufficientBalanceError, TESTNET, formatAmount } from "@ledgerline/core";
 import { onLive, sameData } from "../lib/live";
 
@@ -147,7 +148,7 @@ export function Sealed({ units, label, className = "" }: { units?: bigint | null
     return (
       <span
         className={`seal-capsule inline-flex items-center gap-1.5 rounded-full bg-seal-soft px-2.5 py-0.5 align-middle text-xs font-medium tracking-normal whitespace-nowrap text-seal ${className}`}
-        title="Encrypted on chain. Only the holder and the workspace auditor can read it."
+        title="Private. Only the person it belongs to and the company's auditor can see this amount."
       >
         <LockIcon className="size-3 shrink-0" />
         {label ?? (
@@ -161,7 +162,7 @@ export function Sealed({ units, label, className = "" }: { units?: bigint | null
   }
   const text = formatAmount(units);
   return (
-    <span className="inline-flex items-baseline gap-1.5 tabular-nums" title="Encrypted on chain, decrypted in this browser">
+    <span className="inline-flex items-baseline gap-1.5 tabular-nums" title="Private. Other people on the network can't see this amount.">
       {reveal.current ? <Scramble text={text} /> : text}
       <LockIcon className="size-[max(0.5em,12px)] shrink-0 self-center text-seal" />
     </span>
@@ -178,6 +179,22 @@ export function TxLink({ hash, label }: { hash?: string | null; label?: string }
       rel="noreferrer"
     >
       {label ?? `${hash.slice(0, 8)}…`}
+    </a>
+  );
+}
+
+/** The same link as a small arrow, for lists where the words would only add noise. */
+export function TxIcon({ hash, what }: { hash: string; what: string }) {
+  return (
+    <a
+      className="relative ml-1 inline-flex align-[-2px] text-ink-faint before:absolute before:-inset-2.5 hover:text-ink"
+      href={TESTNET.explorerTx(hash)}
+      target="_blank"
+      rel="noreferrer"
+      title="See this payment on Stellar"
+      aria-label={`See ${what} on Stellar`}
+    >
+      <ArrowUpRight className="size-3.5" aria-hidden />
     </a>
   );
 }
@@ -212,11 +229,13 @@ export function StatusPill({ status }: { status: string }) {
     flagged: WARN,
     pending: WARN,
     needs_approval: WARN,
+    not_paid: WARN,
+    setting_up: WARN,
     failed: BAD,
     rejected: BAD,
     partial: BAD,
   };
-  const label: Record<string, string> = { needs_approval: "wallet to approve", flagged: "needs review", in_progress: "in progress", allowlisted: "allowlisted" };
+  const label: Record<string, string> = { needs_approval: "wallet to approve", not_paid: "not paid yet", flagged: "needs review", in_progress: "in progress", allowlisted: "allowlisted" };
   return (
     <span
       className={`inline-flex h-5 items-center gap-1.5 rounded-full px-2 text-xs font-medium whitespace-nowrap shadow-[inset_0_1px_0_var(--pill-hi)] before:size-1.5 before:rounded-full before:content-[''] ${tone[status] ?? "bg-veil text-ink-soft before:bg-ink-faint"}`}
@@ -225,6 +244,12 @@ export function StatusPill({ status }: { status: string }) {
     </span>
   );
 }
+
+/** A claim's status for its pill: approved but not paid is unfinished business, so it doesn't read as a plain "Approved". */
+export const claimStatus = (c: { status: string; payment_error?: string | null }) => (c.status === "approved" && c.payment_error ? "not_paid" : c.status);
+
+/** The server's reason for a decision, without the prefix the status pill already says, starting with a capital. */
+export const plainReason = (reason: string) => sentence(reason.replace(/^(Needs approval|Rejected): /i, ""));
 
 /** An initials avatar on lift-2 (a grey chip in light, see .initials), its letter tinted by a hue derived from the name; the lightness flips per theme. */
 export function Initials({ name, size = 28, square = false }: { name: string; size?: number; square?: boolean }) {
@@ -247,10 +272,10 @@ export function Section({ title, help, aside, children }: { title: string; help?
   return (
     <section className="mt-10 first:mt-0">
       <div className="mb-3 flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <h2 className="flex items-center gap-1.5 text-[15px] font-medium text-ink">
-          {title}
+        <div className="flex items-center gap-1">
+          <h2 className="text-[15px] font-medium text-ink">{title}</h2>
           {help ? <Info label={`About ${title}`}>{help}</Info> : null}
-        </h2>
+        </div>
         {aside}
       </div>
       {children}
@@ -259,17 +284,19 @@ export function Section({ title, help, aside, children }: { title: string; help?
 }
 
 /**
- * Page title, an optional "?" explanation, and the page's actions. `primary` is the one yellow action:
+ * Page title, an optional "i" explanation, and the page's actions. `primary` is the one yellow action:
  * on a phone it sits full width under the title, with the secondary `actions` as a row of smaller pills.
  */
 export function PageHeader({ title, lede, help, actions, primary }: { title: string; lede?: ReactNode; help?: ReactNode; actions?: ReactNode; primary?: ReactNode }) {
   return (
     <header className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 lg:mb-8">
       <div className="min-w-0 max-w-2xl">
-        <h1 className="flex items-center gap-1.5">
-          <span className="text-lit">{title}</span>
+        <div className="flex items-center gap-1">
+          <h1>
+            <span className="text-lit">{title}</span>
+          </h1>
           {help ? <Info label={`About ${title}`}>{help}</Info> : null}
-        </h1>
+        </div>
         {lede ? <div className="mt-0.5 text-sm text-ink-soft">{lede}</div> : null}
       </div>
       {actions || primary ? (
@@ -282,14 +309,14 @@ export function PageHeader({ title, lede, help, actions, primary }: { title: str
   );
 }
 
-/** A card's title row: 14/500 title, optional "?" and something on the right. */
+/** A card's title row: 14/500 title, optional "i" and something on the right. */
 export function PanelTitle({ id, title, help, aside }: { id?: string; title: ReactNode; help?: ReactNode; aside?: ReactNode }) {
   return (
     <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <h2 id={id} className="flex items-center gap-1.5 text-sm font-medium text-ink">
-        {title}
+      <div className="flex items-center gap-1">
+        <h2 id={id} className="flex items-center gap-1.5 text-sm font-medium text-ink">{title}</h2>
         {help ? <Info label={`About ${typeof title === "string" ? title : "this"}`}>{help}</Info> : null}
-      </h2>
+      </div>
       {aside}
     </div>
   );
@@ -342,66 +369,86 @@ export function LockIcon({ className = "" }: { className?: string }) {
   );
 }
 
-/** A small "?" button that reveals an explanation. Closes on Escape, outside click or a second press. */
+/**
+ * The small "i" beside a title: one or two plain sentences, shown on press. It closes on Escape (before any
+ * sheet around it), on a press outside, on scroll, on a second press, and when focus moves on. The drawn circle is 16px; the target is 40px.
+ */
 export function Info({ label, children, align = "start" }: { label: string; children: ReactNode; align?: "start" | "end" }) {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
   const ref = useRef<HTMLSpanElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
+  const tip = useRef<HTMLSpanElement>(null);
   const id = useId();
-  // Fixed positioning, clamped to the viewport, so scrolling containers and dialogs never clip it.
-  const place = () => {
-    const r = btn.current?.getBoundingClientRect();
-    if (!r) return;
-    const width = Math.min(352, window.innerWidth - 24);
-    const preferred = align === "end" ? r.right - width : r.left - 8;
-    setPos({ top: r.bottom + 8, left: Math.max(12, Math.min(preferred, window.innerWidth - width - 12)), width });
-  };
+  // In the browser's top layer, so no card, table or sheet can clip it; kept inside the viewport, above the button when there is no room below.
+  useLayoutEffect(() => {
+    const el = tip.current;
+    if (!open || !el || !btn.current) return;
+    el.showPopover?.();
+    const r = btn.current.getBoundingClientRect();
+    const left = align === "end" ? r.right - el.offsetWidth : r.left - 8;
+    const below = r.bottom + 6;
+    el.style.left = `${Math.max(12, Math.min(left, window.innerWidth - el.offsetWidth - 12))}px`;
+    el.style.top = `${below + el.offsetHeight + 12 > window.innerHeight ? Math.max(12, r.top - 6 - el.offsetHeight) : below}px`;
+  }, [open, align]);
   useEffect(() => {
     if (!open) return;
-    place();
-    const onMove = () => setOpen(false);
-    window.addEventListener("resize", onMove);
-    window.addEventListener("scroll", onMove, true);
-    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("resize", onMove);
-      window.removeEventListener("scroll", onMove, true);
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
+    const close = () => setOpen(false);
+    const onDown = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    document.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+      document.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
   }, [open]);
   return (
-    <span ref={ref} className="relative inline-flex align-middle text-base font-normal tracking-normal">
+    <span
+      ref={ref}
+      onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
+      className="relative inline-flex align-middle text-base font-normal tracking-normal"
+    >
       <button
         ref={btn}
         type="button"
         aria-label={label}
         aria-expanded={open}
         aria-controls={id}
-        onClick={() => setOpen((o) => !o)}
-        className="grid size-6 place-items-center rounded-full text-ink-faint transition-colors duration-[120ms] hover:bg-veil hover:text-ink"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((o) => !o);
+        }}
+        className="relative grid size-6 place-items-center rounded-full text-ink-faint transition-colors duration-[120ms] before:absolute before:-inset-2 before:rounded-full before:content-[''] hover:bg-veil hover:text-ink aria-expanded:bg-veil aria-expanded:text-ink"
       >
-        <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+        <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
           <circle cx="8" cy="8" r="6.25" />
-          <path d="M6.4 6.3a1.7 1.7 0 0 1 3.2.6c0 1.1-1.6 1.4-1.6 2.4" strokeLinecap="round" />
-          <circle cx="8" cy="11.4" r=".55" fill="currentColor" stroke="none" />
+          <path d="M8 7.4v3.7" strokeLinecap="round" />
+          <circle cx="8" cy="5" r=".8" fill="currentColor" stroke="none" />
         </svg>
       </button>
-      {open && pos ? (
-        <span
-          id={id}
-          role="note"
-          style={{ top: pos.top, left: pos.left, width: pos.width }}
-          className="pop fixed z-[60] block rounded-xl border border-edge bg-lift-2 p-4 text-left text-[13px] leading-relaxed text-ink-soft"
-        >
-          {children}
-        </span>
-      ) : null}
+      {/* The live region is always there, so a screen reader reads the text out when it appears. */}
+      <span role="status" className="contents">
+        {open ? (
+          <span
+            ref={tip}
+            id={id}
+            popover="manual"
+            onClick={(e) => e.stopPropagation()}
+            className="pop fixed inset-auto z-[60] m-0 block w-[min(18rem,calc(100vw-1.5rem))] rounded-xl border border-edge bg-lift-2 px-3.5 py-3 text-left text-[13px] leading-relaxed font-normal whitespace-normal text-ink-soft"
+          >
+            {children}
+          </span>
+        ) : null}
+      </span>
     </span>
   );
 }
@@ -414,6 +461,7 @@ export function Sheet({
   open,
   onClose,
   title,
+  help,
   description,
   side = false,
   children,
@@ -422,6 +470,8 @@ export function Sheet({
   open: boolean;
   onClose: () => void;
   title: string;
+  /** Shown behind a small "i" beside the title. */
+  help?: ReactNode;
   description?: ReactNode;
   side?: boolean;
   children: ReactNode;
@@ -442,7 +492,8 @@ export function Sheet({
   return (
     <dialog
       ref={ref}
-      onClose={onClose}
+      // The browser's close event can arrive after the sheet was opened again; then it isn't about this opening.
+      onClose={() => !ref.current?.open && onClose()}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -457,7 +508,10 @@ export function Sheet({
         <div className={`flex flex-col border border-edge bg-sheet ${side ? "h-full border-y-0 border-r-0 border-l-rule" : "max-h-[76vh] rounded-2xl"}`}>
           <div className={`flex min-h-14 items-start justify-between gap-4 px-6 pt-4 ${side ? "border-b border-rule pb-3.5" : "pb-3"}`}>
             <div className="pt-1">
-              <h2 id={titleId} className="text-base font-semibold tracking-[-0.01em] text-ink">{title}</h2>
+              <div className="flex items-center gap-1">
+                <h2 id={titleId} className="text-base font-semibold tracking-[-0.01em] text-ink">{title}</h2>
+                {help ? <Info label={`About ${title}`}>{help}</Info> : null}
+              </div>
               {description ? <div className="mt-1 text-sm text-ink-soft">{description}</div> : null}
             </div>
             <button type="button" onClick={onClose} aria-label="Close" className="-mr-2 grid size-9 shrink-0 place-items-center rounded-full text-ink-soft transition-colors duration-[120ms] hover:bg-veil hover:text-ink">
@@ -560,8 +614,9 @@ export function humanError(e: unknown): string {
   const sealed = /Error\(Contract, #(400\d)\)/.exec(m)?.[1];
   if (sealed && SEALED_ERRORS[sealed]) return SEALED_ERRORS[sealed];
   if (/op_underfunded|underfunded/i.test(m)) return "Not enough public tUSDC in this account. Request test funds first.";
-  if (/op_no_trust|NoTrust|trustline/i.test(m)) return "This account needs a tUSDC trustline first.";
+  if (/op_no_trust|NoTrust|trustline/i.test(m)) return "This account isn't set up to hold tUSDC yet. Set up the wallet first.";
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return "Could not reach Ledgerline or the Stellar network. Check your connection and try again.";
+  if (/^5\d\d (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)/i.test(m)) return "The Ledgerline server didn't answer. Wait a moment and try again.";
   if (/requires role/i.test(m)) {
     const need = /requires role: ([a-z ,]+?)(?: \(|$)/i.exec(m)?.[1]?.replace(/,? or /g, " or ").replace(/, /g, ", ");
     return need ? `Only the ${need} can do this.` : "Your role can't do this.";
@@ -591,6 +646,14 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[], { live = true 
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
   const loading = useRef(0);
+  // A change that arrived during a load may be newer than what that load read, so it is fetched right after.
+  const missed = useRef(false);
+  const quiet = useRef<(() => void) | null>(null);
+  const finished = () => {
+    if (--loading.current > 0 || !missed.current) return;
+    missed.current = false;
+    quiet.current?.();
+  };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const reload = useCallback(async () => {
     const n = ++seq.current;
@@ -607,7 +670,7 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[], { live = true 
       if (n === seq.current) setError(humanError(e));
       return undefined;
     } finally {
-      loading.current--;
+      finished();
     }
   }, deps);
   useEffect(() => {
@@ -615,8 +678,11 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[], { live = true 
   }, [reload]);
   useEffect(() => {
     if (!live) return;
-    return onLive(() => {
-      if (loading.current > 0) return; // a load someone asked for is already on its way
+    quiet.current = () => {
+      if (loading.current > 0) {
+        missed.current = true;
+        return;
+      }
       const n = ++seq.current;
       loading.current++;
       fn()
@@ -626,8 +692,13 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[], { live = true 
           setError(null);
         })
         .catch(() => {})
-        .finally(() => loading.current--);
-    });
+        .finally(finished);
+    };
+    const stop = onLive(() => quiet.current?.());
+    return () => {
+      stop();
+      quiet.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reload, live]);
   return { data, error, loading: data === undefined && !error, reload, setData };

@@ -28,7 +28,7 @@ const SECTIONS = [
   { id: "expenses", title: "Expense claims" },
   { id: "privacy", title: "Who sees what" },
   { id: "audit", title: "Audit trail and reports" },
-  { id: "invest", title: "Recurring buys (Invest)" },
+  { id: "invest", title: "Invest" },
   { id: "testing", title: "Testing tools" },
   { id: "stack", title: "Under the hood" },
   { id: "limits", title: "Limits, plainly" },
@@ -720,7 +720,19 @@ function Audit() {
 
 function Invest() {
   return (
-    <Section id="invest" title="Recurring buys (Invest)">
+    <Section id="invest" title="Invest">
+      <P>
+        <Say
+          plain="Employees and managers can buy or sell a test asset, lend tUSDC to earn interest, or borrow tUSDC by locking a test asset. Only you can act on what is yours; your company can't. If the price of what you locked falls too far, it can be sold to cover the loan. The assets are made up, their prices are simulated, and unlike pay, these amounts are public. Lend and Borrow appear only where the lending pool is set up."
+          tech={
+            <>
+              A trade is one swap on Soroswap testnet, refused below a minimum worked out from the pool and two SEP-40 feeds. The lending pool (<code>contracts/lend</code>, no
+              admin, no upgrade, not audited) holds one loan per person per asset and lends against the lower of the two feeds. <code>pnpm judge:invest</code> runs each
+              action and each refusal on testnet.
+            </>
+          }
+        />
+      </P>
       <P>
         <Say
           plain="Employees and managers can set up a recurring buy: a test asset, an amount of tUSDC, and every 1, 2 or 4 weeks. They can change, skip, pause or stop it at any time, and nobody else can, including the employer. The assets are made up for testing and their prices are simulated. Unlike pay, these buys are public on Stellar: the amount, the asset and the account."

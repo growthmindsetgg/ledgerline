@@ -85,7 +85,8 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
                 <button className="flex min-h-14 min-w-0 flex-1 items-center gap-3 text-left" onClick={() => void pick.run(i.publicKey)} disabled={pick.busy}>
                   <Initials name={i.name} size={32} />
                   <span className="truncate font-medium">{i.name}</span>
-                  <span className="text-sm text-ink-faint tabular-nums">{shortAddr(i.publicKey)}</span>
+                  {/* Only to tell two people with the same name apart. */}
+                  {mine.some((o) => o.name === i.name && o.publicKey !== i.publicKey) && <span className="text-sm text-ink-faint tabular-nums">{shortAddr(i.publicKey)}</span>}
                 </button>
                 <button
                   className="min-h-11 px-2 text-xs text-ink-faint hover:text-alert"
@@ -257,7 +258,7 @@ const STEP = {
   save: { label: "Save the company" },
   hold: { label: "Let your account hold test dollars", tech: "tUSDC trustline", asks: true },
   approve: { label: "Add you to the approved list", tech: "Token allowlist" },
-  register: { label: "Register your private balance", tech: "Zero-knowledge proof made in this browser", now: "Making a proof in this browser, about 10 seconds…", asks: true },
+  register: { label: "Register your private balance", tech: "Zero-knowledge proof made in this browser", now: "Securing your balance, about 10 seconds…", asks: true },
   confirm: { label: "Check it on chain" },
 } satisfies Record<string, StepDef>;
 

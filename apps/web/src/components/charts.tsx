@@ -70,14 +70,12 @@ export function StackedBars({
   series,
   values,
   empty,
-  rangeLabel,
 }: {
   months: string[];
   series: Series[];
   /** values[seriesIndex][monthIndex], in base units. */
   values: bigint[][];
   empty: ReactNode;
-  rangeLabel?: string;
 }) {
   const [box, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
@@ -104,7 +102,6 @@ export function StackedBars({
       <div className="flex flex-col gap-6 @lg:flex-row @lg:gap-8">
         {/* With nothing paid yet the legend would be a column of zeros, so the empty chart takes the full width. */}
         <div className={isEmpty ? "hidden" : "@lg:w-56 @lg:shrink-0"}>
-          {rangeLabel ? <div className="mb-3 text-xs text-ink-faint">{rangeLabel}</div> : null}
           <ul className="m-0 list-none space-y-2.5 p-0">
             {series.map((s, i) => (
               <li key={s.key} className="flex items-center gap-2.5 text-sm">
@@ -113,11 +110,14 @@ export function StackedBars({
                 <span className="font-medium text-ink tabular-nums">{formatAmount(totals[i]!)}</span>
               </li>
             ))}
-            <li className="flex items-center gap-2.5 border-t border-rule pt-2.5 text-sm">
-              <span className="size-2 shrink-0" aria-hidden />
-              <span className="flex-1 text-ink-soft">Total</span>
-              <span className="font-medium text-ink tabular-nums">{formatAmount(grand)}</span>
-            </li>
+            {/* With one series the total is the same number again. */}
+            {series.length > 1 && (
+              <li className="flex items-center gap-2.5 border-t border-rule pt-2.5 text-sm">
+                <span className="size-2 shrink-0" aria-hidden />
+                <span className="flex-1 text-ink-soft">Total</span>
+                <span className="font-medium text-ink tabular-nums">{formatAmount(grand)}</span>
+              </li>
+            )}
           </ul>
         </div>
         <div ref={box} className="relative min-w-0 flex-1" onMouseLeave={() => setHover(null)}>

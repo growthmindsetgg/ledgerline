@@ -68,12 +68,12 @@ To see a hard limit, submit a claim of 5,000 in "equipment". It is rejected outr
 
 Switch to Olivia with **Acting as**, under **Business** (or the guide's **Switch to Olivia**), then go to **Expenses**, **Needs review**, and open the hotel claim:
 
-1. **Approve and pay** the hotel claim. The expense operator has only 381.60 left, so the payment is refused before anything is sent. The claim stays approved and says why.
+1. **Approve and pay** the hotel claim. The expense operator has only 381.60 left, so the payment is refused before anything is sent. The claim shows **Not paid yet**, stays under **Needs review** and says why.
 2. **Pay from treasury now.** Your browser makes the proof, and the server checks the transaction on chain before marking the claim paid.
 
 ## 6. Owner: payroll, two ways (2 min)
 
-1. On **Team**, choose **Set pay** on Ana's row and add her to payroll at 1,200 per month. (The Overview setup checklist's **Set pay for your team** step links here too.)
+1. On **Team**, choose **Set pay** on Ana's row and add her to payroll at 1,200 per month. (The Overview setup checklist's **Set pay on Team** button links here too.)
 2. On **Payroll**, choose **Prepare pay run** for "December 2026".
 3. First choose **Pay with payroll operator** without an allowance: its review shows the allowance can't cover the run. Cancel.
 4. Then choose **Pay 1 now from treasury**. A review lists who gets paid, the total and your private balance; confirm with **Pay 1,200.00 tUSDC**.
@@ -84,7 +84,7 @@ Switch to Olivia with **Acting as**, under **Business** (or the guide's **Switch
 Open Priya's auditor link (from **Team**, **Pending invites**); as before, the page asks for the invited person's name, so join as Priya. On **Audit**, choose **Decrypt with auditor key**:
 
 - Every confidential payment on the company token is decrypted in this browser and matched to its payroll or expense record (✓).
-- The line under the page title shows the log's hash chain is intact and where it was last anchored on chain. Open any activity row for its details.
+- The **Tamper check** card shows that no past entry in the log has been changed, and links to where the log was last stamped on Stellar. Open any activity row for its details.
 
 ## 8. Employee: cash out, and offboarding (1 min)
 

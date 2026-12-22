@@ -63,15 +63,14 @@ export function Home() {
       key: "claims",
       tone: "warn",
       text: `Review ${summary.expensesPendingCount} expense ${summary.expensesPendingCount === 1 ? "claim" : "claims"}`,
-      meta: `${formatAmount(BigInt(summary.expensesPending))} awaiting review or payment`,
       to: "/expenses",
     });
   if ((role === "owner" || role === "manager") && workspace.nextPayrollAt && !workspace.payrollAuto) {
     const days = (new Date(workspace.nextPayrollAt).getTime() - Date.now()) / 86_400_000;
-    if (days <= 7) needs.push({ key: "payday", tone: "neutral", text: `Pay run due ${fmtDayMonth(workspace.nextPayrollAt)}`, meta: "Manual pay run", to: "/payroll" });
+    if (days <= 7) needs.push({ key: "payday", tone: "neutral", text: `Pay run due ${fmtDayMonth(workspace.nextPayrollAt)}`, to: "/payroll" });
   }
   if (role === "employee" && !needsSetup) needs.push({ key: "claim", tone: "neutral", text: "Claim an expense", to: "/expenses" });
-  if (role === "auditor") needs.push({ key: "audit", tone: "neutral", text: "Check on-chain payments against the books", to: "/audit" });
+  if (role === "auditor") needs.push({ key: "audit", tone: "neutral", text: "Check payments against your records", to: "/audit" });
 
   // While setup is open (or still being checked) the setup bar's button is the one action on the page.
   // A company that has paid payroll once is up and running: revoking or letting an allowance expire
@@ -118,24 +117,12 @@ export function Home() {
             <Kpis summary={summary} />
           </div>
         ) : null}
-        {expectsSummary ? (
+        {summary && Object.values(summary.expensesByCategory).some((v) => BigInt(v) > 0n) ? (
           <div className="order-5 min-w-0 lg:order-none lg:col-span-12">
             <section className={cardCls} aria-labelledby="cat-title">
-              <CardHead id="cat-title" title="Spend by category" meta={summary ? monthShort(summary.month, true) : undefined} />
+              <CardHead id="cat-title" title="Spend by category" meta={monthShort(summary.month, true)} />
               <div className="mt-5">
-                {summary ? (
-                  <CategoryBar
-                    data={summary.expensesByCategory}
-                    empty={
-                      <>
-                        <p className="text-sm text-ink-soft">Reimbursed expenses this month, by category, show up here.</p>
-                        <Link to="/expenses" className={`${buttonCls("quiet")} min-h-8 text-[13px]`}>Open Expenses</Link>
-                      </>
-                    }
-                  />
-                ) : (
-                  <Skeleton className="h-2 w-full" />
-                )}
+                <CategoryBar data={summary.expensesByCategory} empty={null} />
               </div>
             </section>
           </div>
@@ -177,11 +164,13 @@ function useOperatorSetup() {
 function CardHead({ id, title, meta, info, icon, action }: { id: string; title: string; meta?: ReactNode; info?: ReactNode; icon?: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex min-h-7 items-center justify-between gap-3">
-      <h2 id={id} className="flex items-center gap-1.5 text-sm font-medium text-ink">
-        {title}
-        {icon}
+      <div className="flex items-center gap-1">
+        <h2 id={id} className="flex items-center gap-1.5 text-sm font-medium text-ink">
+          {title}
+          {icon}
+        </h2>
         {info}
-      </h2>
+      </div>
       {meta ? <span className="text-xs text-ink-faint">{meta}</span> : null}
       {action}
     </div>
@@ -243,7 +232,7 @@ function BalanceCard({
         id="balance-title"
         title={owner ? "Treasury" : "My balance"}
         icon={<LockIcon className="size-3.5 text-seal" />}
-        info={<Info label="About this balance">Confidential tUSDC. Anyone can see this account exists; only you and the workspace auditor can read the amount.</Info>}
+        info={<Info label="About this balance">Only you and your company's auditor can see this amount. Others can see that the account exists, not what's in it.</Info>}
         action={<ViewLink to={owner ? "/treasury" : "/wallet"}>{owner ? "Open treasury" : "Open my wallet"}</ViewLink>}
       />
       <div className="mt-3 min-h-11">
@@ -262,16 +251,16 @@ function BalanceCard({
           </span>
         )}
       </div>
-      <p className="mt-2 text-xs text-ink-faint">
+      <p className="mt-2 text-xs text-ink-faint empty:hidden">
         {needsSetup ? (
           <>
-            Sealed until your private wallet is set up.{" "}
             <Link to="/setup" className="text-ink-soft underline decoration-ink-faint/50 underline-offset-[3px] hover:text-ink">
               Set up your private wallet
-            </Link>
+            </Link>{" "}
+            to see it.
           </>
         ) : total === null ? (
-          "Decrypting in this browser…"
+          "Reading your balance…"
         ) : (
           <BalanceContext balances={balances!} owner={owner} />
         )}
@@ -288,31 +277,19 @@ function BalanceCard({
 
 function BalanceContext({ balances, owner }: { balances: Balances; owner: boolean }) {
   const parts: ReactNode[] = [];
-  if (balances.receiving > 0n) parts.push(<span key="r">Includes {formatAmount(balances.receiving)} just received.</span>);
   if (balances.publicBalance !== null && balances.publicBalance > 0n)
-    parts.push(<span key="p">{formatAmount(balances.publicBalance)} public tUSDC not yet in the private balance.</span>);
-  if (parts.length === 0)
-    parts.push(
-      <span key="z">
-        {balances.spendable === 0n
-          ? owner
-            ? "Nothing in the private balance yet. Add funds on Treasury to pay people."
-            : "Nothing received yet."
-          : "Spendable, encrypted on chain and decrypted in this browser."}
-      </span>,
-    );
+    parts.push(<span key="p">{formatAmount(balances.publicBalance)} more is still public. {owner ? "Move it in on Treasury." : ""}</span>);
+  if (parts.length === 0 && balances.spendable + balances.receiving === 0n) parts.push(<span key="z">{owner ? "Add funds on Treasury to pay people." : "Nothing received yet."}</span>);
+  if (parts.length === 0) return null;
   return <span className="inline-flex flex-wrap gap-x-2">{parts}</span>;
 }
 
 function TrendBlock({ summary, role }: { summary: Summary | null; role: string }) {
   if (!summary) return <Skeleton className="h-[208px] w-full" />;
   const months = summary.trend.map((t) => t.month);
-  const first = months[0];
-  const last = months[months.length - 1];
   return (
     <StackedBars
       months={months}
-      rangeLabel={first && last ? `${monthShort(first, true)} to ${monthShort(last, true)}` : undefined}
       series={[
         { key: "payroll", label: "Payroll", color: "seal" },
         { key: "expenses", label: "Expenses", color: "series-2" },
@@ -320,7 +297,7 @@ function TrendBlock({ summary, role }: { summary: Summary | null; role: string }
       values={[summary.trend.map((t) => BigInt(t.payroll)), summary.trend.map((t) => BigInt(t.expenses))]}
       empty={
         <>
-          <p className="max-w-[40ch] text-sm text-ink-soft">Your payroll and expenses appear here, month by month, after the first payment.</p>
+          <p className="max-w-[40ch] text-sm text-ink-soft">Your first payment will show up here.</p>
           {role === "owner" || role === "manager" ? (
             <Link to="/payroll" className={`${buttonCls("quiet")} min-h-8 text-[13px]`}>Open Payroll</Link>
           ) : null}
@@ -372,12 +349,7 @@ function NeedsYou({ needs, loading, setupFirst }: { needs: Need[]; loading: bool
       ) : (
         <div className="mt-3 flex items-start gap-3 py-2">
           <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />
-          <div>
-            <p className="text-sm text-ink">{setupFirst ? "Nothing else needs you yet." : "Nothing needs you right now."}</p>
-            <p className="mt-0.5 text-xs text-ink-faint">
-              {setupFirst ? "Finish setup first. After that, claims to review and due pay runs show up here." : "Claims to review and due pay runs show up here."}
-            </p>
-          </div>
+          <p className="text-sm text-ink">{setupFirst ? "Nothing besides setup." : "Nothing right now."}</p>
         </div>
       )}
     </section>
@@ -387,7 +359,7 @@ function NeedsYou({ needs, loading, setupFirst }: { needs: Need[]; loading: bool
 function deltaLine(cur: bigint, prev: bigint, prevMonth: string | undefined) {
   if (!prevMonth) return null;
   const m = monthShort(prevMonth);
-  if (prev === 0n) return cur === 0n ? null : `None in ${m}`;
+  if (prev === 0n) return null;
   const pct = Number(((cur - prev) * 1000n) / prev) / 10;
   const sign = pct > 0 ? "+" : "";
   return `${sign}${pct.toFixed(Math.abs(pct) < 10 ? 1 : 0)}% vs ${m}`;
@@ -420,7 +392,7 @@ function Kpis({ summary }: { summary: Summary | null }) {
       <Kpi
         label="Payroll paid"
         units={vals[0]!}
-        context={summary.payrollPeople > 0 ? `To ${summary.payrollPeople} ${summary.payrollPeople === 1 ? "person" : "people"} this month` : "None this month"}
+        context={summary.payrollPeople > 0 ? `${summary.payrollPeople} ${summary.payrollPeople === 1 ? "person" : "people"} this month` : "None this month"}
         delta={cur && prev ? deltaLine(BigInt(cur.payroll), BigInt(prev.payroll), prev.month) : null}
       />
       <Kpi
@@ -435,15 +407,15 @@ function Kpis({ summary }: { summary: Summary | null }) {
         units={vals[2]!}
         context={
           summary.expensesPendingCount > 0
-            ? `${summary.expensesPendingCount} ${summary.expensesPendingCount === 1 ? "claim needs" : "claims need"} review`
-            : "Nothing flagged"
+            ? `${summary.expensesPendingCount} ${summary.expensesPendingCount === 1 ? "claim" : "claims"}`
+            : "No claims"
         }
       />
       <Kpi
         label="Subscriptions"
         units={vals[3]!}
         per="/mo"
-        context={`${summary.subscriptionsActive} active`}
+        context={summary.subscriptionsActive > 0 ? `${summary.subscriptionsActive} active` : "None yet"}
       />
     </section>
   );

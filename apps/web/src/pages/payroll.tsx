@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { formatAmount } from "@ledgerline/core";
-import { StackedBars, monthShort } from "../components/charts";
+import { StackedBars } from "../components/charts";
 import {
   Amount,
   Button,
   Empty,
   Field,
   FigureText,
-  Info,
   Input,
   LoadError,
   Notice,
@@ -26,7 +25,6 @@ import {
   humanError,
   rowHover,
   sentence,
-  shortAddr,
   tableCls,
   tableWrap,
   td,
@@ -106,7 +104,7 @@ const unpaidOf = (r: Run) => r.items.filter((i) => (i.status === "pending" || i.
 const failedOnChain = (e: unknown) => e instanceof ApiError && /transaction failed on chain/i.test(e.message);
 
 /** Who a new run would pay, mirroring the server: on payroll, an active member, wallet registered. */
-type Exclusion = "Wallet not set up" | "No pay set" | "Off payroll" | "Auditor";
+type Exclusion = "Wallet not set up" | "No pay set" | "Off payroll";
 interface Team { included: { id: string; name: string; amount: string }[]; excluded: { id: string; name: string; reason: Exclusion }[] }
 function teamFor(members: Member[], employees: Employee[]): Team {
   const team: Team = { included: [], excluded: [] };
@@ -117,11 +115,11 @@ function teamFor(members: Member[], employees: Employee[]): Team {
       team.included.push({ id: m.user_id, name: m.display_name, amount: e.salary });
       continue;
     }
-    if (m.role === "owner" && !e) continue; // the owner is listed only if they put themselves on payroll
+    if (!e && (m.role === "owner" || m.role === "auditor")) continue; // not expected on payroll, so not missing from it
     team.excluded.push({
       id: m.user_id,
       name: m.display_name,
-      reason: m.role === "auditor" ? "Auditor" : !e ? "No pay set" : !e.active ? "Off payroll" : "Wallet not set up",
+      reason: !e ? "No pay set" : !e.active ? "Off payroll" : "Wallet not set up",
     });
   }
   return team;
@@ -220,7 +218,7 @@ export function Payroll() {
     <div>
       <PageHeader
         title="Payroll"
-        help="Each payslip is a confidential transfer: the chain records who was paid and when, never how much. Your auditor can decrypt every amount."
+        help="Other people can see who was paid and when, never how much. Your auditor can see every amount."
         lede={
           moving
             ? moving.status === "in_progress"
@@ -242,12 +240,12 @@ export function Payroll() {
           <LoadError what="pay runs" error={runsQ.error} onRetry={() => void reloadRuns()} />
         </div>
       ) : null}
-      {runs ? <RunLifecycle run={current} workspace={workspace} team={team} /> : runsQ.error ? null : <RunSteps steps={LOADING_STEPS} label="Pay run progress, loading" />}
+      {current && current.status !== "completed" ? <RunLifecycle run={current} /> : null}
 
-      <div className="mt-8 grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
         <div className="min-w-0 xl:col-span-8">
           {current ? (
-            <CurrentRun run={current} isOwner={isOwner} reload={reloadRuns} months={months} perMonth={perMonth} allowance={allowance} workspace={workspace} />
+            <CurrentRun run={current} isOwner={isOwner} reload={reloadRuns} months={months} perMonth={perMonth} allowance={allowance} />
           ) : (
             <section className="surface h-full rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="run-title">
               <PanelTitle id="run-title" title="Pay runs" />
@@ -258,17 +256,9 @@ export function Payroll() {
                 </div>
               ) : (
                 <p className="mt-2 text-sm text-ink-soft">
-                  {nobodyToPay ? "No pay runs yet. Set pay on Team for someone whose wallet is set up, then prepare a run here." : "No pay runs yet. Prepare the first one when payday comes."}
+                  {nobodyToPay ? "No pay runs yet. First set pay on Team for someone whose wallet is set up." : "No pay runs yet."}
                 </p>
               )}
-              <div className="mt-6 border-t border-rule pt-5">
-                <StackedBars
-                  months={months}
-                  series={[{ key: "payroll", label: "Payroll", color: "seal" }]}
-                  values={[perMonth]}
-                  empty={<p className="max-w-[40ch] text-sm text-ink-soft">Payroll appears here, month by month, after the first pay run.</p>}
-                />
-              </div>
             </section>
           )}
         </div>
@@ -295,7 +285,7 @@ export function Payroll() {
         </section>
       )}
 
-      <Sheet open={sheet === "prepare"} onClose={closeSheet} title="Prepare pay run" description="Everyone on payroll with a set-up wallet.">
+      <Sheet open={sheet === "prepare"} onClose={closeSheet} title="Prepare pay run">
         {sheet === "prepare" && (
           <PrepareForm
             ws={workspace.id}
@@ -317,15 +307,7 @@ export function Payroll() {
           open={sheet === "schedule"}
           onClose={closeSheet}
           title="Payroll schedule"
-          description={
-            <span className="inline-flex items-center gap-1">
-              Repeats monthly.
-              <Info label="How the schedule works">
-                Without automatic payment, a run is prepared on payday and you are notified to pay it. With it, the operator pays from its allowance and
-                stops if the allowance runs short.
-              </Info>
-            </span>
-          }
+          help="Without automatic payment you get a reminder to pay. With it, the payroll operator pays until its allowance runs out."
         >
           <ScheduleForm onDone={closeSheet} onCancel={closeSheet} />
         </Sheet>
@@ -335,7 +317,6 @@ export function Payroll() {
 }
 
 type Step = { title: string; meta?: ReactNode; state: "done" | "current" | "todo" };
-const LOADING_STEPS: Step[] = ["Prepared", "Paying", "Paid", "Next payday"].map((title) => ({ title, state: "todo", meta: <Skeleton className="mt-1 h-3 w-24" /> }));
 
 /**
  * The run's lifecycle as equal 3px segments with a title and a meta line under each.
@@ -346,7 +327,7 @@ function RunSteps({ steps, label }: { steps: Step[]; label: string }) {
   return (
     <ol
       aria-label={label}
-      className="m-0 grid list-none grid-cols-2 gap-x-2 gap-y-5 p-0 md:[grid-template-columns:repeat(var(--n),minmax(0,1fr))]"
+      className="m-0 mb-8 grid list-none gap-x-2 p-0 [grid-template-columns:repeat(var(--n),minmax(0,1fr))]"
       style={{ "--n": steps.length } as CSSProperties}
     >
       {steps.map((s, i) => (
@@ -363,29 +344,15 @@ function RunSteps({ steps, label }: { steps: Step[]; label: string }) {
   );
 }
 
-/** The newest run's lifecycle, from state the page already has: prepared, paying, paid, next payday. */
-function RunLifecycle({ run, workspace, team }: { run: Run | undefined; workspace: WorkspaceInfo; team: Team | undefined }) {
-  const n = run?.items.length ?? 0;
-  const paid = run?.items.filter((i) => i.status === "paid").length ?? 0;
-  const allPaid = !!run && n > 0 && paid === n;
-  const completed = run?.status === "completed";
-  const payday = workspace.nextPayrollAt ? `${fmtDateTime(workspace.nextPayrollAt)}, ${workspace.payrollAuto ? "automatic" : "manual"}` : "Not scheduled";
-  const peopleLink = <Link to="/people" className="underline decoration-ink/30 underline-offset-2 hover:text-ink">Team</Link>;
+/** An unfinished run's lifecycle: prepared, paying, paid. A finished one needs no steps, its status says it. */
+function RunLifecycle({ run }: { run: Run }) {
+  const n = run.items.length;
+  const paid = run.items.filter((i) => i.status === "paid").length;
+  const allPaid = n > 0 && paid === n;
   const steps: Step[] = [
-    {
-      title: "Prepared",
-      state: run ? "done" : "current",
-      meta: run ? (
-        `${run.period_label}, ${people(n)}`
-      ) : team && team.included.length > 0 ? (
-        `${people(team.included.length)} can be paid`
-      ) : (
-        <>Set pay on {peopleLink}, then prepare a run</>
-      ),
-    },
-    { title: "Paying", state: !run ? "todo" : completed || allPaid ? "done" : "current", meta: run ? `${paid} of ${n} paid` : "–" },
-    { title: "Paid", state: completed || allPaid ? "done" : "todo", meta: run && (completed || allPaid) ? fmtDate(run.completed_at ?? run.created_at) : "–" },
-    { title: "Next payday", state: run && (completed || allPaid) ? "current" : "todo", meta: payday },
+    { title: "Prepared", state: "done", meta: fmtDate(run.created_at) },
+    { title: "Paying", state: allPaid ? "done" : "current", meta: `${paid} of ${n} paid` },
+    { title: "Paid", state: allPaid ? "done" : "todo" },
   ];
   return <RunSteps steps={steps} label="Pay run progress" />;
 }
@@ -411,7 +378,6 @@ function CurrentRun({
   months,
   perMonth,
   allowance,
-  workspace,
 }: {
   run: Run;
   isOwner: boolean;
@@ -419,10 +385,8 @@ function CurrentRun({
   months: string[];
   perMonth: bigint[];
   allowance: OperatorAllowance;
-  workspace: WorkspaceInfo;
 }) {
   const pay = useRunPayment(run, isOwner, reload, allowance);
-  const n = run.items.length;
   const completed = run.status === "completed";
   return (
     <section className="surface h-full rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="run-title">
@@ -431,65 +395,58 @@ function CurrentRun({
         <FigureText text={formatAmount(BigInt(run.total))} suffix="tUSDC" />
       </div>
       <p className="mt-1.5 text-sm text-ink-soft">
-        {completed ? (
-          <>
-            {n === 1 ? "1 payslip" : `All ${n} payslips`} paid {fmtDate(run.completed_at ?? run.created_at)}, each a confidential transfer.{" "}
-            {workspace.nextPayrollAt ? `Next payday ${fmtDate(workspace.nextPayrollAt)}.` : "No next payday scheduled."}
-          </>
-        ) : (
-          <>
-            {n} {n === 1 ? "payslip" : "payslips"}, each a confidential transfer. Prepared {fmtDate(run.created_at)}.
-          </>
-        )}
+        {people(run.items.length)}
+        {completed ? `, paid ${fmtDate(run.completed_at ?? run.created_at)}` : null}
       </p>
       {pay.controls}
-      <div className="mt-6 border-t border-rule pt-5">
-        <h3 className="mb-4 text-[13px] font-medium text-ink-soft">Payroll paid, last 6 months</h3>
-        <StackedBars
-          months={months}
-          series={[{ key: "payroll", label: "Payroll", color: "seal" }]}
-          values={[perMonth]}
-          rangeLabel={`${monthShort(months[0]!, true)} to ${monthShort(months[5]!, true)}`}
-          empty={<p className="max-w-[40ch] text-sm text-ink-soft">Payroll appears here, month by month, once this run is paid.</p>}
-        />
-      </div>
+      {perMonth.some((v) => v > 0n) ? (
+        <div className="mt-6 border-t border-rule pt-5">
+          <h3 className="mb-4 text-[13px] font-medium text-ink-soft">Payroll paid, last 6 months</h3>
+          <StackedBars months={months} series={[{ key: "payroll", label: "Payroll", color: "seal" }]} values={[perMonth]} empty={null} />
+        </div>
+      ) : null}
     </section>
   );
 }
 
-/** Next payday and how runs get paid. The operator is "Ready" only with an allowance to spend. */
+/** Next payday and how runs get paid. A line under it appears only when the operator can't pay yet. */
 function ScheduleCard({ workspace, isOwner, allowance }: { workspace: WorkspaceInfo; isOwner: boolean; allowance: AllowanceRead }) {
-  const treasury = <Link to="/treasury" className="text-ink-soft underline decoration-ink/30 underline-offset-2 hover:text-ink">Treasury</Link>;
-  let pill: ReactNode;
-  let note: ReactNode = <>The operator can only spend the allowance granted on {treasury}.</>;
-  if (workspace.operatorsStatus !== "ready") pill = <StatusPill status={workspace.operatorsStatus} />;
-  else if (!isOwner) {
-    pill = <Pill tone="neutral">Set up</Pill>;
-    note = <>The operator can only spend the allowance the owner grants on Treasury. Its allowance is visible to the owner.</>;
-  } else if (allowance.state === "live") pill = <Pill tone={allowance.left > 0n ? "ok" : "warn"}>Allowance {formatAmount(allowance.left)} left</Pill>;
+  let pill: ReactNode = null;
+  let note: ReactNode = null;
+  if (workspace.operatorsStatus !== "ready") pill = <StatusPill status={workspace.operatorsStatus.startsWith("failed") ? "failed" : workspace.operatorsStatus} />;
+  else if (!isOwner) pill = null; // only the owner can see the allowance
+  else if (allowance.state === "live") pill = <Pill tone={allowance.left > 0n ? "ok" : "warn"}>{formatAmount(allowance.left)} left</Pill>;
   else if (allowance.state === "none" || allowance.state === "expired") {
     pill = <Pill tone="warn">{allowance.state === "none" ? "No allowance" : "Allowance expired"}</Pill>;
-    note = <>The operator can't pay anyone until you grant it an allowance on {treasury}.</>;
+    note = (
+      <>
+        To let it pay for you, <Link to="/treasury" className="text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink">grant an allowance on Treasury</Link>.
+      </>
+    );
   } else if (allowance.state === "reading") pill = <span className="text-xs text-ink-faint">Checking…</span>;
   else pill = <StatusPill status="registered" />;
   return (
     <section className="surface min-w-0 self-start rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-4" aria-labelledby="sched-title">
-      <PanelTitle id="sched-title" title="Payday" />
+      <PanelTitle id="sched-title" title="Payday" help="The payroll operator can pay people for you, only from the money you set aside for it on Treasury." />
       <dl className="mt-3 text-sm">
-        <div className="flex min-h-12 items-center justify-between gap-4 border-b border-rule">
+        <div className="flex min-h-12 items-center justify-between gap-4 border-b border-rule last:border-b-0">
           <dt className="text-ink-soft">Next payday</dt>
           <dd className="text-right font-medium">{workspace.nextPayrollAt ? fmtDateTime(workspace.nextPayrollAt) : <span className="font-normal text-ink-faint">Not scheduled</span>}</dd>
         </div>
-        <div className="flex min-h-12 items-center justify-between gap-4 border-b border-rule">
-          <dt className="text-ink-soft">On payday</dt>
-          <dd className="text-right">{workspace.payrollAuto ? "Operator pays automatically" : "Run is prepared, you pay it"}</dd>
-        </div>
-        <div className="flex min-h-12 items-center justify-between gap-4">
-          <dt className="text-ink-soft">Payroll operator</dt>
-          <dd>{pill}</dd>
-        </div>
+        {workspace.nextPayrollAt ? (
+          <div className="flex min-h-12 items-center justify-between gap-4 border-b border-rule last:border-b-0">
+            <dt className="text-ink-soft">On payday</dt>
+            <dd className="text-right">{workspace.payrollAuto ? "Paid automatically" : isOwner ? "You get a reminder" : "Paid by hand"}</dd>
+          </div>
+        ) : null}
+        {pill ? (
+          <div className="flex min-h-12 items-center justify-between gap-4">
+            <dt className="text-ink-soft">Payroll operator</dt>
+            <dd>{pill}</dd>
+          </div>
+        ) : null}
       </dl>
-      <p className="mt-4 text-xs leading-relaxed text-ink-faint">{note}</p>
+      {note ? <p className="mt-2 text-[13px] leading-relaxed text-ink-soft">{note}</p> : null}
     </section>
   );
 }
@@ -525,14 +482,13 @@ function PrepareForm({
   const total = team?.included.reduce((a, p) => a + BigInt(p.amount), 0n) ?? 0n;
   return (
     <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void create.run(); }}>
-      <Field label="Pay period" hint={clash ? undefined : "The next month without a pay run."}>
+      <Field label="Pay period">
         <Input value={period} onChange={(e) => setPeriod(e.target.value)} autoFocus />
       </Field>
       {clash && (
         <div className="space-y-3">
           <Notice tone="error">
-            <span className="font-medium">{clash.period_label} already has a pay run</span> ({runStatusText(clash).toLowerCase()},{" "}
-            {clash.items.filter((i) => i.status === "paid").length} of {clash.items.length} paid). Preparing another pays everyone in it again.
+            <span className="font-medium">{clash.period_label} already has a pay run</span> ({runStatusText(clash).toLowerCase()}). Preparing another pays everyone in it again.
           </Notice>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={secondConfirmed} onChange={(e) => setSecondFor(e.target.checked ? label : null)} className="mt-0.5 size-4" />
@@ -597,23 +553,23 @@ function PayslipTable({ items }: { items: Item[] }) {
             <th className={th}>Employee</th>
             <th className={`${th} text-right`}>Amount</th>
             <th className={`${th} hidden sm:table-cell`}>Status</th>
-            <th className={`${th} hidden md:table-cell`}>On chain</th>
+            <th className={`${th} hidden md:table-cell`}><span className="sr-only">Transaction</span></th>
           </tr>
         </thead>
         <tbody>
           {items.map((i) => (
             <tr key={i.id} className={rowHover}>
               <td className={`${td} h-[60px]`}>
-                <Person name={i.display_name} meta={<span className="tabular-nums">{shortAddr(i.recipient_address)}</span>} />
-                {i.error && <div className="mt-1 max-w-72 pl-10 text-xs text-alert">{i.error}</div>}
-                {i.tx_hash && <div className="mt-1 pl-10 text-xs text-ink-soft md:hidden"><TxLink hash={i.tx_hash} /></div>}
+                <Person name={i.display_name} />
+                {i.error && <div className="mt-1 max-w-72 pl-10 text-xs text-alert">{humanError(i.error)}</div>}
+                {i.tx_hash && <div className="mt-1 pl-10 text-xs text-ink-soft md:hidden"><TxLink hash={i.tx_hash} label="View" /></div>}
               </td>
               <td className={`${td} text-right`}>
                 <div className="font-medium tabular-nums"><Amount units={i.amount} /></div>
                 <div className="mt-1 sm:hidden"><StatusPill status={i.status} /></div>
               </td>
               <td className={`${td} hidden sm:table-cell`}><StatusPill status={i.status} /></td>
-              <td className={`${td} hidden text-ink-soft md:table-cell`}>{i.tx_hash ? <TxLink hash={i.tx_hash} /> : "–"}</td>
+              <td className={`${td} hidden text-right text-ink-soft md:table-cell`}><TxLink hash={i.tx_hash} label="View" /></td>
             </tr>
           ))}
         </tbody>
@@ -692,7 +648,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
     let paidSum = 0n;
     let lastTx: string | null = null;
     for (const [n, item] of todo.entries()) {
-      setProgress(`Proving payment ${n + 1} of ${todo.length} (${item.display_name})…`);
+      setProgress(`Paying ${n + 1} of ${todo.length} (${item.display_name})…`);
       await api(`${base}/items/${item.id}/start`, { method: "POST" });
       let tx: string;
       try {
@@ -709,7 +665,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
       }
       saveHash(run.id, item.id, tx);
       bump((x) => x + 1);
-      setProgress(`Recording payment ${n + 1} of ${todo.length} (${item.display_name})…`);
+      setProgress(`Checking payment ${n + 1} of ${todo.length} (${item.display_name})…`);
       let lastError: unknown = null;
       for (let attempt = 0; attempt < 4; attempt++) {
         if (attempt > 0) await sleep(2000 * 2 ** (attempt - 1));
@@ -821,9 +777,16 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
     };
   }, [watch]);
 
-  const busy = paySigned.busy || payOperator.busy || recordAgain.busy || !!watch;
+  // Nothing is sent for what is left. A run nobody was paid from disappears.
+  const someonePaid = run.items.some((i) => i.status === "paid");
+  const closeRun = useAction(async () => {
+    await api(`${base}/close`, { method: "POST" });
+    await reload();
+  });
+
+  const busy = paySigned.busy || payOperator.busy || recordAgain.busy || closeRun.busy || !!watch;
   const watched = watch ? run.items.filter((i) => watch.ids.includes(i.id)) : [];
-  const error = paySigned.error ?? payOperator.error ?? recordAgain.error;
+  const error = paySigned.error ?? payOperator.error ?? recordAgain.error ?? closeRun.error;
 
   const controls = (
     <>
@@ -832,7 +795,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
           {unrecorded.map(({ item, tx }) => (
             <div key={item.id} role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn/30 bg-warn-soft px-3.5 py-2.5 text-sm text-warn">
               <span>
-                <span className="font-medium">{item.display_name}: paid on chain, not yet recorded.</span> Don't pay {item.display_name} again.{" "}
+                <span className="font-medium">{item.display_name} was paid, but it isn't recorded here yet.</span> Don't pay {item.display_name} again.{" "}
                 <TxLink hash={tx} label="View transaction" />
               </span>
               <Button variant="quiet" size="sm" busy={recordAgain.busy} disabled={busy} onClick={() => void recordAgain.run(item, tx)}>Record again</Button>
@@ -844,14 +807,23 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
         <div className="mt-5 flex flex-wrap items-center gap-2">
           {isOwner && <Button onClick={() => setReview("treasury")} busy={paySigned.busy} disabled={busy}>Pay {unpaid.length} now from treasury</Button>}
           <Button variant={isOwner ? "quiet" : "primary"} onClick={() => setReview("operator")} busy={payOperator.busy || !!watch} disabled={busy}>Pay with payroll operator</Button>
-          <Info label="About the payroll operator">The operator can only spend the allowance granted on the Treasury page.</Info>
+          <Button
+            variant="ghost"
+            busy={closeRun.busy}
+            disabled={busy}
+            onClick={() => {
+              if (confirm(someonePaid ? `Close ${run.period_label} without paying ${people(unpaid.length)}?` : `Discard ${run.period_label}? Nobody in it has been paid.`)) void closeRun.run();
+            }}
+          >
+            {someonePaid ? "Close without paying" : "Discard"}
+          </Button>
         </div>
       )}
       {progress && paySigned.busy && (
         <p className="mt-3 text-sm text-ink-soft" role="status">
           {progress}
           {/* Only while a payment's proof is being made, not while it is recorded. */}
-          {progress.startsWith("Proving") && <span className="mt-1 block">{PROOF_WHY.payment}</span>}
+          {progress.startsWith("Paying ") && <span className="mt-1 block">{PROOF_WHY.payment}</span>}
         </p>
       )}
       {watch && (
@@ -928,8 +900,8 @@ function ReviewPay({
   const treasuryLink = <Link to="/treasury" className="underline decoration-current/40 underline-offset-2">Treasury</Link>;
   let source: ReactNode;
   if (treasury) source = balance === undefined ? <span className="text-ink-faint">Checking…</span> : balance === null ? <span className="text-ink-faint">Couldn't read it</span> : <><Amount units={balance} /> tUSDC</>;
-  else if (!isOwner) source = <span className="text-ink-faint">Visible to the owner</span>;
-  else if (allowance.state === "live") source = <><Amount units={allowance.left} /> tUSDC, ~{allowance.days} {allowance.days === 1 ? "day" : "days"} left</>;
+  else if (!isOwner) source = null; // only the owner can see the allowance
+  else if (allowance.state === "live") source = <><Amount units={allowance.left} /> tUSDC</>;
   else if (allowance.state === "none") source = <span className="text-warn">No allowance</span>;
   else if (allowance.state === "expired") source = <span className="text-warn">Expired</span>;
   else if (allowance.state === "reading") source = <span className="text-ink-faint">Checking…</span>;
@@ -942,8 +914,8 @@ function ReviewPay({
       title={`Pay ${period}`}
       description={
         treasury
-          ? "From the treasury. You approve each payment in this browser, one private proof per person."
-          : "From the payroll operator's allowance. No signature needed; the chain refuses anything past the allowance."
+          ? "From the treasury. You approve each person's payment."
+          : "From the payroll operator's allowance. You don't need to sign."
       }
       footer={
         <>
@@ -968,14 +940,12 @@ function ReviewPay({
           <dt className="text-ink-soft">Total</dt>
           <dd className="tabular-nums"><span className="font-medium"><Amount units={total} /></span> tUSDC</dd>
         </div>
-        <div className={`${row} border-b border-rule`}>
-          <dt className="text-ink-soft">Paid from</dt>
-          <dd>{treasury ? "Treasury, you sign" : "Payroll operator"}</dd>
-        </div>
-        <div className={row}>
-          <dt className="text-ink-soft">{treasury ? "Private balance" : "Allowance left"}</dt>
-          <dd className="text-right tabular-nums">{source}</dd>
-        </div>
+        {source ? (
+          <div className={row}>
+            <dt className="text-ink-soft">{treasury ? "Available" : "Allowance left"}</dt>
+            <dd className="text-right tabular-nums">{source}</dd>
+          </div>
+        ) : null}
       </dl>
       {short !== null && (
         <div className="mt-4">
@@ -984,7 +954,7 @@ function ReviewPay({
               <>Short by {formatAmount(short)} tUSDC. Add funds on {treasuryLink} first.</>
             ) : (
               <>
-                The allowance is short by {formatAmount(short)} tUSDC, so the chain will refuse the payments past it. Raise it on {treasuryLink}.
+                The allowance is short by {formatAmount(short)} tUSDC, so some payments won't go through. Raise it on {treasuryLink}.
               </>
             )}
           </Notice>
@@ -1025,12 +995,12 @@ function ScheduleForm({ onDone, onCancel }: { onDone: () => void; onCancel: () =
     await refresh();
     onDone();
     toast({
-      text: date ? `Payday saved: ${fmtDateTime(new Date(date))}, ${auto ? "paid automatically by the payroll operator" : "you pay it"}.` : "Payday cleared. No pay run is scheduled.",
+      text: date ? `Payday saved: ${fmtDateTime(new Date(date))}, ${auto ? "paid automatically" : "with a reminder to pay"}.` : "Payday cleared.",
     });
   });
   return (
     <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void save.run(); }}>
-      <Field label="Next payday"><Input type="datetime-local" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+      <Field label="Next payday" hint="Repeats every month."><Input type="datetime-local" min={toLocalInput(new Date().toISOString())} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="size-4" />
         Pay automatically with the payroll operator

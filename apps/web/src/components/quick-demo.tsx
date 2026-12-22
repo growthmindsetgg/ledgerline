@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { saveIntent } from "../lib/identity";
 import { QUICK_STEPS, clearQuickState, loadQuickState, runQuickDemo, type QuickEvent } from "../lib/quick-demo";
 import { useSession } from "../lib/session";
-import { StepRun, explainStepError, freshSteps, secs, useTicker, type RunStep } from "./step-run";
+import { StepLinks, StepRun, explainStepError, freshSteps, secs, useTicker, type RunStep } from "./step-run";
 import { Button, Notice } from "./ui";
-
-const linkCls = "font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink";
 
 /**
  * "Set up a test company for me" on /demo: one click runs the real flows (lib/quick-demo.ts) and
@@ -97,11 +95,12 @@ export function QuickDemo() {
   const doneCount = steps.filter((s) => s.state === "done").length;
   return (
     <section className="surface mt-6 rounded-[14px] p-5" aria-labelledby="quick-demo-h">
-      <h2 id="quick-demo-h" className="text-[15px] font-medium text-ink">Set up a test company for me</h2>
-      <p className="mt-1 text-[13px] leading-snug text-ink-soft">
-        One click, about 2 minutes. Builds a test company on Stellar testnet with three demo people (an owner, an employee and an auditor), adds test dollars,
-        pays the employee once, privately, and sets an expense allowance. Then you're signed in as the owner. Every step is a real testnet transaction.
-      </p>
+      <h2 id="quick-demo-h" className="text-[15px] font-medium text-ink">The quick way</h2>
+      {phase !== "done" && (
+        <p className="mt-1 text-[13px] leading-snug text-ink-soft">
+          Takes about 2 minutes. You get a company with an employee, an auditor and a first payment already made.
+        </p>
+      )}
 
       {phase === "idle" && (
         <Button variant="quiet" className="mt-4 w-full" onClick={() => void start()}>
@@ -112,34 +111,28 @@ export function QuickDemo() {
         <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
           <Button variant="quiet" onClick={() => void start()}>Continue the setup</Button>
           <button type="button" className="min-h-10 text-sm text-ink-soft hover:text-ink" onClick={startOver}>Start over</button>
-          <p className="w-full text-[13px] text-ink-soft">A setup started earlier in this browser stopped after {doneCount} of {steps.length} steps. Continuing keeps what's done.</p>
+          <p className="w-full text-[13px] text-ink-soft">Your last setup stopped after {doneCount} of {steps.length} steps. Continuing keeps what's done.</p>
         </div>
       )}
 
       {(phase === "running" || phase === "failed" || (phase === "done" && startedAt)) && (
         <div className="mt-4 border-t border-rule pt-4" aria-live="polite">
-          <p className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
-            <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-rule px-2.5 text-xs text-ink-soft">
-              <span className="size-1.5 rounded-full bg-ok" aria-hidden />
-              Test company · Stellar testnet
-            </span>
-            <span className="text-ink-soft tabular-nums">
-              {phase === "running"
-                ? `Step ${Math.min(doneCount + 1, steps.length)} of ${steps.length}, ${total}. Keep this tab open: proofs are made here.`
-                : phase === "done"
-                  ? `Done in ${total}.`
-                  : `Stopped after ${total}.`}
-            </span>
-          </p>
-          <StepRun steps={steps} now={now} label="Test company setup steps" />
+          {phase !== "done" && (
+            <>
+              <p className="mb-4 text-[13px] text-ink-soft tabular-nums">
+                {phase === "running" ? `Step ${Math.min(doneCount + 1, steps.length)} of ${steps.length}. Keep this tab open.` : `Stopped after ${total}.`}
+              </p>
+              <StepRun quiet steps={steps} now={now} label="Test company setup steps" />
+            </>
+          )}
+          <div className={phase === "done" ? "" : "mt-2"}><StepLinks steps={steps} /></div>
         </div>
       )}
 
       {phase === "failed" && error && (
         <div className="mt-4 space-y-3">
           <Notice tone="error">
-            “{error.label}” didn't finish: {error.message} Finished steps are kept, so Retry picks up at this step. Stellar testnet is sometimes slow; waiting a
-            minute often helps.
+            “{error.label}” didn't finish: {error.message} Finished steps are kept. The test network can be slow, so waiting a minute before Retry often helps.
           </Notice>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <Button variant="quiet" onClick={() => void start()}>Retry</Button>
@@ -150,10 +143,9 @@ export function QuickDemo() {
 
       {phase === "done" && result && (
         <div className="mt-4 space-y-3">
-          <Notice tone="ok">{companyName ?? "Your test company"} is ready: 1,000 test dollars went into the treasury, Ana's first pay of 250 was sent privately, and 100 is set aside so approved expenses pay themselves.</Notice>
+          <Notice tone="ok">{companyName ?? "Your test company"} is ready. Ana already got her first pay of 250 test dollars, privately.</Notice>
           <p className="text-[13px] leading-snug text-ink-soft">
-            You'll be Olivia, the owner. Switch to Ana or Avery any time with <span className="font-medium text-ink">Acting as</span> in the sidebar to see the same
-            payment as the employee and the auditor. <Link to="/docs" className={linkCls}>How it works</Link> explains what you see.
+            You'll be Olivia, the owner. Use <span className="font-medium text-ink">Acting as</span> to switch to Ana, the employee, or Avery, the auditor.
           </p>
           <Button variant="quiet" className="w-full" busy={opening} onClick={() => void open()}>
             Open {companyName ?? "the test company"} as Olivia

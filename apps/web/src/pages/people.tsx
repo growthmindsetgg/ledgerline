@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { Check, Copy } from "lucide-react";
 import { formatAmount, parseAmount } from "@ledgerline/core";
 import {
   Amount,
@@ -18,7 +19,6 @@ import {
   humanError,
   parseAmountInput,
   rowHover,
-  shortAddr,
   tableCls,
   tableWrap,
   td,
@@ -90,6 +90,10 @@ export function People() {
     return { members, employees, invites };
   }, [ws, manages]);
   // Playing both sides in one browser: a member who still has to set up is saved here too, so offer to switch to them.
+  const cancelInvite = useAction(async (code: string) => {
+    await api(`/api/workspaces/${ws}/invites/${code}`, { method: "DELETE" });
+    await team.reload();
+  });
   const goSetUp = useAction(async (pk: string) => {
     await switchIdentity(pk);
     if (ws) await openWorkspace(ws);
@@ -111,8 +115,6 @@ export function People() {
     close();
   };
 
-  const activeCount = members.filter((m) => m.status === "active").length;
-  const onPayroll = employees.filter((e) => e.active).length;
   const demoHere = new Set(listIdentities().flatMap((i) => (i.kind === "demo" && i.publicKey !== identity.publicKey ? [i.publicKey] : [])));
   const showInvites = canManage && pending.length > 0;
 
@@ -120,7 +122,6 @@ export function People() {
     <div>
       <PageHeader
         title="Team"
-        lede={team.data && canManage ? `${activeCount} ${activeCount === 1 ? "person" : "people"}, ${onPayroll} on payroll.` : `Everyone at ${workspace.name}.`}
         primary={canManage ? <Button onClick={() => setDialog({ kind: "invite" })}>Add team member</Button> : undefined}
       />
 
@@ -137,7 +138,7 @@ export function People() {
               <tr>
                 <th className={th}>Name</th>
                 <th className={`${th} hidden sm:table-cell`}>Role</th>
-                <th className={`${th} text-right`}>Pay per period</th>
+                <th className={`${th} text-right`}>Pay</th>
                 <th className={`${th} hidden sm:table-cell`}>Status</th>
                 {canManage && <th className={`${th} hidden sm:table-cell`}><span className="sr-only">Actions</span></th>}
               </tr>
@@ -149,7 +150,8 @@ export function People() {
                 // Without a job title the role stands in for it, which the row already says.
                 const title = emp && emp.title !== roleName(m.role) ? emp.title : null;
                 // Add pay for active members with no pay record, change it for anyone on payroll. Auditors are never paid (they hold no wallet).
-                const payAction = canManage && active ? (!emp ? (m.role === "auditor" ? null : "Set pay") : emp.active ? "Change pay" : null) : null;
+                const payAction = canManage && active && (isOwner || m.role === "employee") ? (!emp ? (m.role === "auditor" ? null : "Set pay") : emp.active ? "Change pay" : null) : null;
+                // Only the owner sets pay for managers (the server refuses it too).
                 const approve = isOwner && (needsApproval(m) || (!!sealedContract && needsSealedApproval(m)));
                 const switchTo = settingUp(m) && demoHere.has(m.stellar_address);
                 const actions = canManage ? (
@@ -173,17 +175,12 @@ export function People() {
                   </>
                 ) : null;
                 return (
-                  <tr key={m.user_id} className={`${rowHover} ${active ? "" : "text-ink-soft"}`}>
+                  <tr key={m.user_id} className={`group ${rowHover} ${active ? "" : "text-ink-soft"}`}>
                     <td className={`${td} h-[60px]`}>
-                      <Person
-                        name={m.display_name}
-                        meta={
-                          <>
-                            <span className="sm:hidden">{roleName(m.role)}{title ? `, ${title}` : ""}</span>
-                            <CopyAddress address={m.stellar_address} />
-                          </>
-                        }
-                      />
+                      <span className="flex min-w-0 items-center gap-1">
+                        <Person name={m.display_name} meta={<span className="sm:hidden">{roleName(m.role)}{title ? `, ${title}` : ""}</span>} />
+                        <CopyAddress name={m.display_name} address={m.stellar_address} />
+                      </span>
                       {/* On a phone the row's actions sit under the name, still visible. */}
                       {actions && <div className="mt-2 flex flex-wrap gap-1.5 pl-10 empty:hidden sm:hidden">{actions}</div>}
                     </td>
@@ -222,19 +219,31 @@ export function People() {
             <PanelTitle id="invites-title" title={`Pending invites (${pending.length})`} />
             <ul className="m-0 mt-2 list-none divide-y divide-rule p-0">
               {pending.map((i) => (
-                <li key={i.code} className="py-3 text-sm last:pb-0">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="font-medium">{i.label ?? "Unnamed"}</span>
-                    <span className="text-xs text-ink-soft">{roleName(i.role)}</span>
-                  </div>
-                  <div className="mt-1.5"><CopyLink url={inviteLink(i)} /></div>
+                <li key={i.code} className="flex flex-wrap items-center gap-x-3 py-2.5 text-sm last:pb-0">
+                  <span className="min-w-36 flex-1">
+                    <span className="block truncate font-medium">{i.label ?? "Unnamed"}</span>
+                    <span className="block text-xs text-ink-faint">{roleName(i.role)}</span>
+                  </span>
+                  <span className="ml-auto flex shrink-0 items-center gap-3">
+                    <button
+                      type="button"
+                      className="min-h-10 text-[13px] text-ink-soft hover:text-alert"
+                      aria-label={`Cancel ${i.label ? `${i.label}'s` : "this"} invite`}
+                      onClick={() => {
+                        if (confirm(`Cancel ${i.label ? `${i.label}'s` : "this"} invite? The link stops working.`)) void cancelInvite.run(i.code);
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <CopyLink url={inviteLink(i)} />
+                  </span>
                 </li>
               ))}
             </ul>
           </section>
         )}
       </div>
-      {goSetUp.error && <div className="mt-4"><Notice tone="error">{goSetUp.error}</Notice></div>}
+      {(goSetUp.error ?? cancelInvite.error) && <div className="mt-4"><Notice tone="error">{goSetUp.error ?? cancelInvite.error}</Notice></div>}
 
       <Sheet open={dialog?.kind === "invite"} onClose={close} title="Add team member">
         <InviteForm ws={workspace.id} isOwner={isOwner} auditorKeyMissing={!auditorSecret} linkFor={inviteLink} onCreated={reload} onClose={close} />
@@ -269,8 +278,8 @@ export function People() {
         {dialog?.kind === "offboard" && approverOnChain && (
           <div className="mb-4">
             <Notice tone="info">
-              {dialog.member.display_name} is an approver on the sealed-claims contract, and offboarding doesn't change that on chain. After
-              offboarding, open Treasury and choose Update approvers to remove them. Approvals they already gave stay valid until a claim is rejected.
+              {dialog.member.display_name} can still approve sealed claims after this. To stop that, open Treasury and choose Update approvers.
+              Approvals already given stay valid until you reject the claim.
             </Notice>
           </div>
         )}
@@ -279,7 +288,7 @@ export function People() {
             path={`/api/workspaces/${workspace.id}/members/${dialog.member.user_id}/offboard`}
             confirmLabel="Confirm offboarding"
             keepLabel="Keep"
-            doneText={`Offboarded ${dialog.member.display_name}. They're off payroll and can still cash out.${approverOnChain ? " They are still an approver on chain: open Treasury and choose Update approvers." : ""}`}
+            doneText={`Offboarded ${dialog.member.display_name}. They're off payroll and can still cash out.${approverOnChain ? " They can still approve sealed claims: open Treasury and choose Update approvers." : ""}`}
             onDone={afterChange}
             onCancel={close}
           />
@@ -292,7 +301,7 @@ export function People() {
         title={dialog?.kind === "close" ? `Close ${dialog.member.display_name}'s account?` : "Close account"}
         description={
           dialog?.kind === "close"
-            ? `Removes ${dialog.member.display_name} from the token allowlist. Anything not cashed out stays locked.`
+            ? `${dialog.member.display_name} can no longer be paid or cash out. Anything left in their balance stays locked.`
             : undefined
         }
       >
@@ -301,7 +310,7 @@ export function People() {
             path={`/api/workspaces/${workspace.id}/members/${dialog.member.user_id}/close`}
             confirmLabel="Close account"
             keepLabel="Keep open"
-            doneText={`Closed ${dialog.member.display_name}'s account. It's off the token allowlist.`}
+            doneText={`Closed ${dialog.member.display_name}'s account.`}
             onDone={afterChange}
             onCancel={close}
           />
@@ -313,22 +322,9 @@ export function People() {
 
 /** One status per person: membership first, then wallet registration (auditors need no wallet). */
 function MemberStatus({ member: m }: { member: Member }) {
-  if (m.status !== "active")
-    return (
-      <>
-        <StatusPill status={m.status} />
-        {m.onchain_status === "removed" && <div className="mt-1 text-xs text-ink-faint">Off allowlist</div>}
-      </>
-    );
+  if (m.status !== "active") return <StatusPill status={m.status} />;
   if (needsApproval(m)) return <StatusPill status="needs_approval" />;
-  if (settingUp(m))
-    return (
-      <>
-        <StatusPill status="pending" />
-        <div className="mt-1 text-xs text-ink-faint">Setting up their wallet</div>
-      </>
-    );
-  if (m.role !== "auditor" && m.onchain_status !== "registered") return <StatusPill status={m.onchain_status} />;
+  if (m.role !== "auditor" && m.onchain_status !== "registered") return <StatusPill status={m.onchain_status === "removed" ? "removed" : "setting_up"} />;
   return <StatusPill status="active" />;
 }
 
@@ -343,16 +339,19 @@ function useCopied() {
   return { copied, copy: (text: string) => void navigator.clipboard.writeText(text).then(() => setCopied(true)) };
 }
 
-function CopyAddress({ address }: { address: string }) {
+/** A quiet copy button for the wallet address: it appears with the row's hover or keyboard focus, and always where there is no hover. */
+function CopyAddress({ name, address }: { name: string; address: string }) {
   const { copied, copy } = useCopied();
+  const Icon = copied ? Check : Copy;
   return (
     <button
       type="button"
-      title={address}
+      title={copied ? "Copied" : "Copy wallet address"}
+      aria-label={copied ? "Copied" : `Copy ${name}'s wallet address`}
       onClick={() => copy(address)}
-      className="hidden text-xs whitespace-nowrap text-ink-faint tabular-nums hover:text-ink sm:block"
+      className={`relative hidden size-6 shrink-0 place-items-center rounded-full text-ink-faint transition-opacity duration-[120ms] before:absolute before:-inset-2 before:content-[''] hover:bg-veil hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 sm:grid [@media(hover:none)]:opacity-100 ${copied ? "" : "opacity-0"}`}
     >
-      {copied ? "Copied" : <><span className="sr-only">Copy address </span>{shortAddr(address)}</>}
+      <Icon className="size-3.5" aria-hidden />
     </button>
   );
 }
@@ -363,8 +362,8 @@ const shownLink = (url: string) => url.replace(/#k=.*/, "#k=…");
 function CopyLink({ url }: { url: string }) {
   const { copied, copy } = useCopied();
   return (
-    <span className="flex min-w-0 items-center gap-3">
-      <a className="min-w-0 truncate text-ink underline decoration-ink/25 underline-offset-[3px]" href={url}>{shownLink(url)}</a>
+    <span className="flex shrink-0 items-center gap-3">
+      <a className="text-[13px] whitespace-nowrap text-ink-soft underline decoration-ink/25 underline-offset-[3px] hover:text-ink" href={url}>Open link</a>
       <Button type="button" variant="quiet" size="sm" className="shrink-0" onClick={() => copy(url)}>
         {copied ? "Copied" : "Copy"}
       </Button>
@@ -408,7 +407,7 @@ function InviteForm({
             <a className="text-ink underline decoration-ink/25 underline-offset-[3px]" href={created.url}>{shownLink(created.url)}</a>
           </div>
           <p className="mt-2 text-[13px] text-ink-soft">
-            {created.role === "auditor" ? "It carries the key that reads every amount, so send it privately." : "Send it to them. Once they join, approve their wallet here."}
+            {created.role === "auditor" ? "Anyone with this link can read every amount, so send it privately." : "Send it to them. Once they join, approve their wallet here."}
           </p>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
@@ -430,7 +429,7 @@ function InviteForm({
           {isOwner && <option value="auditor">Auditor</option>}
         </Select>
       </Field>
-      {role === "auditor" && auditorKeyMissing && <Notice>The auditor key is not in this browser, so this link will not carry it.</Notice>}
+      {role === "auditor" && auditorKeyMissing && <Notice>This browser doesn't have the auditor key, so this link won't let them read amounts.</Notice>}
       {a.error && <Notice tone="error">{a.error}</Notice>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="quiet" onClick={onClose} disabled={a.busy}>Cancel</Button>

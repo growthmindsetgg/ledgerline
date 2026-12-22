@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { formatAmount } from "@ledgerline/core";
-import { CategoryBar, StackedBars, monthShort } from "../components/charts";
+import { CategoryBar, StackedBars } from "../components/charts";
 import {
   Amount,
   Button,
@@ -117,9 +117,9 @@ export function Reports() {
             <StatSkeleton />
             <StatSkeleton />
           </div>
-          <div className="mt-4 grid grid-cols-1 gap-4 sm:mt-6 sm:gap-6 lg:grid-cols-12">
-            <span className="skeleton block h-[280px] rounded-[14px] lg:col-span-8" aria-hidden />
-            <span className="skeleton block h-[280px] rounded-[14px] lg:col-span-4" aria-hidden />
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:mt-6 sm:gap-6 xl:grid-cols-12">
+            <span className="skeleton block h-[280px] rounded-[14px] xl:col-span-8" aria-hidden />
+            <span className="skeleton block h-[280px] rounded-[14px] xl:col-span-4" aria-hidden />
           </div>
         </div>
       ) : s ? (
@@ -127,14 +127,14 @@ export function Reports() {
           <section aria-labelledby="month-title">
             <h2 id="month-title" className="sr-only">{monthLabel(s.month, true)}</h2>
             <dl className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-4">
-              <Stat label="Payroll paid" units={s.payrollPaid} meta={`${s.payrollPeople} ${s.payrollPeople === 1 ? "person" : "people"}, ${monthLabel(s.month, true)}`} />
-              <Stat label="Expenses reimbursed" units={s.expensesPaid} meta={monthLabel(s.month, true)} />
-              <Stat label="Expenses waiting" units={s.expensesPending} meta={`${s.expensesPendingCount} to review`} />
-              <Stat label="Subscriptions per month" units={s.subscriptionsMonthly} meta={`${s.subscriptionsActive} active`} />
+              <Stat label="Payroll paid" units={s.payrollPaid} meta={s.payrollPeople > 0 ? `${s.payrollPeople} ${s.payrollPeople === 1 ? "person" : "people"}` : undefined} />
+              <Stat label="Expenses reimbursed" units={s.expensesPaid} />
+              <Stat label="Expenses waiting" units={s.expensesPending} meta={s.expensesPendingCount > 0 ? `${s.expensesPendingCount} to review` : undefined} />
+              <Stat label="Subscriptions per month" units={s.subscriptionsMonthly} meta={s.subscriptionsActive > 0 ? `${s.subscriptionsActive} active` : undefined} />
             </dl>
           </section>
-          <div className="mt-4 grid grid-cols-1 gap-4 sm:mt-6 sm:gap-6 lg:grid-cols-12">
-            <section className="surface min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 lg:col-span-8" aria-labelledby="trend-title">
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:mt-6 sm:gap-6 xl:grid-cols-12">
+            <section className="surface min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-8" aria-labelledby="trend-title">
               <PanelTitle id="trend-title" title="Last six months" />
               <div className="mt-4">
                 <StackedBars
@@ -144,13 +144,12 @@ export function Reports() {
                     { key: "expenses", label: "Expenses", color: "series-2" },
                   ]}
                   values={[s.trend.map((t) => BigInt(t.payroll)), s.trend.map((t) => BigInt(t.expenses))]}
-                  rangeLabel={s.trend.length ? `${monthShort(s.trend[0]!.month, true)} to ${monthShort(s.trend[s.trend.length - 1]!.month, true)}` : undefined}
                   empty={<p className="max-w-[40ch] text-sm text-ink-soft">Your payroll and expenses appear here, month by month, after the first payment.</p>}
                 />
               </div>
             </section>
-            <section className="surface min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 lg:col-span-4" aria-labelledby="cat-title">
-              <PanelTitle id="cat-title" title="Reimbursed by category" aside={<span className="text-xs text-ink-faint">{monthLabel(s.month, true)}</span>} />
+            <section className="surface min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-4" aria-labelledby="cat-title">
+              <PanelTitle id="cat-title" title="Reimbursed by category" />
               <div className="mt-4">
                 <CategoryBar compact data={s.expensesByCategory} empty={<p className="text-sm text-ink-soft">Nothing reimbursed in {monthLabel(s.month, true)}.</p>} />
               </div>
@@ -207,7 +206,7 @@ function Subscriptions() {
       <PanelTitle
         id="subs-title"
         title="Subscriptions"
-        help="Tracked here for budgeting and renewals. Vendors are paid outside Ledgerline."
+        help="A list to help you budget. Ledgerline doesn't pay these for you."
         aside={subs && subs.length > 0 ? addButton : undefined}
       />
       <div className="mt-2">
@@ -244,9 +243,8 @@ function Subscriptions() {
                           <Initials name={s.vendor} square />
                           <span className="min-w-0">
                             <span className="block font-medium">{s.vendor}</span>
-                            <span className="block text-xs text-ink-faint">
-                              {s.owner_name ?? <span className="capitalize">{s.cycle}</span>}
-                              <span className="tabular-nums sm:hidden">, renews {fmtDate(s.next_renewal)}</span>
+                            <span className="block text-xs text-ink-faint sm:hidden">
+                              <span className="capitalize">{s.cycle}</span>, renews <span className="tabular-nums">{fmtDate(s.next_renewal)}</span>
                             </span>
                           </span>
                         </span>

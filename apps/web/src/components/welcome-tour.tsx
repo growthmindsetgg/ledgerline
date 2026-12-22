@@ -35,23 +35,15 @@ interface Card {
 
 const PRIVACY: Card = {
   title: "What's private, and what isn't",
-  lede: "Stellar is a public network. The amounts are sealed.",
+  lede: "Payments run on a public network, but amounts stay hidden.",
   points: [
-    { icon: LockKeyhole, text: <><b>Sealed:</b> payment amounts and private balances. On chain they're encrypted.</> },
-    {
-      icon: Eye,
-      text: (
-        <>
-          <b>Public:</b> who paid whom, and when. Amounts moved into or out of a private balance (deposits and withdrawals) are public too.
-        </>
-      ),
-    },
+    { icon: LockKeyhole, text: <><b>Private:</b> payment amounts and balances.</> },
+    { icon: Eye, text: <><b>Public:</b> who paid whom and when, and any money you add, cash out or invest.</> },
     {
       icon: KeyRound,
       text: (
         <>
-          <b>Who can read amounts:</b> the sender and the recipient, the company's auditor with its key, and the Ledgerline server, which keeps salaries and
-          claims encrypted with its own key. Neither the auditor nor the server can move treasury money.
+          <b>Who can read amounts:</b> the sender, the recipient, the auditor and the Ledgerline server. The auditor and the server can't move treasury money.
         </>
       ),
     },
@@ -65,17 +57,16 @@ function cardsFor(role: string, company: string): Card[] {
         title: `Welcome to ${company}`,
         lede: "Your pay, your claims and your money, in one place.",
         points: [
-          { icon: Banknote, text: <>Pay lands in your private balance. Your <b>Overview</b> shows each pay period and when it arrived.</> },
-          { icon: Send, text: <>Choose <b>Withdraw</b> to move money to a public Stellar address; that amount becomes public. Sending to a teammate stays private.</> },
+          { icon: Banknote, text: <>Your pay lands in your private balance. <b>Overview</b> shows each payment.</> },
+          { icon: Send, text: <>Choose <b>Withdraw</b> to cash out; that amount becomes public. Sending to a teammate stays private.</> },
         ],
       },
       {
         title: "How claims work",
-        lede: "Upload, check, submit. The rules do the rest.",
+        lede: "Upload, check, submit.",
         points: [
-          { icon: ReceiptText, text: <>Choose <b>Upload invoice</b>. Ledgerline reads the vendor, amount and date; you check them before you submit.</> },
-          { icon: FileCheck2, text: <>Claims within budget are approved automatically. A manager checks the ones that look wrong.</> },
-          { icon: Wallet, text: <>Approved claims are paid to the wallet the owner approved.</> },
+          { icon: ReceiptText, text: <>Choose <b>Upload invoice</b>, check the details Ledgerline reads from it, then submit.</> },
+          { icon: FileCheck2, text: <>Claims within budget are paid automatically. A manager checks the rest.</> },
         ],
       },
       PRIVACY,
@@ -86,9 +77,9 @@ function cardsFor(role: string, company: string): Card[] {
         title: `Welcome to ${company}`,
         lede: "You help run payroll and expenses. The owner holds the treasury.",
         points: [
-          { icon: ReceiptText, text: <>On <b>Expenses</b>, review the claims that need a person, and approve or reject them.</> },
-          { icon: Send, text: <>On <b>Payroll</b>, prepare pay runs. The payroll operator pays them within its allowance, or the owner pays from the treasury.</> },
-          { icon: Users, text: <>On <b>Team</b>, invite employees. <b>Reports</b> and <b>Audit</b> show totals and every event.</> },
+          { icon: ReceiptText, text: <>On <b>Expenses</b>, approve or reject the claims that need a person.</> },
+          { icon: Send, text: <>On <b>Payroll</b>, prepare pay runs. The owner or the payroll operator pays them.</> },
+          { icon: Users, text: <>On <b>Team</b>, invite employees. <b>Reports</b> shows the totals.</> },
         ],
       },
       {
@@ -96,7 +87,7 @@ function cardsFor(role: string, company: string): Card[] {
         lede: "You're paid the same way as everyone else.",
         points: [
           { icon: Wallet, text: <>Pay and reimbursements land in your private balance, under <b>My wallet</b>.</> },
-          { icon: Send, text: <>Choose <b>Withdraw</b> to move money to a public address. That amount becomes public.</> },
+          { icon: Send, text: <>Choose <b>Withdraw</b> to cash out. That amount becomes public.</> },
         ],
       },
       PRIVACY,
@@ -105,21 +96,21 @@ function cardsFor(role: string, company: string): Card[] {
     return [
       {
         title: `Welcome to ${company}`,
-        lede: "You have a read-only view of the books.",
+        lede: "You can see everything and change nothing.",
         points: [
-          { icon: Eye, text: <>Open <b>Reports</b> for totals, and <b>Audit</b> for every event in order, with its chain record.</> },
-          { icon: KeyRound, text: <>Your auditor key lives in this browser. It decrypts amounts and can't move money.</> },
+          { icon: Eye, text: <><b>Reports</b> shows the totals. <b>Audit</b> lists everything that happened.</> },
+          { icon: KeyRound, text: <>Your auditor key is saved in this browser. It can read amounts, not move money.</> },
         ],
       },
       {
-        title: "Check the books against the chain",
-        lede: "Every payment, matched to its record.",
+        title: "Check every payment",
+        lede: "Compare what was paid with the company's records.",
         points: [
           {
             icon: FileCheck2,
-            text: <>On <b>Audit</b>, choose <b>Decrypt with auditor key</b>: each payment on chain is decrypted here and matched to its payroll or expense record.</>,
+            text: <>On <b>Audit</b>, choose <b>Decrypt with auditor key</b> to match each payment to its pay or claim record.</>,
           },
-          { icon: ShieldCheck, text: <>The line under the title shows whether the log's hash chain is intact, so an edited history would show.</> },
+          { icon: ShieldCheck, text: <>The <b>Tamper check</b> shows whether anyone changed a past entry.</> },
         ],
       },
       PRIVACY,
@@ -127,20 +118,20 @@ function cardsFor(role: string, company: string): Card[] {
   return [
     {
       title: `Welcome to ${company}`,
-      lede: "Pay your team and reimburse expenses in test USDC on Stellar, with every amount sealed.",
+      lede: "Pay your team and their expenses in test dollars, with every amount private.",
       points: [
-        { icon: Users, text: <>On <b>Team</b>, invite people with a link, then approve each person's wallet.</> },
-        { icon: Wallet, text: <>On <b>Treasury</b>, add test funds and give the payment operators an allowance.</> },
-        { icon: Send, text: <>On <b>Payroll</b>, prepare a pay run and send it. Claims on <b>Expenses</b> check themselves against your limits.</> },
+        { icon: Users, text: <>On <b>Team</b>, invite people and approve each person's wallet.</> },
+        { icon: Wallet, text: <>On <b>Treasury</b>, add test funds and set some aside for automatic payments.</> },
+        { icon: Send, text: <>On <b>Payroll</b>, prepare a pay run and send it.</> },
       ],
     },
     {
       title: "How money moves",
-      lede: "Your treasury pays. Operators only spend what you allow.",
+      lede: "Straight from your treasury to each person.",
       points: [
-        { icon: Banknote, text: <>Pay and approved claims go from the treasury to each person's private balance, as private transfers you can follow on chain.</> },
-        { icon: Sparkles, text: <>The payroll and expense operators pay by themselves, but only up to the allowance you grant; the token enforces the cap.</> },
-        { icon: ShieldCheck, text: <>Nobody can be paid until you approve their exact wallet address on Team.</> },
+        { icon: ReceiptText, text: <>Claims within your limits are paid automatically. The rest wait for you on <b>Expenses</b>.</> },
+        { icon: Sparkles, text: <>The payroll and expense operators pay for you, but only from the money you set aside.</> },
+        { icon: ShieldCheck, text: <>Nobody can be paid until you approve their wallet on <b>Team</b>.</> },
       ],
     },
     PRIVACY,
@@ -225,10 +216,10 @@ export function WelcomeTour() {
       {promptable ? (
         <aside aria-label="Quick tour" className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[12px] border border-rule bg-card py-2 pr-2 pl-4 text-sm">
           <p className="min-w-0 flex-1 text-ink-soft">
-            <span className="font-medium text-ink">New here?</span> {cards.length} short cards explain your view and what stays private.
+            <span className="font-medium text-ink">New here?</span> Take a one-minute tour.
           </p>
           <div className="flex items-center gap-1">
-            <Button variant="quiet" size="sm" onClick={show}>Take the tour</Button>
+            <Button variant="quiet" size="sm" onClick={show}>Start the tour</Button>
             <button
               type="button"
               onClick={markSeen}
@@ -273,18 +264,17 @@ export function WelcomeTour() {
             </li>
           ))}
         </ul>
-        <p className="mt-5 text-xs text-ink-faint">
-          {i === 0 ? <>Stellar testnet: test funds only. </> : null}
-          More detail, in plain or technical words:{" "}
-          <Link
-            to={last ? "/docs#privacy" : "/docs"}
-            onClick={done}
-            className="font-medium text-ink-soft underline decoration-ink/30 underline-offset-[3px] hover:text-ink hover:decoration-ink"
-          >
-            How it works
-          </Link>
-          .
-        </p>
+        {last ? (
+          <p className="mt-5 text-[13px]">
+            <Link
+              to="/docs#privacy"
+              onClick={done}
+              className="font-medium text-ink-soft underline decoration-ink/30 underline-offset-[3px] hover:text-ink hover:decoration-ink"
+            >
+              How it works
+            </Link>
+          </p>
+        ) : null}
       </Sheet>
     </>
   );

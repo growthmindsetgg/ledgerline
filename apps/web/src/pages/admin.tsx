@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { Button, Card, Notice, PageHeader, PanelTitle, Section, rowHover, sentence, tableCls, tableWrap, td, th, useAction } from "../components/ui";
+import { Button, Card, Notice, PageHeader, Section, rowHover, sentence, tableCls, tableWrap, td, th, useAction } from "../components/ui";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 import { resetTour } from "../components/welcome-tour";
@@ -57,7 +57,7 @@ export function Admin() {
     <>
       <PageHeader
         title="Admin"
-        lede={`Testing tools for the owner of ${workspace.name}. Nothing here changes your payroll, claims or balances.`}
+        lede="Testing tools. Nothing here changes your payroll, claims or balances."
       />
       <InvoiceChecks wsId={workspace.id} />
       <SelfTest />
@@ -67,10 +67,10 @@ export function Admin() {
 }
 
 function InvoiceChecks({ wsId }: { wsId: string }) {
-  const [data, setData] = useState<{ ms: number; cases: CheckCase[] } | null>(null);
+  const [data, setData] = useState<{ cases: CheckCase[] } | null>(null);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("all");
   const [open, setOpen] = useState<string | null>(null);
-  const run = useAction(async () => setData(await api<{ ms: number; cases: CheckCase[] }>(`/api/workspaces/${wsId}/admin/invoice-check`, { method: "POST" })));
+  const run = useAction(async () => setData(await api<{ cases: CheckCase[] }>(`/api/workspaces/${wsId}/admin/invoice-check`, { method: "POST" })));
   const cases = data?.cases ?? [];
   const pass = cases.filter((k) => k.verdict === "PASS").length;
   const shown = cases.filter((k) => (filter === "all" ? true : filter === "gaps" ? k.verdict !== "PASS" : k.group === filter));
@@ -78,21 +78,14 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
   return (
     <Section
       title="Invoice checks"
-      help={
-        <>
-          28 specimen invoices, each marked SPECIMEN, go through the same receipt reader and expense rules as a real claim, with the default company limits. Every case
-          has the outcome a careful finance team would want. A gap means Ledgerline decided differently. This check runs with the AI off: PDFs are read from their own
-          text layer, photos read nothing and the employee types the fields.
-        </>
-      }
+      help="Made-up invoices go through the same checks as a real claim. A gap means Ledgerline decided differently from a careful finance team."
       aside={<Button variant={data ? "quiet" : "primary"} onClick={() => void run.run()} busy={run.busy}>{data ? "Run again" : "Run invoice checks"}</Button>}
     >
       {run.error && <div className="mb-3"><Notice tone="error">{run.error}</Notice></div>}
       {!data ? (
         <Card>
           <p className="max-w-2xl text-sm text-ink-soft">
-            Runs valid receipts, fakes, over-budget claims and edge cases (a duplicate, a hidden instruction, a refund, a blurred scan) through your expense checks. It is a
-            dry run: no claim is created and nobody is paid. Takes about a second.
+            See how real, fake and over-budget receipts would be decided.
           </p>
         </Card>
       ) : (
@@ -111,7 +104,6 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
                 </>
               )}
             </p>
-            <p className="text-sm text-ink-soft">Took {data.ms < 1000 ? `${data.ms} ms` : `${(data.ms / 1000).toFixed(1)} s`}</p>
           </div>
           <div role="group" aria-label="Show cases" className="mb-3 flex flex-wrap gap-1.5">
             {FILTERS.map((f) => (
@@ -160,10 +152,7 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
                             }}
                           >
                             <ChevronRight className={`mt-0.5 size-4 shrink-0 text-ink-faint transition-transform duration-150 ${isOpen ? "rotate-90" : ""}`} aria-hidden />
-                            <span>
-                              <span className="block font-medium text-ink">{k.title}</span>
-                              <span className="block text-xs text-ink-faint">{k.id}</span>
-                            </span>
+                            <span className="font-medium text-ink">{k.title}</span>
                           </button>
                         </td>
                         <td className={`${td} hidden text-ink-soft md:table-cell`}>{GROUP[k.group]}</td>
@@ -191,6 +180,7 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
                                 {k.misses.length > 0 && (
                                   <Notice tone="error">{k.misses.map(plainMiss).join(". ")}.</Notice>
                                 )}
+                                <p className="text-xs text-ink-faint">Case {k.id}</p>
                               </div>
                               {k.text && (
                                 <pre className="specimen w-fit max-w-full min-w-0 overflow-x-auto rounded-xl border border-rule bg-card p-4 font-mono text-[11px] leading-[18px] text-ink-soft">
@@ -215,10 +205,7 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
 
 function SelfTest() {
   return (
-    <Section
-      title="Testnet self-test"
-      help={<>Makes a throwaway company with fresh keys, so it never touches yours. The faucet and the auditor-key registration are the only server calls. </>}
-    >
+    <Section title="Testnet self-test">
       <LiveTest cta="Run self-test" />
     </Section>
   );
@@ -229,11 +216,7 @@ function Walkthroughs() {
   return (
     <Section title="Walkthroughs">
       <Card>
-        <PanelTitle title="Show the guides again" />
-        <p className="mt-1 max-w-2xl text-sm text-ink-soft">
-          The welcome tour explains what each view does and how privacy works. The guided demo walks through a full payroll and expense run, playing owner and employee.
-        </p>
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button
             variant="quiet"
             onClick={() => {
