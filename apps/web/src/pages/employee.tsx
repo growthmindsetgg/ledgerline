@@ -96,11 +96,11 @@ export function EmployeeHome() {
   const latest = slips?.[0];
   const paidTotal = (slips ?? []).filter((p) => p.status === "paid").reduce((a, p) => a + BigInt(p.amount), 0n);
   const pending = (claims.data ?? []).filter((c) => PENDING.includes(c.status));
-  const history: { key: string; kind: string; title: string; date: string; amount: string; status: string; tx: string | null }[] = [
+  const history: { key: string; kind: string; title: string; date: string; amount: string; status: string; tx: string | null; reason?: string | null }[] = [
     ...(slips ?? []).map((p) => ({ key: `p-${p.id}`, kind: "Pay", title: p.period_label, date: p.created_at, amount: p.amount, status: p.status, tx: p.tx_hash })),
     ...(claims.data ?? [])
       .filter((c) => c.status === "paid" || c.status === "rejected")
-      .map((c) => ({ key: `c-${c.id}`, kind: "Reimbursement", title: c.vendor, date: c.created_at ?? c.expense_date, amount: c.amount, status: c.status, tx: c.tx_hash })),
+      .map((c) => ({ key: `c-${c.id}`, kind: "Reimbursement", title: c.vendor, date: c.created_at ?? c.expense_date, amount: c.amount, status: c.status, tx: c.tx_hash, reason: c.status === "rejected" ? c.decision_reason : null })),
   ]
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
     .slice(0, 8);
@@ -224,6 +224,7 @@ export function EmployeeHome() {
                         </>
                       ) : null}
                     </span>
+                    {h.status === "rejected" && <span className="mt-0.5 block text-[13px] leading-snug text-alert">{h.reason ? `Rejected: ${h.reason}` : "Rejected. Ask your manager why."}</span>}
                   </span>
                   <span className="flex shrink-0 flex-col items-end gap-1">
                     <span className={`font-medium tabular-nums ${h.status === "rejected" ? "text-ink-soft line-through decoration-ink-faint" : ""}`}>

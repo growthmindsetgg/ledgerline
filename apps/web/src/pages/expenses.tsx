@@ -663,7 +663,15 @@ function ExpenseRow({
                 {showEmployee ? e.employee_name : <span className="capitalize">{e.category}</span>}
                 <span className="tabular-nums sm:hidden">, {fmtDate(e.expense_date)}</span>
               </span>
-              {reason && <span className={`block max-w-[16rem] truncate text-xs sm:max-w-[22rem] ${e.status === "rejected" ? "text-alert" : "text-ink-soft"}`} title={reason}>{reason}</span>}
+              {reason &&
+                (e.status === "rejected" ? (
+                  // In full: this is the answer the person who claimed it is looking for.
+                  <span className="mt-0.5 block max-w-[34rem] text-[13px] leading-snug text-alert">
+                    Rejected{e.decided_by_name ? ` by ${e.decided_by_name}` : ""}: {reason}
+                  </span>
+                ) : (
+                  <span className="block max-w-[16rem] truncate text-xs text-ink-soft sm:max-w-[22rem]" title={reason}>{reason}</span>
+                ))}
             </span>
           </span>
         </td>
