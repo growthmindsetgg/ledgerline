@@ -7,6 +7,7 @@
  */
 import { Keypair } from "@stellar/stellar-sdk";
 import { TESTNET, secretSigner, sep53Payload, type Signer } from "@ledgerline/core";
+import { forgetKeys } from "./key-vault";
 import { walletSignMessage, walletSigner } from "./wallets";
 
 export interface DemoIdentity {
@@ -57,6 +58,7 @@ export function identitySigner(id: Identity): Signer {
 export function removeIdentity(publicKey: string): void {
   localStorage.setItem(KEY, JSON.stringify(listIdentities().filter((i) => i.publicKey !== publicKey)));
   if (activeKey() === publicKey) localStorage.removeItem(ACTIVE);
+  forgetKeys(publicKey);
 }
 
 export const activeKey = () => localStorage.getItem(ACTIVE);

@@ -6,6 +6,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ConfidentialWallet, LocalStorageStore, confidentialKeysFromRoot, signerRootMessage, type Deployments, type KeyPair, type WorkspaceContracts } from "@ledgerline/core";
 import { api, ApiError, setSessionToken } from "./api";
+import { forgetKeys, recallKeys, rememberKeys } from "./key-vault";
 import { sameData, useLivePulse } from "./live";
 import { activeKey, identitySigner, listIdentities, loadToken, saveToken, setActiveKey, signMessage, signMessageRaw, type Identity } from "./identity";
 import { browserProvers } from "./prover";
@@ -105,12 +106,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const workspaceRef = useRef<WorkspaceInfo | null>(null);
   workspaceRef.current = workspace;
 
-  // Confidential keys of wallet users, per account and token: memory only, never stored.
+  // Confidential keys of wallet users, per account and token. Kept for this tab across a reload (key-vault.ts).
   const walletKeys = useRef(new Map<string, KeyPair>());
   const [unlocked, setUnlocked] = useState(0);
 
-  /** Open a loaded workspace. */
+  /** Open a loaded workspace, with the keys this tab already has for it, so nothing asks for them again. */
   const showWorkspace = useCallback(async (id: Identity, info: WorkspaceInfo) => {
+    const name = `${id.publicKey}:${info.contracts.token}`;
+    if (id.kind === "wallet" && !walletKeys.current.has(name)) {
+      const keys = await recallKeys(id.publicKey, info.contracts.token);
+      if (keys) walletKeys.current.set(name, keys);
+    }
     if (identityRef.current?.publicKey !== id.publicKey) return; // switched person meanwhile
     localStorage.setItem(WS_KEY(id.publicKey), info.id);
     workspaceRef.current = info;
@@ -166,6 +172,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       identityRef.current = id;
       setIdentity(id);
       if (!id) {
+        // Signed out: nothing of theirs stays unlocked in this tab.
+        walletKeys.current.clear();
+        forgetKeys();
         return [];
       }
       let ms: Membership[];
@@ -277,6 +286,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     if (identityRef.current?.publicKey !== id.publicKey || workspaceRef.current?.id !== ws.id) return;
     walletKeys.current.set(`${id.publicKey}:${token}`, keys);
+    await rememberKeys(id.publicKey, token, keys);
     setUnlocked((n) => n + 1);
   }, []);
 

@@ -743,7 +743,8 @@ function Updates({ workspaceId }: { workspaceId: string }) {
  * page that uses their confidential balance. Auditors only use the auditor key.
  *
  * The keys are derived from a signature over a message bound to the company's token, so it can
- * only be asked once the token exists, and they live in memory only, so a reload asks again.
+ * only be asked once the token exists. They are kept for this tab across a reload (lib/key-vault.ts),
+ * so this shows once per company and tab, not on every refresh.
  * Right after Create a company (the run carried on to /setup, also after reloading that page) the
  * owner has already started setup, so the wallet is asked straight away. Everywhere else, and when
  * that request is declined, the button asks.
@@ -769,15 +770,15 @@ function WalletGate({ children }: { children: React.ReactNode }) {
       <h1 className="flex items-center gap-1.5">
         Unlock your private balance
         <Info label="Why sign?">
-          Amounts on {workspace.name}'s token are encrypted. Your keys for it are derived from one message signature from your wallet, kept in memory on
-          this tab only, and never sent anywhere.
+          Amounts on {workspace.name}'s token are encrypted. Your keys for it are derived from one message signature from your wallet, kept encrypted in
+          this tab only, and never sent anywhere. Moving money still needs your wallet each time.
           {registered ? "" : " This first time your wallet is asked twice, to check it signs consistently before the keys are registered on chain."}
         </Info>
       </h1>
       <p className="mt-1 text-sm text-ink-soft">
         {registered
-          ? "Approve one message in your wallet. Your keys for this company come from that signature and stay only in this tab, so it is asked again after a reload."
-          : "Approve the same message twice in your wallet. Your keys for this company come from that signature, and the second one checks that your wallet signs it the same way every time."}
+          ? "Approve one message in your wallet. You won't be asked again in this tab until you sign out."
+          : "Approve the same message twice in your wallet. The second one checks that it signs the same way every time."}
       </p>
       <Button className="mt-6 min-h-11" busy={unlock.busy} onClick={() => unlock.run()}>Sign with your wallet</Button>
       {unlock.error && <div className="mt-4"><Notice tone="error">{unlock.error}</Notice></div>}
