@@ -31,6 +31,19 @@ export const noteSent = (db: DB, table: PaymentTable, id: string, by: Payer = "o
   if (r.changes === 0) throw new HTTPException(409, { message: "another payment of this is already under way. Nothing was sent." });
 };
 
+/** A payment the owner's browser reports: it must be on chain, from the owner, and not already count for something else. */
+export async function checkOwnerPayment(db: DB, wsId: string, hash: string, id: string): Promise<void> {
+  const ws = getWorkspace(db, wsId);
+  await verify(hash, ownerAddress(db, ws), ws.token_contract);
+  const other = db
+    .prepare(
+      `SELECT id FROM expenses WHERE workspace_id = ? AND tx_hash = ? AND id != ?
+       UNION ALL SELECT i.id FROM payroll_items i JOIN payroll_runs r ON r.id = i.run_id WHERE r.workspace_id = ? AND i.tx_hash = ? AND i.id != ?`,
+    )
+    .get(wsId, hash, id, wsId, hash, id);
+  if (other) throw new HTTPException(409, { message: "that transaction already paid something else" });
+}
+
 /**
  * What the last attempt at this payment came to. Returns it if it landed, null if it is safe to pay (never
  * sent, refused, or expired unseen). Throws 409 while it could still land, or when the chain's history can't say.

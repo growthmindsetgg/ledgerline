@@ -830,3 +830,24 @@ test("access: an invite code never shows in the log, managers see only their own
   const both = await Promise.all([call(eve, `/invites/${employee}/accept`, {}), call(dan, `/invites/${employee}/accept`, {})]);
   assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
 });
+
+test("out: a payment that went through counts even if a restart marked it failed, and only once", async () => {
+  const c = await company(2);
+  const [ana, ben] = c.staff as [Person, Person];
+  await onPayroll(c, ana);
+  await onPayroll(c, ben);
+  const run = await newRun(c);
+  const [one, two] = run.items.map((i) => `/workspaces/${c.id}/payroll/runs/${run.id}/items/${i.id}`) as [string, string];
+  const status = (n: number) => (db.prepare("SELECT status FROM payroll_items WHERE id = ?").get(run.items[n]!.id) as { status: string }).status;
+  const tx = "ab".repeat(32);
+  assert.equal((await call(c.owner, `${one}/start`, {})).status, 200);
+  recoverInterruptedPayments(db);
+  assert.equal(status(0), "failed");
+  assert.notEqual((await call(c.owner, `${one}/result`, { tx })).status, 200, "not on chain");
+  assert.equal(status(0), "failed", "still payable");
+  treasury.add(tx);
+  assert.equal((await call(c.owner, `${one}/result`, { tx })).status, 200);
+  assert.equal(status(0), "paid");
+  assert.equal((await call(c.owner, `${two}/start`, {})).status, 200);
+  assert.equal((await call(c.owner, `${two}/result`, { tx })).status, 409, "one transaction pays one payslip");
+});

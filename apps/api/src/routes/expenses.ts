@@ -33,10 +33,10 @@ import { decAmount, decrypt, encAmount } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { CATEGORIES, extractReceipt, type Extraction } from "../extract.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
-import { landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
+import { checkOwnerPayment, landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
 import { sealedAccount, sealedChain, sealedClaim, type SealedClaimRow } from "../sealed-service.ts";
 import { background, body, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
-import { getWorkspace, operatorWallet, ownerAddress, publicKeyOf, verifyTx, type WorkspaceRow } from "../workspace-service.ts";
+import { getWorkspace, operatorWallet, ownerAddress, publicKeyOf, type WorkspaceRow } from "../workspace-service.ts";
 import { requireChainApproval, requireNoChainApproval } from "./sealed.ts";
 
 export const expenseRoutes = new Hono<AppEnv>();
@@ -442,7 +442,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/paid", requireUser, requireMemb
   if (!["approved", "failed"].includes(e.status) && !(e.status === "paying" && e.paid_via === "owner")) throw new HTTPException(409, { message: `expense is ${e.status}` });
   if (sealedClaim(db, e.id)) throw new HTTPException(409, { message: SEALED_NOT_DIRECT });
   const { tx: hash } = await body(c, z.object({ tx: z.string() }));
-  await verifyTx(hash, ownerAddress(db, ws), ws.token_contract);
+  await checkOwnerPayment(db, ws.id, hash, e.id);
   db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = 'owner', payment_error = NULL WHERE id = ?").run(hash, e.id);
   appendAudit(db, ws.id, actorOf(c), "expense.paid", e.id, { tx: hash, via: "owner" });
   notify(db, ws.id, [e.employee_user_id], "expense", "Your expense was reimbursed (confidential)", "/wallet");

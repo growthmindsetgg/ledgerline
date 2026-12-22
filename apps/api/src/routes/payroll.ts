@@ -22,8 +22,8 @@ import { withLock } from "../chain.ts";
 import { decAmount, encAmount } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { background, body, errMsg, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
-import { landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
-import { getWorkspace, operatorWallet, ownerAddress, verifyTx } from "../workspace-service.ts";
+import { checkOwnerPayment, landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
+import { getWorkspace, operatorWallet, ownerAddress } from "../workspace-service.ts";
 import { recordIfLanded } from "./expenses.ts";
 
 export const payrollRoutes = new Hono<AppEnv>();
@@ -272,10 +272,18 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/items/:item/result", requi
   const b = await body(c, z.object({ tx: z.string().optional(), error: z.string().max(300).optional() }));
   const item = db.prepare("SELECT * FROM payroll_items WHERE id = ? AND run_id = ?").get(c.req.param("item"), c.req.param("run")) as ItemRow | undefined;
   if (!item) throw new HTTPException(404, { message: "item not found" });
-  if (item.status !== "paying") throw new HTTPException(409, { message: `item is ${item.status}` });
+  // A restart marks a payment under way as failed. If it did go through, its transaction still counts; the payslip is
+  // held while that is checked, so nobody pays it again meanwhile.
+  const held = !!b.tx && db.prepare("UPDATE payroll_items SET status = 'paying', paying_since = ? WHERE id = ? AND status = 'failed'").run(now(), item.id).changes > 0;
+  if (item.status !== "paying" && !held) throw new HTTPException(409, { message: `item is ${item.status}` });
   if (b.tx) {
-    await verifyTx(b.tx, ownerAddress(db, ws), ws.token_contract);
-    db.prepare("UPDATE payroll_items SET status = 'paid', tx_hash = ? WHERE id = ?").run(b.tx, item.id);
+    try {
+      await checkOwnerPayment(db, ws.id, b.tx, item.id);
+    } catch (e) {
+      if (held) db.prepare("UPDATE payroll_items SET status = 'failed' WHERE id = ? AND status = 'paying'").run(item.id);
+      throw e;
+    }
+    db.prepare("UPDATE payroll_items SET status = 'paid', tx_hash = ?, error = NULL WHERE id = ?").run(b.tx, item.id);
     appendAudit(db, ws.id, actorOf(c), "payroll.item_paid", item.id, { run: item.run_id, to: item.recipient_address, tx: b.tx, method: "owner_signed" });
     notifyPaid(db, ws.id, item);
   } else {
