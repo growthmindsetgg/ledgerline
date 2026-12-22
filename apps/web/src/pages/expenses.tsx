@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { formatAmount, parseAmount, type ConfidentialWallet } from "@ledgerline/core";
 import { CategoryBar } from "../components/charts";
 import {
@@ -113,7 +113,8 @@ export function Expenses() {
   const { workspace, user } = useSession();
   const toast = useToast();
   const [claimOpen, setClaimOpen] = useState(false);
-  const [policyOpen, setPolicyOpen] = useState(false);
+  const [params] = useSearchParams();
+  const [policyOpen, setPolicyOpen] = useState(params.get("policy") === "1"); // "Edit limits" on Company opens it
   const [picked, setPicked] = useState<TabId | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [keptId, setKeptId] = useState<string | null>(null);

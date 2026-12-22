@@ -29,6 +29,7 @@ const Join = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.J
 const JoinWithCode = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.JoinWithCode })));
 const WalletSetup = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.WalletSetup })));
 const Welcome = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.Welcome })));
+const Company = lazy(() => import("./pages/company").then((m) => ({ default: m.Company })));
 const Payroll = lazy(() => import("./pages/payroll").then((m) => ({ default: m.Payroll })));
 const Proof = lazy(() => import("./pages/proof").then((m) => ({ default: m.Proof })));
 const People = lazy(() => import("./pages/people").then((m) => ({ default: m.People })));
@@ -50,6 +51,7 @@ const NAV: { to: string; label: string; roles: Role[] }[] = [
   { to: "/treasury", label: "Treasury", roles: ["owner"] },
   { to: "/payroll", label: "Payroll", roles: ["owner", "manager"] },
   { to: "/expenses", label: "Expenses", roles: ["owner", "manager", "employee", "auditor"] },
+  { to: "/company", label: "Company", roles: ["owner", "manager"] },
   { to: "/people", label: "Team", roles: ["owner", "manager", "employee", "auditor"] },
   { to: "/wallet", label: "My wallet", roles: ["manager", "employee"] },
   { to: "/invest", label: "Invest", roles: ["manager", "employee"] },
@@ -127,6 +129,7 @@ function WorkspaceRoutes() {
       <Route path="/treasury" element={<RoleRoute path="/treasury"><Treasury /></RoleRoute>} />
       <Route path="/payroll" element={<RoleRoute path="/payroll"><Payroll /></RoleRoute>} />
       <Route path="/expenses" element={<RoleRoute path="/expenses"><Expenses /></RoleRoute>} />
+      <Route path="/company" element={<RoleRoute path="/company"><Company /></RoleRoute>} />
       <Route path="/people" element={<RoleRoute path="/people"><People /></RoleRoute>} />
       <Route path="/wallet" element={<RoleRoute path="/wallet"><Wallet /></RoleRoute>} />
       <Route path="/invest" element={<RoleRoute path="/invest"><Invest /></RoleRoute>} />
@@ -183,7 +186,7 @@ type NavItem = (typeof NAV)[number];
 const GROUPS: { label: string | null; paths: string[] }[] = [
   { label: null, paths: ["/"] },
   { label: "Money", paths: ["/treasury", "/payroll", "/expenses", "/wallet", "/invest"] },
-  { label: "Company", paths: ["/people"] },
+  { label: "Company", paths: ["/company", "/people"] },
   { label: "Records", paths: ["/reports", "/audit"] },
   { label: "Testing", paths: ["/admin"] },
   { label: "Help", paths: ["/docs"] },
