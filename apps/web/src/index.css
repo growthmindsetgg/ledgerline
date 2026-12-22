@@ -1071,20 +1071,6 @@ input[inputmode="decimal"] {
     background-position: 0 16px;
   }
 
-  /* Sign-up steps: numbered keys on a recessed tray. */
-  .next-steps {
-    background-color: var(--color-well);
-    box-shadow: var(--well-shadow);
-  }
-  .step-num {
-    background-image: var(--tile-bg);
-    border: 1px solid var(--tile-border);
-    border-top-color: var(--tile-border-top);
-    border-bottom-color: var(--tile-border-bottom);
-    box-shadow: var(--lift-key);
-    color: var(--color-ink);
-  }
-
   /* The result strip on Admin: a plate lit along its top edge. */
   .admin-score {
     position: relative;

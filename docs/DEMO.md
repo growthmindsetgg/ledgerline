@@ -8,7 +8,7 @@ Proofs are made in the browser tab. A registration proof takes about 10 seconds 
 
 ## 1. Owner: create the company (2 min)
 
-1. Open **/demo** (on the landing page: **Try the demo**). Keep **Login as Company** selected, enter "Olivia" and choose **Create demo account**. This signs you in with a fresh testnet key. (With a Stellar wallet set to Testnet you can use **Sign in with a wallet** and **Connect** instead. Before you can pay anyone you approve up to six requests: a sign-in message, the company's deployment, the same unlock message twice, a tUSDC trustline and your registration. Joining someone else's company takes up to five.)
+1. Open **/demo** (on the landing page: **Try the demo**). Keep **Login as Company** selected, enter "Olivia" and choose **Create demo account**. This signs you in with a fresh testnet key. (With a Stellar wallet set to Testnet, choose **Sign in** at the bottom, enter your name and **Connect** instead. Before you can pay anyone you approve up to six requests: a sign-in message, the company's deployment, the same unlock message twice, a tUSDC trustline and your registration. Joining someone else's company takes up to five.)
 2. **Create company:** "Northwind Studio". Watch the steps:
    - Your account is funded.
    - The server prepares the company's agent and two operator keys.
@@ -16,12 +16,13 @@ Proofs are made in the browser tab. A registration proof takes about 10 seconds 
    - **Your browser deploys the company's confidential token and allowlist through the factory.**
    - If a step fails, choose **Try again from step …**: finished steps are kept, so the token is never deployed twice.
 3. **Your wallet is set up in the same run** (no extra click; with a real wallet, approve the same message twice first, to unlock your private balance): your account may hold test dollars (trustline), joins the company's approved list (allowlist), then gets its private balance with a proof made in this tab.
+4. The page then says **Northwind Studio is ready**. **Get test dollars** sends 5,000 tUSDC to your public balance; choose **Open Treasury** next.
 
 ## 2. Owner: fund the treasury (1 min)
 
 On **Treasury**:
 
-1. Choose **Add funds**. Request 5,000 tUSDC from the faucet. This is public.
+1. Choose **Add funds**. If you skipped **Get test dollars**, request 5,000 tUSDC from the faucet. This is public.
 2. In the same window, move 4,500 into your private balance. The amount you move in is public; the balance shows as a sealed strip and is decrypted only in this browser.
 3. Under **Operator allowances**, choose **Grant allowance** on the **expense operator** and grant 400 for 30 days. The balance drops by 400, because the allowance is escrowed by the token.
 
@@ -31,7 +32,7 @@ On **Team**:
 
 1. Choose **Add team member** and create an invite for "Ana Ruiz" (employee). Copy the link.
 2. Choose **Add another** and create one for "Priya" (auditor). The auditor link carries the auditor key after `#k=`; that part of a URL is never sent to the server.
-3. Open Ana's link (also listed under **Pending invites**). Olivia is already in the company, so the page asks for the invited person's name: keep or enter "Ana Ruiz", choose **Accept invite**. Ana's wallet now waits for the owner's approval, so nobody can slip another address in: open the account menu, switch to Olivia under **Business**, open **Team** and choose **Approve wallet** on Ana's row (the full address is shown to check). Switch back to Ana under **Employee** and run **Set up wallet**. Ana lands on her employee **Overview**: her balance, latest payslip, pending bill payments and history.
+3. Open Ana's link (also listed under **Pending invites**). Olivia is already in the company, so the page asks for the invited person's name: keep or enter "Ana Ruiz", choose **Accept invite**. Ana's wallet now waits for the owner's approval, so nobody can slip another address in: open the account menu, switch to Olivia under **Business**, open **Team** and choose **Approve wallet** on Ana's row (the full address is shown to check). Leave the pay empty for now. Switch back to Ana under **Employee**: her setup starts by itself (with a connected wallet, choose **Set up wallet**). Then choose **Skip to Overview**: her balance, latest payslip, pending bill payments and history.
 
 Someone joining on their own device chooses **Login as Employee** on the sign-in page instead, then pastes the invite link (or its code).
 

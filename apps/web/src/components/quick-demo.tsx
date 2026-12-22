@@ -153,8 +153,7 @@ export function QuickDemo() {
           <Notice tone="ok">{companyName ?? "Your test company"} is ready: 1,000 test dollars went into the treasury, Ana's first pay of 250 was sent privately, and 100 is set aside so approved expenses pay themselves.</Notice>
           <p className="text-[13px] leading-snug text-ink-soft">
             You'll be Olivia, the owner. Switch to Ana or Avery any time with <span className="font-medium text-ink">Acting as</span> in the sidebar to see the same
-            payment as the employee and the auditor. <Link to="/docs" className={linkCls}>How it works</Link> explains what you see, in plain or technical words; to
-            build a company step by step instead, create a person below with the guided demo on.
+            payment as the employee and the auditor. <Link to="/docs" className={linkCls}>How it works</Link> explains what you see.
           </p>
           <Button variant="quiet" className="w-full" busy={opening} onClick={() => void open()}>
             Open {companyName ?? "the test company"} as Olivia

@@ -57,7 +57,7 @@ const STEPS: {
     link: () => ({ to: "/treasury", go: "Open Treasury" }),
     body: () => (
       <>
-        Choose <b>Add funds</b>: request <b>5,000</b> tUSDC from the faucet (public), then move <b>4,500</b> into your private balance in the same window. Under{" "}
+        Choose <b>Add funds</b>: request <b>5,000</b> tUSDC from the faucet (skip this if you took them after setup), then move <b>4,500</b> into your private balance. Under{" "}
         <b>Operator allowances</b>, grant the <b>expense operator</b> <b>400</b> for 30 days; your private balance drops by 400 because the token sets it aside.
       </>
     ),
@@ -94,7 +94,7 @@ const STEPS: {
     body: (c) => (
       <>
         As the owner, on Team, choose <b>Approve wallet</b> on {poss(c.employee, "the employee's")} row, check the address and confirm with <b>Approve wallet</b>.
-        Only an approved address can be paid.
+        Only an approved address can be paid. Leave the pay empty; a later step sets it.
       </>
     ),
   },
@@ -105,8 +105,8 @@ const STEPS: {
     link: () => ({ to: "/setup", go: "Open wallet setup" }),
     body: (c) => (
       <>
-        As {nm(c.employee, "the employee")}, choose <b>Set up wallet</b> and keep this tab open while the proof is made. When it finishes you land on their
-        employee Overview.
+        As {nm(c.employee, "the employee")}, setup starts by itself (with a connected wallet, choose <b>Set up wallet</b>). Keep this tab open while the proof
+        is made, then choose <b>Skip to Overview</b>.
       </>
     ),
   },
@@ -120,7 +120,7 @@ const STEPS: {
       <>
         As {nm(c.employee, "the employee")}, copy the coffee receipt below. On the Overview, choose <b>Upload invoice</b> (or <b>New claim</b> on Expenses),{" "}
         <b>Paste receipt text instead</b>, paste it, choose <b>Read receipt</b> and <b>Submit claim</b>: the expense operator pays it from its allowance. Copy the
-        hotel folio and do the same and submit: it goes to review, because lodging needs a receipt file. A claim of 5,000 in equipment is rejected outright.
+        hotel folio and do the same: it goes to review, because lodging needs a receipt file. A claim of 5,000 in equipment is rejected outright.
       </>
     ),
   },
