@@ -14,7 +14,7 @@ export function Proof() {
   return (
     <Site>
       <div className="mx-auto max-w-[1200px] px-5 pt-12 pb-20 sm:px-6 lg:pt-16">
-        <h1 className="text-[clamp(2rem,4vw,2.75rem)] leading-[1.08] font-medium tracking-[-0.03em]">On-chain proof</h1>
+        <h1 className="text-[clamp(2rem,4vw,2.75rem)] leading-[1.08] font-medium tracking-[-0.03em]">Test runs on Stellar</h1>
         <p className="mt-3 max-w-[60ch] text-ink-soft">
           One end-to-end run of <code>pnpm judge</code> on Stellar testnet, 17 Dec 2026. <Ext href={DOCS.judgeRun}>Every hash from the run</Ext>
         </p>
@@ -97,7 +97,7 @@ export function Proof() {
         <Block title="Questions">
           <dl className="m-0 max-w-[70ch] divide-y divide-rule border-y border-rule text-[0.95rem]">
             <Qa q="Is any of this real money?">No. Stellar testnet and tUSDC, a test dollar we issue.</Qa>
-            <Qa q="Has it been audited?">No. It is a hackathon build, and the confidential token contracts are developer previews.</Qa>
+            <Qa q="Has it been audited?">No, and the confidential token contracts are developer previews.</Qa>
             <Qa q="How do I check it myself?">Press <a href="#watch-it-run" className={linkCls}>Run a live test</a> above, or clone the repository and run <code>pnpm judge</code>. It exits non-zero if any step fails or any expected refusal gets through.</Qa>
           </dl>
         </Block>

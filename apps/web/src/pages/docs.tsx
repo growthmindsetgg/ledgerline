@@ -744,7 +744,7 @@ function Testing() {
     <Section id="testing" title="Testing tools">
       <P>
         <Say
-          plain="Anyone can watch the whole money flow run on the proof page, without signing in. Company owners also get an Admin page with the invoice checks."
+          plain="Anyone can watch the whole money flow run on the test runs page, without signing in. Company owners also get an Admin page with the invoice checks."
           tech="The live test runs on /proof for anyone and on /admin for owners; the invoice checks are owner-only (requireMember('owner')). Neither changes a company's payroll, claims or balances. The test-dollar faucet is limited per network (30 calls an hour, stored as a keyed hash of the IP)."
         />
       </P>
@@ -771,7 +771,7 @@ function Testing() {
       <p className="text-sm text-ink-soft">
         The on-chain record of one full run is on the{" "}
         <Link to="/proof" className="font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink">
-          proof page
+          test runs page
         </Link>
         .
       </p>

@@ -26,10 +26,6 @@ export function Site({ children }: { children: ReactNode }) {
               <span className="sm:hidden">Docs</span>
               <span className="hidden sm:inline">How it works</span>
             </Link>
-            <Link to="/proof" className="inline-flex min-h-11 items-center rounded-lg px-2 text-sm whitespace-nowrap text-ink-soft hover:text-ink sm:px-3">
-              <span className="sm:hidden">Proof</span>
-              <span className="hidden sm:inline">On-chain proof</span>
-            </Link>
             <ThemeToggle />
             <Link to="/start" className={`${btnSecondary} min-h-10! px-4! text-sm!`}>Sign in</Link>
           </nav>
@@ -40,7 +36,7 @@ export function Site({ children }: { children: ReactNode }) {
       </main>
       <footer className="border-t border-rule text-sm text-ink-soft">
         <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-x-6 gap-y-2 px-5 py-6 sm:px-6">
-          <p>Built for Stellar Hacks: Full Orbit. Testnet only, not audited.</p>
+          <p>Ledgerline</p>
           <nav aria-label="Project" className="flex gap-5">
             <Ext href={REPO} className="inline-flex min-h-11 items-center hover:text-ink">GitHub</Ext>
             <Link to="/docs" className="inline-flex min-h-11 items-center hover:text-ink">Docs</Link>

@@ -22,7 +22,6 @@ export function Landing() {
               <Link to="/demo" className={btnPrimary}>Try the demo</Link>
               <Link to="/start" className={btnSecondary}>Sign in with a wallet</Link>
             </div>
-            <p className="mt-3 text-sm text-ink-faint">The demo needs no wallet. It runs on Stellar testnet, with test dollars and proofs made in your browser.</p>
           </div>
           <TwoViews sheen />
         </div>

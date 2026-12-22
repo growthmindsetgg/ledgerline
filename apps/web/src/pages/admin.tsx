@@ -218,7 +218,7 @@ function SelfTest() {
   return (
     <Section
       title="Testnet self-test"
-      help={<>Makes a throwaway company with fresh keys, so it never touches yours. The faucet and the auditor-key registration are the only server calls. Anyone can run the same test from the public On-chain proof page.</>}
+      help={<>Makes a throwaway company with fresh keys, so it never touches yours. The faucet and the auditor-key registration are the only server calls. </>}
     >
       <LiveTest cta="Run self-test" />
     </Section>
