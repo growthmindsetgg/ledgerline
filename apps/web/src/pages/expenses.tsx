@@ -598,20 +598,22 @@ function ExpenseRow({
     await onDone();
   });
   const payDirect = useAction(async () => {
-    // The operator's last attempt may have landed with its answer lost: then the claim is paid already.
-    const now = await api<{ status: string }>(`${base}/check-payment`, { method: "POST" });
-    if (now.status === "paid") {
-      toast({ text: `${e.vendor} had already been paid by the expense operator. It's marked paid now.` });
-      return onDone();
-    }
     const members = await api<{ user_id: string; stellar_address: string | null }[]>(`/api/workspaces/${workspace!.id}/members`);
     // Pay the address fixed when the claim was submitted; older claims fall back to the member's wallet.
     const to = e.payee_address ?? members.find((m) => m.user_id === e.employee_user_id)?.stellar_address;
     if (!to) throw new Error(`${e.employee_name} is no longer a member with a wallet here, so the treasury can't pay this claim. Reject it, or pay them outside Ledgerline.`);
+    // Claims it, so nothing else pays it meanwhile. An earlier payment may have landed with its answer lost: then it is paid already.
+    const now = await api<{ status: string }>(`${base}/direct`, { method: "POST" });
+    if (now.status === "paid") {
+      toast({ text: `${e.vendor} had already been paid. It's marked paid now.` });
+      return onDone();
+    }
     let tx: string;
     try {
-      tx = await wallet!.pay(to, BigInt(e.amount));
+      tx = await wallet!.pay(to, BigInt(e.amount), (sent) => api(`${base}/direct/sent`, { body: sent }).then(() => {}));
     } catch (err) {
+      await api(`${base}/direct/failed`, { body: { error: humanError(err).slice(0, 300) } }).catch((x) => console.error(x));
+      void onDone();
       // A confirmation timeout carries the hash of a transfer that may still land: keep it, so nobody pays twice.
       // "failed on-chain" means nothing moved.
       const h = txHashIn(err);
@@ -627,7 +629,7 @@ function ExpenseRow({
   const detailsId = `claim-${e.id}`;
   const unrecordedTx = unrecorded?.tx ?? null;
   const canPay = !unrecorded && (e.status === "approved" || e.status === "failed");
-  const recordable = e.status === "approved" || e.status === "failed";
+  const recordable = e.status === "approved" || e.status === "failed" || (e.status === "paying" && e.paid_via === "owner");
   const dismiss = () => {
     onUnrecorded(null);
     record.setError(null);
@@ -727,7 +729,7 @@ function ExpenseRow({
                   {e.decided_by_name && ` Decided by ${e.decided_by_name}.`}
                 </p>
                 {e.tx_hash && <p>Paid by {e.paid_via === "sealed-pay" ? "the sealed-claims contract" : e.paid_via}: <TxLink hash={e.tx_hash} label="view transaction" /></p>}
-                {e.status === "paying" && <p className="text-ink-soft">{sealed ? "The sealed-claims contract" : "The expense operator"} is paying this claim…</p>}
+                {e.status === "paying" && <p className="text-ink-soft">{sealed ? "The sealed-claims contract" : e.paid_via === "owner" ? "The owner" : "The expense operator"} is paying this claim…</p>}
                 {unrecorded && (
                   <div role="status" className="rounded-xl border border-warn/30 bg-warn-soft px-3.5 py-2.5 text-sm">
                     {!recordable ? (

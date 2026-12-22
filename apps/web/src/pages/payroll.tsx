@@ -696,7 +696,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
       await api(`${base}/items/${item.id}/start`, { method: "POST" });
       let tx: string;
       try {
-        tx = await wallet.pay(item.recipient_address, BigInt(item.amount));
+        tx = await wallet.pay(item.recipient_address, BigInt(item.amount), (sent) => api(`${base}/items/${item.id}/sent`, { body: sent }).then(() => {}));
       } catch (e) {
         const hash = txHashIn(e);
         if (!hash) {

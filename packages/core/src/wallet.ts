@@ -327,8 +327,11 @@ export class ConfidentialWallet {
     return r.hash;
   }
 
-  /** Confidential transfer: the amount is hidden on chain; the auditor can decrypt it. */
-  pay(to: string, amount: bigint): Promise<string> {
+  /**
+   * Confidential transfer: the amount is hidden on chain; the auditor can decrypt it. `onSigned` runs after
+   * signing and before sending, so the payment can be looked up if this never returns; if it throws, nothing is sent.
+   */
+  pay(to: string, amount: bigint, onSigned?: (tx: SentTx) => void | Promise<void>): Promise<string> {
     return this.move(async () => {
       assertPositive(amount);
       assertAccount(to);
@@ -349,7 +352,8 @@ export class ConfidentialWallet {
         kAudS: await this.client.auditorKey(mine.auditorId),
       });
       const { proof } = await this.opts.provers("transfer").prove(w.inputs);
-      const r = await submitTransfer(this.client, this.signer, this.address, to, w, proof);
+      const signer = onSigned ? reportingSigner(this.signer, onSigned, this.net) : this.signer;
+      const r = await submitTransfer(this.client, signer, this.address, to, w, proof);
       await this.engine.setSpendable(w.next);
       return r.hash;
     });

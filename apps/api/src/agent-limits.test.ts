@@ -111,7 +111,13 @@ ConfidentialWallet.prototype.payFromAllowance = async function (_owner: string, 
 
 /** What the chain says about a noted transaction: it landed, or (once `settledChain`) it never will. */
 let settledChain = true;
-setTxFate(async (t) => ([...chain.values()].some((a) => a.sent.some((s) => s.tx === t.hash)) ? "landed" : settledChain ? "never" : "waiting"));
+const treasury = new Set<string>(); // transactions the owner's own wallet sent
+setTxFate(
+  async (t) => (treasury.has(t.hash) || [...chain.values()].some((a) => a.sent.some((s) => s.tx === t.hash)) ? "landed" : settledChain ? "never" : "waiting"),
+  async (hash) => {
+    if (!treasury.has(hash)) throw new Error("not a payment from the treasury");
+  },
+);
 
 // ----- people, companies and claims ------------------------------------------------------------------
 
@@ -465,8 +471,64 @@ test("out: a lost payment that landed can't be rejected, and the owner's check b
   c.allowance.faults.push("after");
   const b = (await claim(c, ben, "30.00")).json.id as string;
   assert.equal((await settled(c, b)).status, "failed");
-  assert.deepEqual((await call(c.owner, at(c, b, "check-payment"), {})).json, { status: "paid" });
+  assert.deepEqual((await call(c.owner, at(c, b, "direct"), {})).json, { status: "paid" });
   assert.equal(c.allowance.sent.length, 2);
+});
+
+test("out: the owner's own payment and the operator's can't both go out", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  const sent = (hash = randomBytes(32).toString("hex")) => ({ hash, at: Math.floor(Date.now() / 1000), until: Math.floor(Date.now() / 1000) + 180 });
+  // No allowance yet: the claim is approved and waits for money.
+  const id = (await claim(c, ana, "40.00")).json.id as string;
+  await settled(c, id);
+  c.allowance.left = $("100");
+  assert.equal((await call(c.manager, at(c, id, "direct"), {})).status, 403, "only the owner pays from the treasury");
+
+  // The owner is paying: the operator's retry and a second tab are refused.
+  assert.deepEqual((await call(c.owner, at(c, id, "direct"), {})).json, { status: "paying" });
+  assert.equal((await call(c.owner, at(c, id, "direct"), {})).status, 409);
+  await pay(c, id);
+  await pause(30);
+  assert.equal(c.allowance.sent.length, 0);
+
+  // They declined in the wallet: it is payable again.
+  await call(c.owner, at(c, id, "direct/failed"), { error: "You declined the request in your wallet." });
+  assert.equal(row(id).status, "approved");
+
+  // They signed and sent, then the tab closed. A second tab can't send another one.
+  await call(c.owner, at(c, id, "direct"), {});
+  const first = sent();
+  assert.equal((await call(c.owner, at(c, id, "direct/sent"), first)).status, 200);
+  assert.equal((await call(c.owner, at(c, id, "direct/sent"), sent())).status, 409);
+  treasury.add(first.hash);
+  db.prepare("UPDATE expenses SET paying_since = ? WHERE id = ?").run(new Date(Date.now() - 6 * 60_000).toISOString(), id);
+  recoverInterruptedPayments(db, 20 * 60_000);
+  assert.equal(row(id).status, "failed");
+  await pay(c, id);
+  assert.deepEqual(await settled(c, id), { status: "paid", tx_hash: first.hash, payment_error: null });
+  assert.equal(c.allowance.sent.length, 0, "the operator found the owner's payment and sent nothing");
+  assert.equal((db.prepare("SELECT paid_via FROM expenses WHERE id = ?").get(id) as { paid_via: string }).paid_via, "owner");
+});
+
+test("out: an owner's payroll payment lost with its tab is found, not sent again", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/employees`, { userId: ana.id, title: "Designer", salary: "100", payFrequency: "monthly" })).status, 200);
+  c.payroll.left = $("1000");
+  const run = (await call(c.owner, `/workspaces/${c.id}/payroll/runs`, { periodLabel: "December" })).json as { id: string; items: { id: string }[] };
+  const item = `/workspaces/${c.id}/payroll/runs/${run.id}/items/${run.items[0]!.id}`;
+  const hash = randomBytes(32).toString("hex");
+  const body = { hash, at: Math.floor(Date.now() / 1000), until: Math.floor(Date.now() / 1000) + 180 };
+  assert.equal((await call(c.owner, `${item}/sent`, body)).status, 409, "nothing is under way yet");
+  assert.equal((await call(c.owner, `${item}/start`, {})).status, 200);
+  assert.equal((await call(c.owner, `${item}/sent`, body)).status, 200);
+  treasury.add(hash);
+  recoverInterruptedPayments(db);
+  await executeRunWithOperator(db, c.id, run.id, "test");
+  const after = db.prepare("SELECT status, tx_hash FROM payroll_items WHERE run_id = ?").get(run.id) as { status: string; tx_hash: string };
+  assert.deepEqual({ ...after }, { status: "paid", tx_hash: hash });
+  assert.equal(c.payroll.sent.length, 0);
 });
 
 test("out: while the last attempt could still land, nothing is sent again", async () => {

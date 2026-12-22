@@ -14,15 +14,12 @@ import { buildApp } from "./app.ts";
 import { anchorTick } from "./audit.ts";
 import { chainContext, useLeases } from "./chain.ts";
 import { leaseStore, openDb } from "./db.ts";
-import { payrollTick, recoverInterruptedPayments } from "./routes/payroll.ts";
+import { STALE_PAYMENT_MS, payrollTick, recoverInterruptedPayments } from "./routes/payroll.ts";
 import { sipTick } from "./sip.ts";
 
 for (const name of ["TURSO_DATABASE_URL", "LEDGERLINE_DATA_KEY", "LEDGERLINE_DEPLOYMENT", "CRON_SECRET"]) {
   if (!process.env[name]) throw new Error(`${name} is not set (see AGENTS.md, "Hosting on Vercel")`);
 }
-
-// Longer than any function may run (maxDuration 800 s), so a row still 'paying' after this is abandoned.
-const STALE_PAYMENT_MS = 20 * 60_000;
 
 const db = openDb();
 useLeases(leaseStore(db));

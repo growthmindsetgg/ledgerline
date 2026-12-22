@@ -22,7 +22,7 @@ import { withLock } from "../chain.ts";
 import { decAmount, encAmount } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { background, body, errMsg, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
-import { landedAttempt, noteSent } from "../sent-payments.ts";
+import { landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
 import { getWorkspace, operatorWallet, ownerAddress, verifyTx } from "../workspace-service.ts";
 
 export const payrollRoutes = new Hono<AppEnv>();
@@ -187,13 +187,13 @@ payrollRoutes.get("/workspaces/:ws/payroll/runs/:run", requireUser, requireMembe
 /** Owner-signed path, step 1: claim an item before proving, so two tabs cannot pay it twice. */
 payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/items/:item/start", requireUser, requireMember("owner"), async (c) => {
   const db = c.get("db");
-  // The operator may have paid it already, with the answer lost: then this is the record, not a second payment.
+  // An earlier attempt may have paid it already, with the answer lost: then this is the record, not a second payment.
   const own = db.prepare("SELECT * FROM payroll_items WHERE id = ? AND run_id = ? AND status = 'failed'").get(c.req.param("item"), c.req.param("run")) as ItemRow | undefined;
-  const landed = own ? await landedAttempt(db, "payroll_items", own.id) : null;
+  const landed = own ? await landedAttempt(db, c.req.param("ws"), "payroll_items", own.id) : null;
   if (own && landed) {
-    itemPaid(db, c.req.param("ws"), own, landed, actorOf(c), { method: "operator", found: "after a lost answer" });
+    itemPaid(db, c.req.param("ws"), own, landed.hash, actorOf(c), { method: landed.by === "owner" ? "owner_signed" : "operator", found: "after a lost answer" });
     refreshRunStatus(db, own.run_id);
-    throw new HTTPException(409, { message: "the payroll operator had already paid this one; it is marked paid now" });
+    throw new HTTPException(409, { message: "an earlier payment to this person did go through; it is marked paid now" });
   }
   const r = db
     .prepare("UPDATE payroll_items SET status = 'paying', paying_since = ?, error = NULL WHERE id = ? AND run_id = ? AND status IN ('pending','failed')")
@@ -201,6 +201,18 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/items/:item/start", requir
   if (r.changes === 0) throw new HTTPException(409, { message: "item is already paid or being paid" });
   db.prepare("UPDATE payroll_runs SET method = 'owner_signed' WHERE id = ?").run(c.req.param("run"));
   refreshRunStatus(db, c.req.param("run"));
+  return c.json({ ok: true });
+});
+
+/** Owner-signed path, between signing and sending: the transaction, so it can be looked up if the browser never comes back. */
+payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/items/:item/sent", requireUser, requireMember("owner"), async (c) => {
+  const db = c.get("db");
+  const sent = await body(c, sentTx);
+  const item = db
+    .prepare("SELECT i.id FROM payroll_items i JOIN payroll_runs r ON r.id = i.run_id WHERE i.id = ? AND i.run_id = ? AND r.workspace_id = ? AND r.method = 'owner_signed' AND i.status = 'paying'")
+    .get(c.req.param("item"), c.req.param("run"), c.req.param("ws")) as { id: string } | undefined;
+  if (!item) throw new HTTPException(409, { message: "this payment isn't under way" });
+  noteSent(db, "payroll_items", item.id, "owner")(sent);
   return c.json({ ok: true });
 });
 
@@ -247,7 +259,7 @@ export async function executeRunWithOperator(db: DB, wsId: string, runId: string
       refreshRunStatus(db, runId);
       try {
         const hash =
-          (await landedAttempt(db, "payroll_items", item.id)) ??
+          (await landedAttempt(db, wsId, "payroll_items", item.id))?.hash ??
           (await operator.payFromAllowance(owner, item.recipient_address, decAmount(item.amount_enc), noteSent(db, "payroll_items", item.id)));
         itemPaid(db, wsId, item, hash, actor, { method: "operator", operator: operator.address });
       } catch (e) {
@@ -318,8 +330,14 @@ export async function payrollTick(db: DB): Promise<void> {
 }
 
 /** Every minute, in the long-running Node server. (On Vercel a cron calls payrollTick.) */
+/** Longer than any payment takes, and than any function on Vercel may run (maxDuration 800 s): a row still 'paying' after this is abandoned. */
+export const STALE_PAYMENT_MS = 20 * 60_000;
+
 export function startPayrollScheduler(db: DB, everyMs = 60_000): () => void {
-  const h = setInterval(() => void payrollTick(db).catch((e) => console.error("[scheduler]", e)), everyMs);
+  const h = setInterval(() => {
+    recoverInterruptedPayments(db, STALE_PAYMENT_MS);
+    void payrollTick(db).catch((e) => console.error("[scheduler]", e));
+  }, everyMs);
   return () => clearInterval(h);
 }
 
@@ -328,14 +346,18 @@ export function startPayrollScheduler(db: DB, everyMs = 60_000): () => void {
  * the transaction noted before it was sent (sent-payments.ts), so it can't pay twice.
  * The Node server runs this at start-up, when nothing else can be paying. On Vercel other instances may be
  * mid-payment, so the cron passes `olderThanMs` and only rows claimed longer ago than any function can run are touched.
+ * A claim the owner was paying from their browser frees up after 5 minutes (they closed the tab): the late tab, if
+ * there is one, is refused before it can send.
  */
+const OWNER_GAVE_UP_MS = 5 * 60_000;
 export function recoverInterruptedPayments(db: DB, olderThanMs = 0): void {
-  const cutoff = new Date(Date.now() - olderThanMs).toISOString();
+  const before = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const cutoff = before(olderThanMs);
   const r = db
     .prepare("UPDATE payroll_items SET status = 'failed', error = 'interrupted; paying again will check the chain first' WHERE status = 'paying' AND tx_hash IS NULL AND (paying_since IS NULL OR paying_since <= ?)")
     .run(cutoff);
   const e = db
-    .prepare("UPDATE expenses SET status = 'failed', payment_error = 'payment interrupted; Retry will check the chain first' WHERE status = 'paying' AND (paying_since IS NULL OR paying_since <= ?)")
-    .run(cutoff);
+    .prepare("UPDATE expenses SET status = 'failed', payment_error = 'payment interrupted; Retry will check the chain first' WHERE status = 'paying' AND (paying_since IS NULL OR paying_since <= CASE paid_via WHEN 'owner' THEN ? ELSE ? END)")
+    .run(before(Math.min(olderThanMs, OWNER_GAVE_UP_MS)), cutoff);
   if (r.changes || e.changes) console.warn(`[recover] ${r.changes} payroll items and ${e.changes} expenses marked for review`);
 }

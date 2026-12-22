@@ -33,7 +33,7 @@ import { decAmount, decrypt, encAmount } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { CATEGORIES, extractReceipt, type Extraction } from "../extract.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
-import { landedAttempt, noteSent } from "../sent-payments.ts";
+import { landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
 import { sealedAccount, sealedChain, sealedClaim, type SealedClaimRow } from "../sealed-service.ts";
 import { background, body, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
 import { getWorkspace, operatorWallet, ownerAddress, publicKeyOf, verifyTx, type WorkspaceRow } from "../workspace-service.ts";
@@ -307,7 +307,7 @@ function monthTotal(db: DB, wsId: string, userId: string, category: string, date
   return rows.reduce((s, r) => s + decAmount(r.amount_enc), 0n);
 }
 
-interface ExpenseRow { id: string; status: string; employee_user_id: string; policy_decision: string; amount_enc: string; category: string; expense_date: string }
+interface ExpenseRow { id: string; status: string; employee_user_id: string; policy_decision: string; amount_enc: string; category: string; expense_date: string; paid_via: string | null }
 
 export function loadExpense(db: DB, wsId: string, id: string): ExpenseRow {
   const e = db.prepare("SELECT * FROM expenses WHERE id = ? AND workspace_id = ?").get(id, wsId) as ExpenseRow | undefined;
@@ -366,6 +366,8 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/reject", requireUser, requireMe
   return c.json({ ok: true });
 });
 
+const SEALED_NOT_DIRECT = "a sealed claim is paid through its contract; paying it from the treasury too would pay it twice";
+
 /** Retry an approved/failed payment through the expense operator. */
 expenseRoutes.post("/workspaces/:ws/expenses/:id/pay", requireUser, requireMember("owner", "manager"), (c) => {
   const db = c.get("db");
@@ -375,13 +377,38 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/pay", requireUser, requireMembe
   return c.json({ started: true }, 202);
 });
 
-/** Before the owner pays a claim from the treasury: did the operator's last attempt land after all? Records it if so. */
-expenseRoutes.post("/workspaces/:ws/expenses/:id/check-payment", requireUser, requireMember("owner"), async (c) => {
+/**
+ * The owner pays a claim from the treasury, in the browser. Step 1 claims it, so the operator or another tab can't pay
+ * it at the same time. If an earlier payment turns out to have landed, that is recorded and the answer is "paid".
+ */
+expenseRoutes.post("/workspaces/:ws/expenses/:id/direct", requireUser, requireMember("owner"), async (c) => {
+  const db = c.get("db");
+  const wsId = c.req.param("ws");
+  const e = loadExpense(db, wsId, c.req.param("id"));
+  if (sealedClaim(db, e.id)) throw new HTTPException(409, { message: SEALED_NOT_DIRECT });
+  if (!["approved", "failed"].includes(e.status)) throw new HTTPException(409, { message: `expense is ${e.status}` });
+  if (await recordIfLanded(db, wsId, e.id, actorOf(c))) return c.json({ status: "paid" });
+  const r = db.prepare("UPDATE expenses SET status = 'paying', paying_since = ?, paid_via = 'owner' WHERE id = ? AND status IN ('approved','failed')").run(now(), e.id);
+  if (r.changes === 0) throw new HTTPException(409, { message: `expense is ${loadExpense(db, wsId, e.id).status}` });
+  return c.json({ status: "paying" });
+});
+
+/** Step 2, after signing and before sending: the transaction, so it can be looked up if the browser never comes back. */
+expenseRoutes.post("/workspaces/:ws/expenses/:id/direct/sent", requireUser, requireMember("owner"), async (c) => {
   const db = c.get("db");
   const e = loadExpense(db, c.req.param("ws"), c.req.param("id"));
-  if (e.status === "paying") throw new HTTPException(409, { message: "expense is paying" });
-  if (e.status !== "paid") await recordIfLanded(db, c.req.param("ws"), e.id, actorOf(c));
-  return c.json({ status: loadExpense(db, c.req.param("ws"), e.id).status });
+  if (e.status !== "paying" || e.paid_via !== "owner") throw new HTTPException(409, { message: `expense is ${e.status}` });
+  noteSent(db, "expenses", e.id, "owner")(await body(c, sentTx));
+  return c.json({ ok: true });
+});
+
+/** The payment didn't happen (declined, no balance, expired): the claim is payable again. */
+expenseRoutes.post("/workspaces/:ws/expenses/:id/direct/failed", requireUser, requireMember("owner"), async (c) => {
+  const db = c.get("db");
+  const e = loadExpense(db, c.req.param("ws"), c.req.param("id"));
+  const { error } = await body(c, z.object({ error: z.string().max(300) }));
+  db.prepare("UPDATE expenses SET status = 'approved', payment_error = ? WHERE id = ? AND status = 'paying' AND paid_via = 'owner'").run(error, e.id);
+  return c.json({ ok: true });
 });
 
 /** The owner paid it directly from the browser (owner-signed transfer); verify and record. */
@@ -389,8 +416,8 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/paid", requireUser, requireMemb
   const db = c.get("db");
   const ws = getWorkspace(db, c.req.param("ws"));
   const e = loadExpense(db, ws.id, c.req.param("id"));
-  if (!["approved", "failed"].includes(e.status)) throw new HTTPException(409, { message: `expense is ${e.status}` });
-  if (sealedClaim(db, e.id)) throw new HTTPException(409, { message: "a sealed claim is paid through its contract; paying it from the treasury too would pay it twice" });
+  if (!["approved", "failed"].includes(e.status) && !(e.status === "paying" && e.paid_via === "owner")) throw new HTTPException(409, { message: `expense is ${e.status}` });
+  if (sealedClaim(db, e.id)) throw new HTTPException(409, { message: SEALED_NOT_DIRECT });
   const { tx: hash } = await body(c, z.object({ tx: z.string() }));
   await verifyTx(hash, ownerAddress(db, ws), ws.token_contract);
   db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = 'owner', payment_error = NULL WHERE id = ?").run(hash, e.id);
@@ -419,36 +446,43 @@ async function paySealed(db: DB, ws: WorkspaceRow, s: SealedClaimRow, to: string
   return sealedChain().pay(ws, account, ownerAddress(db, ws), s.claim_id, to, amount, decrypt(s.blinding_enc!));
 }
 
-async function payFromOperator(db: DB, ws: WorkspaceRow, id: string, to: string, amount: bigint): Promise<string> {
-  const landed = await landedAttempt(db, "expenses", id);
-  if (landed) return landed;
+const viaOf = (by: "operator" | "owner") => (by === "owner" ? "owner" : "expense-operator");
+
+async function payFromOperator(db: DB, ws: WorkspaceRow, id: string, to: string, amount: bigint): Promise<{ hash: string; via: string }> {
   const op = await operatorWallet(ws, "expense");
-  return withLock(op.address, () => op.payFromAllowance(ownerAddress(db, ws), to, amount, noteSent(db, "expenses", id)));
+  // Checked once it is this payment's turn: an earlier attempt may have been waiting in the same queue.
+  return withLock(op.address, async () => {
+    const landed = await landedAttempt(db, ws.id, "expenses", id);
+    if (landed) return { hash: landed.hash, via: viaOf(landed.by) };
+    return { hash: await op.payFromAllowance(ownerAddress(db, ws), to, amount, noteSent(db, "expenses", id)), via: viaOf("operator") };
+  });
 }
 
-/** An unpaid claim whose last operator payment did land: mark it paid with that transaction. True if it was. */
+/** An unpaid claim whose last payment did land: mark it paid with that transaction. True if it was. */
 async function recordIfLanded(db: DB, wsId: string, id: string, actor: string): Promise<boolean> {
-  const hash = await landedAttempt(db, "expenses", id);
-  if (!hash) return false;
-  const r = db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = 'expense-operator', payment_error = NULL WHERE id = ? AND status IN ('approved','failed')").run(hash, id);
-  if (r.changes) appendAudit(db, wsId, actor, "expense.paid", id, { tx: hash, via: "expense-operator", found: "after a lost answer" });
+  const landed = await landedAttempt(db, wsId, "expenses", id);
+  if (!landed) return false;
+  const via = viaOf(landed.by);
+  const r = db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = ?, payment_error = NULL WHERE id = ? AND status IN ('approved','failed')").run(landed.hash, via, id);
+  if (r.changes) appendAudit(db, wsId, actor, "expense.paid", id, { tx: landed.hash, via, found: "after a lost answer" });
   return true;
 }
 
 /** Reimburse through the expense operator's allowance, or the SealedPay contract for a sealed claim. Leaves the claim approved (owner can pay directly) if the allowance is short. */
 export async function payExpense(db: DB, wsId: string, id: string, actor: string): Promise<void> {
   const ws = getWorkspace(db, wsId);
-  const claimed = db.prepare("UPDATE expenses SET status = 'paying', paying_since = ? WHERE id = ? AND status IN ('approved','failed')").run(now(), id);
+  const claimed = db.prepare("UPDATE expenses SET status = 'paying', paying_since = ?, paid_via = NULL WHERE id = ? AND status IN ('approved','failed')").run(now(), id);
   if (claimed.changes === 0) return;
   const e = db.prepare("SELECT e.* FROM expenses e WHERE e.id = ?").get(id) as { amount_enc: string; employee_user_id: string; payment_error: string | null };
   const sealed = sealedClaim(db, id);
-  const via = sealed ? "sealed-pay" : "expense-operator";
   try {
     if (ws.operators_status !== "ready") throw new Error(`expense operator not ready (${ws.operators_status})`);
     // Paid to the address pinned at submission, checked against the owner-approved wallet: never the live users row.
     const to = payeeFor(db, wsId, id, e.employee_user_id);
     const amount = decAmount(e.amount_enc);
-    const hash = sealed ? await paySealed(db, ws, sealed, to, amount, e.payment_error) : await payFromOperator(db, ws, id, to, amount);
+    const { hash, via } = sealed
+      ? { hash: await paySealed(db, ws, sealed, to, amount, e.payment_error), via: "sealed-pay" }
+      : await payFromOperator(db, ws, id, to, amount);
     db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = ?, payment_error = NULL WHERE id = ?").run(hash, via, id);
     appendAudit(db, wsId, actor, "expense.paid", id, { tx: hash, via, operator: publicKeyOf(ws.expense_operator_secret_enc) });
     notify(db, wsId, [e.employee_user_id], "expense", "Your expense was reimbursed (confidential)", "/wallet");
