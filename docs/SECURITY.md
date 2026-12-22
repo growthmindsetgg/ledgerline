@@ -29,7 +29,7 @@ An employee who unwraps a whole salary in one go reveals it. The wallet page say
 
 ## Enforced limits
 
-- **Expense policy** is deterministic code (`packages/core/src/policy.ts`, 17 tests). Claude's output only fills form fields. Receipt text is treated as untrusted data, and the system prompt tells the model to ignore instructions written on receipts. Even a manipulated extraction cannot approve anything: hard limits reject, low confidence or edited fields need a human, and auto-approval needs every check to pass.
+- **Expense policy** is deterministic code (`packages/core/src/policy.ts`, 22 tests). Claude's output only fills form fields. Receipt text is treated as untrusted data, and the system prompt tells the model to ignore instructions written on receipts. Even a manipulated extraction cannot approve anything: hard limits reject, low confidence or edited fields need a human, and auto-approval needs every check to pass.
 - **Separation of duties:** nobody can approve their own claim. Managers can invite employees only. Only the owner changes policy, pays from the treasury, grants allowances or offboards.
 - **On-chain caps:** operator payments cannot exceed the allowance. A compromised API can at most spend the remaining allowances, and only to accounts on the company allowlist.
 - **Sealed claims (optional).** When the owner turns them on, a claim that needs a person's approval is paid by the SealedPay contract, from its own allowance. The contract pays a claim only after an approver's own signature on chain; once a claim is filed and signed, the server cannot change its amount or payee. The SealedPay contract is ours and is **not audited**; see below.

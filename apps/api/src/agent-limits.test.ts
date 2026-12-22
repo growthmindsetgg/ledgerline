@@ -57,7 +57,7 @@ const { decAmount, encAmount, encrypt } = await import("./crypto.ts");
 const { textPdf } = await import("./pdf.ts");
 const { verifyAudit } = await import("./audit.ts");
 const { payExpense } = await import("./routes/expenses.ts");
-const { recoverInterruptedPayments } = await import("./routes/payroll.ts");
+const { executeRunWithOperator, recoverInterruptedPayments } = await import("./routes/payroll.ts");
 const { setTxFate } = await import("./sent-payments.ts");
 
 const db = openDb(":memory:");
@@ -141,6 +141,7 @@ interface Company {
   manager: Person;
   staff: Person[];
   allowance: Allowance;
+  payroll: Allowance;
 }
 let companies = 0;
 /** A company with its operators ready. Meals: 100 a claim, 150 a month, automatic under 50, no receipt file needed. */
@@ -148,15 +149,14 @@ async function company(staff: number, limits: Record<string, string> = {}): Prom
   const id = `ws_limits_${++companies}`;
   const [owner, manager] = [await person("Olivia"), await person("Mina")];
   const crew = await Promise.all(Array.from({ length: staff }, (_, i) => person(`Ana ${i + 1}`)));
-  const operator = Keypair.random();
-  const k = encrypt(Keypair.random().secret());
+  const [operator, payroll] = [Keypair.random(), Keypair.random()];
   db.prepare(
     `INSERT INTO workspaces (id, name, owner_user_id, token_contract, policy_contract, auditor_id, from_ledger, agent_secret_enc, payroll_operator_secret_enc, expense_operator_secret_enc, operators_status, created_at)
      VALUES (?, 'Acme', ?, ?, ?, 1, 1, ?, ?, ?, 'ready', ?)`,
-  ).run(id, owner.id, contract(), contract(), k, k, encrypt(operator.secret()), now());
+  ).run(id, owner.id, contract(), contract(), encrypt(Keypair.random().secret()), encrypt(payroll.secret()), encrypt(operator.secret()), now());
   for (const [p, role] of [[owner, "owner"], [manager, "manager"], ...crew.map((p) => [p, "employee"] as const)] as const)
     db.prepare("INSERT INTO memberships (workspace_id, user_id, role, onchain_status, created_at) VALUES (?, ?, ?, 'registered', ?)").run(id, p.id, role, now());
-  const c = { id, owner, manager, staff: crew, allowance: allowanceOf(operator.publicKey()) };
+  const c = { id, owner, manager, staff: crew, allowance: allowanceOf(operator.publicKey()), payroll: allowanceOf(payroll.publicKey()) };
   for (const cat of ["meals", "travel"]) await setLimits(c, cat, limits);
   return c;
 }
@@ -505,6 +505,31 @@ test("out: a payment cut off by a restart after it landed is not sent again on r
   await pay(c, id);
   await settled(c, id);
   assert.equal(c.allowance.sent.length, 1, `paid ${c.allowance.sent.length} times`);
+});
+
+test("out: payroll pays each person once, through a lost answer, a restart and the owner stepping in", async () => {
+  const c = await company(3);
+  for (const p of c.staff) assert.equal((await call(c.owner, `/workspaces/${c.id}/employees`, { userId: p.id, title: "Designer", salary: "100", payFrequency: "monthly" })).status, 200);
+  c.payroll.left = $("1000");
+  c.payroll.faults.push(null, "after", "before"); // paid; paid but the answer was lost; never sent
+  const run = (await call(c.owner, `/workspaces/${c.id}/payroll/runs`, { periodLabel: "December" })).json as { id: string; items: { id: string }[] };
+  const items = () => db.prepare("SELECT id, status, tx_hash FROM payroll_items WHERE run_id = ?").all(run.id) as { id: string; status: string; tx_hash: string | null }[];
+  await executeRunWithOperator(db, c.id, run.id, "test");
+  assert.deepEqual(items().map((i) => i.status).sort(), ["failed", "failed", "paid"]);
+  assert.equal(c.payroll.sent.length, 2, "the money for two people has left");
+
+  // The owner pays the lost one from the treasury instead: it turns out to be paid, so nothing is sent again.
+  const sentTo = c.payroll.sent[1]!;
+  const lost = db.prepare("SELECT id FROM payroll_items WHERE run_id = ? AND recipient_address = ?").get(run.id, sentTo.to) as { id: string };
+  const start = await call(c.owner, `/workspaces/${c.id}/payroll/runs/${run.id}/items/${lost.id}/start`, {});
+  assert.equal(start.status, 409, start.json.error);
+  assert.equal(items().find((i) => i.id === lost.id)!.tx_hash, sentTo.tx);
+
+  await executeRunWithOperator(db, c.id, run.id, "test");
+  await executeRunWithOperator(db, c.id, run.id, "test");
+  assert.ok(items().every((i) => i.status === "paid"));
+  assert.deepEqual(c.payroll.sent.map((s) => s.to).sort(), c.staff.map((p) => p.kp.publicKey()).sort(), "one payment each");
+  assert.equal(c.payroll.left, $("700"));
 });
 
 test("out: a claim rejected while its payment is starting ends up either rejected and unpaid, or paid and not rejected", async () => {
