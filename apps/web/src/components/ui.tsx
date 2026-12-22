@@ -1,5 +1,6 @@
 import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
 import { InsufficientBalanceError, TESTNET, formatAmount } from "@ledgerline/core";
+import { onLive, sameData } from "../lib/live";
 
 /**
  * Pill button classes, shared with links styled as buttons. The 3D finish (bevel, depth,
@@ -580,15 +581,19 @@ export const txHashIn = (e: unknown) => /\b[0-9a-f]{64}\b/.exec(e instanceof Err
 /**
  * Load data for a page. `data` stays undefined until the first load finishes, so pages can show a
  * skeleton instead of a false empty state; `error` is a readable sentence; `reload` refetches without
- * blanking what is already on screen (safe for polling).
+ * blanking what is already on screen (safe for polling). It also refetches by itself when something in
+ * the company changes (lib/live.ts); such a refresh never shows a loading or error state over data that
+ * is already there. Pass `live: false` for loads that are slow or must hold still.
  */
-export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]) {
+export function useLoad<T>(fn: () => Promise<T>, deps: unknown[], { live = true }: { live?: boolean } = {}) {
   const [data, setData] = useState<T | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
+  const loading = useRef(0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const reload = useCallback(async () => {
     const n = ++seq.current;
+    loading.current++;
     try {
       const d = await fn();
       if (n === seq.current) {
@@ -600,11 +605,30 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]) {
       console.error(e);
       if (n === seq.current) setError(humanError(e));
       return undefined;
+    } finally {
+      loading.current--;
     }
   }, deps);
   useEffect(() => {
     void reload();
   }, [reload]);
+  useEffect(() => {
+    if (!live) return;
+    return onLive(() => {
+      if (loading.current > 0) return; // a load someone asked for is already on its way
+      const n = ++seq.current;
+      loading.current++;
+      fn()
+        .then((d) => {
+          if (n !== seq.current) return;
+          setData((old) => (sameData(old, d) ? old : d));
+          setError(null);
+        })
+        .catch(() => {})
+        .finally(() => loading.current--);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reload, live]);
   return { data, error, loading: data === undefined && !error, reload, setData };
 }
 

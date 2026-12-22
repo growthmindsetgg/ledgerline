@@ -9,6 +9,7 @@
  *   3. POST /workspaces: the server checks those facts on chain, then records
  *      the workspace and registers the operator accounts in the background.
  */
+import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { Keypair } from "@stellar/stellar-sdk";
@@ -197,6 +198,34 @@ workspaceRoutes.get("/workspaces/:ws", requireUser, requireMember(), async (c) =
     me: { ...c.get("member"), wallet_approved: walletApproved(db, ws.id, c.get("member"), c.get("user").stellar_address) },
     deployments: ctx.d,
   });
+});
+
+/**
+ * A fingerprint of everything the app shows about this workspace, for background refresh: open tabs
+ * ask for it every few seconds and reload their data only when it changes. One query, no amounts and
+ * no detail: the caller learns that something changed, then reads what their role allows.
+ */
+workspaceRoutes.get("/workspaces/:ws/pulse", requireUser, requireMember(), (c) => {
+  const ws = c.req.param("ws");
+  const user = c.get("user").id;
+  // How many rows are in each state, as one string ("flagged1:2,paid0:5").
+  const tally = (key: string, from: string) => `(SELECT group_concat(k || ':' || n) FROM (SELECT ${key} AS k, count(*) AS n FROM ${from} GROUP BY 1 ORDER BY 1))`;
+  const row = c
+    .get("db")
+    .prepare(
+      `SELECT
+         (SELECT max(seq) FROM audit_events WHERE workspace_id = ?1) AS audit,
+         (SELECT count(*) || ':' || count(read_at) FROM notifications WHERE workspace_id = ?1 AND user_id = ?2) AS notes,
+         ${tally("status || (payment_error IS NULL)", "expenses WHERE workspace_id = ?1")} AS claims,
+         ${tally("i.status", "payroll_items i JOIN payroll_runs r ON r.id = i.run_id WHERE r.workspace_id = ?1")} AS pay,
+         ${tally("status", "payroll_runs WHERE workspace_id = ?1")} AS runs,
+         ${tally("role || status || onchain_status", "memberships WHERE workspace_id = ?1")} AS people,
+         (SELECT count(*) || ':' || count(accepted_by) FROM invites WHERE workspace_id = ?1) AS invites,
+         (SELECT operators_status || ':' || coalesce(next_payroll_at, '') || ':' || payroll_auto FROM workspaces WHERE id = ?1) AS company,
+         (SELECT status FROM sealed_accounts WHERE workspace_id = ?1) AS sealed`,
+    )
+    .get(ws, user);
+  return c.json({ v: createHash("sha256").update(JSON.stringify([ws, user, row])).digest("base64url").slice(0, 22) });
 });
 
 workspaceRoutes.get("/workspaces/:ws/members", requireUser, requireMember(), (c) => {

@@ -104,6 +104,23 @@ test("RBAC: invites, role limits, employees cannot read others' pay", async () =
   assert.ok(!salaryRe.test(JSON.stringify(audit.rows.map((r) => r.body))));
 });
 
+test("the pulse changes when something in the workspace does, and only for members", async () => {
+  const m = db.prepare("SELECT m.workspace_id AS ws, s.token FROM memberships m JOIN sessions s ON s.user_id = m.user_id WHERE m.role = 'owner' LIMIT 1").get() as { ws: string; token: string };
+  const pulse = async () => ((await (await call(`/api/workspaces/${m.ws}/pulse`, { token: m.token })).json()) as { v: string }).v;
+  const first = await pulse();
+  assert.match(first, /^[\w-]{22}$/);
+  assert.equal(await pulse(), first, "nothing changed");
+  const owner = db.prepare("SELECT owner_user_id AS id FROM workspaces WHERE id = ?").get(m.ws) as { id: string };
+  db.prepare("INSERT INTO notifications (id, workspace_id, user_id, kind, message, created_at) VALUES ('ntf_pulse', ?, ?, 'test', 'hi', ?)").run(m.ws, owner.id, now());
+  const second = await pulse();
+  assert.notEqual(second, first, "a new notification");
+  appendAudit(db, m.ws, "tester", "test.event", "pulse", {});
+  assert.notEqual(await pulse(), second, "a new audit event");
+  assert.equal((await call(`/api/workspaces/${m.ws}/pulse`)).status, 401);
+  const stranger = await signIn(Keypair.random(), "Stranger");
+  assert.equal((await call(`/api/workspaces/${m.ws}/pulse`, { token: stranger.token })).status, 403);
+});
+
 test("audit chain detects tampering", () => {
   const owner = db.prepare("SELECT id FROM users LIMIT 1").get() as { id: string };
   const ws = "ws_tamper";

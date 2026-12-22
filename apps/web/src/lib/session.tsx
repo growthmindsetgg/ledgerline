@@ -6,6 +6,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ConfidentialWallet, LocalStorageStore, confidentialKeysFromRoot, signerRootMessage, type Deployments, type KeyPair, type WorkspaceContracts } from "@ledgerline/core";
 import { api, ApiError, setSessionToken } from "./api";
+import { sameData, useLivePulse } from "./live";
 import { activeKey, identitySigner, listIdentities, loadToken, saveToken, setActiveKey, signMessage, signMessageRaw, type Identity } from "./identity";
 import { browserProvers } from "./prover";
 
@@ -59,6 +60,19 @@ interface SessionValue {
 const Ctx = createContext<SessionValue | null>(null);
 const WS_KEY = (pk: string) => `ledgerline:ws:${pk}`;
 
+/** Load once more, twice, when the server didn't answer: one dropped request must not look like "no company". */
+async function sturdy<T>(load: () => Promise<T>): Promise<T> {
+  for (const wait of [400, 1500]) {
+    try {
+      return await load();
+    } catch (e) {
+      if (e instanceof ApiError && e.status < 500) throw e;
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+  return load();
+}
+
 // One sign-in per person at a time: React's dev double-mount and quick switches would otherwise race.
 const inFlight = new Map<string, Promise<string>>();
 function signIn(id: Identity): Promise<string> {
@@ -91,6 +105,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const workspaceRef = useRef<WorkspaceInfo | null>(null);
   workspaceRef.current = workspace;
 
+  // Confidential keys of wallet users, per account and token: memory only, never stored.
+  const walletKeys = useRef(new Map<string, KeyPair>());
+  const [unlocked, setUnlocked] = useState(0);
+
+  /** Open a loaded workspace. */
+  const showWorkspace = useCallback(async (id: Identity, info: WorkspaceInfo) => {
+    if (identityRef.current?.publicKey !== id.publicKey) return; // switched person meanwhile
+    localStorage.setItem(WS_KEY(id.publicKey), info.id);
+    workspaceRef.current = info;
+    setWorkspace(info);
+  }, []);
+
   const loadMe = useCallback(async (id: Identity) => {
     let token = loadToken(id.publicKey);
     if (!token) token = await signIn(id);
@@ -122,12 +148,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setWorkspace(null);
         return;
       }
-      const info = await api<WorkspaceInfo>(`/api/workspaces/${wsId}`);
-      localStorage.setItem(WS_KEY(identity.publicKey), wsId);
-      workspaceRef.current = info;
-      setWorkspace(info);
+      await showWorkspace(identity, await api<WorkspaceInfo>(`/api/workspaces/${wsId}`));
     },
-    [],
+    [showWorkspace],
   );
 
   const switchIdentity = useCallback(
@@ -142,25 +165,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const id = pk ? (listIdentities().find((i) => i.publicKey === pk) ?? null) : null;
       identityRef.current = id;
       setIdentity(id);
-      if (!id) return [];
+      if (!id) {
+        return [];
+      }
       let ms: Membership[];
       try {
-        ms = await loadMe(id);
+        ms = await sturdy(() => loadMe(id));
+        const saved = localStorage.getItem(WS_KEY(id.publicKey));
+        const target = ms.find((m) => m.workspace_id === saved)?.workspace_id ?? ms[0]?.workspace_id;
+        // Inside the try: a company that couldn't be loaded is an error to retry, not "you have no company yet".
+        if (target) await showWorkspace(id, await sturdy(() => api<WorkspaceInfo>(`/api/workspaces/${target}`)));
       } catch (e) {
         setLoadError({ message: e instanceof Error ? e.message : String(e), unreachable: !(e instanceof ApiError) || e.status >= 500 });
         throw e;
       }
-      const saved = localStorage.getItem(WS_KEY(id.publicKey));
-      const target = ms.find((m) => m.workspace_id === saved)?.workspace_id ?? ms[0]?.workspace_id;
-      if (target) {
-        const info = await api<WorkspaceInfo>(`/api/workspaces/${target}`);
-        localStorage.setItem(WS_KEY(id.publicKey), target);
-        workspaceRef.current = info;
-        setWorkspace(info);
-      }
       return ms;
     },
-    [loadMe],
+    [loadMe, showWorkspace],
   );
 
   const refresh = useCallback(async () => {
@@ -175,16 +196,37 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [loadMe]);
 
+  /**
+   * Background refresh of the person's companies and the open one (live.ts). Never signs in again, so it
+   * can't open a wallet prompt on its own, and it only updates state that changed.
+   */
+  const refreshQuietly = useCallback(async () => {
+    const id = identityRef.current;
+    const ws = workspaceRef.current;
+    if (!id) return;
+    const still = () => identityRef.current?.publicKey === id.publicKey && workspaceRef.current?.id === ws?.id;
+    try {
+      const me = await api<{ user: SessionValue["user"]; memberships: Membership[] }>("/api/me");
+      if (!still()) return;
+      setUser((u) => (sameData(u, me.user) ? u : me.user));
+      setMemberships((m) => (sameData(m, me.memberships) ? m : me.memberships));
+      if (!ws) return;
+      const info = await api<WorkspaceInfo>(`/api/workspaces/${ws.id}`);
+      if (!still() || sameData(workspaceRef.current, info)) return;
+      workspaceRef.current = info;
+      setWorkspace(info);
+    } catch {
+      /* the next one tries again; what is on screen stays */
+    }
+  }, []);
+  useLivePulse(identity && workspace ? workspace.id : null, () => void refreshQuietly());
+
   useEffect(() => {
     switchIdentity(activeKey())
       .catch((e) => console.error(e))
       .finally(() => setReady(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Confidential keys of wallet users, per account and token: memory only, never stored.
-  const walletKeys = useRef(new Map<string, KeyPair>());
-  const [unlocked, setUnlocked] = useState(0);
 
   const wallet = useMemo(() => {
     if (!identity || !workspace) return null;

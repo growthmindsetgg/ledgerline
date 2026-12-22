@@ -32,6 +32,7 @@ import {
   useToast,
 } from "../components/ui";
 import { api } from "../lib/api";
+import { onLive, sameData } from "../lib/live";
 import { applyApprovers, approverChanges, finishSealedSetup, startSealedSetup, type ApproverChange } from "../lib/sealed";
 import { useSummaryLoad } from "./reports";
 import { useSession } from "../lib/session";
@@ -86,6 +87,34 @@ export function useBalances() {
   useEffect(() => {
     void reload();
   }, [reload]);
+  // Keep it fresh in the background: when the company changes, and every 15 s for money that arrives from
+  // outside. Waits while this wallet is making a payment, and a failed read leaves the figures as they are.
+  useEffect(() => {
+    if (!wallet) return;
+    let stopped = false;
+    let running = false;
+    const quiet = async () => {
+      if (running || wallet.busy || document.visibilityState !== "visible") return;
+      running = true;
+      try {
+        const b = await wallet.balances();
+        if (stopped) return;
+        setBalances((old) => (sameData(old, b) ? old : b));
+        setError(null);
+      } catch {
+        /* the next one tries again */
+      } finally {
+        running = false;
+      }
+    };
+    const off = onLive(() => void quiet());
+    const h = window.setInterval(() => void quiet(), 15_000);
+    return () => {
+      stopped = true;
+      off();
+      window.clearInterval(h);
+    };
+  }, [wallet]);
   return { balances, error, reload };
 }
 
@@ -811,6 +840,21 @@ function AllowanceRow({
   useEffect(() => {
     void load();
   }, [load]);
+  // The operator spends from this without the owner: keep what's left current, except mid-change.
+  const changing = useRef(false);
+  useEffect(
+    () =>
+      onLive(() => {
+        if (!wallet || wallet.busy || changing.current) return;
+        wallet.delegation(spender).then(
+          (a) => {
+            if (!changing.current) setAllowance((old) => (sameData(old, a) ? old : a));
+          },
+          () => {},
+        );
+      }),
+    [wallet, spender],
+  );
   // Tell the page what was read, for the balance breakdown. A ref keeps the callback out of the effect's deps.
   const loaded = useRef(onLoaded);
   loaded.current = onLoaded;
@@ -834,9 +878,11 @@ function AllowanceRow({
     if (!wallet) return;
     let granted = false;
     let revoked = false;
+    changing.current = true;
     try {
-      if (allowance) {
-        await wallet.revokeSpender(spender); // one delegation per operator: replace it
+      // One allowance per operator, so the old one is revoked first. Read it fresh: the page may be behind.
+      if (await wallet.delegation(spender)) {
+        await wallet.revokeSpender(spender);
         revoked = true;
       }
       const latest = await wallet.client.latestLedger();
@@ -849,25 +895,31 @@ function AllowanceRow({
       setOpen(false);
       await onChanged();
     } catch (e) {
-      if (revoked && !granted) throw new Error(`${humanError(e)} The old allowance was already revoked, so what was left of it is back in the company balance.`);
+      if (revoked && !granted) throw new Error(`${humanError(e)} The old allowance was already revoked, so what was left of it is back in the company balance. Set the new amount again.`);
       throw e;
     } finally {
       if (!granted) await load(); // if the revoke landed but the grant failed, show that there is no allowance now
       else
         for (let i = 0; i < 8; i++) {
           const a = await read();
-          if (a || i === 7) {
+          // A node that is behind still reports the allowance just replaced: wait for the new amount.
+          if (a?.v === u || i === 7) {
             if (a !== undefined) setAllowance(a);
             break;
           }
           await sleep(1500);
         }
+      changing.current = false;
     }
   });
   const revoke = useAction(async () => {
     if (!wallet) return;
     const left = allowance ? allowance.v : null;
-    const tx = await wallet.revokeSpender(spender);
+    changing.current = true;
+    const tx = await wallet.revokeSpender(spender).catch((e: unknown) => {
+      changing.current = false;
+      throw e;
+    });
     setConfirming(false);
     // The transaction landed, so the allowance is gone even if the RPC still reports it for a few seconds.
     setAllowance(null);
@@ -878,6 +930,7 @@ function AllowanceRow({
       if (a === null) break;
       await sleep(1500);
     }
+    changing.current = false;
   });
   const cta = allowance ? "Change allowance" : "Grant allowance";
   const formId = `grant-${spender}`;

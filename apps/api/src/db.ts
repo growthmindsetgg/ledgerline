@@ -328,6 +328,11 @@ CREATE TABLE IF NOT EXISTS sip_runs (
   PRIMARY KEY (sip, tx_hash)
 );
 CREATE INDEX IF NOT EXISTS sip_runs_owner ON sip_runs (sip, owner);
+-- Read by every open tab's background refresh (GET /workspaces/:ws/pulse).
+CREATE INDEX IF NOT EXISTS notifications_workspace_user ON notifications (workspace_id, user_id, created_at);
+CREATE INDEX IF NOT EXISTS invites_workspace ON invites (workspace_id);
+CREATE INDEX IF NOT EXISTS payroll_runs_workspace ON payroll_runs (workspace_id);
+CREATE INDEX IF NOT EXISTS expenses_workspace_created ON expenses (workspace_id, created_at);
 `;
 
 /** The subset of node:sqlite's API the app uses; also implemented over a remote libSQL (Turso) database. */

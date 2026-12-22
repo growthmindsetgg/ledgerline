@@ -9,6 +9,7 @@ import { ThemeToggle } from "./components/theme-toggle";
 import { WelcomeTour, openTour } from "./components/welcome-tour";
 import { Button, Info, Notice, Skeleton, buttonCls, fmtDateTime, humanError, sentence, shortAddr, useAction, useToast } from "./components/ui";
 import { api } from "./lib/api";
+import { onLive, sameData } from "./lib/live";
 import { listIdentities, loadIntent, saveIntent, type Identity } from "./lib/identity";
 import { deviceMemberships, useSession, type Membership, type Role } from "./lib/session";
 import "./shell.css";
@@ -658,6 +659,22 @@ function Updates({ workspaceId }: { workspaceId: string }) {
       live = false;
     };
   }, [workspaceId, fetchTick]);
+  // New updates light the bell by themselves; `seen` only hides the ones already read here.
+  useEffect(
+    () =>
+      onLive(() =>
+        void api<Notification[]>(`/api/workspaces/${workspaceId}/notifications`).then(
+          (n) =>
+            setNotes((old) => {
+              if (sameData(old, n)) return old;
+              if (n[0] && n[0].id !== old[0]?.id) setSeen(false);
+              return n;
+            }),
+          () => {},
+        ),
+      ),
+    [workspaceId],
+  );
   useEffect(() => setSeen(false), [workspaceId]);
   const unread = !seen && notes.some((n) => !n.read_at);
   const toggle = () => {

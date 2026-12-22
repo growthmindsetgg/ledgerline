@@ -37,6 +37,7 @@ import {
   useToast,
 } from "../components/ui";
 import { api, ApiError } from "../lib/api";
+import { onLive } from "../lib/live";
 import { useSession, type WorkspaceInfo } from "../lib/session";
 import { PROOF_WHY } from "../lib/proof-text";
 
@@ -144,12 +145,14 @@ function useOperatorAllowance(spender: string | undefined) {
       setRead(!a ? { state: "none" } : a.status === "expired" ? { state: "expired" } : { state: "live", left: a.v, days: Math.max(0, Math.round(a.ledgersRemaining / LEDGERS_PER_DAY)) });
     } catch (e) {
       console.error(e);
-      setRead({ state: "error" });
+      setRead((r) => (r.state === "reading" ? { state: "error" } : r)); // a failed refresh keeps the last figure
     }
   }, [wallet, spender]);
   useEffect(() => {
     void reload();
   }, [reload]);
+  // The operator spends it in the background, and the owner may change it in another tab.
+  useEffect(() => onLive(() => void (wallet?.busy ? undefined : reload())), [reload, wallet]);
   return { read, reload };
 }
 type OperatorAllowance = ReturnType<typeof useOperatorAllowance>;
