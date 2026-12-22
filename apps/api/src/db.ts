@@ -357,6 +357,13 @@ const MIGRATIONS = [
   // The operator's last signed transaction (hash, time limit), noted before it is sent: sent-payments.ts.
   "ALTER TABLE expenses ADD COLUMN sent_json TEXT",
   "ALTER TABLE payroll_items ADD COLUMN sent_json TEXT",
+  // The day of the month payroll is meant for, so a month with fewer days doesn't move it for good.
+  "ALTER TABLE workspaces ADD COLUMN payday_day INTEGER",
+  // What the server read on the receipt, whatever was typed over it: finds the same receipt claimed again.
+  "ALTER TABLE expenses ADD COLUMN read_vendor TEXT",
+  "ALTER TABLE expenses ADD COLUMN read_date TEXT",
+  "ALTER TABLE expenses ADD COLUMN read_amount_enc TEXT",
+  "ALTER TABLE invites ADD COLUMN expires_at TEXT",
 ];
 
 /**
@@ -371,6 +378,15 @@ const AUTO_DEFAULT = [
        AND json_extract(a.body_json, '$.action') = 'policy.updated' AND json_extract(a.body_json, '$.subject') = expense_policies.category)`,
 ];
 
+/**
+ * The name someone joined under, as the owner saw it when approving them. A receipt "billed to" a person is
+ * compared with this one, because people can change their display name themselves.
+ */
+const JOINED_NAME = [
+  "ALTER TABLE memberships ADD COLUMN joined_name TEXT",
+  "UPDATE memberships SET joined_name = (SELECT display_name FROM users WHERE id = memberships.user_id)",
+];
+
 function migrate(db: DB): void {
   db.exec(SCHEMA);
   // Columns added after the first schema; ignore "duplicate column" on databases that already have them.
@@ -379,10 +395,12 @@ function migrate(db: DB): void {
       db.exec(ddl);
     } catch {}
   }
-  // The first statement fails once the column exists, so the second runs only right after it is added.
-  try {
-    for (const sql of AUTO_DEFAULT) db.exec(sql);
-  } catch {}
+  // The first statement of each fails once the column exists, so the second runs only right after it is added.
+  for (const once of [AUTO_DEFAULT, JOINED_NAME]) {
+    try {
+      for (const sql of once) db.exec(sql);
+    } catch {}
+  }
 }
 
 /**

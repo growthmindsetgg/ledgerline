@@ -38,6 +38,7 @@ export interface WorkspaceRow {
   anchor_writer_secret_enc: string | null;
   operators_status: string;
   next_payroll_at: string | null;
+  payday_day: number | null;
   payroll_auto: number;
   created_at: string;
 }

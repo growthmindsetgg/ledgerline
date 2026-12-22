@@ -131,13 +131,17 @@ export function reportingSigner(signer: Signer, onSigned: (tx: SentTx) => void |
 /**
  * What became of a transaction that may or may not have been sent. "never" only when it can no longer land:
  * the network has closed a ledger past its time limit and has no record of it. "waiting": it still could.
- * "unknown": too long ago for the RPC's history to say.
+ * After about a week the RPC has forgotten, so Horizon is asked; "unknown" when it can't answer.
  */
 export async function txFate(sent: SentTx, net: NetworkConfig = TESTNET): Promise<"landed" | "failed" | "never" | "waiting" | "unknown"> {
   const r = await rpcServer(net).getTransaction(sent.hash);
   if (r.status === rpc.Api.GetTransactionStatus.SUCCESS) return "landed";
   if (r.status === rpc.Api.GetTransactionStatus.FAILED) return "failed";
-  if (Number(r.oldestLedgerCloseTime) > sent.at) return "unknown";
+  if (Number(r.oldestLedgerCloseTime) > sent.at) {
+    const h = await fetch(`${net.horizonUrl}/transactions/${sent.hash}`, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
+    if (h?.ok) return ((await h.json()) as { successful: boolean }).successful ? "landed" : "failed";
+    return h?.status === 404 ? "never" : "unknown";
+  }
   return sent.until > 0 && Number(r.latestLedgerCloseTime) > sent.until ? "never" : "waiting";
 }
 

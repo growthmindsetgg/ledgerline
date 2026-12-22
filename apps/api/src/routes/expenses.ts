@@ -123,20 +123,36 @@ const MANUAL_CONFIDENCE = 0.5; // below MIN_AUTO_CONFIDENCE: the record says a p
 
 /**
  * Semantic duplicate: an earlier claim in this workspace with the same vendor key, date and total, by anyone.
- * A byte hash misses re-saved files, reprints and photos of the same receipt; this does not. Claims the policy
+ * A byte hash misses re-saved files, reprints and photos of the same receipt; this does not. What the server read
+ * on each receipt is compared too, so typing another vendor, date or amount over it doesn't make it a new one, and
+ * so is the file itself when a reviewer turned it down. Claims the policy
  * rejected at submit are skipped (a resubmission is simply re-evaluated); claims a supervisor rejected count,
  * so a near-copy of a receipt a human turned down cannot be re-filed and auto-approved.
  * Amounts are encrypted at rest, so candidates are selected by date and compared after decryption.
  */
-function findSimilarClaim(db: DB, wsId: string, userId: string, vendor: string, date: string, amount: bigint): ExpenseClaim["similarClaim"] {
-  const key = vendorKey(vendor);
-  if (!key) return null;
+interface Facts { vendor: string; date: string; amount: bigint }
+interface ReadFacts { vendor: string | null; date: string; amount: bigint }
+const sameFacts = (a: Facts, b: ReadFacts) => a.date === b.date && a.amount === b.amount && !!vendorKey(a.vendor) && vendorKey(a.vendor) === vendorKey(b.vendor ?? "");
+/** Two readings of one receipt; a vendor the reader missed on either doesn't tell them apart. */
+const sameReading = (a: ReadFacts, b: ReadFacts) => a.date === b.date && a.amount === b.amount && (!a.vendor || !b.vendor || vendorKey(a.vendor) === vendorKey(b.vendor));
+
+function findSimilarClaim(db: DB, wsId: string, userId: string, typed: Facts, read: ReadFacts | null, sha256: string | null): ExpenseClaim["similarClaim"] {
+  const dates = [typed.date, read?.date ?? typed.date];
   const rows = db
     .prepare(
-      "SELECT employee_user_id, vendor, amount_enc, status, created_at FROM expenses WHERE workspace_id = ? AND expense_date = ? AND (status != 'rejected' OR decided_by IS NOT NULL) ORDER BY created_at",
+      `SELECT employee_user_id, vendor, expense_date, amount_enc, read_vendor, read_date, read_amount_enc, file_sha256, status, created_at FROM expenses
+       WHERE workspace_id = ? AND (expense_date IN (?, ?) OR read_date IN (?, ?) OR file_sha256 = ?) AND (status != 'rejected' OR decided_by IS NOT NULL) ORDER BY created_at`,
     )
-    .all(wsId, date) as { employee_user_id: string; vendor: string | null; amount_enc: string; status: string; created_at: string }[];
-  const hits = rows.filter((r) => vendorKey(r.vendor ?? "") === key && decAmount(r.amount_enc) === amount);
+    .all(wsId, ...dates, ...dates, sha256) as {
+    employee_user_id: string; vendor: string | null; expense_date: string; amount_enc: string; read_vendor: string | null; read_date: string | null; read_amount_enc: string | null;
+    file_sha256: string | null; status: string; created_at: string;
+  }[];
+  const hits = rows.filter((r) => {
+    if (r.status === "rejected" && sha256 && r.file_sha256 === sha256) return true;
+    const was: Facts = { vendor: r.vendor ?? "", date: r.expense_date, amount: decAmount(r.amount_enc) };
+    const wasRead: ReadFacts | null = r.read_date && r.read_amount_enc ? { vendor: r.read_vendor, date: r.read_date, amount: decAmount(r.read_amount_enc) } : null;
+    return sameFacts(typed, was) || (!!wasRead && sameFacts(typed, wasRead)) || (!!read && sameFacts(was, read)) || (!!read && !!wasRead && sameReading(read, wasRead));
+  });
   const hit = hits.find((r) => r.employee_user_id === userId) ?? hits[0];
   return hit ? { submittedOn: hit.created_at.slice(0, 10), sameEmployee: hit.employee_user_id === userId, rejectedByReviewer: hit.status === "rejected" } : null;
 }
@@ -158,6 +174,8 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
     }),
   );
   const amount = parseAmount(b.amount);
+  // The name the owner approved, not the display name, which people can change to match a receipt.
+  const joinedName = (db.prepare("SELECT joined_name FROM memberships WHERE workspace_id = ? AND user_id = ?").get(wsId, user.id) as { joined_name: string | null }).joined_name ?? user.display_name;
   let upload: { file_name: string; sha256: string; extraction_json: string } | undefined;
   if (b.uploadId) {
     upload = db.prepare("SELECT file_name, sha256, extraction_json FROM uploads WHERE id = ? AND workspace_id = ? AND user_id = ?").get(b.uploadId, wsId, user.id) as typeof upload;
@@ -174,18 +192,20 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
     (ex.vendor ?? "").trim().toLowerCase() !== b.vendor.trim().toLowerCase();
   const risk = ex?.risk;
   const confidence = edited ? Math.min(ex?.confidence ?? 0, MANUAL_CONFIDENCE) : ex!.confidence;
+  const read = ex && ex.source !== "none" ? ex : null;
+  const readFacts: ReadFacts | null = read?.amount && read.date ? { vendor: read.vendor, date: read.date, amount: parseAmount(read.amount) } : null;
   const id = newId("exp");
 
   // Lookups, decision and insert in one write transaction, so two near-identical claims submitted at once
   // cannot both pass the duplicate and monthly checks.
   const { result, status, sealed } = tx(db, () => {
     const duplicate = !!upload && !!db.prepare("SELECT 1 FROM expenses WHERE workspace_id = ? AND file_sha256 = ? AND status != 'rejected'").get(wsId, upload.sha256);
-    const similarClaim = findSimilarClaim(db, wsId, user.id, b.vendor, b.date, amount);
+    const similarClaim = findSimilarClaim(db, wsId, user.id, { vendor: b.vendor, date: b.date, amount }, readFacts, upload?.sha256 ?? null);
+    const heldBefore = !!upload && !!db.prepare("SELECT 1 FROM expenses WHERE workspace_id = ? AND file_sha256 = ?").get(wsId, upload.sha256);
 
     // "failed" is approved but not yet paid (Retry pays it), so it counts as spent.
     const spent = monthTotal(db, wsId, user.id, b.category, b.date, SPENT);
     const pending = monthTotal(db, wsId, user.id, b.category, b.date, ["flagged"]);
-    const read = ex && ex.source !== "none" ? ex : null;
 
     const result = evaluateExpense(
       {
@@ -207,7 +227,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         billedTo:
           risk && "billedTo" in risk
             ? risk.billedTo
-              ? { printed: risk.billedTo, matches: billedToMatches(risk.billedTo, [user.display_name, getWorkspace(db, wsId).name]) }
+              ? { printed: risk.billedTo, matches: billedToMatches(risk.billedTo, [joinedName, getWorkspace(db, wsId).name]) }
               : null
             : undefined,
         printedTotal: read?.amount ? parseAmount(read.amount) : null,
@@ -222,16 +242,16 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
     const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
     db.prepare(
       `INSERT INTO expenses (id, workspace_id, employee_user_id, file_name, file_sha256, vendor, expense_date, amount_enc, category, description,
-        ai_source, edited, policy_decision, ai_confidence, policy_json, status, decision_reason, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ai_source, edited, policy_decision, ai_confidence, policy_json, status, decision_reason, created_at, read_vendor, read_date, read_amount_enc)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       wsId,
       user.id,
       upload?.file_name ?? null,
-      // A duplicate or policy-rejected claim keeps its record without the hash, so the UNIQUE constraint neither blocks
-      // the rejected claim nor turns a later resubmission (re-evaluated from scratch) into an error.
-      duplicate || status === "rejected" ? null : (upload?.sha256 ?? null),
+      // One claim holds a file's hash (UNIQUE): the first. One the policy rejected doesn't, so sending it again is
+      // evaluated from scratch; one a reviewer rejected does, so sending it again reaches a person.
+      heldBefore || status === "rejected" ? null : (upload?.sha256 ?? null),
       b.vendor,
       b.date,
       encAmount(amount),
@@ -245,6 +265,9 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
       status,
       result.summary,
       now(),
+      readFacts?.vendor ?? null,
+      readFacts?.date ?? null,
+      readFacts ? encAmount(readFacts.amount) : null,
     );
     // Fix the payout address now; payment never reads the live users row.
     pinPayee(db, id, user.stellar_address);
@@ -358,7 +381,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/reject", requireUser, requireMe
   if (await recordIfLanded(db, c.req.param("ws"), e.id, actorOf(c))) throw new HTTPException(409, { message: "this claim was already paid" });
   // Only from a state where no payment is under way: one may have started since the check above.
   const r = db
-    .prepare("UPDATE expenses SET status = 'rejected', file_sha256 = NULL, decided_by = ?, decision_reason = ? WHERE id = ? AND status IN ('flagged','approved','failed')")
+    .prepare("UPDATE expenses SET status = 'rejected', decided_by = ?, decision_reason = ? WHERE id = ? AND status IN ('flagged','approved','failed')")
     .run(c.get("user").id, reason, e.id);
   if (r.changes === 0) throw new HTTPException(409, { message: `expense is ${loadExpense(db, c.req.param("ws"), e.id).status}` });
   appendAudit(db, c.req.param("ws"), actorOf(c), "expense.rejected", e.id, { reason });
@@ -459,7 +482,7 @@ async function payFromOperator(db: DB, ws: WorkspaceRow, id: string, to: string,
 }
 
 /** An unpaid claim whose last payment did land: mark it paid with that transaction. True if it was. */
-async function recordIfLanded(db: DB, wsId: string, id: string, actor: string): Promise<boolean> {
+export async function recordIfLanded(db: DB, wsId: string, id: string, actor: string): Promise<boolean> {
   const landed = await landedAttempt(db, wsId, "expenses", id);
   if (!landed) return false;
   const via = viaOf(landed.by);

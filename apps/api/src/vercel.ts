@@ -14,7 +14,7 @@ import { buildApp } from "./app.ts";
 import { anchorTick } from "./audit.ts";
 import { chainContext, useLeases } from "./chain.ts";
 import { leaseStore, openDb } from "./db.ts";
-import { STALE_PAYMENT_MS, payrollTick, recoverInterruptedPayments } from "./routes/payroll.ts";
+import { STALE_PAYMENT_MS, payrollTick, recoverInterruptedPayments, settleLostPayments } from "./routes/payroll.ts";
 import { sipTick } from "./sip.ts";
 
 for (const name of ["TURSO_DATABASE_URL", "LEDGERLINE_DATA_KEY", "LEDGERLINE_DEPLOYMENT", "CRON_SECRET"]) {
@@ -29,6 +29,7 @@ const app = buildApp(db, (app) => {
   app.get("/api/cron/payroll", async (c) => {
     if (!fromCron(c.req.header("authorization"))) return c.json({ error: "cron only" }, 401);
     recoverInterruptedPayments(db, STALE_PAYMENT_MS);
+    await settleLostPayments(db);
     await payrollTick(db);
     return c.json({ ok: true });
   });

@@ -49,8 +49,14 @@ workspaceRoutes.post("/auth/challenge", rateLimit(LIMITS.challenge, "ip"), async
 });
 
 workspaceRoutes.post("/auth/verify", rateLimit(LIMITS.verify, "ip"), async (c) => {
-  const b = await body(c, z.object({ address, signature: z.string().min(80), displayName: z.string().max(60).optional() }));
-  return c.json(verifyChallenge(c.get("db"), b.address, b.signature, b.displayName));
+  const b = await body(c, z.object({ address, signature: z.string().min(80), displayName: z.string().max(60).optional(), nonce: z.string().max(64).optional() }));
+  return c.json(verifyChallenge(c.get("db"), b.address, b.signature, b.displayName, b.nonce));
+});
+
+/** Ends this session everywhere the token was copied to. */
+workspaceRoutes.post("/auth/sign-out", requireUser, (c) => {
+  c.get("db").prepare("DELETE FROM sessions WHERE token = ?").run(c.req.header("authorization")!.replace(/^Bearer /, ""));
+  return c.json({ ok: true });
 });
 
 workspaceRoutes.get("/me", requireUser, (c) => {
@@ -125,7 +131,7 @@ workspaceRoutes.post("/workspaces", requireUser, rateLimit(LIMITS.createUser, "u
       draft.agent_secret_enc, // the agent key also writes audit anchors
       now(),
     );
-    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").run(id, user.id, now());
+    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, joined_name, created_at) VALUES (?, ?, 'owner', ?, ?)").run(id, user.id, user.display_name, now());
     db.prepare("DELETE FROM workspace_drafts WHERE id = ?").run(b.draftId);
     seedDefaultPolicies(db, id);
     appendAudit(db, id, `${user.display_name} <${user.stellar_address}>`, "workspace.created", id, {
@@ -291,6 +297,13 @@ workspaceRoutes.post("/workspaces/:ws/members/me/registered", requireUser, requi
 
 // ----- invites ----------------------------------------------------------------
 
+const INVITE_DAYS = 14;
+/** The code is the invitation: the log, which auditors and managers read, gets a fingerprint of it. */
+const inviteRef = (code: string) => `invite ${createHash("sha256").update(code).digest("hex").slice(0, 12)}`;
+/** Older invites have no date. Their codes were written to the log, so those for managers and auditors no longer work. */
+const inviteExpired = (i: { role: string; expires_at: string | null }) => (i.expires_at ? i.expires_at <= now() : i.role !== "employee");
+const INVITE_GONE = "This invite has expired or was cancelled. Ask for a new link.";
+
 workspaceRoutes.post("/workspaces/:ws/invites", requireUser, requireMember("owner", "manager"), async (c) => {
   const db = c.get("db");
   const b = await body(c, z.object({ role: z.enum(["manager", "employee", "auditor"]), label: z.string().max(60).optional() }));
@@ -298,33 +311,48 @@ workspaceRoutes.post("/workspaces/:ws/invites", requireUser, requireMember("owne
     throw new HTTPException(403, { message: "managers can only invite employees" });
   }
   const code = newId("inv").slice(4);
-  db.prepare("INSERT INTO invites (code, workspace_id, role, label, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+  db.prepare("INSERT INTO invites (code, workspace_id, role, label, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
     code,
     c.req.param("ws"),
     b.role,
     b.label ?? null,
     c.get("user").id,
     now(),
+    new Date(Date.now() + INVITE_DAYS * 86_400_000).toISOString(),
   );
-  appendAudit(db, c.req.param("ws"), actorOf(c), "invite.created", code, { role: b.role, label: b.label ?? null });
+  appendAudit(db, c.req.param("ws"), actorOf(c), "invite.created", inviteRef(code), { role: b.role, label: b.label ?? null });
   return c.json({ code });
 });
 
 workspaceRoutes.get("/workspaces/:ws/invites", requireUser, requireMember("owner", "manager"), (c) => {
-  return c.json(
-    c
-      .get("db")
-      .prepare("SELECT code, role, label, accepted_by, created_at FROM invites WHERE workspace_id = ? ORDER BY created_at DESC")
-      .all(c.req.param("ws")),
-  );
+  const rows = c
+    .get("db")
+    .prepare("SELECT code, role, label, accepted_by, created_at, expires_at FROM invites WHERE workspace_id = ? ORDER BY created_at DESC")
+    .all(c.req.param("ws")) as { role: string; accepted_by: string | null; expires_at: string | null }[];
+  // Managers invite employees only, so they don't see the links that make someone a manager or an auditor.
+  const own = c.get("member").role === "manager" ? rows.filter((i) => i.role === "employee") : rows;
+  return c.json(own.filter((i) => i.accepted_by || !inviteExpired(i)));
+});
+
+/** Cancel an invite nobody has used yet. */
+workspaceRoutes.delete("/workspaces/:ws/invites/:code", requireUser, requireMember("owner", "manager"), (c) => {
+  const db = c.get("db");
+  const code = c.req.param("code");
+  const r = db
+    .prepare(`DELETE FROM invites WHERE code = ? AND workspace_id = ? AND accepted_by IS NULL${c.get("member").role === "manager" ? " AND role = 'employee'" : ""}`)
+    .run(code, c.req.param("ws"));
+  if (!r.changes) throw new HTTPException(404, { message: "invite not found, or already used" });
+  appendAudit(db, c.req.param("ws"), actorOf(c), "invite.cancelled", inviteRef(code), {});
+  return c.json({ ok: true });
 });
 
 workspaceRoutes.get("/invites/:code", (c) => {
   const inv = c
     .get("db")
-    .prepare("SELECT i.role, i.label, i.accepted_by, w.name AS workspace_name FROM invites i JOIN workspaces w ON w.id = i.workspace_id WHERE i.code = ?")
-    .get(c.req.param("code"));
+    .prepare("SELECT i.role, i.label, i.accepted_by, i.expires_at, w.name AS workspace_name FROM invites i JOIN workspaces w ON w.id = i.workspace_id WHERE i.code = ?")
+    .get(c.req.param("code")) as { role: string; accepted_by: string | null; expires_at: string | null } | undefined;
   if (!inv) throw new HTTPException(404, { message: "invite not found" });
+  if (!inv.accepted_by && inviteExpired(inv)) throw new HTTPException(410, { message: INVITE_GONE });
   return c.json(inv);
 });
 
@@ -332,9 +360,10 @@ workspaceRoutes.post("/invites/:code/accept", requireUser, (c) => {
   const db = c.get("db");
   const user = c.get("user");
   const inv = db.prepare("SELECT * FROM invites WHERE code = ?").get(c.req.param("code")) as
-    | { workspace_id: string; role: Role; label: string | null; accepted_by: string | null; created_by: string }
+    | { workspace_id: string; role: Role; label: string | null; accepted_by: string | null; created_by: string; expires_at: string | null }
     | undefined;
   if (!inv) throw new HTTPException(404, { message: "invite not found" });
+  if (!inv.accepted_by && inviteExpired(inv)) throw new HTTPException(410, { message: INVITE_GONE });
   if (inv.accepted_by && inv.accepted_by !== user.id) throw new HTTPException(409, { message: "invite already used" });
   const existing = db.prepare("SELECT role, status FROM memberships WHERE workspace_id = ? AND user_id = ?").get(inv.workspace_id, user.id) as
     | { role: string; status: string }
@@ -342,9 +371,11 @@ workspaceRoutes.post("/invites/:code/accept", requireUser, (c) => {
   if (existing?.status === "active") return c.json({ workspaceId: inv.workspace_id, role: existing.role });
   if (existing) throw new HTTPException(409, { message: "this account was offboarded from the workspace" });
   tx(db, () => {
-    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)").run(inv.workspace_id, user.id, inv.role, now());
-    db.prepare("UPDATE invites SET accepted_by = ? WHERE code = ?").run(user.id, c.req.param("code"));
-    appendAudit(db, inv.workspace_id, `${user.display_name} <${user.stellar_address}>`, "invite.accepted", c.req.param("code"), { role: inv.role });
+    // Two people opening the link at once: only the first gets in.
+    const mine = db.prepare("UPDATE invites SET accepted_by = ? WHERE code = ? AND (accepted_by IS NULL OR accepted_by = ?)").run(user.id, c.req.param("code"), user.id);
+    if (!mine.changes) throw new HTTPException(409, { message: "invite already used" });
+    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, joined_name, created_at) VALUES (?, ?, ?, ?, ?)").run(inv.workspace_id, user.id, inv.role, user.display_name, now());
+    appendAudit(db, inv.workspace_id, `${user.display_name} <${user.stellar_address}>`, "invite.accepted", inviteRef(c.req.param("code")), { role: inv.role });
     if (inv.role === "auditor") notify(db, inv.workspace_id, [inv.created_by], "member", `${user.display_name} joined as auditor`, "/people");
     else {
       // Their wallet waits for the owner's approval before it can go on the token allowlist.

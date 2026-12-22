@@ -60,9 +60,20 @@ test("sign-in with a Stellar key; wrong signature refused; challenge single-use"
   const ch = (await (await call("/api/auth/challenge", { body: { address: kp.publicKey() } })).json()) as { message: string };
   const bad = other.sign(sep53Digest(ch.message)).toString("base64");
   assert.equal((await call("/api/auth/verify", { body: { address: kp.publicKey(), signature: bad } })).status, 401);
-  // challenge consumed by the failed attempt
+  // Addresses are public: a stranger's bad signature must not end the challenge its owner is signing.
   const good = kp.sign(sep53Digest(ch.message)).toString("base64");
-  assert.equal((await call("/api/auth/verify", { body: { address: kp.publicKey(), signature: good } })).status, 401);
+  const nonce = /nonce: (\w+)/.exec(ch.message)![1];
+  for (let i = 0; i < 8; i++) await call("/api/auth/challenge", { body: { address: kp.publicKey() } });
+  assert.equal((await call("/api/auth/verify", { body: { address: kp.publicKey(), signature: good, nonce: "0".repeat(32) } })).status, 401);
+  const again = await call("/api/auth/verify", { body: { address: kp.publicKey(), signature: good, nonce } });
+  assert.equal(again.status, 200);
+  assert.equal((await call("/api/auth/verify", { body: { address: kp.publicKey(), signature: good, nonce } })).status, 401, "one use only");
+
+  // Signing out ends that session on the server, and only that one.
+  const second = ((await again.json()) as { token: string }).token;
+  assert.equal((await call("/api/auth/sign-out", { token: second, method: "POST" })).status, 200);
+  assert.equal((await call("/api/me", { token: second })).status, 401);
+  assert.equal((await call("/api/me", { token })).status, 200);
 });
 
 test("RBAC: invites, role limits, employees cannot read others' pay", async () => {
@@ -495,7 +506,11 @@ test("expense gaps: near-copies, totals that don't add up, embedded instructions
   const raised = await submit(ana.token, await extract(ana.token, lunch()), { amount: "43.00" });
   assert.equal(raised.status, "flagged");
   assert.ok(failed(raised, "amount_matches_receipt"));
-  const lowered = await submit(ana.token, await extract(ana.token, lunch(["Table 4"])), { amount: "41.00", vendor: "Hollybrook" });
+  const twice = await submit(ana.token, await extract(ana.token, lunch(["Table 4"])), { amount: "41.00", vendor: "Hollybrook" });
+  assert.equal(twice.status, "flagged", "the same receipt again, with another vendor and amount typed over it");
+  assert.ok(failed(twice, "possible_duplicate"));
+  const supper = ["Larkspur Kitchen", `Date: ${today}`, "Working lunch 41.67", "Tax 8% 3.33", "Total 45.00"].join("\n");
+  const lowered = await submit(ana.token, await extract(ana.token, supper), { amount: "41.00", vendor: "Larkspur" });
   assert.equal(lowered.status, "approved", lowered.summary);
   assert.ok(failed(lowered, "fields_edited"));
 

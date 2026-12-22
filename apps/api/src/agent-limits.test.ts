@@ -57,7 +57,7 @@ const { decAmount, encAmount, encrypt } = await import("./crypto.ts");
 const { textPdf } = await import("./pdf.ts");
 const { verifyAudit } = await import("./audit.ts");
 const { payExpense } = await import("./routes/expenses.ts");
-const { executeRunWithOperator, recoverInterruptedPayments } = await import("./routes/payroll.ts");
+const { executeRunWithOperator, nextPayday, payrollTick, recoverInterruptedPayments, settleLostPayments } = await import("./routes/payroll.ts");
 const { setTxFate } = await import("./sent-payments.ts");
 
 const db = openDb(":memory:");
@@ -653,4 +653,180 @@ test("in and out: a storm of claims, approvals, retries and failures never break
 
 test("no test above touched the network", () => {
   assert.deepEqual(dialled, []);
+});
+
+// ===== from the critical-flow audit ========================================================================
+
+test("in: one receipt pays once, whatever is typed over it, and a turned-down one comes back to a person", async () => {
+  const c = await company(3);
+  const [ana, ben, cy] = c.staff as [Person, Person, Person];
+  /** The same receipt saved again: other bytes, same content. */
+  const copy = async (who: Person, lines: string[], typed: Record<string, unknown> = {}) => {
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array(textPdf([...lines, `Copy ${++shops}`]))], "receipt.pdf", { type: "application/pdf" }));
+    const up = await call(who, `/workspaces/${c.id}/expenses/extract`, form);
+    const { vendor, amount, date, category } = up.json.extraction;
+    return { up, claim: await call(who, `/workspaces/${c.id}/expenses`, { uploadId: up.json.uploadId, vendor, amount, date, category, ...typed }) };
+  };
+  c.allowance.left = $("1000");
+  const receipt = ["Marlow Grill", `Date: ${today}`, "Lunch 40.00", "Total 40.00"];
+  assert.equal((await copy(ana, receipt)).claim.json.status, "approved");
+  for (const [who, typed] of [[ana, { vendor: "Someplace Else" }], [ana, { amount: "39.99" }], [ben, { vendor: "Third Name", amount: "39.98" }]] as const) {
+    const r = (await copy(who, receipt, typed)).claim;
+    assert.equal(r.json.status, "flagged", JSON.stringify(typed));
+    assert.ok(failed(r, "possible_duplicate"));
+  }
+
+  // Turned down at 60, then the very same file again for a sum that would pass by itself.
+  const dear = ["Quay Bistro", `Date: ${today}`, "Dinner 60.00", "Total 60.00"];
+  const first = await copy(cy, dear);
+  assert.equal(first.claim.json.status, "flagged");
+  assert.equal((await call(c.manager, at(c, first.claim.json.id, "reject"), { reason: "private dinner" })).status, 200);
+  for (let i = 0; i < 2; i++) {
+    const r = await call(cy, `/workspaces/${c.id}/expenses`, { uploadId: first.up.json.uploadId, vendor: "Quay", amount: "49.99", date: today, category: "meals" });
+    assert.equal(r.json.status, "flagged");
+    assert.match(r.json.summary, /a reviewer rejected that claim/);
+  }
+  // A different receipt from the same place on the same day is still fine.
+  assert.equal((await copy(cy, ["Quay Bistro", `Date: ${today}`, "Coffee 4.50", "Total 4.50"])).claim.json.status, "approved");
+});
+
+test("in: renaming yourself to the name on a receipt doesn't make it yours", async () => {
+  const c = await company(0);
+  const code = async (role: string) => (await call(c.owner, `/workspaces/${c.id}/invites`, { role })).json.code as string;
+  const ana = await person("Ana Ruiz");
+  assert.equal((await call(ana, `/invites/${await code("employee")}/accept`, {})).status, 200);
+  db.prepare("UPDATE memberships SET onchain_status = 'registered' WHERE workspace_id = ? AND user_id = ?").run(c.id, ana.id);
+  const billed = async (n: number) => {
+    const form = new FormData();
+    form.append("text", [`Cedar Supply ${n}`, `Date: ${today}`, "Bill to: Northwind Traders", "Paper 12.00", "Total 12.00"].join("\n"));
+    const up = await call(ana, `/workspaces/${c.id}/expenses/extract`, form);
+    return call(ana, `/workspaces/${c.id}/expenses`, { uploadId: up.json.uploadId, vendor: `Cedar Supply ${n}`, amount: "12.00", date: today, category: "meals" });
+  };
+  assert.equal((await billed(1)).json.status, "flagged");
+  db.prepare("UPDATE users SET display_name = 'Northwind Traders' WHERE id = ?").run(ana.id);
+  const r = await billed(2);
+  assert.equal(r.json.status, "flagged");
+  assert.ok(failed(r, "billed_to_matches"));
+});
+
+const onPayroll = async (c: Company, who: Person, salary = "100") =>
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/employees`, { userId: who.id, title: "Designer", salary, payFrequency: "monthly" })).status, 200);
+const newRun = async (c: Company, label = "December") => (await call(c.owner, `/workspaces/${c.id}/payroll/runs`, { periodLabel: label })).json as { id: string; items: { id: string }[] };
+const due = (c: Company, when: string, auto = 1) => db.prepare("UPDATE workspaces SET next_payroll_at = ?, payday_day = ?, payroll_auto = ? WHERE id = ?").run(when, new Date(when).getUTCDate(), auto, c.id);
+
+test("out: a payday pays once: not in the past, not again while a round is still paying", async () => {
+  const [a, b] = [await company(1), await company(1)];
+  for (const c of [a, b]) {
+    await onPayroll(c, c.staff[0]!);
+    c.payroll.left = $("5000");
+  }
+  const past = await call(a.owner, `/workspaces/${a.id}/payroll/schedule`, { nextPayrollAt: "2025-12-31T09:00:00.000Z", auto: true }, "PUT");
+  assert.equal(past.status, 400, "a payday in the past would be due at once");
+
+  // Overdue by a year: one round pays once and moves to a future date.
+  due(a, "2025-12-31T09:00:00.000Z");
+  for (let i = 0; i < 5; i++) await payrollTick(db);
+  assert.equal(a.payroll.sent.length, 1);
+  assert.ok((db.prepare("SELECT next_payroll_at AS at FROM workspaces WHERE id = ?").get(a.id) as { at: string }).at > now());
+
+  // Two companies due together, and a second round starting while the first is still paying.
+  const when = new Date(Date.now() - 60_000).toISOString();
+  for (const c of [a, b]) due(c, when);
+  await Promise.all([payrollTick(db), pause(1).then(() => payrollTick(db)), pause(3).then(() => payrollTick(db))]);
+  assert.equal(a.payroll.sent.length, 2);
+  assert.equal(b.payroll.sent.length, 1);
+});
+
+test("out: a payday at the end of the month stays there", () => {
+  const paydays: string[] = [];
+  for (let at = "2027-01-31T09:00:00.000Z", i = 0; i < 4; i++) paydays.push((at = nextPayday(at, 31, Date.parse(at))).slice(0, 10));
+  assert.deepEqual(paydays, ["2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"]);
+  assert.equal(nextPayday("2027-12-15T09:00:00.000Z", 15, Date.parse("2027-12-15T09:00:00.000Z")), "2028-01-15T09:00:00.000Z");
+});
+
+test("out: a manager can't set their own pay, and the owner hears about what they do set", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  const self = { userId: c.manager.id, title: "Manager", salary: "49000", payFrequency: "monthly" };
+  assert.equal((await call(c.manager, `/workspaces/${c.id}/employees`, self)).status, 403);
+  await onPayroll(c, c.manager);
+  const { id } = db.prepare("SELECT id FROM employees WHERE workspace_id = ? AND user_id = ?").get(c.id, c.manager.id) as { id: string };
+  assert.equal((await call(c.manager, `/workspaces/${c.id}/employees/${id}`, { salary: "49000" }, "PATCH")).status, 403);
+  assert.equal((await call(c.manager, `/workspaces/${c.id}/employees`, { userId: ana.id, title: "Designer", salary: "100", payFrequency: "monthly" })).status, 200);
+  const anas = db.prepare("SELECT id FROM employees WHERE workspace_id = ? AND user_id = ?").get(c.id, ana.id) as { id: string };
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/employees/${anas.id}`, { salary: "0" }, "PATCH")).status, 400);
+  const told = db.prepare("SELECT message AS text FROM notifications WHERE workspace_id = ? AND user_id = ?").all(c.id, c.owner.id) as { text: string }[];
+  assert.ok(told.some((n) => n.text === "Mina set pay for Ana 1"), JSON.stringify(told));
+});
+
+test("out: a prepared run skips people who have left, and can be closed", async () => {
+  const c = await company(2);
+  const [ana, ben] = c.staff as [Person, Person];
+  await onPayroll(c, ana);
+  await onPayroll(c, ben);
+  c.payroll.left = $("1000");
+  const run = await newRun(c);
+  db.prepare("UPDATE memberships SET status = 'offboarding' WHERE workspace_id = ? AND user_id = ?").run(c.id, ben.id);
+  await executeRunWithOperator(db, c.id, run.id, "test");
+  assert.deepEqual(c.payroll.sent.map((s) => s.to), [ana.kp.publicKey()]);
+  const base = `/workspaces/${c.id}/payroll/runs`;
+  assert.deepEqual((await call(c.owner, `${base}/${run.id}/close`, {})).json, { removed: false });
+  assert.equal((await call(c.owner, `${base}/${run.id}`)).json.status, "completed");
+  assert.equal((await call(c.owner, `${base}/${run.id}/close`, {})).status, 409, "everyone left in it is paid");
+
+  // Nobody paid yet: the whole run goes. Not while a payment is under way.
+  const draft = await newRun(c, "Extra");
+  const item = `${base}/${draft.id}/items/${draft.items[0]!.id}`;
+  assert.equal((await call(c.owner, `${item}/start`, {})).status, 200);
+  assert.equal((await call(c.owner, `${base}/${draft.id}/close`, {})).status, 409);
+  await call(c.owner, `${item}/result`, { error: "declined" });
+  assert.deepEqual((await call(c.owner, `${base}/${draft.id}/close`, {})).json, { removed: true });
+  assert.equal((await call(c.owner, `${base}/${draft.id}`)).status, 404);
+});
+
+test("out: lost payments settle by themselves", async () => {
+  const c = await company(2);
+  const [ana, ben] = c.staff as [Person, Person];
+  c.allowance.left = $("100");
+  c.allowance.faults.push("after");
+  const paid = (await claim(c, ana, "40.00")).json.id as string;
+  await settled(c, paid);
+  c.allowance.faults.push("before");
+  const never = (await claim(c, ben, "30.00")).json.id as string;
+  await settled(c, never);
+  assert.deepEqual([row(paid).status, row(never).status], ["failed", "failed"]);
+  const note = (id: string) => (db.prepare("SELECT sent_json FROM expenses WHERE id = ?").get(id) as { sent_json: string | null }).sent_json;
+  settledChain = false;
+  await settleLostPayments(db);
+  assert.equal(row(paid).status, "paid");
+  assert.ok(note(never), "it could still land, so it stays noted");
+  settledChain = true;
+  await settleLostPayments(db);
+  assert.equal(note(never), null);
+  assert.equal(row(never).status, "failed", "payable again, and paid only when someone says so");
+  assert.equal(c.allowance.sent.length, 1);
+});
+
+test("access: an invite code never shows in the log, managers see only their own kind, and invites end", async () => {
+  const c = await company(0);
+  const base = `/workspaces/${c.id}`;
+  const make = async (role: string) => (await call(c.owner, `${base}/invites`, { role })).json.code as string;
+  const [manager, auditor, employee] = [await make("manager"), await make("auditor"), await make("employee")];
+  const log = JSON.stringify((await call(c.owner, `${base}/audit`)).json);
+  for (const code of [manager, auditor, employee]) assert.ok(!log.includes(code));
+  assert.deepEqual((await call(c.manager, `${base}/invites`)).json.map((i: { code: string }) => i.code), [employee]);
+  assert.equal((await call(c.manager, `${base}/invites/${manager}`, undefined, "DELETE")).status, 404);
+
+  const [eve, dan] = [await person("Eve"), await person("Dan")];
+  assert.equal((await call(c.owner, `${base}/invites/${manager}`, undefined, "DELETE")).status, 200);
+  assert.equal((await call(eve, `/invites/${manager}/accept`, {})).status, 404);
+  db.prepare("UPDATE invites SET expires_at = ? WHERE code = ?").run(now(), auditor);
+  assert.equal((await call(eve, `/invites/${auditor}/accept`, {})).status, 410);
+  // Made before invites had an end date, when their codes were still written to the log.
+  const old = await make("manager");
+  db.prepare("UPDATE invites SET expires_at = NULL WHERE code IN (?, ?)").run(old, employee);
+  assert.equal((await call(eve, `/invites/${old}/accept`, {})).status, 410);
+  const both = await Promise.all([call(eve, `/invites/${employee}/accept`, {}), call(dan, `/invites/${employee}/accept`, {})]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
 });

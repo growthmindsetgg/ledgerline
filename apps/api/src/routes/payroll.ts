@@ -12,7 +12,7 @@
  *   allowance (set_spender). The chain refuses anything past that allowance
  *   or after its expiry, whatever the server does.
  */
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { parseAmount } from "@ledgerline/core";
@@ -24,6 +24,7 @@ import { now, tx, type DB } from "../db.ts";
 import { background, body, errMsg, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
 import { landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
 import { getWorkspace, operatorWallet, ownerAddress, verifyTx } from "../workspace-service.ts";
+import { recordIfLanded } from "./expenses.ts";
 
 export const payrollRoutes = new Hono<AppEnv>();
 
@@ -54,6 +55,17 @@ payrollRoutes.get("/workspaces/:ws/employees", requireUser, requireMember(), (c)
   return c.json(rows.map(({ salary_enc, ...r }) => ({ ...r, salary: decAmount(salary_enc).toString() })));
 });
 
+/** Whoever can start payroll must not set their own pay: the owner sets it for managers. */
+function payIsTheirsToSet(c: Context<AppEnv>, role: string): void {
+  if (c.get("member").role === "manager" && role !== "employee") throw new HTTPException(403, { message: "only the owner can set a manager's pay" });
+}
+
+/** A manager's payroll actions reach the owner. Never the amounts. */
+function tellOwner(c: Context<AppEnv>, text: string, link: string): void {
+  if (c.get("member").role === "manager") notify(c.get("db"), c.req.param("ws")!, membersWithRole(c.get("db"), c.req.param("ws")!, "owner"), "payroll", `${c.get("user").display_name} ${text}`, link);
+}
+const nameOf = (db: DB, userId: string) => (db.prepare("SELECT display_name FROM users WHERE id = ?").get(userId) as { display_name: string }).display_name;
+
 payrollRoutes.post("/workspaces/:ws/employees", requireUser, requireMember("owner", "manager"), async (c) => {
   const db = c.get("db");
   const b = await body(c, z.object({ userId: z.string(), title: z.string().min(1).max(60), salary: amount, payFrequency: z.enum(["weekly", "biweekly", "monthly"]) }));
@@ -61,6 +73,7 @@ payrollRoutes.post("/workspaces/:ws/employees", requireUser, requireMember("owne
     | { role: string }
     | undefined;
   if (!member) throw new HTTPException(404, { message: "not an active member of this workspace" });
+  payIsTheirsToSet(c, member.role);
   const salary = parseAmount(b.salary);
   if (salary <= 0n) throw new HTTPException(400, { message: "salary must be positive" });
   const id = newId("emp");
@@ -79,6 +92,7 @@ payrollRoutes.post("/workspaces/:ws/employees", requireUser, requireMember("owne
   }
   // Audit records that compensation changed, never the amount.
   appendAudit(db, c.req.param("ws"), actorOf(c), "employee.created", id, { userId: b.userId, title: b.title, payFrequency: b.payFrequency });
+  tellOwner(c, `set pay for ${nameOf(db, b.userId)}`, "/people");
   return c.json({ id });
 });
 
@@ -87,19 +101,22 @@ payrollRoutes.patch("/workspaces/:ws/employees/:id", requireUser, requireMember(
   const b = await body(c, z.object({ title: z.string().min(1).max(60).optional(), salary: amount.optional(), active: z.boolean().optional() }));
   const row = db
     .prepare(
-      `SELECT e.id, e.active, mb.status AS member_status FROM employees e
+      `SELECT e.id, e.active, e.user_id, mb.role, mb.status AS member_status FROM employees e
        JOIN memberships mb ON mb.workspace_id = e.workspace_id AND mb.user_id = e.user_id WHERE e.id = ? AND e.workspace_id = ?`,
     )
-    .get(c.req.param("id"), c.req.param("ws")) as { id: string; active: number; member_status: string } | undefined;
+    .get(c.req.param("id"), c.req.param("ws")) as { id: string; active: number; user_id: string; role: string; member_status: string } | undefined;
   if (!row) throw new HTTPException(404, { message: "employee not found" });
   // Offboarded people stay off payroll: their account may already be off the allowlist.
   if (row.member_status !== "active") throw new HTTPException(409, { message: "this person was offboarded; their pay record is closed" });
+  payIsTheirsToSet(c, row.role);
+  if (b.salary && parseAmount(b.salary) <= 0n) throw new HTTPException(400, { message: "salary must be positive" });
   if (b.title) db.prepare("UPDATE employees SET title = ? WHERE id = ?").run(b.title, c.req.param("id"));
   if (b.salary) db.prepare("UPDATE employees SET salary_enc = ? WHERE id = ?").run(encAmount(parseAmount(b.salary)), c.req.param("id"));
   if (b.active !== undefined) db.prepare("UPDATE employees SET active = ? WHERE id = ?").run(b.active ? 1 : 0, c.req.param("id"));
   appendAudit(db, c.req.param("ws"), actorOf(c), "employee.updated", c.req.param("id"), {
     fields: Object.keys(b).filter((k) => (b as Record<string, unknown>)[k] !== undefined),
   });
+  if (b.salary || b.active !== undefined) tellOwner(c, `changed pay for ${nameOf(db, row.user_id)}`, "/people");
   return c.json({ ok: true });
 });
 
@@ -184,20 +201,52 @@ payrollRoutes.get("/workspaces/:ws/payroll/runs/:run", requireUser, requireMembe
   c.json(runView(c.get("db"), c.req.param("run"))),
 );
 
+/**
+ * Give up on what a run hasn't paid: nothing is sent for those payslips, and a new run can be prepared. A run
+ * nobody was paid from disappears; the audit log keeps the record.
+ */
+payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/close", requireUser, requireMember("owner", "manager"), async (c) => {
+  const db = c.get("db");
+  const [wsId, runId] = [c.req.param("ws"), c.req.param("run")];
+  const run = db.prepare("SELECT period_label FROM payroll_runs WHERE id = ? AND workspace_id = ?").get(runId, wsId) as { period_label: string } | undefined;
+  if (!run) throw new HTTPException(404, { message: "run not found" });
+  // A payment whose answer was lost may have gone through: that one is paid, not given up.
+  for (const i of db.prepare("SELECT * FROM payroll_items WHERE run_id = ? AND status = 'failed' AND sent_json IS NOT NULL").all(runId) as unknown as ItemRow[]) await settleItem(db, wsId, i, actorOf(c));
+  const left = tx(db, () => {
+    if (db.prepare("SELECT 1 FROM payroll_items WHERE run_id = ? AND status = 'paying'").get(runId)) throw new HTTPException(409, { message: "a payment in this run is under way; wait for it to finish" });
+    const dropped = Number(db.prepare("DELETE FROM payroll_items WHERE run_id = ? AND status IN ('pending','failed') AND sent_json IS NULL").run(runId).changes);
+    if (dropped === 0) throw new HTTPException(409, { message: "everyone in this run has been paid" });
+    const { n } = db.prepare("SELECT COUNT(*) AS n FROM payroll_items WHERE run_id = ?").get(runId) as { n: number };
+    if (n === 0) db.prepare("DELETE FROM payroll_runs WHERE id = ?").run(runId);
+    else refreshRunStatus(db, runId);
+    appendAudit(db, wsId, actorOf(c), "payroll.run_closed", runId, { periodLabel: run.period_label, unpaid: dropped, paid: n });
+    return n;
+  });
+  tellOwner(c, `closed the pay run "${run.period_label}"`, "/payroll");
+  return c.json({ removed: left === 0 });
+});
+
+/** Still on payroll? A run prepared earlier must not pay someone who has left or was taken off since. */
+const onPayroll = (db: DB, employeeId: string) =>
+  !!db
+    .prepare("SELECT 1 FROM employees e JOIN memberships m ON m.workspace_id = e.workspace_id AND m.user_id = e.user_id WHERE e.id = ? AND e.active = 1 AND m.status = 'active'")
+    .get(employeeId);
+const LEFT_PAYROLL = "no longer on payroll, so not paid";
+
 /** Owner-signed path, step 1: claim an item before proving, so two tabs cannot pay it twice. */
 payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/items/:item/start", requireUser, requireMember("owner"), async (c) => {
   const db = c.get("db");
   // An earlier attempt may have paid it already, with the answer lost: then this is the record, not a second payment.
-  const own = db.prepare("SELECT * FROM payroll_items WHERE id = ? AND run_id = ? AND status = 'failed'").get(c.req.param("item"), c.req.param("run")) as ItemRow | undefined;
-  const landed = own ? await landedAttempt(db, c.req.param("ws"), "payroll_items", own.id) : null;
-  if (own && landed) {
-    itemPaid(db, c.req.param("ws"), own, landed.hash, actorOf(c), { method: landed.by === "owner" ? "owner_signed" : "operator", found: "after a lost answer" });
-    refreshRunStatus(db, own.run_id);
+  const own = db
+    .prepare("SELECT i.* FROM payroll_items i JOIN payroll_runs r ON r.id = i.run_id WHERE i.id = ? AND i.run_id = ? AND r.workspace_id = ? AND i.status IN ('pending','failed')")
+    .get(c.req.param("item"), c.req.param("run"), c.req.param("ws")) as ItemRow | undefined;
+  if (own && (await settleItem(db, c.req.param("ws"), own, actorOf(c)))) {
     throw new HTTPException(409, { message: "an earlier payment to this person did go through; it is marked paid now" });
   }
+  if (own && !onPayroll(db, own.employee_id)) throw new HTTPException(409, { message: LEFT_PAYROLL });
   const r = db
     .prepare("UPDATE payroll_items SET status = 'paying', paying_since = ?, error = NULL WHERE id = ? AND run_id = ? AND status IN ('pending','failed')")
-    .run(now(), c.req.param("item"), c.req.param("run"));
+    .run(now(), own?.id ?? "", c.req.param("run"));
   if (r.changes === 0) throw new HTTPException(409, { message: "item is already paid or being paid" });
   db.prepare("UPDATE payroll_runs SET method = 'owner_signed' WHERE id = ?").run(c.req.param("run"));
   refreshRunStatus(db, c.req.param("run"));
@@ -240,7 +289,8 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/execute-operator", require
   const db = c.get("db");
   const ws = getWorkspace(db, c.req.param("ws"));
   if (ws.operators_status !== "ready") throw new HTTPException(409, { message: `payroll operator not ready (${ws.operators_status})` });
-  runView(db, c.req.param("run")); // 404s if missing
+  const run = runView(db, c.req.param("run")); // 404s if missing
+  tellOwner(c, `started payroll "${String((run as { period_label?: unknown }).period_label)}"`, "/payroll");
   background(executeRunWithOperator(db, ws.id, c.req.param("run"), actorOf(c)));
   return c.json({ started: true }, 202);
 });
@@ -258,8 +308,10 @@ export async function executeRunWithOperator(db: DB, wsId: string, runId: string
       if (claimed.changes === 0) continue;
       refreshRunStatus(db, runId);
       try {
+        const landed = await landedAttempt(db, wsId, "payroll_items", item.id);
+        if (!landed && !onPayroll(db, item.employee_id)) throw new Error(LEFT_PAYROLL);
         const hash =
-          (await landedAttempt(db, wsId, "payroll_items", item.id))?.hash ??
+          landed?.hash ??
           (await operator.payFromAllowance(owner, item.recipient_address, decAmount(item.amount_enc), noteSent(db, "payroll_items", item.id)));
         itemPaid(db, wsId, item, hash, actor, { method: "operator", operator: operator.address });
       } catch (e) {
@@ -280,6 +332,29 @@ function itemPaid(db: DB, wsId: string, item: ItemRow, hash: string, actor: stri
   db.prepare("UPDATE payroll_items SET status = 'paid', tx_hash = ?, error = NULL WHERE id = ?").run(hash, item.id);
   appendAudit(db, wsId, actor, "payroll.item_paid", item.id, { run: item.run_id, to: item.recipient_address, tx: hash, ...how });
   notifyPaid(db, wsId, item);
+}
+
+/** An unpaid payslip whose last payment did land: mark it paid with that transaction. True if it was. */
+async function settleItem(db: DB, wsId: string, item: ItemRow, actor: string): Promise<boolean> {
+  const landed = await landedAttempt(db, wsId, "payroll_items", item.id);
+  if (!landed) return false;
+  itemPaid(db, wsId, item, landed.hash, actor, { method: landed.by === "owner" ? "owner_signed" : "operator", found: "after a lost answer" });
+  refreshRunStatus(db, item.run_id);
+  return true;
+}
+
+/**
+ * Every minute: look up payments whose answer never came back. One that landed is recorded, one that can no
+ * longer land becomes payable again, without anyone having to press Retry.
+ */
+export async function settleLostPayments(db: DB): Promise<void> {
+  const claims = db.prepare("SELECT id, workspace_id FROM expenses WHERE sent_json IS NOT NULL AND status IN ('approved','failed') LIMIT 50").all() as { id: string; workspace_id: string }[];
+  const items = db
+    .prepare("SELECT i.*, r.workspace_id FROM payroll_items i JOIN payroll_runs r ON r.id = i.run_id WHERE i.sent_json IS NOT NULL AND i.status = 'failed' LIMIT 50")
+    .all() as unknown as (ItemRow & { workspace_id: string })[];
+  // Still waiting, or the network didn't answer: the next round asks again.
+  for (const e of claims) await recordIfLanded(db, e.workspace_id, e.id, "payment-check").catch(() => {});
+  for (const i of items) await settleItem(db, i.workspace_id, i, "payment-check").catch(() => {});
 }
 
 function notifyPaid(db: DB, wsId: string, item: ItemRow) {
@@ -303,21 +378,35 @@ payrollRoutes.get("/workspaces/:ws/payroll/mine", requireUser, requireMember(), 
 
 payrollRoutes.put("/workspaces/:ws/payroll/schedule", requireUser, requireMember("owner"), async (c) => {
   const b = await body(c, z.object({ nextPayrollAt: z.string().datetime().nullable(), auto: z.boolean() }));
-  c.get("db").prepare("UPDATE workspaces SET next_payroll_at = ?, payroll_auto = ? WHERE id = ?").run(b.nextPayrollAt, b.auto ? 1 : 0, c.req.param("ws"));
+  // A past payday would be due at once. An old form saved again after payday would pay everyone twice.
+  if (b.nextPayrollAt && Date.parse(b.nextPayrollAt) <= Date.now()) throw new HTTPException(400, { message: "Choose a payday in the future." });
+  const day = b.nextPayrollAt ? new Date(b.nextPayrollAt).getUTCDate() : null;
+  c.get("db").prepare("UPDATE workspaces SET next_payroll_at = ?, payday_day = ?, payroll_auto = ? WHERE id = ?").run(b.nextPayrollAt, day, b.auto ? 1 : 0, c.req.param("ws"));
   appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "payroll.schedule_set", c.req.param("ws"), b);
   return c.json({ ok: true });
 });
 
-/** Workspaces whose payroll is due get a run; with auto on, the operator pays it. Schedule advances one month. */
+/** The first payday after `after`: the same day each month, or the month's last day when it is shorter. */
+export function nextPayday(from: string, day: number, after = Date.now()): string {
+  const d = new Date(from);
+  for (let month = d.getUTCMonth() + 1; ; month++) {
+    const last = new Date(Date.UTC(d.getUTCFullYear(), month + 1, 0)).getUTCDate();
+    const at = Date.UTC(d.getUTCFullYear(), month, Math.min(day, last), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds());
+    if (at > after) return new Date(at).toISOString();
+  }
+}
+
+/** Workspaces whose payroll is due get one run, however late it is; with auto on, the operator pays it. */
 export async function payrollTick(db: DB): Promise<void> {
   {
     const due = db
-      .prepare("SELECT id, owner_user_id, next_payroll_at, payroll_auto FROM workspaces WHERE next_payroll_at IS NOT NULL AND next_payroll_at <= ?")
-      .all(now()) as { id: string; owner_user_id: string; next_payroll_at: string; payroll_auto: number }[];
+      .prepare("SELECT id, owner_user_id, next_payroll_at, payday_day, payroll_auto FROM workspaces WHERE next_payroll_at IS NOT NULL AND next_payroll_at <= ?")
+      .all(now()) as { id: string; owner_user_id: string; next_payroll_at: string; payday_day: number | null; payroll_auto: number }[];
     for (const w of due) {
-      const next = new Date(w.next_payroll_at);
-      next.setUTCMonth(next.getUTCMonth() + 1);
-      db.prepare("UPDATE workspaces SET next_payroll_at = ? WHERE id = ?").run(next.toISOString(), w.id);
+      // Moving the date claims this payday: while one round is still paying, the next one must not start it again.
+      const next = nextPayday(w.next_payroll_at, w.payday_day ?? new Date(w.next_payroll_at).getUTCDate());
+      const mine = db.prepare("UPDATE workspaces SET next_payroll_at = ? WHERE id = ? AND next_payroll_at = ?").run(next, w.id, w.next_payroll_at);
+      if (!mine.changes) continue;
       try {
         const runId = createRun(db, w.id, `Scheduled ${w.next_payroll_at.slice(0, 10)}`, w.owner_user_id, "payroll-scheduler");
         if (w.payroll_auto) await executeRunWithOperator(db, w.id, runId, "payroll-scheduler");
@@ -329,13 +418,14 @@ export async function payrollTick(db: DB): Promise<void> {
   }
 }
 
-/** Every minute, in the long-running Node server. (On Vercel a cron calls payrollTick.) */
 /** Longer than any payment takes, and than any function on Vercel may run (maxDuration 800 s): a row still 'paying' after this is abandoned. */
 export const STALE_PAYMENT_MS = 20 * 60_000;
 
+/** Every minute, in the long-running Node server. (On Vercel a cron does the same.) */
 export function startPayrollScheduler(db: DB, everyMs = 60_000): () => void {
   const h = setInterval(() => {
     recoverInterruptedPayments(db, STALE_PAYMENT_MS);
+    void settleLostPayments(db).catch((e) => console.error("[scheduler]", e));
     void payrollTick(db).catch((e) => console.error("[scheduler]", e));
   }, everyMs);
   return () => clearInterval(h);
