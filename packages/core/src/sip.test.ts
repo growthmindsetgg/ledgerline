@@ -48,7 +48,7 @@ test("a plan and a quote decode from the contract's shapes", () => {
     map({ ok: xdr.ScVal.scvBool(false), reason: xdr.ScVal.scvU32(10), period: u64(0), amount: i128(1n), min_out: i128(0n), price_low: i128(0n), price_high: i128(0n), next_run_at: u64(5) }),
   );
   assert.equal(q.ok, false);
-  assert.equal(sipReason(q.reason), "The two price feeds disagree by more than 1%");
+  assert.equal(sipReason(q.reason), "The two price sources disagree right now");
 });
 
 test("reasons, periods and error codes", () => {

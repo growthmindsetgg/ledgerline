@@ -22,7 +22,9 @@ pnpm dev:api        # http://localhost:8787 (first start on a fresh clone: see b
 pnpm dev:web        # http://localhost:5173, open this one
 ```
 
-**Adjustable SIP.** `pnpm judge:sip` runs one honest buy through Soroswap testnet and each refusal in [docs/SIP-SPEC.md](docs/SIP-SPEC.md) on chain, about 7 minutes, and writes `deployments/sip-run.json` (hosted) or `.local/sip-<name>-run.json`. It needs the SIP keys from `pnpm sip:setup`, which issues the test assets, deploys the feeds and the SIP, and funds the pools for one app deployment (`--deployment hosted|canonical|local`, default hosted). Public ids go to `deployments/sip-testnet.json` (hosted) or `.local/sip-<name>.json`; keys only to `.local/sip-<name>-secrets.json`. Keep that file: without it the feeds cannot be updated and the keeper cannot run.
+**Adjustable SIP.** `pnpm judge:sip` runs one honest buy through Soroswap testnet and each refusal in [docs/SIP-SPEC.md](docs/SIP-SPEC.md) on chain, about 7 minutes, and writes `deployments/sip-run.json` (hosted) or `.local/sip-<name>-run.json`. It needs the SIP keys from `pnpm sip:setup`, which issues the test assets, deploys the feeds and the SIP, and funds the pools for one app deployment (`--deployment hosted|canonical|local`, default hosted). Public ids go to `deployments/sip-testnet.json` (hosted) or `.local/sip-<name>.json`; keys only to `.local/sip-<name>-secrets.json`. Keep that file: without it the feeds cannot be updated and the keeper cannot run. The same command deploys the lending pool and seeds it; the deployer needs about 600 test XLM for the pool's code rent.
+
+**Buy, sell, lend and borrow.** `pnpm judge:invest` does each one on testnet with new accounts, then each refusal in [docs/LEND-SPEC.md](docs/LEND-SPEC.md), and writes `deployments/invest-run.json` (hosted) or `.local/invest-run-<name>.json`. Same keys and `--deployment` option as above.
 
 **First start on a fresh clone.** No admin keys are committed, so the first run of `pnpm judge` or `pnpm dev:api` deploys your own copy of the shared contracts to testnet into `.local/`. It takes one to two minutes. Both commands share that copy, and later runs reuse it. While it deploys, the web app shows "Can't reach the Ledgerline server" until the API prints `listening`.
 
@@ -34,6 +36,7 @@ pnpm test           # policy engine (13) and API (auth, RBAC, offboarding, audit
 pnpm test:contracts # AuditAnchor, SealedPay and the SIP (needs Rust; optional)
 pnpm judge:sealed   # SealedPay on testnet with real proofs, and 8 attacks it must refuse
 pnpm judge:sip      # the SIP on testnet: one Soroswap buy and every refusal in docs/SIP-SPEC.md
+pnpm judge:invest   # buy, sell, lend, borrow, repay and liquidate on testnet: docs/LEND-SPEC.md
 ```
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `pnpm typecheck`, `pnpm test` and `cargo test --workspace` on every pull request and on pushes to `main`. The testnet runs are not in CI: they need network time and funded accounts, so run them by hand.
@@ -55,6 +58,7 @@ None are required. None hold secrets that ship with the repo.
 | `LEDGERLINE_DEPLOYMENT`, `LEDGERLINE_DEPLOYER_SECRET`, `LEDGERLINE_ISSUER_SECRET` | unset | The deployment JSON and its two admin keys, instead of `.local/` or `.secrets/`. All three or none. Hosted instance only. |
 | `CRON_SECRET` | unset | Bearer token Vercel sends to the cron routes. Required on Vercel. |
 | `LEDGERLINE_SIP_KEEPER_SECRET`, `LEDGERLINE_SIP_FEED_A_SECRET`, `LEDGERLINE_SIP_FEED_B_SECRET` | `.local/sip-<name>-secrets.json` (not on Vercel) | The SIP keeper (holds only XLM) and the two feed updater keys. All three or none; their public keys must match the SIP deployment. Without them the Invest screen works but no buys run. |
+| `LEDGERLINE_SIP_LIQUIDITY_SECRET` | `.local/sip-<name>-secrets.json` (not on Vercel) | Optional. The account that funded the test pools; with it the keeper trades drifted pools back to the feeds. Without it, buys on the Invest screen are refused once a pool drifts more than the slippage allows. |
 | `LEDGERLINE_SIP_DEPLOYMENT` | `deployments/sip-testnet.json` or `.local/sip-*.json` | SIP deployment JSON, used only when its tUSDC matches the app's. |
 | `LEDGERLINE_SIP_KEEPER`, `SIP_KEEPER_EVERY_MS` | on, `120000` | `off` stops the local server's SIP keeper; how often it runs. |
 
@@ -86,6 +90,7 @@ How the hosted API differs from `pnpm dev:api` (details in [docs/ARCHITECTURE.md
 - `apps/api`: Hono API.
 - `apps/web`: React app.
 - `contracts/audit-anchor`, `contracts/sealed-pay`: Rust contracts. Rebuilding sealed-pay changes its hash: update `contracts/wasm/`, `SHA256SUMS` and `SEALED_PAY_WASM_SHA256` in `packages/core/src/sealed.ts` together.
+- `contracts/lend`: the lending pool behind Lend and Borrow on the Invest screen ([docs/LEND-SPEC.md](docs/LEND-SPEC.md)). `packages/core/src/invest.ts` is its client, plus one-off buys and sells; the screens are in `apps/web/src/components/invest/`.
 - `contracts/sip`: the adjustable SIP contract; `contracts/sip-mock-feed` and `contracts/sip-mock-venue` are its test mocks.
 - `scripts/`: judge, SealedPay judge, contract deploy, SIP setup and judge, and the Vercel build.
 - `docs/`: `ARCHITECTURE.md`, `SECURITY.md`, `DEMO.md`.

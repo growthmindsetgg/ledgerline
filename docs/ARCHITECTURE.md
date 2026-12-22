@@ -31,7 +31,8 @@ Packages:
 | `apps/web` | React app: onboarding, treasury, payroll, expenses, people, reports, audit. `/admin` (owner only) holds the testing tools: the specimen invoice checks and the browser self-test. |
 | `contracts/audit-anchor` | Soroban contract, 8 tests. |
 | `contracts/sip` | Adjustable SIP contract (no admin, no upgrade), 29 tests. `contracts/sip-mock-feed` and `contracts/sip-mock-venue` are test-only mocks: a SEP-40 feed with simulated prices and a venue that can lie. See section 10. |
-| `contracts/wasm` | Prebuilt wasm for all nine contracts, with SHA-256 sums, so nobody needs Rust to run the project. |
+| `contracts/lend` | Lending pool behind Lend and Borrow on Invest (no admin, no upgrade), 32 tests. Spec: [LEND-SPEC.md](LEND-SPEC.md). |
+| `contracts/wasm` | Prebuilt wasm for every contract, with SHA-256 sums, so nobody needs Rust to run the project. |
 | `scripts/judge.ts` | Headless end-to-end run on testnet. |
 | `scripts/deploy-testnet.ts` | Deploys the shared contracts (into `.local/` by default). |
 | `scripts/sip-setup.ts`, `scripts/judge-sip.ts` | `pnpm sip:setup` sets up the SIP on testnet; `pnpm judge:sip` runs one honest buy and every refusal on chain. |
@@ -118,7 +119,8 @@ SQLite tables (see `apps/api/src/db.ts`):
 | Audit log with on-chain anchor; auditor decryption | Built, on chain |
 | Reports, CSV export, subscriptions tracker | Built (off chain) |
 | Adjustable SIP (recurring buys) | Built, on testnet, with test assets and simulated prices. Section 10. |
-| Lending, yield | **Not integrated.** `GET /api/modules` returns each interface; no partner protocol is called. |
+| Buy, sell, lend, borrow (Invest) | Built, on testnet, with test assets and simulated prices. Lend and Borrow need the pool from `pnpm sip:setup`; the live site has none yet. |
+| Partner lending or yield | **Not integrated.** `GET /api/modules` returns each interface; no partner protocol is called. |
 
 ## 8. Hosting on Vercel
 

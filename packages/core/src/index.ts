@@ -16,3 +16,4 @@ export * from "./workspace.ts";
 export * from "./policy.ts";
 export * from "./sealed.ts";
 export * from "./sip.ts";
+export * from "./invest.ts";

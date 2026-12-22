@@ -4,7 +4,10 @@
  * Each tick (Vercel cron /api/cron/sip, or an interval in the local server):
  *  1. moves the two mock price feeds a little, independently, around each test asset's base
  *     price. These prices are SIMULATED: there is no real market behind the test assets;
- *  2. finds plans on chain, asks `quote` for each due one and submits `execute` when it passes.
+ *  2. if it holds the liquidity key, trades each Soroswap pool back to the simulated price. People's
+ *     buys and sells move a pool and nobody else trades these made-up assets, so without this a few
+ *     buys would push the pool past every plan's slippage limit;
+ *  3. finds plans on chain, asks `quote` for each due one and submits `execute` when it passes.
  * The keeper key holds only XLM. Stolen, it can run a due buy on the employee's own terms, or not.
  *
  * `sip_plans` and `sip_runs` are caches for the screens (plan ids, the last skip reason, buy
@@ -16,16 +19,23 @@ import { join } from "node:path";
 import { Keypair, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import {
   SIP_FEED_DECIMALS,
+  SIP_MAX_SLIPPAGE_BPS,
   TESTNET,
   feedAssetScVal,
+  ledgerTime,
   planCount,
   prepareInvoke,
+  quoteSwap,
+  readFeeds,
   readPlan,
   readQuote,
+  readReserves,
+  rebalanceTrade,
   secretSigner,
   sipArgs,
   sipErrorCode,
   sipRead,
+  swap,
   type SipDeployment,
   type SipQuote,
 } from "@ledgerline/core";
@@ -56,6 +66,8 @@ export interface KeeperKeys {
   keeper: string;
   feedA: string;
   feedB: string;
+  /** Optional: the liquidity account, which trades the test pools back to the simulated price. */
+  liquidity?: string;
 }
 
 /** Keeper and feed-updater secrets: environment variables, or .local/ for local development. Null if absent or not matching. */
@@ -64,12 +76,13 @@ export function keeperKeys(dep: SipDeployment): KeeperKeys | null {
     keeper: process.env.LEDGERLINE_SIP_KEEPER_SECRET,
     feedA: process.env.LEDGERLINE_SIP_FEED_A_SECRET,
     feedB: process.env.LEDGERLINE_SIP_FEED_B_SECRET,
+    liquidity: process.env.LEDGERLINE_SIP_LIQUIDITY_SECRET,
   };
   if (!k.keeper && !process.env.VERCEL) {
     const p = join(LOCAL_DIR, `sip-${dep.appDeployment}-secrets.json`);
     if (existsSync(p)) {
-      const s = JSON.parse(readFileSync(p, "utf8")) as { keeper: string; feedA: string; feedB: string };
-      k = { keeper: s.keeper, feedA: s.feedA, feedB: s.feedB };
+      const s = JSON.parse(readFileSync(p, "utf8")) as KeeperKeys;
+      k = { keeper: s.keeper, feedA: s.feedA, feedB: s.feedB, liquidity: s.liquidity };
     }
   }
   if (!k.keeper || !k.feedA || !k.feedB) return null;
@@ -83,6 +96,10 @@ export function keeperKeys(dep: SipDeployment): KeeperKeys | null {
   if (pk(k.keeper) !== dep.keeper || pk(k.feedA) !== dep.feeds.a.updater || pk(k.feedB) !== dep.feeds.b.updater) {
     console.warn("[sip] keeper or feed secrets do not match the SIP deployment; keeper disabled");
     return null;
+  }
+  if (k.liquidity && pk(k.liquidity) !== dep.liquidityProvider) {
+    console.warn("[sip] the liquidity secret does not match the SIP deployment; the pools are left alone");
+    k.liquidity = undefined;
   }
   return k as KeeperKeys;
 }
@@ -135,7 +152,8 @@ async function updateFeed(dep: SipDeployment, feed: string, secret: string): Pro
   const signer = secretSigner(secret, net);
   return withLock(signer.publicKey, async () => {
     const lasts = await Promise.all(dep.assets.map((a) => lastPrice(feed, a.contractId)));
-    const ts = Math.floor(Date.now() / 1000) - 10;
+    // The ledger's clock: a price this machine's clock puts in the ledger's future is refused.
+    const ts = await ledgerTime(net);
     if (lasts.every((l) => l && ts - l.timestamp < MIN_UPDATE_GAP_SECS)) return null;
     const prices = dep.assets.map((a, i) => nextSimulatedPrice(lasts[i]?.price ?? null, basePriceUnits(a.basePrice)));
     const p = await prepareInvoke(
@@ -149,6 +167,37 @@ async function updateFeed(dep: SipDeployment, feed: string, secret: string): Pro
     if (!r.ok) throw new Error(`feed update failed on chain (tx ${r.hash})`);
     return r.hash;
   });
+}
+
+// ----- pool upkeep ------------------------------------------------------------------------
+
+/** Trade every pool that has drifted from the feeds back to them, with the liquidity account's own stock. */
+async function rebalancePools(dep: SipDeployment, secret: string): Promise<{ done: { asset: string; tx: string }[]; errors: string[] }> {
+  const signer = secretSigner(secret, net);
+  const venue = { router: dep.venue.router, tusdc: dep.underlying.contractId, feeds: dep.feeds };
+  const done: { asset: string; tx: string }[] = [];
+  const errors: string[] = [];
+  for (const a of dep.assets) {
+    const pair = dep.pools.find((p) => p.asset === a.code)?.pair;
+    if (!pair) continue;
+    try {
+      const [reserves, feeds] = await Promise.all([readReserves(pair, dep.underlying.contractId, net), readFeeds(dep.feeds, a.contractId, net)]);
+      if (feeds.problem) continue;
+      const trade = rebalanceTrade(reserves.tusdc, reserves.asset, (feeds.low + feeds.high) / 2n);
+      if (!trade) continue;
+      const tx = await withLock(signer.publicKey, async () => {
+        const stock = BigInt(scValToNative(await sipRead(trade.side === "buy" ? dep.underlying.contractId : a.contractId, "balance", [sipArgs.addr(signer.publicKey)], net)) as bigint);
+        const amountIn = trade.amountIn < stock ? trade.amountIn : stock;
+        if (amountIn <= 0n) return null;
+        const q = await quoteSwap(venue, a.contractId, trade.side, amountIn, SIP_MAX_SLIPPAGE_BPS, net);
+        return q.problem ? null : (await swap(venue, a.contractId, q, signer, net)).hash;
+      });
+      if (tx) done.push({ asset: a.code, tx });
+    } catch (e) {
+      errors.push(`pool ${a.code}: ${errMsg(e)}`);
+    }
+  }
+  return { done, errors };
 }
 
 // ----- plans ---------------------------------------------------------------------------
@@ -193,6 +242,8 @@ export function cacheRun(db: DB, sip: string, r: { planId: number; owner: string
 export interface TickResult {
   skipped?: string;
   feeds?: (string | null)[];
+  /** Trades that brought a pool back to the simulated price. */
+  pools?: { asset: string; tx: string }[];
   checked: number;
   bought: { planId: number; tx: string }[];
   errors: string[];
@@ -220,7 +271,14 @@ export async function sipTick(db: DB, tusdc: string): Promise<TickResult> {
     ),
   );
 
-  // 2. Due plans: quote, then execute.
+  // 2. Pools people have pushed away from the simulated price.
+  if (keys.liquidity) {
+    const r = await rebalancePools(dep, keys.liquidity);
+    out.pools = r.done;
+    out.errors.push(...r.errors);
+  }
+
+  // 3. Due plans: quote, then execute.
   try {
     await syncPlans(db, dep);
   } catch (e) {
@@ -282,8 +340,21 @@ export async function sipTick(db: DB, tusdc: string): Promise<TickResult> {
 }
 
 export function startSipKeeper(db: DB, tusdc: string, everyMs: number): () => void {
-  const h = setInterval(() => void sipTick(db, tusdc).catch((e) => console.error("[sip]", e)), everyMs);
-  return () => clearInterval(h);
+  // One at a time: on a busy network a round can wait longer than `everyMs`.
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    await sipTick(db, tusdc).catch((e) => console.error("[sip]", e));
+    running = false;
+  };
+  // The first round comes soon after a start: otherwise restarts closer together than `everyMs` would let prices go stale.
+  const first = setTimeout(tick, Math.min(5_000, everyMs));
+  const h = setInterval(tick, everyMs);
+  return () => {
+    clearTimeout(first);
+    clearInterval(h);
+  };
 }
 
 // ----- history from chain events ----------------------------------------------------------

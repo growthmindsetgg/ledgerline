@@ -44,7 +44,8 @@ pnpm dev:web     # terminal 2, open http://localhost:5173
 | Expenses | Upload a receipt. Claude (or the built-in parser) proposes the fields. The policy engine rejects, sends to review, or auto-approves, and the expense operator pays approved claims from its allowance. Reviewers approve or reject with a reason. | Yes |
 | Audit | Hash-chained activity log anchored on chain. The auditor decrypts every amount on the company token in their browser and sees each matched to a payroll or expense record. | Yes |
 | Reports | Monthly spend, six-month trend, CSV export, software subscriptions tracker. | Off chain |
-| Invest (adjustable SIP) | An employee's recurring buy of a test asset from their own public tUSDC: pick an amount and every 1, 2 or 4 weeks; edit, skip, pause, resume or stop at any time. Only the employee can change it; the employer sees nothing. The buy itself is public on Stellar. Test assets with simulated prices. | Yes (testnet, test assets) |
+| Invest: buy, sell, lend, borrow | Buy or sell a test asset now, lend tUSDC for interest, or borrow tUSDC against a test asset, with everything added up on one screen. Signed only by the person; the employer sees nothing. All of it is public on Stellar. Lend and Borrow show only where the lending pool is set up; the live site has none yet. | Yes (testnet, test assets) |
+| Invest: recurring buys (adjustable SIP) | An employee's recurring buy of a test asset from their own public tUSDC: pick an amount and every 1, 2 or 4 weeks; edit, skip, pause, resume or stop at any time. Only the employee can change it; the employer sees nothing. The buy itself is public on Stellar. Test assets with simulated prices. | Yes (testnet, test assets) |
 
 ### How the AI is kept inside the limits
 
@@ -79,7 +80,8 @@ Details, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md). What 
 | tUSDC | Classic Stellar asset plus its SAC, issued by our deployment so anyone can use the faucet. Circle's testnet USDC is not used. |
 | Hosting | **Vercel** (static web app, one Node function, three crons) with **Turso** (libSQL) storage. Locally the same API runs as a Node server on `node:sqlite`. See [AGENTS.md](AGENTS.md#hosting-on-vercel). |
 | Adjustable SIP (recurring buys) | **Ours, on testnet.** Rust contract `contracts/sip` (29 tests, no admin, no upgrade) swapping on **Soroswap testnet**, with two mock SEP-40 price feeds. The assets (`tGOLDTEST`, `tSILVERTEST`, `tSTOCKTEST`) are test assets we issue; their prices are **simulated** by the keeper, not real market data. Spec: [docs/SIP-SPEC.md](docs/SIP-SPEC.md). |
-| Lending, yield, real tokenized stocks | **Not integrated.** `GET /api/modules` documents each interface. No partner protocol is called. Design: [docs/INVESTING-PLAN.md](docs/INVESTING-PLAN.md). |
+| Lending pool ([`contracts/lend`](contracts/lend/src/lib.rs)) | **Ours, on testnet.** Rust, 32 tests, no admin, no upgrade. Loans against the same test assets and **simulated** prices. **Not audited.** Spec: [docs/LEND-SPEC.md](docs/LEND-SPEC.md). `pnpm judge:invest` runs every action and refusal on testnet. |
+| Partner lending or yield, real tokenized stocks | **Not integrated.** `GET /api/modules` documents each interface. No partner protocol is called. Design: [docs/INVESTING-PLAN.md](docs/INVESTING-PLAN.md). |
 
 ## Deployed contracts (Stellar testnet)
 
@@ -169,10 +171,10 @@ Run of 17 Dec 2026: 27 transactions in 234 s.
 apps/web          React app (Vite, Tailwind)
 apps/api          Hono API, SQLite, scheduler, operator payments, audit anchoring
 packages/core     wallet, workspace helpers, policy engine, audit chain (shared)
-contracts/        AuditAnchor, SealedPay and the SIP (Rust), the SIP test mocks, prebuilt wasm for all contracts
-scripts/          judge.ts, sealed-pay.ts, deploy-testnet.ts, sip-setup.ts, judge-sip.ts
+contracts/        AuditAnchor, SealedPay, the SIP and the lending pool (Rust), the SIP test mocks, prebuilt wasm for all contracts
+scripts/          judge.ts, sealed-pay.ts, deploy-testnet.ts, sip-setup.ts, judge-sip.ts, judge-invest.ts
 deployments/      canonical testnet deployment and evidence run
-docs/             ARCHITECTURE.md, SECURITY.md, DEMO.md, AI-AGENTS.md, INVESTING-PLAN.md, SIP-SPEC.md
+docs/             ARCHITECTURE.md, SECURITY.md, DEMO.md, AI-AGENTS.md, INVESTING-PLAN.md, SIP-SPEC.md, LEND-SPEC.md
 ```
 
 Third-party code: OpenZeppelin `stellar-contracts` (MIT) and `stellar-confidential-token-sdk` (MIT), both used as pinned dependencies.

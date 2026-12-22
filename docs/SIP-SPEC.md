@@ -1,6 +1,6 @@
 # Build spec: adjustable SIP
 
-**Status: built on testnet (21 December 2026).** Contract `contracts/sip`, setup `pnpm sip:setup`, keeper `/api/cron/sip`, Invest screen `/invest`. `pnpm judge:sip` passed 18 of 18 checks: [deployments/sip-run.json](../deployments/sip-run.json). Test assets and simulated prices only. Owner: growth. Background and the hacks behind these rules: [INVESTING-PLAN.md](INVESTING-PLAN.md).
+**Status: built on testnet (21 December 2026).** Contract `contracts/sip`, setup `pnpm sip:setup`, keeper `/api/cron/sip`, Invest screen `/invest`. `pnpm judge:sip` passed 18 of 18 checks: [deployments/sip-run.json](../deployments/sip-run.json). Test assets and simulated prices only. Buying and selling once, lending and borrowing are in [LEND-SPEC.md](LEND-SPEC.md). Owner: growth. Background and the hacks behind these rules: [INVESTING-PLAN.md](INVESTING-PLAN.md).
 
 An employee sets up a recurring buy of a stock or commodity token from their own money, and can change or stop it at any time. Everything runs on testnet with **clearly labelled test assets**, because we found no listed stock tokens or stock price feeds on Stellar.
 
@@ -46,12 +46,14 @@ Regulated stock tokens may refuse a holder who is not verified. In that case the
 
 Follow the payroll cron (`/api/cron/payroll` in `apps/api/src/vercel.ts`, guarded by `CRON_SECRET`): ask `quote` for each due plan, then submit `execute`. Its key holds only XLM for fees. If it is stolen, the worst it can do is run a due buy on the employee's own terms, or not run it.
 
+**Pool upkeep.** With the optional liquidity key, the keeper also trades a Soroswap pool back to the feeds when it is more than 0.25% off, using the project's own test tokens. One-off buys on the same screen push these small pools, and a pushed pool makes due buys fail rule 8. A real market would not need this. See [LEND-SPEC.md](LEND-SPEC.md#running-it).
+
 Any `sip_plans` table is a cache for the screens. The chain is the record; AGENTS.md rules out balances kept elsewhere.
 
 ## Screens
 
 - **Employee:** new plan, next buy, what was bought, and Edit, Skip next, Pause and Stop within one tap. Show the reason when a buy was skipped.
-- **Always visible:** "Test asset, not a real share", "This buy is public", and the remaining allowance with its expiry.
+- **Always visible:** one line saying these are test assets with simulated prices, not real shares, and that everything here is public; and the remaining allowance with its expiry.
 - **Employer:** nothing.
 - Update the `sip` entry in `/api/modules` (`apps/api/src/routes/misc.ts`). It describes confidential transfers to a savings account, which is not this design.
 

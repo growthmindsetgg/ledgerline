@@ -5,9 +5,11 @@
  *
  * Everything here runs on Stellar testnet with test assets and simulated prices.
  */
-import { Account, Address, BASE_FEE, Contract, TransactionBuilder, nativeToScVal, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { Account, Address, BASE_FEE, Contract, SorobanDataBuilder, TransactionBuilder, nativeToScVal, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import type { Signer } from "stellar-confidential-token-sdk";
+import type { LendDeployment } from "./invest.ts";
 import { TESTNET, type NetworkConfig } from "./network.ts";
+import { MAX_INCLUSION_FEE, TxFailedError, sendAndWait } from "./tx.ts";
 
 /** The only periods the contract accepts: every 1, 2 and 4 weeks. Never "monthly". */
 export const SIP_PERIODS = [
@@ -56,7 +58,9 @@ export interface SipDeployment {
   keeper: string;
   liquidityProvider: string;
   /** A second SIP instance for the judge's attack runs: a mock venue that can lie and two feeds the judge controls. */
-  attack: { sip: string; venue: string; feeds: { a: string; b: string }; asset: string };
+  attack: { sip: string; venue: string; feeds: { a: string; b: string }; asset: string; lend?: string };
+  /** The lending pool (contracts/lend) for the same tUSDC, feeds and assets. Absent on deployments made before it existed. */
+  lend?: LendDeployment;
   wasmHashes: Record<string, string>;
   txs: { label: string; hash: string }[];
 }
@@ -125,21 +129,21 @@ export const SIP_REASONS: Record<number, string> = {
   5: "Ended",
   6: "Already bought this period",
   7: "You skipped this period",
-  8: "A price feed has no price for this asset",
-  9: "A price feed is out of date (older than 10 minutes)",
-  10: "The two price feeds disagree by more than 1%",
-  11: "A price feed gave an invalid price",
+  8: "There is no price for this asset right now",
+  9: "Prices are out of date right now",
+  10: "The two price sources disagree right now",
+  11: "The price can't be trusted right now",
   12: "The price is above your highest price",
-  13: "The venue delivered less than the minimum, so nothing was bought",
-  14: "Your allowance is too low or has expired",
+  13: "The market gave less than your minimum, so nothing was bought",
+  14: "Your plans' spending limit is too low or has ended",
   15: "Not enough public tUSDC in your account",
   16: "Your account can't hold this asset yet",
-  17: "Tokens were left in the contract, so nothing was bought",
+  17: "The purchase didn't complete, so nothing was bought",
   18: "This asset isn't offered",
   19: "The amount must be more than zero",
   20: "Choose every week, every 2 weeks or every 4 weeks",
   21: "The end date must be after the start and in the future",
-  22: "Slippage can be at most 3%",
+  22: "The price change you accept can be at most 3%",
   23: "The highest price must be more than zero",
   24: "Step-up needs a ceiling at or above the amount, and at most 50% a year",
   25: "You have the most plans allowed (50)",
@@ -242,6 +246,17 @@ export function quoteFromScVal(v: xdr.ScVal): SipQuote {
 /** A throwaway account for read-only simulations (it never signs or pays). */
 const NULL_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
+/**
+ * The latest ledger's close time, in seconds. Contracts compare times with the ledger's clock, not this
+ * machine's: a feed price stamped by a fast PC clock is refused as being from the future.
+ */
+export async function ledgerTime(net: NetworkConfig = TESTNET): Promise<number> {
+  const l = (await new rpc.Server(net.rpcUrl).getLatestLedger()) as { closeTime?: string | number };
+  const t = Number(l.closeTime);
+  // An RPC without closeTime: this machine's clock, a little back.
+  return Number.isFinite(t) && t > 0 ? t : Math.floor(Date.now() / 1000) - 20;
+}
+
 /** Simulate a read-only contract call. */
 export async function sipRead(contractId: string, method: string, args: xdr.ScVal[], net: NetworkConfig = TESTNET): Promise<xdr.ScVal> {
   const server = new rpc.Server(net.rpcUrl);
@@ -301,8 +316,26 @@ export async function sacAllowanceEntry(token: string, from: string, spender: st
 }
 
 export interface PreparedTx {
-  /** Submit the signed transaction and wait. Resolves with the hash either way; `ok` is false when it failed on chain. */
+  /** Submit the signed transaction and wait. `ok` is false when it landed and failed; throws when it never landed or can't be confirmed. */
   submit(): Promise<{ hash: string; ok: boolean; returnValue?: xdr.ScVal }>;
+}
+
+/**
+ * Give a simulated call room to do a little more work than the simulation did. A call simulated in the
+ * same ledger as the lending pool's last change has no interest to add yet; the real one, a ledger later,
+ * does, and the network fails a transaction that needs one instruction more than it declared.
+ * The part of the fee that isn't used is refunded.
+ */
+export function withHeadroom(sim: rpc.Api.SimulateTransactionSuccessResponse): rpc.Api.SimulateTransactionSuccessResponse {
+  const data = sim.transactionData.build();
+  const res = data.resources();
+  const extra = Math.ceil(res.instructions() / 5) + 300_000;
+  const fee = BigInt(sim.minResourceFee) + BigInt(Math.ceil(extra / 100)) + 10_000n;
+  return {
+    ...sim,
+    minResourceFee: fee.toString(),
+    transactionData: new SorobanDataBuilder(data).setResources(res.instructions() + extra, res.diskReadBytes(), res.writeBytes()).setResourceFee(fee.toString()),
+  };
 }
 
 /**
@@ -312,21 +345,24 @@ export interface PreparedTx {
 export async function prepareInvoke(contractId: string, method: string, args: xdr.ScVal[], signer: Signer, net: NetworkConfig = TESTNET): Promise<PreparedTx> {
   const server = new rpc.Server(net.rpcUrl);
   const source = await server.getAccount(signer.publicKey);
-  const tx = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: net.passphrase })
+  const tx = new TransactionBuilder(source, { fee: MAX_INCLUSION_FEE, networkPassphrase: net.passphrase })
     .addOperation(new Contract(contractId).call(method, ...args))
     .setTimeout(300)
     .build();
   const sim = await server.simulateTransaction(tx);
   if (rpc.Api.isSimulationError(sim)) throw new Error(`simulate ${method} failed: ${sim.error}`);
-  const assembled = rpc.assembleTransaction(tx, sim).build();
+  const assembled = rpc.assembleTransaction(tx, withHeadroom(sim)).build();
   const signed = TransactionBuilder.fromXDR(await signer.sign(assembled.toXDR()), net.passphrase);
   return {
     async submit() {
-      const sent = await server.sendTransaction(signed);
-      if (sent.status === "ERROR") throw new Error(`send ${method} rejected: ${JSON.stringify(sent.errorResult?.result().switch().name ?? sent.errorResult)}`);
-      const res = await server.pollTransaction(sent.hash, { attempts: 60 });
-      if (res.status === rpc.Api.GetTransactionStatus.SUCCESS) return { hash: sent.hash, ok: true, returnValue: (res as rpc.Api.GetSuccessfulTransactionResponse).returnValue };
-      return { hash: sent.hash, ok: false };
+      try {
+        const r = await sendAndWait(server, signed, method);
+        return { hash: r.hash, ok: true, returnValue: r.returnValue };
+      } catch (e) {
+        // Only a transaction that landed and failed is an answer. Expired, rejected or unknown is an error.
+        if (e instanceof TxFailedError && e.hash && e.message.includes("failed on-chain")) return { hash: e.hash, ok: false };
+        throw e;
+      }
     },
   };
 }
