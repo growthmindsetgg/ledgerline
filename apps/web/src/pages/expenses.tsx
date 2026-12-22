@@ -138,6 +138,8 @@ export function Expenses() {
       const was = before.get(e.id);
       if (!was || !inFlight(was) || inFlight(e)) continue;
       const mine = e.employee_user_id === user.id;
+      // The owner paying from this browser already sees how it ends, next to the button.
+      if (e.paid_via === "owner" && !mine) continue;
       if (e.status === "paid")
         toast({
           text: mine ? `You were reimbursed ${fmt(e.amount)} tUSDC for ${e.vendor}.` : `Paid ${fmt(e.amount)} tUSDC to ${e.employee_name} for ${e.vendor}.`,
