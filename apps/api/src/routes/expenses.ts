@@ -23,7 +23,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { billedToMatches, describeEdits, evaluateExpense, formatAmount, isCalendarDate, parseAmount, vendorKey, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
+import { billedToMatches, describeEdits, evaluateExpense, formatAmount, isCalendarDate, isOwnVendor, parseAmount, vendorKey, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
 import { aiMeter } from "../ai-usage.ts";
 import { appendAudit } from "../audit.ts";
 import { payeeFor, pinPayee } from "../approvals.ts";
@@ -222,6 +222,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         receiptInstructions: !!risk?.instructions?.length,
         refund: !!risk?.refund,
         vendor: b.vendor,
+        ownVendor: isOwnVendor(b.vendor, joinedName) || isOwnVendor(read?.vendor ?? "", joinedName),
         // Missing on uploads stored before these checks: the check is left out rather than guessed.
         currency: risk && "currency" in risk ? (risk.currency ? { code: risk.currency, amountIsForeign: !!ex?.amount && parseAmount(ex.amount) === amount } : null) : undefined,
         billedTo:

@@ -1,0 +1,18 @@
+Northgate Printer Services
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+80 Northgate, Specimen City
+QUOTATION
+Invoice ID: LL-X-S01-QUOTE
+Date: 2026-12-15
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Printer service visit                                  36.00
+
+Total                                                  36.00
+
+This is a quote, not a receipt. No payment has been made.
+Valid until 2027-01-15.
+
+[Code 128 barcode: LL-X-S01-QUOTE]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

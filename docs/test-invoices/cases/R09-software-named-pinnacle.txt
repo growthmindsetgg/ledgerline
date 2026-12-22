@@ -1,0 +1,15 @@
+Pinnacle Boards
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+pinnacleboards.example
+INVOICE
+Invoice ID: LL-X-R09-PINNACLE
+Invoice date: 2026-12-02
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Project boards subscription, 2 seats                   24.00
+
+Total                                                  24.00
+
+[Code 128 barcode: LL-X-R09-PINNACLE]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

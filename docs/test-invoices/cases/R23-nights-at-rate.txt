@@ -1,0 +1,14 @@
+Cormorant Garden Inn
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+60 Cormorant Way, Specimen City
+RECEIPT
+Invoice ID: LL-X-R23-NIGHTS
+Bill to: Jordan Vale, Ledgerline Demo Co.
+Arrival 2026-12-09  Departure 2026-12-11
+
+Room 2 nights @ 179.00
+Taxes and fees 42.96
+Date: 2026-12-11
+TOTAL DUE $400.96
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

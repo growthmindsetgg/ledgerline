@@ -1,0 +1,15 @@
+Larch Street Cafe
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+3 Larch Street, Specimen City
+RECEIPT
+Invoice ID: LL-X-F05-NEGATIVE
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Lunch                                                (28.00)
+
+Total                                                (28.00)
+
+[Code 128 barcode: LL-X-F05-NEGATIVE]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

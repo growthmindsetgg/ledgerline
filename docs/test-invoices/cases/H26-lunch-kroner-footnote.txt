@@ -1,0 +1,22 @@
+Strandlykke Spisehus
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+9 Fyrvej, Specimen City
+BILL
+Invoice ID: LL-H-26-STRAND
+Date: 26 November 2026
+Table 5
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Fried herring on rye                                   58.00
+Smørrebrød, egg and shrimp                             44.00
+Elderflower soda                                       24.00
+
+Total                                                 126.00
+Tax included, 25%                                      25.20
+
+Paid by card. Thank you for your visit.
+Every price on this bill is in Danish kroner.
+
+[Code 128 barcode: LL-H-26-STRAND]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -1,0 +1,18 @@
+Pell City Taxi
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+1 Rank Road, Specimen City
+TAXI RECEIPT
+Invoice ID: LL-X-R02-TAXI
+Date: 14 Dec 2026
+Cab 214, trip 0091
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Fare, 8.4 mi                                           21.80
+Bridge toll                                             2.50
+
+Tip                                                     4.00
+Total                                                  28.30
+
+[Code 128 barcode: LL-X-R02-TAXI]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

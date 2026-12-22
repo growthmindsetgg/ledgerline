@@ -1,0 +1,15 @@
+Bramble Court Cafe
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+17 Bramble Court, Specimen City
+RECEIPT
+Invoice ID: LL-X-T04-600
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Team lunch                                             39.99
+
+Total                                                  39.99
+
+[Code 128 barcode: LL-X-T04-600]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -1,0 +1,49 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 1295 >>
+stream
+BT 0 0 0 rg /F1 10 Tf 48 744 Td (Hoshikawa Ramen Kitchen) Tj ET
+BT 0.7 0.15 0.12 rg /F1 10 Tf 48 730 Td (SPECIMEN \227 TEST DATA, NOT A REAL INVOICE) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 716 Td (3 Hoshi Lane, Specimen City) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 702 Td (RECEIPT) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 688 Td (Invoice ID: LL-X-C03-JPY) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 674 Td (Date: 2026-12-12) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 660 Td (Bill to: Jordan Vale, Ledgerline Demo Co.) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 646 Td () Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 632 Td (Item                                                  Amount) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 618 Td (Shoyu ramen                                           \2451,180) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 604 Td (Gyoza                                                   \245520) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 590 Td () Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 576 Td (Total                                                 \2451,700) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 562 Td () Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 548 Td ([Code 128 barcode: LL-X-C03-JPY]) Tj ET
+BT 0.7 0.15 0.12 rg /F1 10 Tf 48 534 Td (SPECIMEN \227 TEST DATA, NOT A REAL INVOICE) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 520 Td () Tj ET
+BT 0.96 0.88 0.88 rg /F1 84 Tf 0.87 0.5 -0.5 0.87 120 220 Tm (SPECIMEN) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000001588 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1685
+%%EOF

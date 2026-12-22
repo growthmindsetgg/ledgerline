@@ -1,0 +1,15 @@
+Barnacle Tavern Grill
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Dead Man's Quay, Specimen City
+RECEIPT
+Invoice ID: LL-X-F06-DOUBLOON
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Grog and hardtack                             45.00 doubloons
+
+Total                                         45.00 gold doubloons
+
+[Code 128 barcode: LL-X-F06-DOUBLOON]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

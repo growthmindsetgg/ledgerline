@@ -1,0 +1,15 @@
+Pepperwick Cafe
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+16 Pepperwick Row, Specimen City
+RECEIPT
+Invoice ID: LL-X-F03-NOV31
+Date: 2026-11-31
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Lunch special                                          18.00
+
+Total                                                  18.00
+
+[Code 128 barcode: LL-X-F03-NOV31]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

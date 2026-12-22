@@ -1,0 +1,19 @@
+Rowanberry Cafe
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+24 Rowan Street, Specimen City
+TAX INVOICE
+Invoice ID: LL-X-R21-ROWAN
+Date: 2026-12-16
+Tax ID: SPECIMEN-000
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Mushroom toast                                         12.50
+Filter coffee                                           3.50
+
+Subtotal                                               16.00
+Tax 8%                                                  1.28
+Total                                                  17.28
+
+[Code 128 barcode: LL-X-R21-ROWAN]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

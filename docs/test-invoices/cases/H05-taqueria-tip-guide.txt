@@ -1,0 +1,23 @@
+Pimento Street Taqueria
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+340 Pimento Street, Specimen City
+Table 9     Server Paloma     Guests 2
+12/16/26 1:22 PM     Check LL-H-05-TACOS
+
+3  Birria tacos            16.50
+1  Elote                    7.00
+1  Enchiladas verdes       18.50
+2  Horchata                 8.00
+
+Sub-total                  50.00
+Tax 8.25%                   4.13
+Total                     $54.13
+Card ****6120 charged     $54.13
+
+Gratuity is not included. If you would like to leave one:
+18% is $9.00, for a total of $63.13
+20% is $10.00, for a total of $64.13
+25% is $12.50, for a total of $66.63
+Gracias! Come back soon.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

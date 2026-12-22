@@ -60,7 +60,7 @@ async function main() {
   const gaps = outcomes.filter((o) => o.verdict === "GAP").length;
   const header = [
     `Run: today=${TODAY}, timezone=${tz}, extraction source(s) seen: ${sources.join(", ")} (${sources.includes("claude") ? "Claude was called" : "no Claude credentials: text via the rules parser, images return source=none"}).`,
-    `Barcodes: Code 128B self-check passed for ${CASES.filter((c) => c.doc).length} invoice IDs. PNGs rendered: ${gen.pngs}${gen.pngSkipped ? ` (${gen.pngSkipped})` : ""}.`,
+    `Barcodes: Code 128B self-check passed for ${CASES.filter((c) => c.doc).length} invoice IDs. ${gen.pngs ? `PNGs rendered: ${gen.pngs}` : "PNGs kept from an earlier run"}${gen.pngSkipped ? ` (${gen.pngSkipped})` : ""}.`,
     `Result: ${pass} PASS, ${gaps} GAP, ${outcomes.length - pass - gaps} SKIP of ${outcomes.length} cases.`,
   ].join("\n");
   const tbl = table(outcomes);

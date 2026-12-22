@@ -1,0 +1,21 @@
+Quernstone Computers
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+77 Grist Lane, Specimen City
+PRO FORMA INVOICE
+Invoice ID: LL-H-23-QUERN
+Date: 15 December 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Laptop, 14-inch, 32 GB                              1,180.00
+Laptop sleeve                                          45.00
+
+Subtotal                                            1,225.00
+Tax 8%                                                 98.00
+Total                                               1,323.00
+
+We will send the goods once your payment reaches us.
+These prices are held until 15 January 2027.
+
+[Code 128 barcode: LL-H-23-QUERN]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

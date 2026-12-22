@@ -1,0 +1,19 @@
+Trellisnote Software
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+trellisnote.example
+INVOICE
+Invoice ID: LL-X-R06-SAAS
+Invoice date: Dec 1, 2026
+Billing period: Dec 1 - Dec 31, 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Standard plan subscription                            $29.00
+
+Subtotal                                              $29.00
+Total                                                 $29.00
+Amount paid                                           $29.00
+Amount due                                             $0.00
+
+[Code 128 barcode: LL-X-R06-SAAS]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

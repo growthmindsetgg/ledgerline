@@ -1,0 +1,22 @@
+Innes & Carver Business Supplies
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+27 Chandler Row, Specimen City
+RECEIPT
+Invoice ID: LL-H-09-INNES
+Purchased: Mon, Nov 23, 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Copier paper, 5 reams                                  32.50
+Airmail envelopes, pack of 50                           8.75
+Filing cabinet label holders, 20                       12.25
+Barcode labels, 2 rolls                                14.00
+
+Subtotal                                               67.50
+Tax 8%                                                  5.40
+Total                                                  72.90
+
+Paid by card ending 5083.
+
+[Code 128 barcode: LL-H-09-INNES]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

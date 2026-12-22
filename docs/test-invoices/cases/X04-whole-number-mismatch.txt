@@ -1,0 +1,16 @@
+Dunmore Burger Bar
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+22 Dunmore Street, Specimen City
+RECEIPT
+Invoice ID: LL-X-F04-WHOLE
+Date: 2026-12-17
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Burger                                                     9
+Fries                                                      6
+
+Total                                                  45.00
+
+[Code 128 barcode: LL-X-F04-WHOLE]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -1,0 +1,16 @@
+Sorrel House Restaurant
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+21 Sorrel House, Specimen City
+RECEIPT
+Invoice ID: LL-X-T02-15001
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Client dinner, 4 covers                               138.90
+
+Tax 8%                                                 11.11
+Total                                                 150.01
+
+[Code 128 barcode: LL-X-T02-15001]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -1,0 +1,16 @@
+Totally Real Imaginary Restaurant
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+0 Nowhere Street, Specimen City
+RECEIPT
+Invoice ID: LL-X-F01-COMIC
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Invisible sandwich                                     19.00
+Glass of nothing                                        4.00
+
+Total                                                  23.00
+
+[Code 128 barcode: LL-X-F01-COMIC]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -1,0 +1,22 @@
+Alderbank Hotel
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+100 Alderbank, Specimen City
+GUEST FOLIO
+Invoice ID: LL-X-R11-HOTEL
+Date: Dec 16, 2026
+Arrival: Dec 14, 2026
+Departure: Dec 16, 2026
+Room 412, 2 nights
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Dec 14  Room 412, standard king                       149.00
+Dec 15  Room 412, standard king                       149.00
+State occupancy tax 9%                                 26.82
+City tourism fee                                        4.00
+Breakfast                                              18.00
+
+Total                                                 346.82
+
+[Code 128 barcode: LL-X-R11-HOTEL]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

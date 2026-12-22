@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { evaluateExpense, isCalendarDate, vendorKey, type CategoryPolicy, type ExpenseClaim } from "./policy.ts";
+import { evaluateExpense, isCalendarDate, isOwnVendor, vendorKey, type CategoryPolicy, type ExpenseClaim } from "./policy.ts";
 import { parseAmount as A } from "./amounts.ts";
 
 const meals: CategoryPolicy = {
@@ -136,5 +136,15 @@ test("a refund or credit note is rejected even with a positive amount", () => {
 test("vendorKey ignores case, punctuation, accents and company suffixes", () => {
   assert.equal(vendorKey("Fennimore Noodle Kitchen, LLC"), vendorKey("FENNIMORE  noodle-kitchen"));
   assert.equal(vendorKey("Café Lyon"), vendorKey("Cafe Lyon"));
+  assert.equal(vendorKey("Marlow & Finch Cafe"), vendorKey("Marlow and Finch Cafe"));
   assert.notEqual(vendorKey("Cafe Lyon"), vendorKey("Cafe Lyons"));
+});
+
+test("a bill from the claimant's own firm goes to a person", () => {
+  assert.ok(isOwnVendor("Jordan Vale Consulting", "Jordan Vale"));
+  assert.ok(isOwnVendor("VALE, Jordan", "Jordan Vale"));
+  assert.ok(!isOwnVendor("Vale Street Cafe", "Jordan Vale"));
+  assert.ok(!isOwnVendor("Ana's Kitchen", "Ana"), "a first name alone says nothing");
+  assert.equal(evaluateExpense({ ...base, ownVendor: true }, ctx).decision, "needs_approval");
+  assert.equal(evaluateExpense({ ...base, ownVendor: false }, ctx).decision, "auto_approve");
 });

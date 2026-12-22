@@ -60,6 +60,8 @@ export interface ExpenseClaim {
   currency?: { code: string; amountIsForeign: boolean } | null;
   /** Who the receipt is billed to, when it says, and whether that is the claimant or the company. */
   billedTo?: { printed: string; matches: boolean } | null;
+  /** The vendor carries the claimant's own name: they would be paying themselves. */
+  ownVendor?: boolean;
   /** Fields the employee changed from what was read off the receipt, e.g. "amount 42.00 → 92.00". Noted, not held. */
   edits?: string[];
   /** The total read off the receipt. Claiming more than it goes to a person; claiming less doesn't. */
@@ -98,14 +100,14 @@ export interface PolicyResult {
 
 export const MIN_AUTO_CONFIDENCE = 0.8;
 
-/** Vendor key for duplicate matching: case, accents, punctuation, spacing and company suffixes ignored. */
+/** Vendor key for duplicate matching: case, accents, punctuation, spacing, "and" for "&" and company suffixes ignored. */
 export function vendorKey(v: string): string {
   return v
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
-    .replace(/\b(the|inc|llc|ltd|limited|co|corp|corporation|company|gmbh|plc|pty|sa|srl|bv)\b/g, " ")
+    .replace(/\b(the|and|inc|llc|ltd|limited|co|corp|corporation|company|gmbh|plc|pty|sa|srl|bv)\b/g, " ")
     .replace(/\s+/g, "");
 }
 const MAX_AGE_DAYS = 90;
@@ -135,6 +137,11 @@ export function billedToMatches(printed: string, names: string[]): boolean {
     const want = nameWords(n);
     return want.length > 0 && want.every((w) => have.has(w));
   });
+}
+
+/** Does a vendor's name hold the person's full name ("Jordan Vale Consulting")? One name alone ("Ana's Cafe") says nothing. */
+export function isOwnVendor(vendor: string, person: string): boolean {
+  return nameWords(person).length >= 2 && billedToMatches(vendor, [person]);
 }
 
 // Common abbreviations with no vowel, and short all-caps acronyms (KFC, CVS), are not suspicious.
@@ -196,6 +203,7 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
     const odd = implausibleVendor(claim.vendor);
     add("vendor_plausible", !odd, "soft", odd ?? "vendor name looks like a business");
   }
+  if (claim.ownVendor) add("own_vendor", false, "soft", "The receipt is from the person claiming it");
   if (claim.billedTo !== undefined) {
     const b = claim.billedTo;
     add(

@@ -1,0 +1,20 @@
+Ferrant Minicabs
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Licensed private hire, operator 0417
+18 Tannery Wharf, Specimen City
+
+Journey receipt LL-H-01-MINICAB
+Thursday 3 December 2026
+Picked up 22:14 Central Station, side entrance
+Dropped 22:41 5 Alder Crescent
+Passenger: Jordan Vale, Ledgerline Demo Co.
+
+Metered fare, 9.4 miles          $27.60
+Night supplement (after 22:00)    $4.00
+Waiting time, 6 min               $3.00
+Total fare                       $34.60
+
+Contactless card                 $34.60
+Driver 88, silver estate car. Lost something? Ring 555-0142.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

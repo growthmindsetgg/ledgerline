@@ -4,40 +4,42 @@
  * through the receipt extractor and the REAL policy engine
  * (packages/core/src/policy.ts) with the default workspace policy, mirroring
  * the submit route's glue (apps/api/src/routes/expenses.ts, POST
- * /workspaces/:ws/expenses: edited/unscreened confidence, duplicate by sha256,
- * semantic duplicate by vendor key + date + total, month spend and pending,
- * hasReceipt, the receipt risk flags, vendor, currency, "Bill to" and edits).
+ * /workspaces/:ws/expenses: edited confidence, duplicate by sha256, semantic
+ * duplicate by vendor key + date + total, month spend and pending, hasReceipt,
+ * the receipt risk flags, vendor, currency, "Bill to", edits, the printed total,
+ * a claim moved out of its budget, and doubts about the reading).
  * A dry run: it keeps its own in-memory claims list and writes nothing anywhere.
  * The claimant is the specimens' own (CLAIMANT), never the signed-in user.
  */
 import { createHash } from "node:crypto";
 import type { Extraction } from "../../apps/api/src/extract.ts";
 import { formatAmount, parseAmount } from "../../packages/core/src/amounts.ts";
-import { billedToMatches, describeEdits, evaluateExpense, vendorKey, type CategoryPolicy, type PolicyResult } from "../../packages/core/src/policy.ts";
+import { billedToMatches, describeEdits, evaluateExpense, isCalendarDate, isOwnVendor, vendorKey, type CategoryPolicy, type PolicyResult } from "../../packages/core/src/policy.ts";
 import { CASES, CLAIMANT, TODAY, type Case, type Category, type Doc } from "./cases.ts";
 import { renderTxt } from "./render.ts";
 
 // Copied from apps/api/src/routes/workspaces.ts seedDefaultPolicies() (not exported): keep in sync.
-const DEFAULTS: [Category, string, string, string, string][] = [
-  ["meals", "150", "600", "25", "50"],
-  ["travel", "1500", "4000", "25", "100"],
-  ["lodging", "800", "3000", "0", "0"],
-  ["software", "500", "1500", "0", "60"],
-  ["office", "300", "800", "25", "40"],
-  ["equipment", "2000", "3000", "0", "0"],
-  ["other", "200", "400", "0", "0"],
+// [category, per claim, per month, receipt over]; the automatic amount is the per-claim limit.
+const DEFAULTS: [Category, string, string, string][] = [
+  ["meals", "150", "600", "25"],
+  ["travel", "1500", "4000", "25"],
+  ["lodging", "800", "3000", "0"],
+  ["software", "500", "1500", "0"],
+  ["office", "300", "800", "25"],
+  ["equipment", "2000", "3000", "0"],
+  ["other", "200", "400", "0"],
 ];
 export const DEFAULT_POLICY = new Map<string, CategoryPolicy>(
-  DEFAULTS.map(([category, per, month, receipt, auto]) => [
+  DEFAULTS.map(([category, per, month, receipt]) => [
     category,
-    { category, perClaimMax: parseAmount(per), monthlyMax: parseAmount(month), receiptRequiredOver: parseAmount(receipt), autoApproveUnder: parseAmount(auto) },
+    { category, perClaimMax: parseAmount(per), monthlyMax: parseAmount(month), receiptRequiredOver: parseAmount(receipt), autoApproveUnder: parseAmount(per) },
   ]),
 );
 
 // Mirrors of the submit route's constants and validation (expenses.ts).
 const MANUAL_CONFIDENCE = 0.5;
+const SPENT = ["approved", "paying", "paid", "failed"];
 const AMOUNT_RE = /^\d+(\.\d{1,2})?$/;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export interface SpecimenFile {
   bytes: Buffer;
@@ -58,6 +60,15 @@ export interface Outcome {
   misses: string[];
 }
 
+interface Facts {
+  vendor: string | null;
+  date: string;
+  amount: bigint;
+}
+/** As sameFacts() and sameReading() in expenses.ts: one receipt, as typed or as read. */
+const sameDeal = (a: Facts, b: Facts) => a.date === b.date && a.amount === b.amount;
+const sameShop = (a: Facts, b: Facts) => !!vendorKey(a.vendor ?? "") && vendorKey(a.vendor ?? "") === vendorKey(b.vendor ?? "");
+const sameReceipt = (a: Facts, b: Facts, bothRead = false) => sameDeal(a, b) && (sameShop(a, b) || (bothRead && (!a.vendor || !b.vendor)));
 interface Row {
   employee: string;
   vendor: string;
@@ -66,6 +77,8 @@ interface Row {
   date: string;
   status: string;
   sha: string | null;
+  /** What the reader read on the receipt, when it read an amount and a date. */
+  read?: Facts | null;
 }
 
 /** The document a case shows: its own, or the one it copies. */
@@ -102,15 +115,16 @@ export async function runSuite(opts: {
     }
     const sha = createHash("sha256").update(file.bytes).digest("hex");
     const ex = await opts.extract(file);
+    const who = c.employee ?? c.id;
 
-    for (const p of c.prior ?? []) store.push({ employee: c.id, vendor: `prior claim ${store.length}`, category: p.category, amount: parseAmount(p.amount), date: p.date, status: p.status, sha: null });
+    for (const p of c.prior ?? []) store.push({ employee: who, vendor: p.vendor ?? `prior claim ${store.length}`, category: p.category, amount: parseAmount(p.amount), date: p.date, status: p.status, sha: null });
 
     const t = c.typed ?? {};
     const sub = { vendor: t.vendor ?? ex.vendor ?? "", amount: t.amount ?? ex.amount ?? "", date: t.date ?? ex.date ?? "", category: t.category ?? ex.category };
     const bad = [
       !sub.vendor || sub.vendor.length > 80 ? "vendor" : null,
       !AMOUNT_RE.test(sub.amount) ? "amount" : null,
-      !DATE_RE.test(sub.date) ? "date" : null,
+      !isCalendarDate(sub.date) ? "date" : null,
     ].filter(Boolean);
     const out: Outcome = { c, ex, submitted: sub, verdict: "GAP", misses: [] };
     if (bad.length) {
@@ -125,17 +139,23 @@ export async function runSuite(opts: {
         ex.category !== sub.category ||
         (ex.vendor ?? "").trim().toLowerCase() !== sub.vendor.trim().toLowerCase();
       const risk = ex.risk;
-      const confidence = edited || !risk ? Math.min(ex.confidence, MANUAL_CONFIDENCE) : ex.confidence;
+      const confidence = edited ? Math.min(ex.confidence, MANUAL_CONFIDENCE) : ex.confidence;
       const duplicate = store.some((r) => r.sha === sha && r.status !== "rejected");
-      const key = vendorKey(sub.vendor);
-      const similar = key ? store.filter((r) => r.status !== "rejected" && r.date === sub.date && r.amount === amount && vendorKey(r.vendor) === key) : [];
-      const hit = similar.find((r) => r.employee === c.id) ?? similar[0];
-      const similarClaim = hit ? { submittedOn: today, sameEmployee: hit.employee === c.id } : null;
+      const typed: Facts = { vendor: sub.vendor, date: sub.date, amount };
+      const read: Facts | null = ex.source !== "none" && ex.amount && ex.date ? { vendor: ex.vendor, date: ex.date, amount: parseAmount(ex.amount) } : null;
+      const similar = store.filter((r) => r.status !== "rejected" && (sameReceipt(typed, r) || (!!r.read && sameReceipt(typed, r.read)) || (!!read && sameReceipt(r, read)) || (!!read && !!r.read && sameReceipt(read, r.read, true))));
+      const hit = similar.find((r) => r.employee === who) ?? similar[0];
+      const similarClaim = hit ? { submittedOn: today, sameEmployee: hit.employee === who } : null;
       const month = sub.date.slice(0, 7);
-      const total = (statuses: string[]) =>
-        store.filter((r) => r.employee === c.id && r.category === sub.category && r.date.slice(0, 7) === month && statuses.includes(r.status)).reduce((s, r) => s + r.amount, 0n);
-      const spent = total(["approved", "paying", "paid", "failed"]);
+      const total = (statuses: string[], category = sub.category, inMonth = month) =>
+        store.filter((r) => r.employee === who && r.category === category && r.date.slice(0, 7) === inMonth && statuses.includes(r.status)).reduce((s, r) => s + r.amount, 0n);
+      const spent = total(SPENT);
       const pending = total(["flagged"]);
+      // As movedBudget() in expenses.ts: relabelling a receipt, or moving its month, must not open a second budget.
+      const readAs = { category: ex.category === "other" ? sub.category : ex.category, month: (ex.date && isCalendarDate(ex.date) ? ex.date : sub.date).slice(0, 7) };
+      const home = policy.get(readAs.category);
+      const moved =
+        ex.source !== "none" && (readAs.category !== sub.category || readAs.month !== month) && !!home && (amount > home.perClaimMax || total(SPENT, readAs.category, readAs.month) + amount > home.monthlyMax);
       // CLAIMANT is "Jordan Vale, Ledgerline Demo Co.": the member's name and the workspace's.
       const [memberName, workspaceName] = CLAIMANT.split(", ") as [string, string];
       const result = evaluateExpense(
@@ -151,15 +171,19 @@ export async function runSuite(opts: {
           receiptInstructions: !!risk?.instructions.length,
           refund: !!risk?.refund,
           vendor: sub.vendor,
+          ownVendor: isOwnVendor(sub.vendor, memberName) || isOwnVendor((ex.source !== "none" && ex.vendor) || "", memberName),
           currency: risk && "currency" in risk ? (risk.currency ? { code: risk.currency, amountIsForeign: !!ex.amount && parseAmount(ex.amount) === amount } : null) : undefined,
           billedTo: risk && "billedTo" in risk ? (risk.billedTo ? { printed: risk.billedTo, matches: billedToMatches(risk.billedTo, [memberName, workspaceName]) } : null) : undefined,
+          printedTotal: ex.source !== "none" && ex.amount ? parseAmount(ex.amount) : null,
+          movedBudget: moved ? `The receipt reads as ${readAs.category}, ${readAs.month}, where this would be over the limit; it was claimed as ${sub.category}, ${month}` : null,
+          readingDoubt: risk ? (risk.doubt ?? null) : "this receipt was never screened",
           edits: ex.source !== "none" ? describeEdits(ex, sub) : undefined,
         },
         { policy: policy.get(sub.category) ?? null, spentThisMonth: spent, pendingThisMonth: pending, today },
         (v) => formatAmount(v),
       );
       const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
-      store.push({ employee: c.id, vendor: sub.vendor, category: sub.category, amount, date: sub.date, status, sha: duplicate || status === "rejected" ? null : sha });
+      store.push({ employee: who, vendor: sub.vendor, category: sub.category, amount, date: sub.date, status, sha: duplicate || status === "rejected" ? null : sha, read });
       Object.assign(out, { edited, duplicate, result });
     }
 

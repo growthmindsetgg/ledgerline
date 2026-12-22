@@ -1,0 +1,15 @@
+Asdfgh Uiopas Cafe
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+1 Qwerty Road, Specimen City
+RECEIPT
+Invoice ID: LL-X-F02-MASH
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Lunch                                                  21.00
+
+Total                                                  21.00
+
+[Code 128 barcode: LL-X-F02-MASH]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
