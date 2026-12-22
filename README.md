@@ -174,7 +174,7 @@ packages/core     wallet, workspace helpers, policy engine, audit chain (shared)
 contracts/        AuditAnchor, SealedPay, the SIP and the lending pool (Rust), the SIP test mocks, prebuilt wasm for all contracts
 scripts/          judge.ts, sealed-pay.ts, deploy-testnet.ts, sip-setup.ts, judge-sip.ts, judge-invest.ts
 deployments/      canonical testnet deployment and evidence run
-docs/             ARCHITECTURE.md, SECURITY.md, DEMO.md, AI-AGENTS.md, INVESTING-PLAN.md, SIP-SPEC.md, LEND-SPEC.md
+docs/             ARCHITECTURE.md, SECURITY.md, DEMO.md, AI-AGENTS.md, INVESTING-PLAN.md, SIP-SPEC.md, LEND-SPEC.md, CHANGES-2026-12-22.md (latest changes, for review)
 ```
 
 Third-party code: OpenZeppelin `stellar-contracts` (MIT) and `stellar-confidential-token-sdk` (MIT), both used as pinned dependencies.
