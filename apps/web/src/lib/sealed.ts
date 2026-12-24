@@ -9,13 +9,20 @@
  *  - an approver signs only a claim whose on-chain payee is the claimant's
  *    owner-approved wallet, after seeing that full address;
  *  - the owner signs approver changes only after seeing each person's full
- *    address, and only adds people whose approved wallet it is.
+ *    address, and only adds people whose approved wallet it is;
+ *  - the owner signs a pay run only after this browser has opened every hidden
+ *    amount, and each payslip's id is the one for that person and that month.
  */
 import {
+  PAYROLL_PART,
   approveClaim,
+  approvePayroll,
+  cancelSealed,
   fileClaim,
+  findPayslip,
   isSealedApprover,
   opensTo,
+  payPeriod,
   readSealedClaim,
   registerSealedContract,
   rejectClaim,
@@ -37,6 +44,13 @@ interface MemberRow {
   status: string;
   approved_address: string | null;
 }
+/**
+ * The wallet the owner approved for this person. The owner's own is approved by setting it up; companies from before
+ * wallet approvals have no row for it. `checkSealedContract` has seen that address on chain as the contract's owner,
+ * so it stands in for the approval.
+ */
+const approvedWallet = (ws: WorkspaceInfo, m: MemberRow | undefined) =>
+  m?.approved_address ?? (m?.role === "owner" && m.stellar_address === ws.ownerAddress ? ws.ownerAddress : null);
 const teamOf = (ws: string) => api<MemberRow[]>(`/api/workspaces/${ws}/members`);
 
 // ----- the contract ------------------------------------------------------------------
@@ -104,10 +118,7 @@ export async function checkClaimForApproval(
 ): Promise<CheckedClaim> {
   const [s, team] = await Promise.all([api<{ contract: string; claimId: string; blinding: string; payee: string }>(`${claimPath(ws.id, e.id)}/sealed?for=approve`), teamOf(ws.id)]);
   await checkSealedContract(wallet, ws, s.contract);
-  const claimant = team.find((m) => m.user_id === e.employee_user_id);
-  // The owner's wallet is approved by setting it up; companies from before wallet approvals have no row for it.
-  // Its address was just checked on chain as the contract's owner, so it stands in for the approval.
-  const approved = claimant?.approved_address ?? (claimant?.role === "owner" && claimant.stellar_address === ws.ownerAddress ? ws.ownerAddress : null);
+  const approved = approvedWallet(ws, team.find((m) => m.user_id === e.employee_user_id));
   if (!approved)
     throw new Error(`The owner hasn't approved ${e.employee_name}'s wallet, so this browser can't check where the claim pays. Nothing was signed. The owner can approve it on the Team page.`);
   const claim = await readSealedClaim(wallet.client, s.contract, s.claimId);
@@ -133,6 +144,102 @@ export async function withdrawApproval(wallet: ConfidentialWallet | null, ws: Wo
   if ((await readSealedClaim(wallet.client, s.contract, s.claimId))?.status !== "approved") return;
   await checkSealedContract(wallet, ws, s.contract);
   await rejectClaim(wallet.client, wallet.signer, s.contract, s.claimId);
+}
+
+// ----- the owner: a pay run ----------------------------------------------------------------
+
+/** As much of a pay run as signing it takes. */
+interface PayRun {
+  id: string;
+  kind?: string | null;
+  period?: string | null;
+  created_at: string;
+  items: { id: string; employee_id: string; recipient_address: string; amount: string; status: string; display_name: string; claim_id?: string | null }[];
+}
+interface OfferedSlip {
+  item: string;
+  claimId: string;
+  payee: string;
+  amount: string;
+  blinding: string;
+  commitment: string;
+  approved: boolean;
+}
+export interface CheckedPayslip extends OfferedSlip {
+  name: string;
+}
+/** A pay run opened and checked, ready for the owner to confirm. */
+export interface CheckedPayRun {
+  contract: string;
+  slips: CheckedPayslip[];
+  /** Unpaid, but not on offer: they left, or were taken off payroll. */
+  leftOut: string[];
+}
+const runPath = (ws: string, run: string) => `/api/workspaces/${ws}/payroll/runs/${run}`;
+const offered = (ws: string, run: string, signing: boolean) => api<{ contract: string; slips: OfferedSlip[] }>(`${runPath(ws, run)}/approval`, { body: { signing } });
+
+/** The same for each, eight at a time: every one asks the chain. */
+async function each<T, R>(list: T[], fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < list.length; i += 8) out.push(...(await Promise.all(list.slice(i, i + 8).map(fn))));
+  return out;
+}
+
+/**
+ * Check a pay run before the owner is asked to sign: the contract, that each hidden amount is the one shown, that each
+ * wallet is the one the team list says the owner approved for that person, and that nobody is in it twice. This browser works out each
+ * payslip's id from the person and the month, so one the chain already holds can't be approved again. Signs nothing.
+ */
+export async function checkPayRun(wallet: ConfidentialWallet, ws: WorkspaceInfo, run: PayRun): Promise<CheckedPayRun> {
+  const [{ contract, slips }, team, employees] = await Promise.all([offered(ws.id, run.id, false), teamOf(ws.id), api<{ id: string; user_id: string }[]>(`/api/workspaces/${ws.id}/employees`)]);
+  await checkSealedContract(wallet, ws, contract);
+  const period = payPeriod({ id: run.id, kind: run.kind ?? null, period: run.period ?? null, created_at: run.created_at });
+  if (new Set(slips.map((s) => s.payee)).size !== slips.length) throw new Error("Someone is in this pay run twice. Nothing was signed. Discard it and prepare it again.");
+  const checked = await each(slips, async (s): Promise<CheckedPayslip> => {
+    const item = run.items.find((i) => i.id === s.item);
+    if (!item || item.recipient_address !== s.payee || item.amount !== s.amount) throw new Error("This pay run changed. Nothing was signed. Reload the page.");
+    const userId = employees.find((e) => e.id === item.employee_id)?.user_id;
+    const approved = approvedWallet(ws, team.find((m) => m.user_id === userId));
+    if (!approved) throw new Error(`You haven't approved ${item.display_name}'s wallet yet, so this browser can't check where their pay goes. Nothing was signed. Approve it on Team.`);
+    if (approved !== s.payee) throw new Error(`${item.display_name}'s pay would go to a wallet you didn't approve. Nothing was signed. Check with ${item.display_name}, then prepare the run again.`);
+    if (!opensTo(s.commitment, BigInt(s.amount), s.blinding)) throw new Error(`The hidden amount for ${item.display_name} is not the amount shown. Nothing was signed.`);
+    const found = await findPayslip((id) => readSealedClaim(wallet.client, contract, id), ws.ownerAddress, s.payee, period);
+    if (found.claimId !== s.claimId) throw new Error(`The server named a different payslip for ${item.display_name}. Nothing was signed. Reload the page.`);
+    if (found.claim && found.claim.commitment !== s.commitment) throw new Error(`${item.display_name} already has an approved payslip for this. Nothing was signed.`);
+    return { ...s, name: item.display_name, approved: !!found.claim };
+  });
+  const listed = new Set(slips.map((s) => s.item));
+  return { contract, slips: checked, leftOut: run.items.filter((i) => (i.status === "pending" || i.status === "failed") && !listed.has(i.id)).map((i) => i.display_name) };
+}
+
+/**
+ * Sign exactly the payslips the owner confirmed, one signature per part, and have them paid. The server is asked again
+ * before each one: from then until the signature has expired it pays none of them another way.
+ */
+export async function approvePayRun(wallet: ConfidentialWallet, ws: WorkspaceInfo, runId: string, checked: CheckedPayRun, onPart?: (part: number, of: number) => void): Promise<void> {
+  const todo = checked.slips.filter((s) => !s.approved);
+  const parts = Math.ceil(todo.length / PAYROLL_PART);
+  for (let n = 0; n < parts; n++) {
+    onPart?.(n + 1, parts);
+    const part = todo.slice(n * PAYROLL_PART, (n + 1) * PAYROLL_PART);
+    const now = new Map((await offered(ws.id, runId, true)).slips.map((s) => [s.item, s]));
+    if (part.some((s) => now.get(s.item)?.claimId !== s.claimId || now.get(s.item)?.commitment !== s.commitment)) throw new Error("This pay run changed while you were looking at it. Nothing more was signed. Open it again.");
+    await checkSealedContract(wallet, ws, checked.contract);
+    await approvePayroll(wallet.client, wallet.signer, checked.contract, part);
+  }
+  await api(`${runPath(ws.id, runId)}/approved`, { method: "POST" });
+}
+
+/** Take back what the owner approved and the contract has not paid, so the run can be closed. */
+export async function cancelPayRun(wallet: ConfidentialWallet, ws: WorkspaceInfo, run: PayRun): Promise<void> {
+  const contract = ws.sealed?.contract;
+  const ids = run.items.filter((i) => i.status !== "paid" && i.claim_id).map((i) => i.claim_id!);
+  if (!contract || !ids.length) return;
+  const statuses = await each(ids, async (id) => (await readSealedClaim(wallet.client, contract, id))?.status);
+  const approved = ids.filter((_, i) => statuses[i] === "approved");
+  if (!approved.length) return;
+  await checkSealedContract(wallet, ws, contract);
+  for (let i = 0; i < approved.length; i += PAYROLL_PART) await cancelSealed(wallet.client, wallet.signer, contract, approved.slice(i, i + PAYROLL_PART));
 }
 
 // ----- the owner: approver list ----------------------------------------------------------

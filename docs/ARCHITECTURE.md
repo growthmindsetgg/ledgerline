@@ -67,6 +67,7 @@ Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what m
 **D1. Payroll is scheduled off chain and paid by a human or a capped operator.** A confidential transfer needs a proof made with the sender's keys, so no contract can pay salaries on a timer. Two paths exist:
 - The owner pays from the treasury, with one proof per payslip made in their browser.
 - The payroll operator pays from an allowance the owner granted with `set_spender`. The chain caps the total and stops at expiry.
+- With sealed claims and pay on, the owner approves a run instead (`routes/pay-approval.ts`): one `approve_payroll` call holds every payee and hidden amount, and the SealedPay contract pays each payslip once. Its id is worked out from the owner, the person and the month (`payslipId`), so the contract refuses a second regular payslip for the same month. A payslip that is approved, or may be being signed, is never paid another way.
 
 **D2. The AI cannot bypass limits.** Three layers enforce this:
 1. Claude only proposes fields. The deterministic policy engine (`packages/core/src/policy.ts`) decides:

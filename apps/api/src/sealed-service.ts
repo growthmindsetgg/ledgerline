@@ -19,7 +19,6 @@ import {
   TESTNET,
   allowMember,
   chainClient,
-  contractCode,
   randomScalar,
   readSealedClaim,
   sealedPaidTx,
@@ -32,13 +31,14 @@ import { REPO_ROOT } from "@ledgerline/core/node";
 import { chainContext, nodeProvers, withLock } from "./chain.ts";
 import { decrypt, encrypt } from "./crypto.ts";
 import { now, type DB } from "./db.ts";
-import { agentSigner, contractsOf, type WorkspaceRow } from "./workspace-service.ts";
+import { agentSigner, contractsOf, ownerAddress, type WorkspaceRow } from "./workspace-service.ts";
 
 export interface SealedAccountRow {
   workspace_id: string;
   contract: string;
   secret_enc: string;
   status: "pending" | "ready";
+  code: string | null;
 }
 export interface SealedClaimRow {
   expense_id: string;
@@ -53,6 +53,25 @@ export const sealedAccount = (db: DB, wsId: string) =>
   db.prepare("SELECT * FROM sealed_accounts WHERE workspace_id = ?").get(wsId) as SealedAccountRow | undefined;
 export const sealedClaim = (db: DB, expenseId: string) =>
   db.prepare("SELECT * FROM sealed_claims WHERE expense_id = ?").get(expenseId) as SealedClaimRow | undefined;
+
+export interface SealedPayslipRow {
+  item_id: string;
+  claim_id: string;
+  blinding_enc: string;
+  commitment: string;
+  /** When the owner's browser last said it was about to sign; empty if never. */
+  offered_at: string;
+  status: "offered" | "approved";
+}
+/** What the owner signs expires within 3 minutes. This long after an offer, an approval that isn't on chain won't come. */
+export const OFFER_MS = 10 * 60_000;
+export const sealedPayslip = (db: DB, itemId: string) =>
+  db.prepare("SELECT * FROM sealed_payslips WHERE item_id = ?").get(itemId) as SealedPayslipRow | undefined;
+/** The company's contract, if its build can approve payroll. */
+export const payrollAccount = (db: DB, wsId: string) => {
+  const a = sealedAccount(db, wsId);
+  return a?.status === "ready" && a.code ? a : undefined;
+};
 
 /** The chain calls the routes make, replaceable in tests. */
 export interface SealedChain {
@@ -89,6 +108,24 @@ export function setSealedChain(c: SealedChain | null): void {
   chain = c ?? testnet;
 }
 
+/**
+ * Has the contract paid this already? After an interrupted payment the chain says so, and the paying transaction is
+ * looked up (from the hash in the earlier attempt's error, else the contract's events). `tx` is null only if it can't be found.
+ */
+export async function sealedPaid(db: DB, ws: WorkspaceRow, claimId: string, lastError: string | null): Promise<{ status: SealedClaim["status"] | null; tx: string | null }> {
+  const { contract } = sealedAccount(db, ws.id)!;
+  const status = (await chain.readClaim(ws, contract, claimId))?.status ?? null;
+  if (status !== "paid") return { status, tx: null };
+  const hint = /\(tx ([0-9a-f]{64})\)/.exec(lastError ?? "")?.[1] ?? null;
+  // It is paid either way; only the link would be missing.
+  const tx = await Promise.resolve(chain.paidTx?.(ws, contract, claimId, hint)).catch(() => null);
+  return { status, tx: tx ?? null };
+}
+
+/** Pay what `sealedPaid` found approved. The contract pays each claim once, whatever is asked of it. */
+export const paySealed = (db: DB, ws: WorkspaceRow, s: { claim_id: string; blinding_enc: string | null }, to: string, amount: bigint) =>
+  chain.pay(ws, sealedAccount(db, ws.id)!, ownerAddress(db, ws), s.claim_id, to, amount, decrypt(s.blinding_enc!));
+
 /** The contract code: next to the bundle on Vercel, in the repo otherwise. */
 function sealedPayWasm(): Buffer {
   const dir = process.env.LEDGERLINE_WASM_DIR ?? join(REPO_ROOT, "contracts", "wasm");
@@ -109,7 +146,7 @@ export async function createSealedAccount(db: DB, ws: WorkspaceRow, owner: strin
   const agent = agentSigner(ws);
   const account = await withLock(agent.publicKey, async () => {
     const existing = sealedAccount(db, ws.id);
-    if (existing && (existing.status === "ready" || (await contractCode(chainClient(ctx.d, ws.token_contract), existing.contract)) === SEALED_PAY_WASM_SHA256)) return existing;
+    if (existing && (existing.status === "ready" || existing.code === SEALED_PAY_WASM_SHA256)) return existing;
     const wasm = sealedPayWasm();
     await submitOperations(agent, [Operation.uploadContractWasm({ wasm })], TESTNET);
     const made = await submitOperations(
@@ -125,11 +162,12 @@ export async function createSealedAccount(db: DB, ws: WorkspaceRow, owner: strin
       TESTNET,
     );
     const contract = Address.fromScVal(made.returnValue as xdr.ScVal).toString();
-    db.prepare("INSERT OR REPLACE INTO sealed_accounts (workspace_id, contract, secret_enc, status, created_at) VALUES (?, ?, ?, 'pending', ?)").run(
+    db.prepare("INSERT OR REPLACE INTO sealed_accounts (workspace_id, contract, secret_enc, status, created_at, code) VALUES (?, ?, ?, 'pending', ?, ?)").run(
       ws.id,
       contract,
       encrypt(randomScalar().toString(16)),
       now(),
+      SEALED_PAY_WASM_SHA256,
     );
     return sealedAccount(db, ws.id)!;
   });

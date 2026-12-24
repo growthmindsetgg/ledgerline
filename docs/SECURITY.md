@@ -52,7 +52,7 @@ The employee signs a claim holding a sealed amount (`amount*G + blinding*H`) and
 
 Once a claim is filed and signed, the server cannot change its amount or payee. A hacked server could still try to substitute a different claim, or a different approver address, before anyone signs. The full-address checks are there to catch that: the approver sees the full payee address and their browser refuses a payee that is not the claimant's owner-approved wallet, and the owner sees every approver's full address before signing an approver change. Those checks compare against the team list the same server sends, so they are only as good as the owner's own check of each address when approving a wallet. Before every SealedPay signature the browser also checks on chain that the contract runs the published code (`SEALED_PAY_WASM_SHA256`) for this company's owner and token.
 
-The SealedPay contract is ours and has **not been audited**. It has 18 Rust tests, 6 of them random attacks (thousands of right and wrong calls checked against a separate record of what must be allowed), and an 11-attack testnet run (`pnpm judge:sealed`).
+The SealedPay contract is ours and has **not been audited**. It has 23 Rust tests, 6 of them random attacks (thousands of right and wrong calls checked against a separate record of what must be allowed), and a 19-attack testnet run (`pnpm judge:sealed`).
 
 | A hacked API, holding all its keys, tries to | Result |
 | --- | --- |
@@ -70,17 +70,30 @@ What it does **not** cover:
 
 - Companies whose SealedPay contract runs an earlier build (`SEALED_PAY_EARLIER_SHA256`). It cannot be upgraded, so the rows on removed approvers and claim ids do not hold for them. After removing an approver there, reject the claims that person approved and that are not paid yet. New companies get the current contract.
 - Claims the policy auto-approves still use the expense operator. A hacked server can spend what is left of that allowance, so keep it small and give SealedPay the larger one.
-- Payroll still uses the payroll operator.
+- Payroll, unless the owner approves each run on chain (below). Money set aside for the payroll operator can be spent by a hacked server on any allowlisted account, whether or not sealed pay is on, so a company that approves its runs should set none aside there.
 - The checks run in the web app. Someone who can replace the web app's own code can change what it checks; a separate wallet still shows each transaction before it is signed.
 - A fake receipt, or an approver who agrees to one.
 - The server knows claim amounts and blinding factors (encrypted at rest).
 - Approver rights live on chain. After a manager leaves or changes role, the owner must choose **Update approvers** on Treasury; offboarding someone who is an approver shows a reminder but signs nothing.
 
-Known limits of the contract (it cannot be upgraded, so these stay until a new version):
+Known limit of the contract (it cannot be upgraded, so this stays until a new version):
 
-- Removing an approver does not cancel approvals they already gave: an approved claim stays payable until an approver rejects it.
 - Approver entries expire after about 30 days without a `set_approver` call for them: the entry's storage rent is extended to ~30 days only when it is written. After that the approver cannot approve until the entry is restored or set again. The app does not renew approvers automatically yet.
-- Claim ids can be squatted. Whoever learns an id before the employee files it (the server that picks it, or someone watching pending transactions) can file a claim under it first, and the real claim then can't be filed, so it stays stuck. The employee's browser refuses to sign over a claim that isn't theirs; the way out is to reject it and submit the expense again.
+
+### Pay runs
+
+With sealed claims and pay on, the owner approves a pay run with one signature over every payee and hidden amount (runs above 50 people take one per 50). The contract then pays each payslip once, to that person, for that amount.
+
+| A hacked server tries to | What stops it |
+|---|---|
+| Pay someone else, another amount, or a payslip twice | The contract refuses |
+| Approve a run itself, or have a manager do it | Only the owner's signature counts |
+| Show the owner one amount and have them sign another | The owner's browser opens every hidden amount |
+| Swap someone's wallet | The owner's browser compares it with the wallet the owner approved. If the server lies about that too, **only the full address on the owner's screen** gives it away |
+| Have the owner approve a month again | The browser works out each payslip's id from the person and the month, and the contract takes an id once |
+| Add someone, change a salary, or call a run extra pay before the owner signs | **Only the owner's own look at the list**: names, full addresses, amounts and total are shown, and extra pay is marked |
+
+An approved payslip stays payable until it is paid or the owner cancels it, which takes their signature. The server won't pay someone who has left since; a hacked one could, so cancel first.
 
 ## Privileged roles in the shared contracts
 

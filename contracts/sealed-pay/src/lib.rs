@@ -16,6 +16,10 @@
 //! `d` hides both amounts as long as `r` is random and never reused. No extra
 //! proof circuit is needed.
 //!
+//! Payroll goes the same way with fewer steps: the owner files and approves a
+//! whole pay run at once ([`SealedPay::approve_payroll`]), and each payslip is
+//! then paid like any approved claim.
+//!
 //! Whoever holds the allowance's proving key can therefore build payments, but
 //! cannot choose the amount or the payee, skip approval, or pay a claim twice.
 //! What the contract cannot know is whether the receipt behind a claim is real:
@@ -28,7 +32,7 @@ use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
     panic_with_error,
     xdr::{FromXdr, ToXdr},
-    Address, Bytes, BytesN, Env,
+    Address, Bytes, BytesN, Env, Vec,
 };
 use stellar_confidential::SpenderTransferData;
 use stellar_contract_utils::crypto::grumpkin::{Grumpkin, Point};
@@ -67,7 +71,7 @@ pub enum Error {
     InvalidData = 4008,
     /// The sealed amount is not a valid curve point.
     InvalidCommitment = 4009,
-    /// The id does not start with the payee's tag, so it is not theirs to use.
+    /// The id does not start with the tag of whoever files it, so it is not theirs to use.
     InvalidId = 4010,
 }
 
@@ -90,9 +94,20 @@ pub struct Claim {
     pub status: Status,
     /// Set while the claim is approved, and kept once it is paid.
     pub approved_by: Option<Address>,
-    /// The grant they approved under (0: none). Removing an approver ends their
-    /// grant for good, so being added again does not revive old approvals.
+    /// The grant they approved under. Removing an approver ends their grant for
+    /// good, so being added again does not revive old approvals. 0: no grant,
+    /// which is how the owner approves payroll.
     pub grant: u32,
+}
+
+/// One person's pay in a pay run.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Payslip {
+    pub id: BytesN<32>,
+    pub payee: Address,
+    /// `v*G + r*H`: the hidden amount.
+    pub commitment: BytesN<64>,
 }
 
 #[contracttype]
@@ -168,31 +183,52 @@ impl SealedPay {
     }
 
     /// File a claim for a hidden amount. `id` is single-use, and its first half
-    /// must be the payee's tag (see [`payee_tag`]): nobody else can file under
+    /// must be the payee's tag (see [`tag_of`]): nobody else can file under
     /// it first and block the claim. The second half is the payee's to choose:
     /// deriving it from the receipt makes their second claim for it fail.
     pub fn request(e: Env, id: BytesN<32>, payee: Address, commitment: BytesN<64>) {
         payee.require_auth();
-        if !Grumpkin::is_on_curve(&e, &commitment) {
-            panic_with_error!(&e, Error::InvalidCommitment);
-        }
-        if id.to_array()[..TAG] != payee_tag(&e, &payee) {
-            panic_with_error!(&e, Error::InvalidId);
-        }
-        if e.storage().persistent().has(&DataKey::Claim(id.clone())) {
-            panic_with_error!(&e, Error::ClaimExists);
-        }
-        save(
-            &e,
-            &id,
-            &Claim {
-                payee,
-                commitment,
-                status: Status::Requested,
-                approved_by: None,
+        let claim = Claim {
+            payee: payee.clone(),
+            commitment,
+            status: Status::Requested,
+            approved_by: None,
+            grant: 0,
+        };
+        file(&e, &payee, &id, &claim);
+    }
+
+    /// Approve a pay run: the owner signs over every payee and hidden amount,
+    /// and each payslip can then be paid once. All of it is approved, or none.
+    ///
+    /// Ids carry the owner's tag, not the payee's: an employee who could file
+    /// under their own payslip's id first would block everyone's pay.
+    pub fn approve_payroll(e: Env, slips: Vec<Payslip>) {
+        let owner = Self::owner(e.clone());
+        owner.require_auth();
+        for slip in slips.iter() {
+            let claim = Claim {
+                payee: slip.payee,
+                commitment: slip.commitment,
+                status: Status::Approved,
+                approved_by: Some(owner.clone()),
                 grant: 0,
-            },
-        );
+            };
+            file(&e, &owner, &slip.id, &claim);
+        }
+    }
+
+    /// The owner takes back whatever has not been paid yet, payslips and claims
+    /// alike. Those already paid or refused stay as they are, so a payment that
+    /// lands in between does not keep the rest from being cancelled.
+    pub fn cancel(e: Env, ids: Vec<BytesN<32>>) {
+        Self::owner(e.clone()).require_auth();
+        for id in ids.iter() {
+            let claim = Self::claim(e.clone(), id.clone());
+            if claim.status == Status::Requested || claim.status == Status::Approved {
+                refuse(&e, &id, claim);
+            }
+        }
     }
 
     /// Approve a claim. The approver signs over the sealed amount itself, so
@@ -214,14 +250,16 @@ impl SealedPay {
     }
 
     /// Refuse a claim, or withdraw an approval that has not been paid yet.
+    /// Payslips are the owner's alone to take back (see [`SealedPay::cancel`]).
     pub fn reject(e: Env, approver: Address, id: BytesN<32>) {
-        let (mut claim, _) = Self::review(&e, &approver, &id);
+        let (claim, _) = Self::review(&e, &approver, &id);
         if claim.status != Status::Requested && claim.status != Status::Approved {
             panic_with_error!(&e, Error::WrongStatus);
         }
-        claim.status = Status::Rejected;
-        (claim.approved_by, claim.grant) = (None, 0);
-        save(&e, &id, &claim);
+        if claim.by_owner() {
+            panic_with_error!(&e, Error::NotApprover);
+        }
+        refuse(&e, &id, claim);
     }
 
     /// Pay an approved claim from the owner's allowance.
@@ -260,7 +298,7 @@ impl SealedPay {
             .persistent()
             .get(&DataKey::Claim(id))
             .unwrap_or_else(|| panic_with_error!(&e, Error::ClaimNotFound));
-        if claim.status == Status::Approved {
+        if claim.status == Status::Approved && !claim.by_owner() {
             let stands = claim
                 .approved_by
                 .as_ref()
@@ -297,13 +335,40 @@ impl SealedPay {
     }
 }
 
-/// Bytes of a claim id that name its payee. Taking someone's id means finding
+impl Claim {
+    /// Approved by the owner in a pay run, not by an approver under a grant.
+    fn by_owner(&self) -> bool {
+        self.status == Status::Approved && self.grant == 0
+    }
+}
+
+/// Store a new claim under an id that `author`, who has signed, may use.
+fn file(e: &Env, author: &Address, id: &BytesN<32>, claim: &Claim) {
+    if !Grumpkin::is_on_curve(e, &claim.commitment) {
+        panic_with_error!(e, Error::InvalidCommitment);
+    }
+    if id.to_array()[..TAG] != tag_of(e, author) {
+        panic_with_error!(e, Error::InvalidId);
+    }
+    if e.storage().persistent().has(&DataKey::Claim(id.clone())) {
+        panic_with_error!(e, Error::ClaimExists);
+    }
+    save(e, id, claim);
+}
+
+fn refuse(e: &Env, id: &BytesN<32>, mut claim: Claim) {
+    claim.status = Status::Rejected;
+    (claim.approved_by, claim.grant) = (None, 0);
+    save(e, id, &claim);
+}
+
+/// Bytes of a claim id that name who may file it. Taking someone's id means finding
 /// another address with the same 128-bit tag.
 const TAG: usize = 16;
 
-/// The first bytes of sha256 over the payee's address (as `ScVal` XDR).
-fn payee_tag(e: &Env, payee: &Address) -> [u8; TAG] {
-    let hash = e.crypto().sha256(&payee.to_xdr(e)).to_array();
+/// The first bytes of sha256 over an address (as `ScVal` XDR).
+fn tag_of(e: &Env, author: &Address) -> [u8; TAG] {
+    let hash = e.crypto().sha256(&author.to_xdr(e)).to_array();
     let mut tag = [0; TAG];
     tag.copy_from_slice(&hash[..TAG]);
     tag
