@@ -41,6 +41,21 @@ export async function body<T extends z.ZodTypeAny>(c: Context, schema: T): Promi
 export const approvedName = (workspaceCol: string, user = "u") =>
   `COALESCE((SELECT jn.joined_name FROM memberships jn WHERE jn.workspace_id = ${workspaceCol} AND jn.user_id = ${user}.id), ${user}.display_name)`;
 
+/** Letters that look like a Latin one: Cyrillic, then Greek, then digits, and i for l. */
+const LOOKS_LIKE: Record<string, string> = Object.fromEntries(
+  ["аa", "вb", "еe", "кk", "мm", "нh", "оo", "рp", "сc", "тt", "уy", "хx", "іl", "јj", "ѕs", "һh", "ԁd", "αa", "ιl", "κk", "νv", "οo", "ρp", "τt", "υu", "χx", "0o", "1l", "il", "ıl"].map((p) => [p[0]!, p[1]!]),
+);
+
+/**
+ * What a name looks like at a glance: "Ana Torres", "ana  tórres", "Torres, Ana" and "Аna Torres" with a Cyrillic A
+ * are the same. Empty for a name with no letters or digits, which matches nobody.
+ */
+export function nameKey(name: string): string {
+  const plain = name.normalize("NFKD").toLowerCase().replace(/[\p{M}\p{Cf}]/gu, "");
+  const words = [...plain].map((ch) => LOOKS_LIKE[ch] ?? ch).join("").split(/[^\p{L}\p{N}]+/u);
+  return words.sort().join("");
+}
+
 export function notify(db: DB, workspaceId: string, userIds: string[], kind: string, message: string, link?: string): void {
   const stmt = db.prepare(
     "INSERT INTO notifications (id, workspace_id, user_id, kind, message, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
