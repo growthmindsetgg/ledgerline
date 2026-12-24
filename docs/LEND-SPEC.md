@@ -82,6 +82,10 @@ What the rules do not stop:
 
 ## Checks
 
-`cargo test -p lend` (32 tests) covers rounding, interest, borrowing past the limit, taking back collateral that backs a loan, stale, missing and disagreeing feeds, prices 100 times up and down, liquidating healthy and unhealthy loans, and withdrawing more than the pool has free. It also makes 300 random moves by several people and checks after each that the pool can pay what it owes.
+`cargo test -p lend` (42 tests) covers rounding, interest, borrowing past the limit, taking back collateral that backs a loan, stale, missing and disagreeing feeds, prices 100 times up and down, liquidating healthy and unhealthy loans, and withdrawing more than the pool has free. It also makes 300 random moves by several people and checks after each that the pool can pay what it owes.
+
+Random attacks (`contracts/lend/src/attack.rs`): four people try 8,000 supplies, withdrawals, loans, repayments, liquidations, gifts, price jumps and broken feeds per run, with amounts at the exact limits and nonsense ones. After each, the books must equal the real balances, a refused call must have changed nothing, and nobody may have gained by moving their own money around or lost by someone else's. `ATTACK_STEPS=5000 ATTACK_SEED=7 cargo test -p lend attack` runs longer and different ones.
+
+Known limit: if bad debt wipes out everything in the pool about three times over, the number of shares no longer fits and the empty pool takes no new supply. No money is lost by it.
 
 `pnpm judge:invest --deployment local` does it on testnet with new accounts: buy, sell, lend, withdraw, borrow against two assets, repay, close, and each refusal. Then it attacks a second pool whose feeds it controls. Results with transaction hashes go to `.local/invest-run-<name>.json`, or `deployments/invest-run.json` for the hosted deployment.

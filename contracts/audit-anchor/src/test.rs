@@ -115,3 +115,6 @@ fn anchor_without_auth_panics() {
     env.set_auths(&[]);
     client.anchor(&ws, &1, &head(&env, 1));
 }
+
+#[path = "attack.rs"]
+mod attack;

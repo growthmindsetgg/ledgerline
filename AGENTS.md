@@ -43,6 +43,8 @@ pnpm judge:invest   # buy, sell, lend, borrow, repay and liquidate on testnet: d
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `pnpm typecheck`, `pnpm test` and `cargo test --workspace` on every pull request and on pushes to `main`. The testnet runs are not in CI: they need network time and funded accounts, so run them by hand.
 
+Each of our four contracts also has random attack tests (`contracts/*/src/attack.rs`). Changing a rule in a contract means changing it there too. `ATTACK_STEPS=5000 ATTACK_SEED=7 cargo test attack` runs longer and different attacks; a failure prints the seed and step that replay it.
+
 ## Environment variables
 
 None are required. None hold secrets that ship with the repo.

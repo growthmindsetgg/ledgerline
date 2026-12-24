@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { Keypair } from "@stellar/stellar-sdk";
 process.env.LEDGERLINE_DB = ":memory:";
 process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
-const { basePriceUnits, cacheRun, keeperKeys, newsFor, nextSimulatedPrice, rescheduleFromQuote, sipDeploymentFor, tellPlanOwner } = await import("./sip.ts");
+const { basePriceUnits, cacheRun, eachDuePlan, keeperKeys, newsFor, nextSimulatedPrice, rescheduleFromQuote, sipDeploymentFor, tellPlanOwner } = await import("./sip.ts");
 const { openDb } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
 const hosted = (await import("../../../deployments/sip-testnet.json", { with: { type: "json" } })).default;
@@ -112,4 +112,28 @@ test("a plan's owner is told what they can fix, once a week, without amounts, an
   db.prepare("UPDATE notifications SET created_at = ?").run(new Date(Date.now() - 8 * 86_400_000).toISOString());
   tellPlanOwner(db, "Gana", "funds");
   assert.equal(sent().length, 3, "still true a week later");
+});
+
+test("plans that can't be checked never keep other plans from their buys", async () => {
+  const db = openDb(":memory:");
+  // 60 broken plans have waited longest; plan 100 is a normal one that is due.
+  const add = db.prepare("INSERT INTO sip_plans (sip, plan_id, owner, checked_at) VALUES ('C', ?, 'G', ?)");
+  for (let id = 1; id <= 60; id++) add.run(id, "2026-01-01T00:00:00.000Z");
+  add.run(100, "2026-01-02T00:00:00.000Z");
+  const seen: number[] = [];
+  const round = (why: string) =>
+    eachDuePlan(db, "C", async (p) => {
+      seen.push(p.plan_id);
+      if (p.plan_id <= 60) throw new Error(why);
+      db.prepare("UPDATE sip_plans SET next_run_at = 99999999999, checked_at = ? WHERE plan_id = ?").run(new Date().toISOString(), p.plan_id);
+    });
+
+  // The network was down for a moment: every plan stays due, but the normal one gets its turn in the second round.
+  assert.equal((await round("fetch failed")).errors.length, 40);
+  await round("fetch failed");
+  assert.ok(seen.includes(100), "the broken plans blocked the line");
+  // The contract can't work them out: asked once each, then left alone for an hour.
+  await round("simulate quote failed: HostError");
+  await round("simulate quote failed: HostError");
+  assert.equal((await round("simulate quote failed: HostError")).checked, 0);
 });

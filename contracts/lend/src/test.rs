@@ -787,3 +787,6 @@ fn random_steps_keep_the_pool_solvent() {
     }
     assert!(all_liquidated > 5 && all_written_off > 0, "the run never exercised liquidation");
 }
+
+#[path = "attack.rs"]
+mod attack;
