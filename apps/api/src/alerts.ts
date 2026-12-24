@@ -174,8 +174,8 @@ function runInfo(db: DB, runId: unknown): { period: string; total: number; paid:
 /** Why a payment failed, in words that cannot leak an amount (the raw error may quote the allowance). */
 function failureReason(error: unknown): string {
   const e = String(error ?? "");
-  if (/allowance/i.test(e) && /expired/i.test(e)) return "the operator allowance has expired";
-  if (/allowance/i.test(e) && /no allowance|grant one/i.test(e)) return "the operator has no allowance";
+  if (/allowance/i.test(e) && /expired/i.test(e)) return "the money set aside for automatic payments has expired";
+  if (/allowance/i.test(e) && /no allowance|grant one/i.test(e)) return "no money is set aside for automatic payments";
   if (/allowance/i.test(e)) return "not enough money is set aside for automatic payments";
   if (/browser/i.test(e) || !e) return "the browser-signed payment did not complete";
   return "a payment error (details on the page)";

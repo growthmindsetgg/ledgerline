@@ -979,8 +979,8 @@ function PolicyEditor() {
     toast({ text: "Claims within budget are now approved automatically in every category." });
     await reload();
   });
-  if (error && !rows) return <LoadError what="the spending policy" error={error} onRetry={() => void reload()} />;
-  if (!rows) return <SkeletonRows rows={4} label="Loading the spending policy" />;
+  if (error && !rows) return <LoadError what="the spending limits" error={error} onRetry={() => void reload()} />;
+  if (!rows) return <SkeletonRows rows={4} label="Loading the spending limits" />;
   return (
     <>
       {reviewed.length > 0 && (

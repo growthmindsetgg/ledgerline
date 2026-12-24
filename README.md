@@ -39,9 +39,9 @@ pnpm dev:web     # terminal 2, open http://localhost:5173
 | Area | What you can do | On chain? |
 | --- | --- | --- |
 | Company workspace | The owner deploys the company's own confidential tUSDC token and allowlist from the browser, and creates an auditor key. Roles: owner, manager, employee, auditor. Invite links. Two-step offboarding. | Yes |
-| Treasury | Get test dollars, wrap them into the confidential balance, unwrap. Grant, replace and revoke capped allowances for the payroll and expense operators. | Yes |
-| Payroll | Salaries (encrypted at rest), pay runs, monthly schedule. Pay from the treasury (one proof per payslip in the owner's browser) or through the payroll operator's allowance. | Yes |
-| Expenses | Upload a receipt. Claude (or the built-in parser) proposes the fields. The policy engine rejects, sends to review, or auto-approves, and the expense operator pays approved claims from its allowance. Reviewers approve or reject with a reason. | Yes |
+| Treasury | Get test dollars, wrap them into the confidential balance, unwrap. Turn on **Automatic payments** for pay and claims: money set aside up to a cap and an end date, held on chain as an allowance the owner can change or take back. | Yes |
+| Payroll | Salaries (encrypted at rest), pay runs, monthly schedule. Pay from the treasury (one proof per payslip in the owner's browser) or from the money set aside for automatic payments (the payroll operator's allowance). | Yes |
+| Expenses | Upload a receipt. Claude (or the built-in parser) proposes the fields. The policy engine rejects, sends to review, or auto-approves, and approved claims are paid from the money set aside for them (the expense operator's allowance). Reviewers approve or reject with a reason. | Yes |
 | Audit | Hash-chained activity log anchored on chain. The auditor decrypts every amount on the company token in their browser and sees each matched to a payroll or expense record. | Yes |
 | Reports | Monthly spend, six-month trend, CSV export, software subscriptions tracker. | Off chain |
 | Invest: buy, sell, lend, borrow | Buy or sell a test asset now, lend tUSDC for interest, or borrow tUSDC against a test asset, with everything added up on one screen. Signed only by the person; the employer sees nothing. All of it is public on Stellar. Lend and Borrow show only where the lending pool is set up; the live site has none yet. | Yes (testnet, test assets) |
