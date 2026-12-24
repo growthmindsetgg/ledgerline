@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@stellar/stellar-sdk";
-import { opensTo, sealAmount, sealWith, type SealedClaim } from "@ledgerline/core";
+import { newClaimId, opensTo, sealAmount, sealWith, type SealedClaim } from "@ledgerline/core";
 process.env.LEDGERLINE_DB = ":memory:";
 process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 process.env.LEDGERLINE_AI = "off";
@@ -96,6 +96,7 @@ test("a claim is paid only after the claimant and an approver both sign on chain
 
   const claimId = await file(e.id);
   assert.equal(notices(manager), 1);
+  assert.equal(claimId.slice(0, 32), newClaimId(ana.kp.publicKey()).slice(0, 32), "an id only the claimant can file under");
   const open = (await call(manager, at(e.id, "sealed") + "?for=approve")).json;
   assert.ok(opensTo(chain.get(claimId)!.commitment, 425_000_000n, open.blinding));
   assert.equal(open.payee, ana.kp.publicKey());
@@ -165,6 +166,29 @@ test("an interrupted payment is settled from the chain and never paid twice", as
     assert.equal(after.tx_hash, when === "after" ? LOST_TX : "ab".repeat(32));
     assert.equal(payments.filter((p) => p.claimId === id).length, 1);
   }
+});
+
+test("removing the approver before the payment sends the claim back for approval", async () => {
+  const e = await submit("9", "office");
+  const id = await file(e.id);
+  chain.get(id)!.status = "approved";
+  failNextPay = "before";
+  await call(manager, at(e.id, "approve"), {});
+  assert.equal((await settled(e.id)).status, "failed");
+
+  // The owner removes the manager on chain: the contract reports the claim as waiting again.
+  chain.get(id)!.status = "requested";
+  await call(owner, at(e.id, "pay"), {});
+  for (let i = 0; i < 100 && row(e.id).status !== "flagged"; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual({ ...row(e.id) }, { status: "flagged", tx_hash: null, paid_via: null, payment_error: null });
+  assert.equal(payments.filter((p) => p.claimId === id).length, 0);
+  assert.equal((await call(owner, at(e.id, "approve"), {})).status, 409, "the old approval is not reused");
+
+  // Another approver signs, and it is paid once.
+  chain.get(id)!.status = "approved";
+  assert.equal((await call(owner, at(e.id, "approve"), {})).status, 200);
+  assert.equal((await settled(e.id)).status, "paid");
+  assert.equal(payments.filter((p) => p.claimId === id).length, 1);
 });
 
 test("only the owner can turn sealed claims on", async () => {

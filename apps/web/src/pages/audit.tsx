@@ -420,6 +420,7 @@ const ACTIONS: Record<string, string> = {
   "expense.paid": "Claim paid",
   "expense.payment_failed": "Claim payment failed",
   "expense.sealed": "Claim sealed",
+  "expense.approval_cancelled": "Claim needs approval again",
   "sealed.enabled": "Sealed claims turned on",
   "workspace.created": "Company created",
 };

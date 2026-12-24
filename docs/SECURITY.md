@@ -52,11 +52,13 @@ The employee signs a claim holding a sealed amount (`amount*G + blinding*H`) and
 
 Once a claim is filed and signed, the server cannot change its amount or payee. A hacked server could still try to substitute a different claim, or a different approver address, before anyone signs. The full-address checks are there to catch that: the approver sees the full payee address and their browser refuses a payee that is not the claimant's owner-approved wallet, and the owner sees every approver's full address before signing an approver change. Those checks compare against the team list the same server sends, so they are only as good as the owner's own check of each address when approving a wallet. Before every SealedPay signature the browser also checks on chain that the contract runs the published code (`SEALED_PAY_WASM_SHA256`) for this company's owner and token.
 
-The SealedPay contract is ours and has **not been audited**. It has 8 Rust tests and the 8-attack testnet run (`pnpm judge:sealed`).
+The SealedPay contract is ours and has **not been audited**. It has 18 Rust tests, 6 of them random attacks (thousands of right and wrong calls checked against a separate record of what must be allowed), and an 11-attack testnet run (`pnpm judge:sealed`).
 
 | A hacked API, holding all its keys, tries to | Result |
 | --- | --- |
 | Pay a claim nobody approved, or pay one twice | Refused by the contract (4006) |
+| Pay on the approval of someone the owner has removed since | Refused by the contract (4006), also if that person is made an approver again: another approval is needed |
+| File under an employee's claim id first, so the real claim is blocked | Refused by the contract (4010): the id starts with a hash of the payee's address, and only that payee can sign for it |
 | Change the amount of a filed, approved claim | Refused by the contract (4007) |
 | Send the approved amount to someone else | Refused by the token: the proof is bound to the payee (3506) |
 | Use the contract's allowance without the contract | Refused: the token asks the contract, which never agreed |
@@ -66,6 +68,7 @@ The SealedPay contract is ours and has **not been audited**. It has 8 Rust tests
 
 What it does **not** cover:
 
+- Companies whose SealedPay contract runs an earlier build (`SEALED_PAY_EARLIER_SHA256`). It cannot be upgraded, so the rows on removed approvers and claim ids do not hold for them. After removing an approver there, reject the claims that person approved and that are not paid yet. New companies get the current contract.
 - Claims the policy auto-approves still use the expense operator. A hacked server can spend what is left of that allowance, so keep it small and give SealedPay the larger one.
 - Payroll still uses the payroll operator.
 - The checks run in the web app. Someone who can replace the web app's own code can change what it checks; a separate wallet still shows each transaction before it is signed.

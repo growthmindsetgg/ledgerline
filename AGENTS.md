@@ -34,7 +34,7 @@ pnpm dev:web        # http://localhost:5173, open this one
 pnpm typecheck      # core, api, web, scripts
 pnpm test           # policy engine (13) and API (auth, RBAC, offboarding, audit chain, extraction, leases)
 pnpm test:contracts # AuditAnchor, SealedPay and the SIP (needs Rust; optional)
-pnpm judge:sealed   # SealedPay on testnet with real proofs, and 8 attacks it must refuse
+pnpm judge:sealed   # SealedPay on testnet with real proofs, and 11 attacks it must refuse
 pnpm judge:sip      # the SIP on testnet: one Soroswap buy and every refusal in docs/SIP-SPEC.md
 pnpm keep:contracts # restore archived testnet contracts and pay to keep them 90 days
 pnpm judge:sponsor  # people holding 0 XLM join, are paid, invest, cash out and leave; then misuse of the fee account; add --hosted to run it with the live site's contracts, recurring buys included
@@ -94,7 +94,7 @@ How the hosted API differs from `pnpm dev:api` (details in [docs/ARCHITECTURE.md
 - `packages/core`: shared library (wallet, workspace helpers, policy engine, audit chain).
 - `apps/api`: Hono API.
 - `apps/web`: React app.
-- `contracts/audit-anchor`, `contracts/sealed-pay`: Rust contracts. Rebuilding sealed-pay changes its hash: update `contracts/wasm/`, `SHA256SUMS` and `SEALED_PAY_WASM_SHA256` in `packages/core/src/sealed.ts` together.
+- `contracts/audit-anchor`, `contracts/sealed-pay`: Rust contracts. Rebuilding sealed-pay changes its hash: update `contracts/wasm/`, `SHA256SUMS` and `SEALED_PAY_WASM_SHA256` in `packages/core/src/sealed.ts` together. If the old build was ever live, add its hash to `SEALED_PAY_EARLIER_SHA256`, or companies already using it are locked out.
 - `contracts/lend`: the lending pool behind Lend and Borrow on the Invest screen ([docs/LEND-SPEC.md](docs/LEND-SPEC.md)). `packages/core/src/invest.ts` is its client, plus one-off buys and sells; the screens are in `apps/web/src/components/invest/`.
 - `contracts/sip`: the adjustable SIP contract; `contracts/sip-mock-feed` and `contracts/sip-mock-venue` are its test mocks.
 - `scripts/`: judge, SealedPay judge, contract deploy, SIP setup and judge, and the Vercel build.

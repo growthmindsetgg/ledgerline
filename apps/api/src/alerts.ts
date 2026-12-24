@@ -283,6 +283,10 @@ export function messageFor(
       const x = expenseInfo(db, ev.subject);
       return { subject: "Expense claim reimbursed", body: `${x.who}'s expense claim (${x.category}) was reimbursed. The amount is sealed on chain.`, path: "/expenses" };
     }
+    case "expense.approval_cancelled": {
+      const x = expenseInfo(db, ev.subject);
+      return { subject: "Expense claim needs approval again", body: `The approver of ${x.who}'s expense claim (${x.category}) was removed before it was paid.`, path: "/expenses" };
+    }
     case "expense.payment_failed": {
       const x = expenseInfo(db, ev.subject);
       return { subject: "Reimbursement waiting", body: `Reimbursing ${x.who}'s expense claim (${x.category}) failed: ${failureReason(d.error)}.`, path: "/expenses" };

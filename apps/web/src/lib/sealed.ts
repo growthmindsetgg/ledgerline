@@ -47,14 +47,16 @@ const verified = new Set<string>();
 /**
  * Check, on chain, that `contract` runs the published SealedPay code for this workspace's owner and
  * token, before anything is signed against it. `owner` defaults to the workspace's owner address.
+ * A company that already uses an earlier published build keeps it; turning sealed claims on takes the current one.
  */
 export async function checkSealedContract(wallet: ConfidentialWallet, ws: WorkspaceInfo, contract: string, owner = ws.ownerAddress): Promise<void> {
-  if (ws.sealed && ws.sealed.contract !== contract)
+  const inUse = ws.sealed?.status === "ready";
+  if (inUse && ws.sealed!.contract !== contract)
     throw new Error("The server named a different sealed-claims contract from this workspace's. Nothing was signed. Reload the page.");
-  const key = `${contract}|${owner}|${ws.contracts.token}`;
+  const key = `${contract}|${owner}|${ws.contracts.token}|${inUse}`;
   if (verified.has(key)) return;
   try {
-    await verifySealedContract(wallet.client, contract, { owner, token: ws.contracts.token });
+    await verifySealedContract(wallet.client, contract, { owner, token: ws.contracts.token, earlier: inUse });
   } catch (e) {
     throw new Error(`The sealed-claims contract failed this browser's check (${e instanceof Error ? e.message : String(e)}). Nothing was signed.`);
   }

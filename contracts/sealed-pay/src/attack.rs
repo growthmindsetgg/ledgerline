@@ -1,7 +1,8 @@
 //! Random attacks on SealedPay. A small notebook of who may do what is kept beside the contract; thousands
 //! of random filings, approvals, refusals and payments, right and wrong, must match it exactly. Then:
 //! - each claim is paid at most once, to the person who filed it, for exactly the sealed amount;
-//! - nothing is paid that no approver other than the payee approved;
+//! - nothing is paid that no approver other than the payee approved, or whose approver was removed since;
+//! - an id is only ever used by the person it was made for;
 //! - a payment the token refuses leaves the claim as it was.
 extern crate std;
 
@@ -10,9 +11,13 @@ use soroban_sdk::{
     xdr::ToXdr, Address, Bytes, BytesN, Env,
 };
 use stellar_contract_utils::crypto::grumpkin::Grumpkin;
-use std::{collections::BTreeMap, format, vec::Vec as List};
+use std::{
+    collections::BTreeMap,
+    format,
+    vec::Vec as List,
+};
 
-use super::transfer;
+use super::{claim_id, transfer};
 use crate::{blinding::TABLE, Error, SealedPay, SealedPayClient, Status};
 
 #[path = "../../attack_rng.rs"]
@@ -114,16 +119,24 @@ fn attack(run: u64) {
     let mut payments: List<(usize, usize)> = List::new();
     let mut broke = false;
     let mut done: BTreeMap<&str, u32> = BTreeMap::new();
+    // Claim `i` is meant for one person, and its id says so.
+    let meant_for = |i: usize| (i * 3 + i / PEOPLE) % PEOPLE;
     let id_of = |i: usize| {
-        let mut id = [7u8; 32];
-        id[..8].copy_from_slice(&(i as u64).to_be_bytes());
+        let mut id = claim_id(&e, &people[meant_for(i)], 7).to_array();
+        id[24..].copy_from_slice(&(i as u64).to_be_bytes());
         BytesN::from_array(&e, &id)
     };
+    // Claims whose approver was removed before they were paid, and who that was.
+    let mut cancelled: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut old_approvals_tried = 0;
 
-    for step in 0..steps(400) {
+    for step in 0..steps(3000) {
         trace.step = step;
         // Mostly one of the last few claims, sometimes an old one or one nobody has filed.
         let i = if r.one_in(6) { r.below(notes.len() as u64 + 2) as usize } else { (notes.len() + 1).saturating_sub(r.below(5) as usize) };
+        // Or one still waiting since its approval was cancelled.
+        let waiting: List<usize> = cancelled.keys().copied().filter(|j| notes[j].status == Status::Requested).collect();
+        let i = if !waiting.is_empty() && r.one_in(3) { r.pick(&waiting) } else { i };
         let who = r.below(PEOPLE as u64) as usize;
         let id = id_of(i);
         let note = notes.get(&i).cloned();
@@ -133,23 +146,39 @@ fn attack(run: u64) {
             e.set_auths(&[]);
         }
         // What the notebook expects: Ok, one of the contract's errors, or a refusal by the host or the token.
-        let (name, want, got): (&str, Result<(), Option<Error>>, _) = match r.below(12) {
+        let (name, want, got): (&str, Result<(), Option<Error>>, _) = match r.below(18) {
             0 => {
-                let on = !r.one_in(4);
+                // Mostly additions, but often enough someone whose approval is about to be used, or was cancelled.
+                let (who, on) = match note.as_ref().and_then(|n| n.approved_by) {
+                    Some(by) if r.one_in(3) => (by, false),
+                    _ => match cancelled.get(&i) {
+                        Some(by) if r.one_in(2) => (*by, true),
+                        _ => (who, !r.one_in(4)),
+                    },
+                };
                 trace.doing = format!("approver {who} = {on}");
                 let got = pay.try_set_approver(&people[who], &on);
                 if !unsigned {
                     approvers[who] = on;
+                }
+                if !unsigned && !on {
+                    for (j, n) in notes.iter_mut().filter(|(_, n)| n.status == Status::Approved && n.approved_by == Some(who)) {
+                        (n.status, n.approved_by) = (Status::Requested, None);
+                        cancelled.insert(*j, who);
+                    }
                 }
                 ("set approver", Ok(()), got.map(|_| ()))
             }
             1..=3 => {
                 let s = r.below(seals.len() as u64) as usize;
                 let off_curve = r.one_in(10);
+                let who = if r.one_in(4) { who } else { meant_for(i) };
                 trace.doing = format!("{who} files claim {i} for amount {s}, off the curve: {off_curve}");
                 let c = if off_curve { BytesN::from_array(&e, &[r.below(256) as u8; 64]) } else { seals[s].claim.clone() };
                 let want = if off_curve {
                     Err(Some(Error::InvalidCommitment))
+                } else if who != meant_for(i) {
+                    Err(Some(Error::InvalidId))
                 } else if note.is_some() {
                     Err(Some(Error::ClaimExists))
                 } else {
@@ -166,6 +195,8 @@ fn attack(run: u64) {
                     Some(n) if !r.one_in(5) => n.seal,
                     _ => r.below(seals.len() as u64) as usize,
                 };
+                let able: List<usize> = (0..PEOPLE).filter(|p| approvers[*p] && *p != meant_for(i)).collect();
+                let who = if !able.is_empty() && r.one_in(2) { r.pick(&able) } else { who };
                 trace.doing = format!("{who} approves claim {i} for amount {s}: {note:?}");
                 let want = match &note {
                     _ if !approvers[who] => Err(Some(Error::NotApprover)),
@@ -192,7 +223,8 @@ fn attack(run: u64) {
                 };
                 let got = pay.try_reject(&people[who], &id).map(|_| ());
                 if want.is_ok() && !unsigned {
-                    notes.get_mut(&i).unwrap().status = Status::Rejected;
+                    let n = notes.get_mut(&i).unwrap();
+                    (n.status, n.approved_by) = (Status::Rejected, None);
                 }
                 ("refuse", want, got)
             }
@@ -218,6 +250,10 @@ fn attack(run: u64) {
                     3 => (seals[s].delta.clone(), 7u32.to_xdr(&e)),
                     _ => (seals[s].delta.clone(), seals[s].right.clone()),
                 };
+                // The payment the removed approver had agreed to, now that they are an approver again.
+                if how > 3 && note.as_ref().is_some_and(|n| n.status == Status::Requested && n.seal == s) && cancelled.get(&i).is_some_and(|by| approvers[*by]) {
+                    old_approvals_tried += 1;
+                }
                 let want = match &note {
                     None => Err(Some(Error::ClaimNotFound)),
                     Some(n) if n.status != Status::Approved => Err(Some(Error::WrongStatus)),
@@ -251,6 +287,7 @@ fn attack(run: u64) {
                 (None, Err(Ok(err))) => assert_eq!(err, Error::ClaimNotFound.into()),
                 (Some(n), Ok(Ok(c))) => {
                     assert_eq!((c.payee, c.commitment, c.status), (people[n.payee].clone(), seals[n.seal].claim.clone(), n.status));
+                    assert_eq!(c.approved_by, n.approved_by.map(|a| people[a].clone()));
                 }
                 (n, c) => panic!("claim {j}: notebook {n:?}, contract {c:?}"),
             }
@@ -265,9 +302,14 @@ fn attack(run: u64) {
         let n = &notes[i];
         assert_eq!(token.paid(&(k as u32)), (owner.clone(), people[n.payee].clone(), seals[*s].right.clone()));
         assert!(n.approved_by.is_some_and(|a| a != n.payee));
+        assert_eq!(n.payee, meant_for(*i));
         assert!(!payments[..k].iter().any(|(j, _)| j == i), "claim {i} was paid twice");
     }
-    std::println!("seed {seed}: {done:?}");
+    let revived = payments.iter().filter(|(i, _)| cancelled.contains_key(i)).count();
+    std::println!("seed {seed}: {done:?}, {} approvals cancelled, {old_approvals_tried} tried again, {revived} approved again and paid", cancelled.len());
+    // The fixed starting points all get this far. A random one may, rarely, not.
+    let fixed = std::env::var("ATTACK_SEED").is_err();
+    assert!(!fixed || (old_approvals_tried > 0 && revived > 0), "cancelled approvals were not tested");
     for name in ["set approver", "file", "approve", "refuse", "pay"] {
         assert!(done.contains_key(name), "no {name} ever went through");
     }
