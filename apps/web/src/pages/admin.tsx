@@ -85,7 +85,7 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
       {!data ? (
         <Card>
           <p className="max-w-2xl text-sm text-ink-soft">
-            See how real, fake and over-budget receipts would be decided.
+            See how real, fake and over-budget receipts would be decided if any allowed amount could be approved automatically.
           </p>
         </Card>
       ) : (

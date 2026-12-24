@@ -293,16 +293,21 @@ export function Expenses() {
   );
 }
 
+/** What one person may have approved without a manager in a month, across every category, and how much of it the caller has used. */
+interface AutoMonth { monthMax: string; used: string }
+
 /** Every claim the limits allow is approved without a manager. The same test as packages/core/src/policy.ts. */
 const withinBudgetAuto = (p: Policy) => BigInt(p.autoApproveUnder) > 0n && BigInt(p.autoApproveUnder) >= BigInt(p.perClaimMax);
 
 /** One line under the claim form: the limits, then, once there is an amount, what happens to it or what it still needs. */
-function whatNext(p: Policy, units: bigint | null, hasFile: boolean, unread: boolean) {
+function whatNext(p: Policy, auto: AutoMonth | undefined, units: bigint | null, hasFile: boolean, unread: boolean) {
   if (!units) return `${sentence(p.category)}: up to ${fmt(p.perClaimMax)} a claim, ${fmt(p.monthlyMax)} a month.`;
   if (units > BigInt(p.perClaimMax)) return null; // the amount field already says it is over the limit
   if (units > BigInt(p.receiptRequiredOver) && !hasFile) return "Attach a photo or PDF of the receipt, or a manager has to check this one.";
   if (units > BigInt(p.receiptRequiredOver) && unread) return "We couldn't read the amount on this receipt, so a manager checks this one.";
-  return units < BigInt(p.autoApproveUnder) || withinBudgetAuto(p) ? "Paid automatically, unless something looks wrong." : "A manager checks this one.";
+  if (units >= BigInt(p.autoApproveUnder) && !withinBudgetAuto(p)) return "A manager checks this one.";
+  if (auto && BigInt(auto.used) + units > BigInt(auto.monthMax)) return "You've reached what is paid automatically each month, so a manager checks this one.";
+  return "Paid automatically, unless something looks wrong.";
 }
 
 const EMPTY_FORM = { vendor: "", amount: "", date: "", category: "other", description: "" };
@@ -317,6 +322,8 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
   const [form, setForm] = useState(EMPTY_FORM);
   const [tried, setTried] = useState(false);
   const policies = useLoad(() => api<Policy[]>(`/api/workspaces/${workspace!.id}/expense-policies`), [workspace?.id]);
+  // Read again each time the form opens: every automatic claim uses some of it up.
+  const auto = useLoad(() => api<AutoMonth>(`/api/workspaces/${workspace!.id}/auto-approval`), [workspace?.id, open]);
 
   const upload = async (f: File | null) => {
     const fd = new FormData();
@@ -458,7 +465,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
           <Field label="Category"><Select value={form.category} onChange={set("category")}>{CATEGORIES.map((c) => <option key={c} value={c}>{sentence(c)}</option>)}</Select></Field>
         </div>
         {policy ? (
-          <p className="-mt-1 text-xs text-ink-faint empty:hidden">{whatNext(policy, units, !!file, !!x && (!x.amount || x.textFrom === "typed"))}</p>
+          <p className="-mt-1 text-xs text-ink-faint empty:hidden">{whatNext(policy, auto.data, units, !!file, !!x && (!x.amount || x.textFrom === "typed"))}</p>
         ) : policies.error ? (
           <p className="-mt-1 text-xs text-ink-faint">Couldn't load the spending limits. They still apply.</p>
         ) : null}
@@ -966,30 +973,45 @@ function RejectSheet({ e, onClose, onDone }: { e: Expense | null; onClose: () =>
   );
 }
 
-function PolicyEditor() {
+/** Even a convincing fake receipt gets one person no further than this in a month without a manager looking. */
+function AutoMonthRow() {
   const { workspace } = useSession();
   const toast = useToast();
+  const { data, error, reload } = useLoad(() => api<AutoMonth>(`/api/workspaces/${workspace!.id}/auto-approval`), [workspace?.id]);
+  const [typed, setTyped] = useState<string | null>(null);
+  const value = typed ?? (data ? toText(data.monthMax) : "");
+  const invalid = typed === null ? null : (parseAmountInput(typed).error ?? (typed.trim() === "" ? "Enter an amount, or 0." : null));
+  const save = useAction(async () => {
+    await api(`/api/workspaces/${workspace!.id}/auto-approval`, { method: "PUT", body: { monthMax: normAmount(value) || "0" } });
+    toast({ text: "Automatic approval limit saved." });
+    await reload();
+    setTyped(null);
+  });
+  if (error && !data) return <LoadError what="the automatic approval limit" error={error} onRetry={() => void reload()} />;
+  return (
+    <div className="well mb-4 rounded-xl px-3.5 py-3">
+      <Field label="Approved automatically, per person each month" hint="All categories together. A manager checks the rest." error={invalid}>
+        <div className="flex gap-2">
+          <Input className="text-right" inputMode="decimal" aria-label="Approved automatically, per person each month" value={value} disabled={!data} onChange={(e) => setTyped(e.target.value)} />
+          <Button type="button" variant="quiet" busy={save.busy} disabled={typed === null || !!invalid} onClick={() => void save.run()}>Save</Button>
+        </div>
+      </Field>
+      {save.error && <p role="alert" className="mt-2 text-xs text-alert">{save.error}</p>}
+    </div>
+  );
+}
+
+function PolicyEditor() {
+  const { workspace } = useSession();
   const { data: rows, error, reload } = useLoad(() => api<Policy[]>(`/api/workspaces/${workspace!.id}/expense-policies`), [workspace?.id]);
   const done = useCallback(async () => {
     await reload();
   }, [reload]);
-  const reviewed = rows?.filter((p) => !withinBudgetAuto(p)) ?? [];
-  const allAuto = useAction(async () => {
-    for (const p of reviewed) await savePolicy(workspace!.id, p.category, { ...policyText(p), autoApproveUnder: toText(p.perClaimMax) });
-    toast({ text: "Claims within budget are now approved automatically in every category." });
-    await reload();
-  });
   if (error && !rows) return <LoadError what="the spending limits" error={error} onRetry={() => void reload()} />;
   if (!rows) return <SkeletonRows rows={4} label="Loading the spending limits" />;
   return (
     <>
-      {reviewed.length > 0 && (
-        <div className="well mb-4 rounded-xl px-3.5 py-3 text-sm">
-          <p className="text-ink-soft">{reviewed.length === rows.length ? "Some claims within budget wait for a manager." : `Some ${reviewed.map((p) => p.category).join(", ")} claims within budget wait for a manager.`}</p>
-          <Button size="sm" variant="quiet" className="mt-2.5" busy={allAuto.busy} onClick={() => void allAuto.run()}>Approve everything within budget</Button>
-          {allAuto.error && <p role="alert" className="mt-2 text-xs text-alert">{allAuto.error}</p>}
-        </div>
-      )}
+      <AutoMonthRow />
       <div className="divide-y divide-rule">{rows.map((p) => <PolicyRow key={`${p.category}:${p.perClaimMax}:${p.monthlyMax}:${p.receiptRequiredOver}:${p.autoApproveUnder}`} p={p} onDone={done} />)}</div>
     </>
   );
@@ -1037,7 +1059,7 @@ function PolicyRow({ p, onDone }: { p: Policy; onDone: () => Promise<void> }) {
         <div className={mode === "under" ? "order-first col-span-2" : ""}>
           <Field label="Approve automatically">
             <Select value={mode} onChange={(e) => setMode(e.target.value as AutoMode)}>
-              <option value="budget">Within budget</option>
+              <option value="budget">Any amount allowed</option>
               <option value="under">Under an amount</option>
               <option value="never">Never</option>
             </Select>

@@ -6,7 +6,7 @@
 import { Keypair } from "@stellar/stellar-sdk";
 import { buildApp } from "../../apps/api/src/app.ts";
 import { sep53Digest } from "../../apps/api/src/auth.ts";
-import { encAmount, encrypt } from "../../apps/api/src/crypto.ts";
+import { encAmount, encrypt, of } from "../../apps/api/src/crypto.ts";
 import { now, openDb } from "../../apps/api/src/db.ts";
 import { formatAmount, parseAmount } from "../../packages/core/src/amounts.ts";
 import { CLAIMANT, type Case } from "./cases.ts";
@@ -53,6 +53,9 @@ export async function apiDecisions(cases: Case[], fileOf: (c: Case) => SpecimenF
     if (r.status !== 200) throw new Error(`policy ${p.category}: ${await r.text()}`);
   }
 
+  // No monthly total here, as in evaluate.ts: these cases are about the receipts.
+  await send(`/workspaces/${WS}/auto-approval`, owner.ip, owner.token, { monthMax: "1000000" }, "PUT");
+
   const staff = new Map<string, Awaited<ReturnType<typeof signIn>>>();
   const out = new Map<string, ApiDecision>();
   for (const c of cases) {
@@ -67,7 +70,7 @@ export async function apiDecisions(cases: Case[], fileOf: (c: Case) => SpecimenF
       db.prepare(
         `INSERT INTO expenses (id, workspace_id, employee_user_id, vendor, expense_date, amount_enc, category, ai_source, policy_decision, ai_confidence, policy_json, status, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, 'manual', 'needs_approval', 1, '[]', ?, ?)`,
-      ).run(`${c.id}_${i}`, WS, me.id, p.vendor ?? `prior claim ${c.id} ${i}`, p.date, encAmount(parseAmount(p.amount)), p.category, p.status, now());
+      ).run(`${c.id}_${i}`, WS, me.id, p.vendor ?? `prior claim ${c.id} ${i}`, p.date, encAmount(parseAmount(p.amount), of.claim({ id: `${c.id}_${i}`, employee_user_id: me.id })), p.category, p.status, now());
 
     const f = fileOf(c);
     if (!f) {

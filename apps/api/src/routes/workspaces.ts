@@ -14,12 +14,12 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { Keypair } from "@stellar/stellar-sdk";
 import { z } from "zod";
-import { TESTNET, allowMember, friendbotFund, removeMember } from "@ledgerline/core";
+import { TESTNET, allowMember, defaultAutoApprove, friendbotFund, parseAmount, removeMember } from "@ledgerline/core";
 import { appendAudit } from "../audit.ts";
 import { allowlistGate, recordApproval, walletApproved } from "../approvals.ts";
 import { actorOf, issueChallenge, requireMember, requireUser, verifyChallenge, type AppEnv, type Role } from "../auth.ts";
 import { chainContext, withLock } from "../chain.ts";
-import { decrypt, encrypt } from "../crypto.ts";
+import { decrypt, encAmount, encrypt, of, sessionKey } from "../crypto.ts";
 import { now, tx } from "../db.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
 import { ensureSponsor } from "../sponsor.ts";
@@ -56,7 +56,7 @@ workspaceRoutes.post("/auth/verify", rateLimit(LIMITS.verify, "ip"), async (c) =
 
 /** Ends this session everywhere the token was copied to. */
 workspaceRoutes.post("/auth/sign-out", requireUser, (c) => {
-  c.get("db").prepare("DELETE FROM sessions WHERE token = ?").run(c.req.header("authorization")!.replace(/^Bearer /, ""));
+  c.get("db").prepare("DELETE FROM user_sessions WHERE token_hash = ?").run(sessionKey(c.req.header("authorization")!.replace(/^Bearer /, "")));
   return c.json({ ok: true });
 });
 
@@ -166,8 +166,8 @@ workspaceRoutes.post("/workspaces/:ws/operators/retry", requireUser, requireMemb
 });
 
 function seedDefaultPolicies(db: import("../db.ts").DB, wsId: string) {
-  // Defaults the owner can edit: [category, per-claim max, monthly max, receipt over] in tUSDC. Within budget is approved
-  // automatically (auto-approve amount = the per-claim limit).
+  // Defaults the owner can edit: [category, per-claim max, monthly max, receipt over] in tUSDC. Small claims are approved
+  // automatically, up to a monthly total per person (policy.ts, defaultAutoApprove and DEFAULT_AUTO_MONTH).
   const defaults: [string, string, string, string][] = [
     ["meals", "150", "600", "25"],
     ["travel", "1500", "4000", "25"],
@@ -177,11 +177,13 @@ function seedDefaultPolicies(db: import("../db.ts").DB, wsId: string) {
     ["equipment", "2000", "3000", "0"],
     ["other", "200", "400", "0"],
   ];
-  const enc = (v: string) => encrypt((BigInt(v) * 10_000_000n).toString());
   const stmt = db.prepare(
-    "INSERT INTO expense_policies (workspace_id, category, per_claim_max_enc, monthly_max_enc, receipt_required_over_enc, auto_approve_under_enc) VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT INTO expense_policies (workspace_id, category, per_claim_max_enc, monthly_max_enc, receipt_required_over_enc, auto_approve_under_enc, auto_default) VALUES (?, ?, ?, ?, ?, ?, 1)",
   );
-  for (const [cat, per, month, receipt] of defaults) stmt.run(wsId, cat, enc(per), enc(month), enc(receipt), enc(per));
+  for (const [category, per, month, receipt] of defaults) {
+    const enc = (v: bigint, which: Parameters<typeof of.limit>[1]) => encAmount(v, of.limit({ workspace_id: wsId, category }, which));
+    stmt.run(wsId, category, enc(parseAmount(per), "claim"), enc(parseAmount(month), "month"), enc(parseAmount(receipt), "receipt"), enc(defaultAutoApprove(parseAmount(per)), "auto"));
+  }
 }
 
 // ----- workspace info & membership -------------------------------------------
@@ -291,6 +293,9 @@ workspaceRoutes.post("/workspaces/:ws/members/me/registered", requireUser, requi
   const db = c.get("db");
   const ws = getWorkspace(db, c.req.param("ws"));
   const { tx: txHash } = await body(c, z.object({ tx: z.string().nullable().optional() }));
+  // Someone who came back may still be registered on chain from last time. They too wait for the owner's approval.
+  const gate = allowlistGate(db, ws.id, c.get("member"), c.get("user").stellar_address, actorOf(c));
+  if (!gate.ok) throw new HTTPException(403, { message: gate.reason });
   await verifyRegistered(ws, c.get("user").stellar_address);
   db.prepare("UPDATE memberships SET onchain_status = 'registered' WHERE workspace_id = ? AND user_id = ?").run(ws.id, c.get("user").id);
   appendAudit(db, ws.id, actorOf(c), "member.registered", c.get("user").stellar_address, { tx: txHash ?? null, auditorId: ws.auditor_id });
@@ -305,6 +310,7 @@ const inviteRef = (code: string) => `invite ${createHash("sha256").update(code).
 /** Older invites have no date. Their codes were written to the log, so those for managers and auditors no longer work. */
 const inviteExpired = (i: { role: string; expires_at: string | null }) => (i.expires_at ? i.expires_at <= now() : i.role !== "employee");
 const INVITE_GONE = "This invite has expired or was cancelled. Ask for a new link.";
+const INVITE_USED = "This invite was already used. Ask for a new link.";
 
 workspaceRoutes.post("/workspaces/:ws/invites", requireUser, requireMember("owner", "manager"), async (c) => {
   const db = c.get("db");
@@ -361,24 +367,31 @@ workspaceRoutes.get("/invites/:code", (c) => {
 workspaceRoutes.post("/invites/:code/accept", requireUser, (c) => {
   const db = c.get("db");
   const user = c.get("user");
-  const inv = db.prepare("SELECT * FROM invites WHERE code = ?").get(c.req.param("code")) as
-    | { workspace_id: string; role: Role; label: string | null; accepted_by: string | null; created_by: string; expires_at: string | null }
-    | undefined;
-  if (!inv) throw new HTTPException(404, { message: "invite not found" });
-  if (!inv.accepted_by && inviteExpired(inv)) throw new HTTPException(410, { message: INVITE_GONE });
-  if (inv.accepted_by && inv.accepted_by !== user.id) throw new HTTPException(409, { message: "invite already used" });
-  const existing = db.prepare("SELECT role, status FROM memberships WHERE workspace_id = ? AND user_id = ?").get(inv.workspace_id, user.id) as
-    | { role: string; status: string }
-    | undefined;
-  if (existing?.status === "active") return c.json({ workspaceId: inv.workspace_id, role: existing.role });
-  tx(db, () => {
-    // Two people opening the link at once: only the first gets in.
-    const mine = db.prepare("UPDATE invites SET accepted_by = ? WHERE code = ? AND (accepted_by IS NULL OR accepted_by = ?)").run(user.id, c.req.param("code"), user.id);
-    if (!mine.changes) throw new HTTPException(409, { message: "invite already used" });
+  // Read and used in one write transaction: of two people opening the link at once, only the first gets in.
+  const joined = tx(db, () => {
+    const inv = db.prepare("SELECT * FROM invites WHERE code = ?").get(c.req.param("code")) as
+      | { workspace_id: string; role: Role; label: string | null; accepted_by: string | null; created_by: string; created_at: string; expires_at: string | null }
+      | undefined;
+    if (!inv) throw new HTTPException(404, { message: "invite not found" });
+    if (!inv.accepted_by && inviteExpired(inv)) throw new HTTPException(410, { message: INVITE_GONE });
+    if (inv.accepted_by && inv.accepted_by !== user.id) throw new HTTPException(409, { message: INVITE_USED });
+    const existing = db.prepare("SELECT role, status, left_at FROM memberships WHERE workspace_id = ? AND user_id = ?").get(inv.workspace_id, user.id) as
+      | { role: string; status: string; left_at: string | null }
+      | undefined;
+    if (existing?.status === "active") return { workspaceId: inv.workspace_id, role: existing.role };
+    // An invite works once, for its first person too. Someone who was offboarded needs one made after they left:
+    // any older link was meant for them before that, or for someone else.
+    if (inv.accepted_by) throw new HTTPException(409, { message: INVITE_USED });
+    if (existing?.left_at && inv.created_at < existing.left_at) throw new HTTPException(409, { message: "This invite was made before you left. Ask the company for a new link." });
+    db.prepare("UPDATE invites SET accepted_by = ? WHERE code = ?").run(user.id, c.req.param("code"));
     if (existing) {
       // Someone who left is back on a new invite. They start over: the owner approves their wallet again
-      // before it can be paid, and their old pay stays off until someone sets it.
-      db.prepare("UPDATE memberships SET role = ?, status = 'active', onchain_status = 'pending', joined_name = ? WHERE workspace_id = ? AND user_id = ?").run(inv.role, user.display_name, inv.workspace_id, user.id);
+      // before it can be paid, and their old pay stays off until someone sets it. Their wallet may still be on the
+      // token's allowlist, so closing the account again has to look (maybe_listed).
+      db.prepare(
+        `UPDATE memberships SET role = ?, status = 'active', joined_name = ?, maybe_listed = CASE WHEN onchain_status IN ('allowlisted','registered') THEN 1 ELSE maybe_listed END, onchain_status = 'pending'
+         WHERE workspace_id = ? AND user_id = ?`,
+      ).run(inv.role, user.display_name, inv.workspace_id, user.id);
       db.prepare("DELETE FROM member_approvals WHERE workspace_id = ? AND user_id = ?").run(inv.workspace_id, user.id);
     } else {
       db.prepare("INSERT INTO memberships (workspace_id, user_id, role, joined_name, created_at) VALUES (?, ?, ?, ?, ?)").run(inv.workspace_id, user.id, inv.role, user.display_name, now());
@@ -390,8 +403,9 @@ workspaceRoutes.post("/invites/:code/accept", requireUser, (c) => {
       const to = [...new Set([inv.created_by, ...membersWithRole(db, inv.workspace_id, "owner")])];
       notify(db, inv.workspace_id, to, "member", `${user.display_name} joined as ${inv.role}. Approve their wallet on Team so they can be paid.`, "/people");
     }
+    return { workspaceId: inv.workspace_id, role: inv.role };
   });
-  return c.json({ workspaceId: inv.workspace_id, role: inv.role });
+  return c.json(joined);
 });
 
 // ----- offboarding --------------------------------------------------------------
@@ -411,30 +425,37 @@ workspaceRoutes.post("/workspaces/:ws/members/:userId/offboard", requireUser, re
     .get(ws.id, c.req.param("userId")) as { role: string; stellar_address: string; display_name: string } | undefined;
   if (!target) throw new HTTPException(404, { message: "active member not found" });
   if (target.role === "owner") throw new HTTPException(400, { message: "the owner cannot be offboarded" });
-  tx(db, () => {
-    db.prepare("UPDATE memberships SET status = 'offboarding' WHERE workspace_id = ? AND user_id = ?").run(ws.id, c.req.param("userId"));
+  const cancelledInvites = tx(db, () => {
+    db.prepare("UPDATE memberships SET status = 'offboarding', left_at = ? WHERE workspace_id = ? AND user_id = ?").run(now(), ws.id, c.req.param("userId"));
+    // Links they made, or could read as a manager, would let them back in as someone else.
+    const cancelled = Number(
+      db
+        .prepare("DELETE FROM invites WHERE workspace_id = ? AND accepted_by IS NULL AND (created_by = ? OR (? = 'manager' AND role = 'employee'))")
+        .run(ws.id, c.req.param("userId"), target.role).changes,
+    );
     db.prepare("UPDATE employees SET active = 0 WHERE workspace_id = ? AND user_id = ?").run(ws.id, c.req.param("userId"));
-    appendAudit(db, ws.id, actorOf(c), "member.offboarded", target.stellar_address, { role: target.role });
+    appendAudit(db, ws.id, actorOf(c), "member.offboarded", target.stellar_address, { role: target.role, ...(cancelled ? { cancelledInvites: cancelled } : {}) });
     notify(db, ws.id, [c.req.param("userId")], "member", `You were offboarded from ${ws.name}. Cash out your balance from My wallet before your account is closed.`, "/wallet");
+    return cancelled;
   });
-  return c.json({ status: "offboarding" });
+  return c.json({ status: "offboarding", cancelledInvites });
 });
 
 workspaceRoutes.post("/workspaces/:ws/members/:userId/close", requireUser, requireMember("owner"), async (c) => {
   const db = c.get("db");
   const ws = getWorkspace(db, c.req.param("ws"));
   const target = db
-    .prepare("SELECT m.role, m.onchain_status, u.stellar_address FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ? AND m.status = 'offboarding'")
-    .get(ws.id, c.req.param("userId")) as { role: string; onchain_status: string; stellar_address: string } | undefined;
+    .prepare("SELECT m.role, m.onchain_status, m.maybe_listed, u.stellar_address FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ? AND m.status = 'offboarding'")
+    .get(ws.id, c.req.param("userId")) as { role: string; onchain_status: string; maybe_listed: number; stellar_address: string } | undefined;
   if (!target) throw new HTTPException(404, { message: "offboard this member before closing their account" });
   let txHash: string | null = null;
-  if (target.onchain_status !== "pending") {
+  if (target.onchain_status !== "pending" || target.maybe_listed) {
     const ctx = await chainContext();
     const agent = agentSigner(ws);
     txHash = await withLock(agent.publicKey, () => removeMember(ctx.d, contractsOf(ws), agent, target.stellar_address));
   }
   tx(db, () => {
-    db.prepare("UPDATE memberships SET status = 'offboarded', onchain_status = 'removed' WHERE workspace_id = ? AND user_id = ?").run(ws.id, c.req.param("userId"));
+    db.prepare("UPDATE memberships SET status = 'offboarded', onchain_status = 'removed', maybe_listed = 0 WHERE workspace_id = ? AND user_id = ?").run(ws.id, c.req.param("userId"));
     appendAudit(db, ws.id, actorOf(c), "member.closed", target.stellar_address, { role: target.role, tx: txHash });
   });
   return c.json({ tx: txHash });

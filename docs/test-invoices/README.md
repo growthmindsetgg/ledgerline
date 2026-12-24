@@ -112,7 +112,7 @@ pnpm exec tsx scripts/test-invoices/run-extended.ts --print    # also compare wi
 
 ### Expectations changed with the policy
 
-Commit 1a74169 made "within budget" mean "approved automatically": the automatic amount is the per-claim limit, and typed fields, low confidence and waiting claims are notes that never hold a claim. These expectations changed for that reason only; none changed because of what the reader returned. E10 changed too, and went back to needs approval when `receipt_read` was added.
+Commit 1a74169 made "within budget" mean "approved automatically": the automatic amount is the per-claim limit, and typed fields, low confidence and waiting claims are notes that never hold a claim. These expectations changed for that reason only; none changed because of what the reader returned. Companies now start lower (under 100 a claim, 300 a month per person). This suite keeps the widest setting on purpose, so a receipt is held only for what is wrong with it. E10 changed too, and went back to needs approval when `receipt_read` was added.
 
 | Case | Before | Now | Why |
 |---|---|---|---|

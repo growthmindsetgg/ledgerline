@@ -117,7 +117,8 @@ test("RBAC: invites, role limits, employees cannot read others' pay", async () =
 });
 
 test("the pulse changes when something in the workspace does, and only for members", async () => {
-  const m = db.prepare("SELECT m.workspace_id AS ws, s.token FROM memberships m JOIN sessions s ON s.user_id = m.user_id WHERE m.role = 'owner' LIMIT 1").get() as { ws: string; token: string };
+  const boss = await signIn(Keypair.random(), "Owner");
+  const m = { ws: fakeWorkspace(boss.userId, "ws_pulse"), token: boss.token };
   const pulse = async () => ((await (await call(`/api/workspaces/${m.ws}/pulse`, { token: m.token })).json()) as { v: string }).v;
   const first = await pulse();
   assert.match(first, /^[\w-]{22}$/);
@@ -597,7 +598,7 @@ test("expense gaps: near-copies, totals that don't add up, embedded instructions
   assert.deepEqual(approvedOrFailed.map((r) => r.id).sort(), [control.id, lowered.id].sort());
 });
 
-test("a claim within budget doesn't wait for a manager, unless nothing could read its required receipt: new companies, and older ones whose limits were never saved", async () => {
+test("where the owner approves everything within budget, a claim doesn't wait unless nothing could read its required receipt; limits never saved follow the default", async () => {
   const owner = await signIn(Keypair.random(), "Owner");
   const ws = fakeWorkspace(owner.userId, "ws_budget");
   const inv = (await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "employee" } })).json()) as { code: string };
@@ -627,6 +628,8 @@ test("a claim within budget doesn't wait for a manager, unless nothing could rea
   };
 
   await put("lodging", "800");
+  assert.equal((await call(`/api/workspaces/${ws}/auto-approval`, { token: ana.token, method: "PUT", body: { monthMax: "9999" } })).status, 403);
+  assert.equal((await call(`/api/workspaces/${ws}/auto-approval`, { token: owner.token, method: "PUT", body: { monthMax: "2000" } })).status, 200);
   const paid = await claim({ uploadId: (await readable("Alderbank Hotel", "346.82")).uploadId, vendor: "Alderbank Hotel", amount: "346.82" });
   assert.equal(paid.status, "approved", paid.summary);
   const unread = await claim({ uploadId: (await photo(1)).uploadId, vendor: "Tarn Hotel", amount: "346.82" });
@@ -644,7 +647,7 @@ test("a claim within budget doesn't wait for a manager, unless nothing could rea
   assert.equal(await autoOf("lodging"), "0");
   assert.equal((await claim({ uploadId: (await readable("Quay Hotel", "120.00")).uploadId, vendor: "Quay Hotel", amount: "120" })).status, "flagged");
   db.prepare("UPDATE expense_policies SET auto_default = 1 WHERE workspace_id = ? AND category = 'lodging'").run(ws);
-  assert.equal(await autoOf("lodging"), "8000000000", "an untouched older row reads as within budget");
+  assert.equal(await autoOf("lodging"), "1000000000", "an untouched older row follows the default: small claims only");
   await put("lodging", "0");
   assert.equal(await autoOf("lodging"), "0", "saving it turns the default off");
 });
