@@ -1,15 +1,15 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { EngravedGround, PayrollFan, ReceiptsAtLimit, SealedBand } from "../components/landing/engraving";
+import { MotionToggle, motionOff } from "../components/landing/engraving-motion";
 import { Site, btnPrimary, btnSecondary } from "../components/landing/site";
 import { LockIcon, Scramble, Sealed, prefersReducedMotion } from "../components/ui";
 
 /** Public landing page, shown at "/" when nobody is signed in on this device. */
 export function Landing() {
-  const hero = usePointerLight<HTMLElement>(true, "--lx", "--ly");
   return (
     <Site>
-      <section ref={hero} aria-labelledby="hero-title" className="engraved-hero relative isolate overflow-hidden">
+      <section aria-labelledby="hero-title" className="engraved-hero relative isolate overflow-hidden">
         <EngravedGround lit className="absolute inset-0 -z-10" />
         <div className="mx-auto flex max-w-[1200px] flex-col justify-between gap-12 px-5 pt-12 pb-16 sm:px-6 sm:pt-16 lg:min-h-[min(calc(100svh-4rem),54rem)] lg:pb-20">
           <h1 id="hero-title" className="text-[clamp(2.6rem,8.6vw,7.6rem)] leading-[0.96] font-medium tracking-[-0.045em] text-balance">
@@ -32,6 +32,7 @@ export function Landing() {
             <TwoViews sheen />
           </div>
         </div>
+        <MotionToggle className="absolute right-3 bottom-3" />
       </section>
 
       <section aria-label="Who can read an amount" className="border-t border-rule">
@@ -117,9 +118,25 @@ function Deciphered({ text, duration = 1100 }: { text: string; duration?: number
   });
 }
 
-/** Who was paid is public; the amounts are engraved bands until the auditor's lens passes over them. Example figures. */
+/**
+ * Who was paid is public; the amounts are engraved bands until the auditor's lens passes over them. The lens goes
+ * down the rows by itself and hands over to the pointer. Example figures.
+ */
 function AuditorLens() {
   const lens = usePointerLight<HTMLDivElement>(true, "--lx", "--ly");
+  useEffect(() => {
+    let row = 1;
+    const next = setInterval(() => {
+      const el = lens.current;
+      if (!el || motionOff() || el.hasAttribute("data-lit")) return;
+      row = (row + 1) % ROWS.length;
+      el.style.setProperty("--ly", `${((row + 0.5) / ROWS.length) * 100}%`);
+      // The longest figure needs the lens a little further left to fit inside it.
+      if (row === 0) el.style.setProperty("--lx", "calc(100% - 6.1rem)");
+      else el.style.removeProperty("--lx");
+    }, 2600);
+    return () => clearInterval(next);
+  }, [lens]);
   const rows = (open: boolean) =>
     ROWS.map((r) => (
       <div key={r.who} className="flex h-20 items-center justify-between gap-4 border-t border-rule px-6 sm:h-[5.5rem] sm:px-8">
@@ -148,8 +165,8 @@ const ROWS = [
 ];
 
 /**
- * A light that follows the pointer over one element: the slab's rim (--sx/--sy), the hero's engraving
- * and the auditor's lens (--lx/--ly). One pointermove listener, one rAF write, no React state. Off for touch,
+ * A light that follows the pointer over one element: the slab's rim (--sx/--sy) and
+ * the auditor's lens (--lx/--ly). One pointermove listener, one rAF write, no React state. Off for touch,
  * coarse pointers and reduced motion, where the light rests where the CSS puts it.
  */
 function usePointerLight<T extends HTMLElement>(on: boolean, xVar: string, yVar: string) {
