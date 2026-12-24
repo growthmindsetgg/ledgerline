@@ -1116,6 +1116,10 @@ input[inputmode="decimal"] {
       stroke 200ms ease,
       box-shadow 200ms ease !important;
   }
+  /* A canvas reads its ink once, as the theme flips: easing would hand it the old theme's colour. */
+  html.theme-switching .engraved-canvas {
+    transition: none !important;
+  }
 }
 
 
