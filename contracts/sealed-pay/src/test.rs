@@ -270,3 +270,6 @@ fn every_step_needs_the_right_signature() {
     assert!(w.pay.try_register(&1, &Bytes::new(&w.e)).is_err());
     assert_eq!(w.pay.claim(&w.id).status, Status::Requested);
 }
+
+#[path = "attack.rs"]
+mod attack;

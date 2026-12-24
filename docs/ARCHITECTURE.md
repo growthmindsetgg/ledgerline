@@ -30,8 +30,8 @@ Packages:
 | `apps/api` | Hono API, scheduler, operator payments, audit anchoring. |
 | `apps/web` | React app: onboarding, treasury, payroll, expenses, people, reports, audit. `/admin` (owner only) holds the testing tools: the specimen invoice checks and the browser self-test. |
 | `contracts/audit-anchor` | Soroban contract, 8 tests. |
-| `contracts/sip` | Adjustable SIP contract (no admin, no upgrade), 29 tests. `contracts/sip-mock-feed` and `contracts/sip-mock-venue` are test-only mocks: a SEP-40 feed with simulated prices and a venue that can lie. See section 10. |
-| `contracts/lend` | Lending pool behind Lend and Borrow on Invest (no admin, no upgrade), 32 tests. Spec: [LEND-SPEC.md](LEND-SPEC.md). |
+| `contracts/sip` | Adjustable SIP contract (no admin, no upgrade), 38 tests. `contracts/sip-mock-feed` and `contracts/sip-mock-venue` are test-only mocks: a SEP-40 feed with simulated prices and a venue that can lie. See section 10. |
+| `contracts/lend` | Lending pool behind Lend and Borrow on Invest (no admin, no upgrade), 42 tests. Spec: [LEND-SPEC.md](LEND-SPEC.md). |
 | `contracts/wasm` | Prebuilt wasm for every contract, with SHA-256 sums, so nobody needs Rust to run the project. |
 | `scripts/judge.ts` | Headless end-to-end run on testnet. |
 | `scripts/deploy-testnet.ts` | Deploys the shared contracts (into `.local/` by default). |
