@@ -406,6 +406,9 @@ export function sipErrorCode(e: unknown): number | null {
   return m ? Number(m[1]) : null;
 }
 
+/** A new plan buys right away. How much public tUSDC is missing for that first buy; 0 when it is covered or not known yet. */
+export const firstBuyShort = (amount: bigint, inPublic: bigint | null): bigint => (inPublic !== null && amount > inPublic ? amount - inPublic : 0n);
+
 /** Format tUSDC-style units (7 decimals) as a short decimal string. */
 export function sipUnits(units: bigint, decimals = 7, maxFraction = 4): string {
   const neg = units < 0n;

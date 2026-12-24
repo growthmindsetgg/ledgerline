@@ -7,6 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@stellar/stellar-sdk";
+import "./made-up-deployment.ts";
 process.env.LEDGERLINE_DB = ":memory:";
 process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 process.env.LEDGERLINE_AI = "off";
@@ -51,6 +52,10 @@ function fakeWorkspace(ownerId: string, id = "ws_test"): string {
   db.prepare("INSERT INTO memberships (workspace_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").run(id, ownerId, now());
   return id;
 }
+
+test("tests run offline, so none of them can deploy or pay on testnet", async () => {
+  await assert.rejects(fetch("https://soroban-testnet.stellar.org"), (e: Error) => /tests run offline/.test(String(e.cause)));
+});
 
 test("sign-in with a Stellar key; wrong signature refused; challenge single-use", async () => {
   const kp = Keypair.random();
@@ -206,7 +211,7 @@ test("background jobs: each round is noted, an error is passed on, and only the 
   const r = await call(`/api/workspaces/${ws}/admin/jobs`, { token: owner.token });
   assert.equal(r.status, 200);
   const { jobs } = (await r.json()) as { jobs: { name: string }[] };
-  assert.deepEqual(jobs.map((j) => j.name), ["payroll", "archive", "anchor", "keepalive", "sip"]);
+  assert.deepEqual(jobs.map((j) => j.name), ["payroll", "archive", "anchor", "keepalive", "sip", "loans"]);
   assert.ok(!JSON.stringify(jobs).includes("no network"), "times and counts only");
   const stranger = await signInFrom("203.0.113.77", Keypair.random(), "Stranger");
   assert.equal((await call(`/api/workspaces/${ws}/admin/jobs`, { token: stranger.token })).status, 403);

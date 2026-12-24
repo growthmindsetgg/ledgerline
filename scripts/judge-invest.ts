@@ -8,7 +8,8 @@
  * Throwaway accounts make every transaction. A refusal is shown one of two ways: the network
  * refuses the call before it is sent (the wallet never signs), or the call is prepared while it
  * would pass, the attack is applied, and the signed transaction then fails on chain. Price attacks
- * and liquidations use a second lending pool whose feeds this script controls, never the live feeds.
+ * and liquidations use a second lending pool whose feeds this script controls, never the live feeds. The server's
+ * own job (apps/api/src/loans.ts) then finds and closes an unsafe loan there, paid by a throwaway account.
  * Exit code 0 only if every step did what it should. Writes deployments/invest-run.json (hosted) or
  * .local/invest-run-<name>.json.
  *
@@ -46,8 +47,11 @@ import {
   swap,
   swapTerms,
   tokenAllowance,
+  type LendLoan,
 } from "@ledgerline/core";
 import { LOCAL_DIR, REPO_ROOT } from "@ledgerline/core/node";
+import { closeUnsafeLoans, liveChain } from "../apps/api/src/loans.ts";
+import { openDb } from "../apps/api/src/db.ts";
 import { appNameArg, decimalToUnits, invoke, loadApp, loadSip, net, retry, writeJson } from "./sip-lib.ts";
 
 const { u64, i128, addr } = sipArgs;
@@ -89,7 +93,7 @@ async function main() {
     const signer = secretSigner(kp.secret(), net);
     await submitOperations(signer, [new Asset(usdcCode, usdcIssuer), ...S.assets.map((a) => new Asset(a.code, a.issuer))].map((asset) => Operation.changeTrust({ asset })), net);
     await retry("faucet", () => faucetPay(d, secretSigner(issuerSecret, net), kp.publicKey(), tusdc * UNIT, net));
-    return { label, signer, address: kp.publicKey() };
+    return { label, signer, address: kp.publicKey(), secret: kp.secret() };
   };
   const tusdcAsset = { code: usdcCode, issuer: usdcIssuer, contractId: usdc };
   const holdings = (who: string) => readHoldings(who, [tusdcAsset, ...S.assets], net);
@@ -293,7 +297,29 @@ async function main() {
   await liq("Gold falls 100 times: the rest is seized and the shortfall written off", 200n * UNIT, (_p, _s, left) => left.debt === 0n && left.collateral === 0n);
   const supAfter = (await readLendAccount(attack, ravi.address, net)).supplied;
   record({ step: "The supplier bears the shortfall", expected: "Ravi's supply falls at once", result: `${fmt(supBefore)} before, ${fmt(supAfter)} after`, pass: supAfter < supBefore });
+
   await feeds(base, base);
+  await lendBorrow(attack, gold.contractId, lock, 200n * UNIT, ana.signer, net);
+  const safe = await lendBorrow(attack, gold.contractId, lock, 50n * UNIT, ravi.signer, net);
+  const job = () => closeUnsafeLoans(jobDb, { lend: attack, payer: ravi.address, assets: S.assets }, liveChain(attack, usdc, { a: { id: S.attack.feeds.a }, b: { id: S.attack.feeds.b } }, ravi.secret));
+  const jobDb = openDb(":memory:");
+  const quiet = await job();
+  record({ step: "The server's job looks while both loans are safe", expected: "Finds both, closes neither", result: `${quiet.open} loans, ${quiet.closed.length} closed${quiet.errors.length ? `; ${quiet.errors.join("; ")}` : ""}`, pass: quiet.open === 2 && !quiet.closed.length && !quiet.errors.length, tx: safe.hash });
+  await feeds((base * 60n) / 100n, (base * 60n) / 100n);
+  const worked = await job();
+  const [anaNow, raviNow] = (await Promise.all([ana, ravi].map((p) => readLendAccount(attack, p.address, net)))).map((a) => a.loans[0]!) as [LendLoan, LendLoan];
+  record({
+    step: "Gold falls 40%: the job closes Ana's loan until it is safe",
+    expected: "Ana's loan is safe again, Ravi's safe one is untouched",
+    result: `${worked.closed.length} closings; Ana owes ${fmt(anaNow.debt)}, health ${healthText(anaNow.healthBps)}; Ravi still has ${sipUnits(raviNow.collateral)} locked${worked.errors.length ? `; ${worked.errors.join("; ")}` : ""}`,
+    pass: worked.closed.length > 0 && !worked.errors.length && anaNow.debt <= anaNow.liqLimit && raviNow.collateral === lock,
+    tx: worked.closed[0]?.tx,
+  });
+  await feeds(base, base);
+  for (const p of [ana, ravi]) {
+    const l = (await readLendAccount(attack, p.address, net)).loans[0]!;
+    if (l.collateral > 0n) await lendRepay(attack, gold.contractId, l.debt > 0n ? repayAllAmount(l.debt) : 0n, null, p.signer, net);
+  }
   const out = await lendWithdraw(attack, null, ravi.signer, net);
   const left = await readLendPool(attack, net);
   record({ step: "Ravi leaves with what remains", expected: "The pool can pay it", result: `pool keeps ${sipUnits(left.cash, 7, 7)} tUSDC and is owed ${sipUnits(left.borrowed, 7, 7)}`, pass: left.borrowed === 0n, tx: out.hash });

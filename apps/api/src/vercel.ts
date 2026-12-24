@@ -16,6 +16,7 @@ import { chainContext, useLeases } from "./chain.ts";
 import { leaseStore, openDb } from "./db.ts";
 import { archiveTick } from "./event-archive.ts";
 import { recordJob } from "./jobs.ts";
+import { loansTick } from "./loans.ts";
 import { keepAliveTick } from "./keepalive.ts";
 import { STALE_PAYMENT_MS, payrollTick, recoverInterruptedPayments, settleLostPayments } from "./routes/payroll.ts";
 import { sipTick } from "./sip.ts";
@@ -57,6 +58,12 @@ const app = buildApp(db, (app) => {
     if (!fromCron(c.req.header("authorization"))) return c.json({ error: "cron only" }, 401);
     const round = async () => sipTick(db, (await chainContext()).d.underlying.contractId);
     return c.json({ ok: true, ...(await recordJob(db, "sip", round, (r) => r.errors.length)) });
+  });
+  // Closes unsafe loans in the lending pool. Does nothing (200) until the keeper's secrets are set.
+  app.get("/api/cron/loans", async (c) => {
+    if (!fromCron(c.req.header("authorization"))) return c.json({ error: "cron only" }, 401);
+    const round = async () => loansTick(db, (await chainContext()).d.underlying.contractId);
+    return c.json({ ok: true, ...(await recordJob(db, "loans", round, (r) => r.errors.length)) });
   });
 });
 

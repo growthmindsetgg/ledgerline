@@ -1,10 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Address, Keypair, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { SIP_PERIODS, SIP_REASONS, plannedSpend, steppedAmount, planFromScVal, quoteFromScVal, sipErrorCode, sipReason, sipUnits, termsToScVal, type SipTerms } from "./sip.ts";
+import { SIP_PERIODS, SIP_REASONS, firstBuyShort, plannedSpend, steppedAmount, planFromScVal, quoteFromScVal, sipErrorCode, sipReason, sipUnits, termsToScVal, type SipTerms } from "./sip.ts";
 
 const asset = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 const terms: SipTerms = { asset, amount: 250_000_000n, periodSecs: 604_800, startAt: 1_800_000_000, endAt: 1_900_000_000, maxSlippageBps: 100, maxPrice: null, stepUpBps: 0, maxAmount: 0n };
+
+test("a new plan's first buy has to be covered by public tUSDC", () => {
+  assert.equal(firstBuyShort(250n, 0n), 250n);
+  assert.equal(firstBuyShort(250n, 249n), 1n);
+  assert.equal(firstBuyShort(250n, 250n), 0n);
+  assert.equal(firstBuyShort(250n, null), 0n, "not known yet: the contract still checks every buy");
+});
 
 test("terms encode as a struct map with sorted keys and a void for no max price", () => {
   const v = termsToScVal(terms);

@@ -43,6 +43,8 @@ pnpm judge:invest   # buy, sell, lend, borrow, repay and liquidate on testnet: d
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `pnpm typecheck`, `pnpm test` and `cargo test --workspace` on every pull request and on pushes to `main`. The testnet runs are not in CI: they need network time and funded accounts, so run them by hand.
 
+`pnpm test` runs offline: `packages/core/test/offline.mjs` refuses every outside connection. A new package's test script should load it too, and an API test that needs a deployment imports `made-up-deployment.ts`.
+
 Each of our four contracts also has random attack tests (`contracts/*/src/attack.rs`). Changing a rule in a contract means changing it there too. `ATTACK_STEPS=5000 ATTACK_SEED=7 cargo test attack` runs longer and different attacks; a failure prints the seed and step that replay it.
 
 ## Environment variables
@@ -62,9 +64,9 @@ None are required. None hold secrets that ship with the repo.
 | `LEDGERLINE_DEPLOYMENT`, `LEDGERLINE_DEPLOYER_SECRET`, `LEDGERLINE_ISSUER_SECRET` | unset | The deployment JSON and its two admin keys, instead of `.local/` or `.secrets/`. All three or none. Hosted instance only. |
 | `CRON_SECRET` | unset | Bearer token Vercel sends to the cron routes. Required on Vercel. |
 | `LEDGERLINE_SIP_KEEPER_SECRET`, `LEDGERLINE_SIP_FEED_A_SECRET`, `LEDGERLINE_SIP_FEED_B_SECRET` | `.local/sip-<name>-secrets.json` (not on Vercel) | The SIP keeper (holds only XLM) and the two feed updater keys. All three or none; their public keys must match the SIP deployment. Without them the Invest screen works but no buys run. |
-| `LEDGERLINE_SIP_LIQUIDITY_SECRET` | `.local/sip-<name>-secrets.json`; on Vercel since 2026-12-24 | Optional. The account that funded the test pools; with it the keeper trades drifted pools back to the feeds. Without it, buys on the Invest screen are refused once a pool drifts more than the slippage allows, and the job reports a problem. |
+| `LEDGERLINE_SIP_LIQUIDITY_SECRET` | `.local/sip-<name>-secrets.json`; on Vercel since 2026-12-24 | Optional. The account that funded the test pools; with it the keeper trades drifted pools back to the feeds, and unsafe loans are closed (`apps/api/src/loans.ts`). Without it, unsafe loans wait for someone else, buys on the Invest screen are refused once a pool drifts more than the slippage allows, and the job reports a problem. |
 | `LEDGERLINE_SIP_DEPLOYMENT` | `deployments/sip-testnet.json` or `.local/sip-*.json` | SIP deployment JSON, used only when its tUSDC matches the app's. |
-| `LEDGERLINE_SIP_KEEPER`, `SIP_KEEPER_EVERY_MS` | on, `120000` | `off` stops the local server's SIP keeper; how often it runs. |
+| `LEDGERLINE_SIP_KEEPER`, `SIP_KEEPER_EVERY_MS` | on, `120000` | `off` stops the local server's SIP keeper and the job that closes unsafe loans; how often the keeper runs. |
 
 ## Hosting on Vercel
 
@@ -86,7 +88,7 @@ How the hosted API differs from `pnpm dev:api` (details in [docs/ARCHITECTURE.md
 - The deployment comes from environment variables and is never deployed on a cold start. Create one with `pnpm deploy:testnet --hosted` (writes `.hosted/`, gitignored), then add its JSON and keys, a fresh `LEDGERLINE_DATA_KEY` and `CRON_SECRET` as sensitive variables with `vercel env add`. Keep `.hosted/`: without the data key the encrypted columns cannot be read.
 - Work for one Stellar account is serialized across instances by leases in the `locks` table, not only in process.
 - Payments and operator setup run after the response through `waitUntil` (`background()` in `apps/api/src/util.ts`).
-- Vercel crons call `/api/cron/payroll` every minute (scheduled runs, plus marking payments abandoned for 20 minutes for review) `/api/cron/anchor` every 5 minutes and `/api/cron/sip` every 2 minutes (updates the two simulated price feeds, then runs due SIP buys; does nothing until the three SIP keys are set).
+- Vercel crons call `/api/cron/payroll` every minute (scheduled runs, plus marking payments abandoned for 20 minutes for review) `/api/cron/anchor` every 5 minutes and `/api/cron/sip` every 2 minutes (updates the two simulated price feeds, then runs due SIP buys; does nothing until the three SIP keys are set). `/api/cron/loans` closes unsafe loans in the minutes between, with the same keys and the liquidity key.
 - `/api/cron/keepalive` runs every hour and keeps the contracts from being archived (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#8-hosting-on-vercel)). `pnpm keep:contracts` does the same by hand, for the live site's shared contracts and the copy behind `pnpm judge`. If payments fail with `txSorobanInvalid`, run it first.
 
 ## Layout
