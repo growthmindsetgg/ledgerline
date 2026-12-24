@@ -42,6 +42,21 @@ export function decrypt(blob: string): string {
   return Buffer.concat([d.update(buf.subarray(28)), d.final()]).toString("utf8");
 }
 
+/** The same, for a file: iv || tag || ciphertext, as bytes. */
+export function encryptBytes(plain: Uint8Array): Buffer {
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", k(), iv);
+  const ct = Buffer.concat([c.update(plain), c.final()]);
+  return Buffer.concat([iv, c.getAuthTag(), ct]);
+}
+
+export function decryptBytes(blob: Uint8Array): Buffer {
+  const buf = Buffer.from(blob);
+  const d = createDecipheriv("aes-256-gcm", k(), buf.subarray(0, 12));
+  d.setAuthTag(buf.subarray(12, 28));
+  return Buffer.concat([d.update(buf.subarray(28)), d.final()]);
+}
+
 /** Money helpers: amounts are bigint base units stored as encrypted decimal strings. */
 export const encAmount = (v: bigint) => encrypt(v.toString());
 export const decAmount = (blob: string) => BigInt(decrypt(blob));

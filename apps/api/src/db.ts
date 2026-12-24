@@ -59,6 +59,18 @@ CREATE TABLE IF NOT EXISTS uploads (
   created_at TEXT NOT NULL
 );
 
+-- The receipt itself, encrypted (receipt-files.ts), so a reviewer can look at it. Unclaimed ones are deleted after a day.
+CREATE TABLE IF NOT EXISTS receipt_files (
+  upload_id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  data BLOB NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS receipt_files_workspace ON receipt_files (workspace_id, size);
+CREATE INDEX IF NOT EXISTS receipt_files_created ON receipt_files (created_at);
+
 CREATE TABLE IF NOT EXISTS workspaces (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -400,6 +412,9 @@ const MIGRATIONS = [
   // they were made in, regular.
   "ALTER TABLE payroll_runs ADD COLUMN period TEXT",
   "ALTER TABLE payroll_runs ADD COLUMN kind TEXT",
+  // The upload a claim came from, for opening its receipt. NULL on older claims, whose files weren't kept.
+  "ALTER TABLE expenses ADD COLUMN upload_id TEXT",
+  "CREATE INDEX IF NOT EXISTS expenses_upload ON expenses (upload_id)",
 ];
 
 /**

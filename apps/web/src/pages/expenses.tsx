@@ -38,7 +38,7 @@ import {
   useLoad,
   useToast,
 } from "../components/ui";
-import { api } from "../lib/api";
+import { api, apiFile } from "../lib/api";
 import { fitForUpload } from "../lib/receipt-file";
 import { approveCheckedClaim, checkClaimForApproval, signClaim, withdrawApproval, type CheckedClaim } from "../lib/sealed";
 import { can, useSession } from "../lib/session";
@@ -56,6 +56,8 @@ interface Expense {
   sealed_status?: "offered" | "filed" | null;
   /** Set while the receipt's amount is in another currency; the approver enters it in USD. */
   foreign_currency?: string | null;
+  /** 1 when the receipt file was kept and can be opened. */
+  receipt_kept?: number;
 }
 interface Extraction { vendor: string | null; amount: string | null; date: string | null; category: string; description: string | null; confidence: number; source: string; textFrom?: string | null; model?: string; notes?: string }
 interface Policy { category: string; perClaimMax: string; monthlyMax: string; receiptRequiredOver: string; autoApproveUnder: string }
@@ -457,7 +459,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
       }
     >
       <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) void extract.run(file); }} className="space-y-4">
-        <Field label="Receipt" hint="Photo, or a PDF up to 4 MB">
+        <Field label="Receipt" hint="Photo, or a PDF up to 4 MB. Whoever reviews your claim, and the company auditor, can open it.">
           <input type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); setProposal(null); if (f) void extract.run(f); }} className="block w-full text-sm text-ink-soft file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-veil file:px-3.5 file:py-1.5 file:text-sm file:font-medium file:text-ink hover:file:bg-veil-2" />
         </Field>
         {showPaste ? (
@@ -720,6 +722,7 @@ function ExpenseRow({
                   {receipt}
                   {e.decided_by_name && ` Decided by ${e.decided_by_name}.`}
                 </p>
+                <ReceiptButton e={e} />
                 {e.tx_hash && <p><TxLink hash={e.tx_hash} label="View payment" /></p>}
                 {unrecorded && (
                   <div role="status" className="rounded-xl border border-warn/30 bg-warn-soft px-3.5 py-2.5 text-sm">
@@ -808,6 +811,35 @@ function ExpenseRow({
  * owner-approved wallet, then shows the approver the amount and the full address. Only "Sign approval"
  * signs, and only the claim that was checked.
  */
+/** Opens the receipt beside what was claimed. Nothing for claims whose file wasn't kept. */
+function ReceiptButton({ e }: { e: Expense }) {
+  const { workspace } = useSession();
+  const [file, setFile] = useState<{ url: string; image: boolean } | null>(null);
+  const open = useAction(async () => {
+    const blob = await apiFile(`/api/workspaces/${workspace!.id}/expenses/${e.id}/receipt`);
+    setFile({ url: URL.createObjectURL(blob), image: blob.type.startsWith("image/") });
+  });
+  useEffect(() => () => { if (file) URL.revokeObjectURL(file.url); }, [file]);
+  if (!e.receipt_kept) return null;
+  return (
+    <div onClick={(ev) => ev.stopPropagation()}>
+      <Button size="sm" variant="quiet" busy={open.busy} onClick={() => void open.run()}>Open receipt</Button>
+      {open.error && <p role="alert" className="mt-1.5 text-sm text-alert">{open.error}</p>}
+      <Sheet
+        open={!!file}
+        onClose={() => setFile(null)}
+        title={`Receipt for ${e.vendor}`}
+        description={<>Claimed: <Amount units={e.amount} />{e.foreign_currency ? ` ${e.foreign_currency}` : " tUSDC"}, dated {fmtDate(e.expense_date)}.</>}
+      >
+        {file?.image && <img src={file.url} alt={`Receipt sent with the ${e.vendor} claim`} className="mx-auto max-h-[60vh] max-w-full rounded-lg" />}
+        {file && !file.image && (
+          <a href={file.url} target="_blank" rel="noopener" className={buttonCls("primary")}>Open the PDF in a new tab</a>
+        )}
+      </Sheet>
+    </div>
+  );
+}
+
 function ApproveSealedSheet({ e, onClose, onApproved, onDone }: { e: Expense | null; onClose: () => void; onApproved: (e: Expense) => void; onDone: () => Promise<void> }) {
   const { workspace, wallet } = useSession();
   const toast = useToast();
@@ -843,6 +875,7 @@ function ApproveSealedSheet({ e, onClose, onApproved, onDone }: { e: Expense | n
     <Sheet open={e !== null} onClose={close} title="Approve sealed claim" description={e ? `${e.vendor}, ${fmtDate(e.expense_date)}` : undefined}>
       {e && (
         <div className="space-y-4">
+          <ReceiptButton e={e} />
           {check.busy && <p role="status" className="text-sm text-ink-soft">Checking the claim…</p>}
           {check.error && <Notice tone="error">{check.error}</Notice>}
           {checked && (
@@ -907,6 +940,7 @@ function ApproveSheet({ e, onClose, onApproved, onDone }: { e: Expense | null; o
         </>
       }
     >
+      {e && <div className="mb-4 empty:hidden"><ReceiptButton e={e} /></div>}
       {e && (
         <form id="approve-claim-form" onSubmit={(ev) => { ev.preventDefault(); void go(); }} className="space-y-4">
           <p>

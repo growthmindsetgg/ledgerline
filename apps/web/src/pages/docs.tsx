@@ -833,7 +833,7 @@ function Limits() {
       <ul className="m-0 max-w-[68ch] list-disc space-y-2 pl-5 leading-[1.6] text-ink-soft marker:text-ink-faint">
         <li>Testnet only, and nothing is audited. The confidential token contracts and SDK are developer previews.</li>
         <li>
-          The Ledgerline server stores salaries, claim amounts and limits encrypted with a server key, so it can read them. It cannot move treasury money, and
+          The Ledgerline server stores salaries, claim amounts, receipt files and limits encrypted with a server key, so it can read them. It cannot move treasury money, and
           its automatic payers can only spend the allowances you grant.
         </li>
         <li>Amounts moved into or out of a private balance are public. Withdrawing a whole salary at once reveals it.</li>

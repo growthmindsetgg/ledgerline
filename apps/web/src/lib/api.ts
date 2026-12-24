@@ -30,6 +30,13 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
   return data as T;
 }
 
+/** A file from the API, with the same session and the same readable errors. */
+export async function apiFile(path: string): Promise<Blob> {
+  const res = await fetch(path, { headers: sessionToken ? { authorization: `Bearer ${sessionToken}` } : {} });
+  if (!res.ok) throw new ApiError(readJson(await res.text())?.error ?? plainStatus(res), res.status);
+  return res.blob();
+}
+
 /** The host answers some requests itself (too large, timed out) with plain text, not JSON: undefined, not a parse error. */
 function readJson(text: string) {
   if (!text) return null;

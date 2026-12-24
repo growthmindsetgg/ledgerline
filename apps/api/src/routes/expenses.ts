@@ -34,6 +34,7 @@ import { decAmount, decrypt, encAmount } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { CATEGORIES, extractReceipt, type Extraction } from "../extract.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
+import { keepReceipt, readReceipt } from "../receipt-files.ts";
 import { checkOwnerPayment, landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
 import { sealedAccount, sealedChain, sealedClaim, type SealedClaimRow } from "../sealed-service.ts";
 import { approvedName, background, body, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
@@ -116,6 +117,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, rateLimit(LI
     JSON.stringify(extraction),
     now(),
   );
+  if (f) keepReceipt(db, c.req.param("ws"), uploadId, f.bytes);
   return c.json({ uploadId, sha256, duplicate, extraction });
 });
 
@@ -255,8 +257,8 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
     const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
     db.prepare(
       `INSERT INTO expenses (id, workspace_id, employee_user_id, file_name, file_sha256, vendor, expense_date, amount_enc, category, description,
-        ai_source, edited, policy_decision, ai_confidence, policy_json, status, decision_reason, created_at, read_vendor, read_date, read_amount_enc, has_receipt, foreign_currency)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ai_source, edited, policy_decision, ai_confidence, policy_json, status, decision_reason, created_at, read_vendor, read_date, read_amount_enc, has_receipt, foreign_currency, upload_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       wsId,
@@ -283,6 +285,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
       readFacts ? encAmount(readFacts.amount) : null,
       hasReceipt && !receiptUnread ? 1 : 0,
       foreign,
+      b.uploadId ?? null,
     );
     // Fix the payout address now; payment never reads the live users row.
     pinPayee(db, id, user.stellar_address);
@@ -314,13 +317,33 @@ expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) 
   const rows = c
     .get("db")
     .prepare(
-      `SELECT e.*, ${approvedName("e.workspace_id")} AS employee_name, ${approvedName("e.workspace_id", "d")} AS decided_by_name, p.address AS payee_address, s.status AS sealed_status FROM expenses e
+      `SELECT e.*, ${approvedName("e.workspace_id")} AS employee_name, ${approvedName("e.workspace_id", "d")} AS decided_by_name, p.address AS payee_address, s.status AS sealed_status,
+         EXISTS (SELECT 1 FROM receipt_files r WHERE r.upload_id = e.upload_id) AS receipt_kept FROM expenses e
        JOIN users u ON u.id = e.employee_user_id LEFT JOIN users d ON d.id = e.decided_by LEFT JOIN expense_payees p ON p.expense_id = e.id
        LEFT JOIN sealed_claims s ON s.expense_id = e.id
        WHERE e.workspace_id = ? ${own ? "AND e.employee_user_id = ?" : ""} ORDER BY e.created_at DESC LIMIT 200`,
     )
     .all(...[c.req.param("ws"), ...(own ? [m.user_id] : [])]) as ({ amount_enc: string; policy_json: string } & Record<string, unknown>)[];
   return c.json(rows.map(({ amount_enc, policy_json, ...r }) => ({ ...r, amount: decAmount(amount_enc).toString(), checks: JSON.parse(policy_json) })));
+});
+
+/** The receipt itself: for the person who claimed it, and everyone who sees every claim (reviewers, the auditor). */
+expenseRoutes.get("/workspaces/:ws/expenses/:id/receipt", requireUser, requireMember(), (c) => {
+  const m = c.get("member");
+  const e = c.get("db").prepare("SELECT employee_user_id, upload_id FROM expenses WHERE id = ? AND workspace_id = ?").get(c.req.param("id"), c.req.param("ws")) as
+    | { employee_user_id: string; upload_id: string | null }
+    | undefined;
+  if (!e || (m.role === "employee" && e.employee_user_id !== m.user_id)) throw new HTTPException(404, { message: "expense not found" });
+  const file = e.upload_id ? readReceipt(c.get("db"), c.req.param("ws"), e.upload_id) : null;
+  if (!file) throw new HTTPException(404, { message: "this claim's receipt file wasn't kept" });
+  // Someone else's file: never run as a page of this site, and never left in a cache.
+  return c.body(new Uint8Array(file.bytes), 200, {
+    "Content-Type": file.mime,
+    "Content-Disposition": "attachment",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "private, no-store",
+  });
 });
 
 /** Relabelling a receipt, or moving its month, must not open a second budget once its own is used up. */

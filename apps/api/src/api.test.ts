@@ -333,6 +333,67 @@ test("expense routes: hard limits reject, duplicates reject, nobody approves the
   assert.ok(statuses.every((s) => s.status !== "paying" && s.status !== "paid"));
 });
 
+test("a claim's receipt opens for its claimant, reviewers and auditor only, and is stored encrypted", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_receipts");
+  const outsider = await signIn(Keypair.random(), "Outsider");
+  const people: Record<string, string> = { owner: owner.token };
+  for (const [name, role] of [["mgr", "manager"], ["ana", "employee"], ["bo", "employee"], ["aud", "auditor"]] as const) {
+    const u = await signIn(Keypair.random(), name);
+    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, joined_name, onchain_status, created_at) VALUES (?, ?, ?, ?, 'registered', ?)").run(ws, u.userId, role, name, now());
+    people[name] = u.token;
+  }
+  const upload = async (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const r = await app.request(`/api/workspaces/${ws}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${people.ana}` }, body: form });
+    return ((await r.json()) as { uploadId: string }).uploadId;
+  };
+  const claim = async (uploadId: string, vendor: string) => {
+    const r = await call(`/api/workspaces/${ws}/expenses`, { token: people.ana, body: { uploadId, vendor, amount: "24.50", date: now().slice(0, 10), category: "meals" } });
+    assert.equal(r.status, 200);
+    return ((await r.json()) as { id: string }).id;
+  };
+  const pdf = pdfFile(`Corner Deli\nDate: ${now().slice(0, 10)}\nTOTAL $24.50`);
+  const bytes = Buffer.from(await pdf.arrayBuffer());
+  const id = await claim(await upload(pdf), "Corner Deli");
+  const open = (who: string, claimId = id) => call(`/api/workspaces/${ws}/expenses/${claimId}/receipt`, { token: people[who] ?? who });
+
+  for (const who of ["ana", "mgr", "owner", "aud"]) {
+    const r = await open(who);
+    assert.equal(r.status, 200, who);
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()), bytes);
+    assert.equal(r.headers.get("content-type"), "application/pdf");
+    assert.match(r.headers.get("content-security-policy") ?? "", /sandbox/);
+    assert.equal(r.headers.get("x-content-type-options"), "nosniff");
+    assert.match(r.headers.get("cache-control") ?? "", /no-store/);
+  }
+  assert.equal((await open("bo")).status, 404, "another employee");
+  assert.equal((await open(outsider.token)).status, 403, "someone outside the company");
+  assert.equal((await call(`/api/workspaces/${ws}/expenses/${id}/receipt`)).status, 401);
+
+  const stored = Buffer.from((db.prepare("SELECT data FROM receipt_files WHERE workspace_id = ?").get(ws) as { data: Uint8Array }).data);
+  assert.ok(!stored.includes("%PDF") && !stored.includes("Corner Deli"), "not readable in the database");
+
+  // A web page uploaded as a "receipt" is never kept, so it can never be served back.
+  const page = await claim(await upload(new File(["<script>alert(1)</script> TOTAL $24.50"], "r.html", { type: "image/png" })), "Page");
+  assert.equal((await open("owner", page)).status, 404);
+  const listed = (await (await call(`/api/workspaces/${ws}/expenses`, { token: people.owner })).json()) as { id: string; receipt_kept: number }[];
+  assert.deepEqual(new Map(listed.map((e) => [e.id, e.receipt_kept])), new Map([[id, 1], [page, 0]]));
+
+  // Files nobody claimed go after a day; a claimed one stays however old.
+  const unused = await upload(pdfFile("Never claimed\nTOTAL $9.00"));
+  db.prepare("UPDATE receipt_files SET created_at = '2020-01-01T00:00:00.000Z' WHERE workspace_id = ?").run(ws);
+  await upload(pdfFile("Another\nTOTAL $8.00"));
+  assert.equal(db.prepare("SELECT 1 FROM receipt_files WHERE upload_id = ?").get(unused), undefined);
+  assert.equal((await open("ana")).status, 200);
+
+  // A company at its storage limit still files claims; the file just isn't kept.
+  const { keepReceipt } = await import("./receipt-files.ts");
+  keepReceipt(db, ws, "upl_over", bytes, 10);
+  assert.equal(db.prepare("SELECT 1 FROM receipt_files WHERE upload_id = 'upl_over'").get(), undefined);
+});
+
 test("two sign-ins for the same key at once both succeed (separate challenges)", async () => {
   const kp = Keypair.random();
   const ask = async () => ((await (await call("/api/auth/challenge", { body: { address: kp.publicKey() } })).json()) as { message: string }).message;

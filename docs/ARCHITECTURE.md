@@ -101,7 +101,7 @@ SQLite tables (see `apps/api/src/db.ts`):
 - users, sessions, sign_in_challenges (several pending per address)
 - workspaces (encrypted agent and operator keys, schedule), memberships (role, status, on-chain status), invites
 - employees (salary encrypted), payroll_runs, payroll_items (tx hash per payslip)
-- expense_policies (limits encrypted), uploads (SHA-256 per receipt), expenses (policy checks, decision, payment error, tx hash)
+- expense_policies (limits encrypted), uploads (SHA-256 per receipt), receipt_files (the receipt itself, encrypted; deleted after a day if never claimed), expenses (policy checks, decision, payment error, tx hash)
 - subscriptions, audit_events (hash chain, anchor tx), notifications
 - sip_plans, sip_runs: caches for the Invest screen (plan ids the keeper has seen, the last skip reason, buy transaction hashes). The SIP contract is the record of every plan.
 
