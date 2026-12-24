@@ -197,8 +197,14 @@ async function main() {
   await retry("cash out", async () => {
     if (((await wAna.publicBalance()) ?? 0n) < parseAmount("150")) throw new Error("not there yet");
   });
-  const sent = await submitOperations(wAna.signer, [Operation.payment({ destination: bo.kp.publicKey(), asset: usd, amount: "20" })], net);
+  const sent = await submitOperations(wAna.signer, [Operation.payment({ destination: bo.kp.publicKey(), asset: usd, amount: "20" })], net, "Specimen 1234");
   await zero("Ana sends 20 of it to Bo", sent.hash);
+  const memo = await retry("the memo", async () => {
+    const res = await fetch(`${net.horizonUrl}/transactions/${sent.hash}`);
+    if (!res.ok) throw new Error("not there yet");
+    return ((await res.json()) as { memo?: string }).memo;
+  });
+  record("Her memo went with it", memo === "Specimen 1234", `memo ${memo}`);
   const sip = await ana.get<{ enabled: boolean } & Pick<SipDeployment, "sip" | "venue" | "feeds" | "underlying" | "assets"> & { lend: SipDeployment["lend"] | null }>("/api/sip/config");
   if (sip.enabled) {
     const stock = sip.assets.find((x) => x.code === "tSTOCKTEST") ?? sip.assets[0]!;
@@ -280,10 +286,14 @@ async function main() {
 
   console.log("Leaving");
   await olivia.post(`${base}/members/${ana.id}/offboard`);
-  const last = await wAna.withdraw(parseAmount("50"));
-  await zero("Offboarded, Ana still cashes out her last 50", last);
+  await zero("Offboarded, Ana still cashes out 30 of her last 50", await wAna.withdraw(parseAmount("30")));
   await olivia.post(`${base}/members/${ana.id}/close`);
   await refused("Once her account is closed, the company stops paying", /not a member/, async () => cover((await sign([Operation.payment({ destination: bo.kp.publicKey(), asset: usd, amount: "1" })], ana.kp)).toXDR()));
+  await refused("Closed, she can't cash out the 20 she left behind", /#3602/, () => wAna.withdraw(parseAmount("20")));
+  const reopened = await olivia.post<{ tx: string }>(`${base}/members/${ana.id}/reopen`);
+  record("Olivia reopens her account", !!reopened.tx, "allowed again", reopened.tx);
+  await zero("Reopened, Ana cashes out the 20", await wAna.withdraw(parseAmount("20")));
+  record("Nothing is left behind", (await privateOf(wAna)) === 0n, `${unitsToDecimal(await privateOf(wAna))} private`);
 
   const left = await spareXlm(fee, net);
   const total = (await xlmOf(fee))!;

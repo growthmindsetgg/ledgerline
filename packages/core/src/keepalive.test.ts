@@ -2,8 +2,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Account, Keypair, SorobanDataBuilder, Transaction, type rpc, type xdr } from "@stellar/stellar-sdk";
-import { RENEW_TO_DAYS, codeKey, entryLives, keepAlive, sharedKeys } from "./keepalive.ts";
+import { RENEW_TO_DAYS, balanceKey, codeKey, entryLives, instanceKey, investKeys, keepAlive, sharedKeys } from "./keepalive.ts";
 import { loadDeployments } from "./paths.ts";
+import hostedSip from "../../../deployments/sip-testnet.json" with { type: "json" };
+import type { SipDeployment } from "./sip.ts";
 import { secretSigner } from "./tx.ts";
 
 const NOW = 6_000_000;
@@ -83,4 +85,15 @@ test("the live deployment's code and contracts are all covered, with a company's
   const base = sharedKeys(d).length;
   assert.equal(base, Object.keys(d.wasmHashes).length + 5);
   assert.equal(sharedKeys(d, [d.verifier, "CB7TCR", d.factory]).length, base);
+});
+
+test("so is everything the Invest screen uses on the live site: plans, lending, feeds, exchange, assets, pools", () => {
+  const sip = hostedSip as unknown as SipDeployment;
+  const lend = sip.lend!.contractId;
+  const keys = new Set(investKeys(sip).map(id));
+  for (const c of [sip.sip, lend, sip.feeds.a.id, sip.feeds.b.id, sip.venue.router, ...sip.assets.map((a) => a.contractId), ...sip.pools.map((p) => p.pair)])
+    assert.ok(keys.has(id(instanceKey(c))), c);
+  assert.ok(keys.has(id(codeKey(sip.wasmHashes.lend!))));
+  for (const h of [lend, sip.pools[0]!.pair]) assert.ok(keys.has(id(balanceKey(sip.underlying.contractId, h))));
+  assert.ok(investKeys({ ...sip, lend: undefined }).length > 0, "a deployment without lending still works");
 });

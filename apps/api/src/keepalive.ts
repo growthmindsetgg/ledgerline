@@ -1,14 +1,16 @@
-/** Pays to keep this deployment's contracts, and every company's own two, from being archived (see core's keepalive.ts). */
-import { keepAlive, sharedKeys, type KeepAliveResult } from "@ledgerline/core";
+/** Pays to keep this deployment's contracts, those behind Invest, and every company's own two, from being archived (see core's keepalive.ts). */
+import { investKeys, keepAlive, sharedKeys, type KeepAliveResult } from "@ledgerline/core";
 import { chainContext, withLock } from "./chain.ts";
 import type { DB } from "./db.ts";
+import { sipDeploymentFor } from "./sip.ts";
 
 /** Renewing many entries takes several runs; each stops well before the function's own time limit. */
 const BUDGET_MS = 240_000;
 
 export function contractKeys(db: DB, d: Parameters<typeof sharedKeys>[0]) {
   const rows = db.prepare("SELECT token_contract, policy_contract FROM workspaces").all() as { token_contract: string; policy_contract: string }[];
-  return sharedKeys(d, rows.flatMap((r) => [r.token_contract, r.policy_contract]));
+  const sip = sipDeploymentFor(d.underlying.contractId);
+  return [...sharedKeys(d, rows.flatMap((r) => [r.token_contract, r.policy_contract])), ...(sip ? investKeys(sip) : [])];
 }
 
 export async function keepAliveTick(db: DB): Promise<KeepAliveResult> {

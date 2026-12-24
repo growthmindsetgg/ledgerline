@@ -5,10 +5,11 @@
  * "txSorobanInvalid". Here each piece is restored in a transaction of its own, then paid up for months.
  * Anyone may do this for any contract: the signer only pays the fee.
  */
-import { Contract, Operation, SorobanDataBuilder, StrKey, TransactionBuilder, rpc, xdr } from "@stellar/stellar-sdk";
+import { Address, Contract, Operation, SorobanDataBuilder, StrKey, TransactionBuilder, rpc, xdr } from "@stellar/stellar-sdk";
 import type { Signer } from "stellar-confidential-token-sdk";
 import type { Deployments } from "./deployments.ts";
 import { TESTNET, type NetworkConfig } from "./network.ts";
+import type { SipDeployment } from "./sip.ts";
 import { MAX_INCLUSION_FEE, rpcServer, sendAndWait } from "./tx.ts";
 
 const LEDGERS_PER_DAY = 86_400 / 5;
@@ -26,6 +27,29 @@ export const instanceKey = (contractId: string) => new Contract(contractId).getF
 export function sharedKeys(d: Pick<Deployments, "wasmHashes" | "underlying" | "verifier" | "auditorRegistry" | "factory" | "auditAnchor">, contracts: string[] = []): xdr.LedgerKey[] {
   const ids = [d.verifier, d.auditorRegistry, d.factory, d.auditAnchor, d.underlying.contractId, ...contracts];
   return [...Object.values(d.wasmHashes).map(codeKey), ...[...new Set(ids)].filter((id) => StrKey.isValidContract(id)).map(instanceKey)];
+}
+
+/** What `holder` (a contract) holds of a Stellar asset. An account's balance is a trustline, which is never archived. */
+export const balanceKey = (asset: string, holder: string) =>
+  xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(asset).toScAddress(),
+      key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Balance"), new Address(holder).toScVal()]),
+      durability: xdr.ContractDataDurability.persistent(),
+    }),
+  );
+
+/** What the Invest screen depends on: the plans, the lending pool, both feeds, the exchange, the test assets, and what the pools hold. */
+export function investKeys(s: Pick<SipDeployment, "sip" | "lend" | "feeds" | "venue" | "underlying" | "assets" | "pools" | "wasmHashes">): xdr.LedgerKey[] {
+  const ids = [s.sip, s.lend?.contractId, s.feeds.a.id, s.feeds.b.id, s.venue.router, s.venue.factory, ...s.assets.map((a) => a.contractId), ...s.pools.map((p) => p.pair)];
+  const holders = [s.lend?.contractId, ...s.pools.map((p) => p.pair)].filter((id): id is string => !!id);
+  const assets = [s.underlying.contractId, ...s.assets.map((a) => a.contractId)];
+  return [
+    ...Object.values(s.wasmHashes).map(codeKey),
+    ...ids.filter((id): id is string => !!id && StrKey.isValidContract(id)).map(instanceKey),
+    // A pair that never existed (a pool holds two assets, not all) is skipped by entryLives.
+    ...holders.flatMap((h) => assets.map((a) => balanceKey(a, h))),
+  ];
 }
 
 export interface EntryLife {

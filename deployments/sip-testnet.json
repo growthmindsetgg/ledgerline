@@ -1,6 +1,6 @@
 {
   "network": "testnet",
-  "deployedAt": "2026-12-21T05:29:43.041Z",
+  "deployedAt": "2026-12-24T09:39:09.852Z",
   "appDeployment": "hosted",
   "underlying": {
     "asset": "tUSDC:GDSJ3LIMHNW3Q2QGCSU4FKAFF7NVRIMS6LEDO53YAVSKK6AZLA7TGIT3",
@@ -72,12 +72,18 @@
       "a": "CARU7E2AU6DCOADSGY2AYLDVJA4QRF4P6KMCZZFHLLN7CPP2ALW55PUG",
       "b": "CDUKRJFSAUOPVROVIN6EWLNNDPSX5YNBCSTQPI2AWZJXO3K2KA2I6OPU"
     },
-    "asset": "CAXIZXEHFIKMSPOFOV5V23SZQ26ERLUXXU4WDQFSKRSCLFRFDA2SSRTH"
+    "asset": "CAXIZXEHFIKMSPOFOV5V23SZQ26ERLUXXU4WDQFSKRSCLFRFDA2SSRTH",
+    "lend": "CDCZPM5URGYHSUWTRLIU7HAJYA5F3ZUYHUWMPWURPGZ6DXGVSXLUDGO6"
+  },
+  "lend": {
+    "contractId": "CCB6FJRWNG7MQYHWZUTCMR2QZTRSDRUAEBWGNTP7IJZH73GXIJFYUBDF",
+    "seededBy": "GATHCXQLON6NIBO44B3FPXY37FF6AJ6JXS7QQLGMZFVIIUD3KDXJETUB"
   },
   "wasmHashes": {
     "sip": "8b0ad96b39161c5d406e731eaf009a765bec0385f701ec38e476620e7596fbb4",
     "sip_mock_feed": "730542a8084538c38a9b2ebea7cf50293cfd6c4e45720f2c7de22e0691d99c11",
-    "sip_mock_venue": "3e5b99698e74659c014607d314f769f08d321f950d09e7e8f421b8d0333853d4"
+    "sip_mock_venue": "3e5b99698e74659c014607d314f769f08d321f950d09e7e8f421b8d0333853d4",
+    "lend": "19534638e11208c2a3a8a8d89f60f9d78ad2e997eb127baf65e27fae00c3452d"
   },
   "txs": [
     {
@@ -167,6 +173,42 @@
     {
       "label": "create SIP attack instance (mock venue) CAWA52W6IJKWPAZP75BJ5W47OWWT4AYWYOEOB32C25KKUTHTHO2I3TBA",
       "hash": "6fa961fb57bd7fbc7bf01e24f13c5b12554f1e4e8c9375db8c56868b5ee9b041"
+    },
+    {
+      "label": "upload lend",
+      "hash": "1455b3c296d4ed33ff7d43166058ff2577b11bb37fdc31b13bdb15fca3992fd7"
+    },
+    {
+      "label": "pay 350000 tUSDC to the liquidity account for lending and pool upkeep",
+      "hash": "efa886a01d2e92617ec2da5383c288d8f4523a9084aa9c07fdafd82d2fa03826"
+    },
+    {
+      "label": "issue test assets to the liquidity account for the loan and pool upkeep",
+      "hash": "c9bab1bc1cffa551c4b7281fbbb0e0444ff2e7adeff6cba092a5f3dd37b86905"
+    },
+    {
+      "label": "create lending pool CCB6FJRWNG7MQYHWZUTCMR2QZTRSDRUAEBWGNTP7IJZH73GXIJFYUBDF",
+      "hash": "ad6879899a6f3457c5f27e977ec1103ac4cc8a133e43ac1e59ebc00e5b27f567"
+    },
+    {
+      "label": "supply 200000 tUSDC to the lending pool",
+      "hash": "70656d5158a5537db0b3b450fc388d79fb0149c3378376f169e046873f8ba087"
+    },
+    {
+      "label": "feed A: fresh simulated prices",
+      "hash": "06afa9eaf6286f60380e622edfe9c3d39053e2c71098b3aad20c27468337d5f1"
+    },
+    {
+      "label": "feed B: fresh simulated prices",
+      "hash": "b73550f9727c60bf7a20215a490cb990121b5293e0806b5e348c0e397f9db4bd"
+    },
+    {
+      "label": "borrow 80000 tUSDC against 4000 tGOLDTEST",
+      "hash": "9270880cb3f9cf04f69fd0c1fa173ec62e8894955220ae1857da25e476bc510a"
+    },
+    {
+      "label": "create lending pool attack instance (feeds the judge controls) CDCZPM5URGYHSUWTRLIU7HAJYA5F3ZUYHUWMPWURPGZ6DXGVSXLUDGO6",
+      "hash": "3b808039e3849bf5666a03bbadf13ab35b053b8b4038abbcc631c3d89ca0bfd5"
     }
   ]
 }
