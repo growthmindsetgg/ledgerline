@@ -39,6 +39,9 @@ export const LIMITS = {
   submit: { scope: "expenses.submit", limit: 30, windowMs: 10 * MIN },
   draftUser: { scope: "workspaces.draft.user", limit: 10, windowMs: 60 * MIN },
   draftIp: { scope: "workspaces.draft.ip", limit: 30, windowMs: 60 * MIN },
+  // Covering fees is also capped in XLM per person and per company (sponsor.ts); these only stop a loop.
+  sponsorCover: { scope: "sponsor.cover", limit: 60, windowMs: 10 * MIN },
+  sponsorSetup: { scope: "sponsor.setup", limit: 20, windowMs: 60 * MIN },
   createUser: { scope: "workspaces.create.user", limit: 10, windowMs: 60 * MIN },
 } as const satisfies Record<string, Limit>;
 
@@ -61,16 +64,16 @@ export function hashIp(ip: string): string {
 export const limitKey = (kind: "ip" | "user", value: string) => (kind === "ip" ? hashIp(value) : hashIp(`user:${value}`));
 
 /**
- * Take one call from `key`'s count in the current window, atomically (safe across instances).
- * Returns when the next window opens if the key is at its limit.
+ * Take one call (or `amount` of whatever the limit counts) from `key`'s count in the current window, atomically
+ * (safe across instances). Returns when the next window opens if that would pass the limit.
  */
-export function takeSlot(db: DB, l: Limit, keyHash: string, at = Date.now()): { ok: true } | { ok: false; retryAt: number } {
+export function takeSlot(db: DB, l: Limit, keyHash: string, at = Date.now(), amount = 1): { ok: true } | { ok: false; retryAt: number } {
   const window = Math.floor(at / l.windowMs) * l.windowMs;
   const r = db
     .prepare(
-      "INSERT INTO rate_windows (scope, key_hash, window_start, calls) VALUES (?, ?, ?, 1) ON CONFLICT (scope, key_hash, window_start) DO UPDATE SET calls = calls + 1 WHERE rate_windows.calls < ?",
+      "INSERT INTO rate_windows (scope, key_hash, window_start, calls) VALUES (?, ?, ?, ?) ON CONFLICT (scope, key_hash, window_start) DO UPDATE SET calls = calls + excluded.calls WHERE rate_windows.calls + excluded.calls <= ?",
     )
-    .run(l.scope, keyHash, window, l.limit);
+    .run(l.scope, keyHash, window, amount, l.limit);
   // Past windows are useless; drop this scope's while we're here.
   db.prepare("DELETE FROM rate_windows WHERE scope = ? AND window_start < ?").run(l.scope, window - l.windowMs);
   return Number(r.changes) > 0 ? { ok: true } : { ok: false, retryAt: window + l.windowMs };

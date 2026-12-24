@@ -35,6 +35,7 @@ import { api } from "../lib/api";
 import { onLive, sameData } from "../lib/live";
 import { applyApprovers, approverChanges, finishSealedSetup, startSealedSetup, type ApproverChange } from "../lib/sealed";
 import { useSession } from "../lib/session";
+import { feesCovered } from "../lib/sponsor";
 import { PROOF_WHY, type ProofKind } from "../lib/proof-text";
 
 const LEDGERS_PER_DAY = 17_280; // ~5 s per ledger
@@ -488,6 +489,42 @@ export function TransferForm({
 }
 
 /** Owner: company treasury, faucet, wrap/unwrap, and the two operator allowances. */
+/** The account that pays the team's network fees (apps/api/src/sponsor.ts), and when it needs a top-up. */
+function NetworkFees({ wsId }: { wsId: string }) {
+  const { data, error, reload } = useLoad(() => api<{ sponsor: { address: string; spare: string; low: boolean } | null }>(`/api/workspaces/${wsId}/sponsor`), [wsId]);
+  const s = data?.sponsor;
+  return (
+    <section className="surface mt-4 rounded-[14px] p-5 sm:mt-6 min-[1600px]:p-6" aria-labelledby="fees-title">
+      <PanelTitle
+        id="fees-title"
+        title="Network fees"
+        help="Every action on Stellar costs a small fee in XLM, the network's own coin. Your company pays it for your managers and employees, so they never need XLM. This account can only pay fees; it never touches your dollars."
+      />
+      {error && !data ? (
+        <div className="mt-3"><LoadError what="the fee account" error={error} onRetry={() => void reload()} /></div>
+      ) : !data ? (
+        <div className="mt-3"><SkeletonRows rows={1} label="Loading the fee account" /></div>
+      ) : !s ? (
+        <p className="mt-2 text-sm text-ink-soft">Your company pays these for your team. The account for it is made when the first person joins.</p>
+      ) : (
+        <>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-sm">
+            <span className="text-ink-soft">Paid by your company for managers and employees</span>
+            <span className="font-medium tabular-nums">{Number(BigInt(s.spare) / 10_000_000n).toLocaleString("en-US")} XLM left</span>
+          </div>
+          {s.low && (
+            <div className="mt-3">
+              <Notice tone="error">
+                Running low. Send XLM to <span className="font-mono text-xs break-all">{s.address}</span> so your team can keep cashing out without XLM of their own.
+              </Notice>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 export function Treasury() {
   const { workspace, wallet, identity } = useSession();
   const toast = useToast();
@@ -551,6 +588,7 @@ export function Treasury() {
           </div>
         </section>
       </div>
+      <NetworkFees wsId={workspace.id} />
 
       <Sheet
         open={fundOpen}
@@ -1061,6 +1099,7 @@ export function Wallet() {
           ) : (
             <p className="mt-3 text-sm text-ink-soft">No pay yet.</p>
           )}
+          {feesCovered(workspace.me.role) && <p className="mt-3 text-[13px] text-ink-soft">{workspace.name} pays your network fees.</p>}
         </section>
       </div>
 

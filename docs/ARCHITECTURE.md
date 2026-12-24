@@ -46,11 +46,21 @@ Packages:
 | Workspace auditor key | Created in the owner's browser; given to the auditor inside the invite link fragment (`#k=…`, never sent to the server) | Decrypts every amount on that company's token. Fixed when each account registers. |
 | Agent (per workspace) | API, encrypted at rest | Allowlist manager (adds and removes members), audit anchor writer. Cannot move funds. |
 | Payroll operator, expense operator (per workspace) | API, encrypted at rest | Spend only from the confidential allowance the owner grants, until it runs out or expires. The token contract enforces both. |
+| Fee account (per workspace) | API, encrypted at rest. Holds only XLM and no role on any contract. | Pays the network fees and account reserves of the company's managers and employees. Cannot move funds or change the allowlist. |
 | Deployer, issuer | Whoever deployed the shared contracts (`.local/secrets.json` on a fresh clone) | Auditor registry manager; testnet faucet for tUSDC. |
 | SIP keeper | API (env `LEDGERLINE_SIP_KEEPER_SECRET`, or `.local/sip-<name>-secrets.json` locally). Holds only XLM. | Calls `execute` on due plans. Can only run a due buy on the employee's own signed terms, or not run it. |
 | SIP feed updaters A and B | API (env `LEDGERLINE_SIP_FEED_A_SECRET`, `LEDGERLINE_SIP_FEED_B_SECRET`) | Write the simulated prices of the two mock feeds. Separate keys, so one stolen key cannot move both feeds; the contract refuses a buy when they differ by more than 1%. |
 
 The server never holds a key that can spend the treasury directly.
+
+### Network fees paid by the company
+
+Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what may be signed, shared by both sides) and `apps/api/src/sponsor.ts`.
+
+- **Joining.** Once the owner approves their wallet, the API returns a transaction that opens the person's account with 0 XLM and lets it hold tUSDC, with the reserves in the fee account's name. The person's device checks that it does nothing else, then signs and sends it. People joining at once take turns, because two such transactions can't share a sequence number.
+- **Everything after.** The person signs as usual, and the API wraps the signed transaction in a fee bump. That signature covers that one transaction and can't change it. `ConfidentialWallet` does this in its signer, so no other code knows about it.
+- **When the company won't pay** (a limit, an empty account, the API down), someone who holds XLM pays their own fee as before. Someone who doesn't is told why.
+- **Owners pay their own fees.** Their account has to exist before the company does.
 
 ## 3. Key decisions
 

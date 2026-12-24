@@ -13,6 +13,7 @@ import { ApiError, api, getSessionToken } from "../lib/api";
 import { TwoViews } from "./landing";
 import { createIdentity, identitySigner, listIdentities, removeIdentity, saveAuditorSecret, saveIntent, saveToken, type EntryIntent, type Identity } from "../lib/identity";
 import { useSession, type Membership, type WorkspaceInfo } from "../lib/session";
+import { feesCovered } from "../lib/sponsor";
 
 const linkCls = "font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink";
 const textBtnCls = "min-h-10 text-sm text-ink-soft hover:text-ink";
@@ -257,6 +258,7 @@ const STEP = {
   token: { label: "Create the company's private dollar token", tech: "Confidential tUSDC token and allowlist contracts", asks: true },
   save: { label: "Save the company" },
   hold: { label: "Let your account hold test dollars", tech: "tUSDC trustline", asks: true },
+  open: { label: "Open your account", tech: "Your company pays the network fees, so you need no XLM", asks: true },
   approve: { label: "Add you to the approved list", tech: "Token allowlist" },
   register: { label: "Register your private balance", tech: "Zero-knowledge proof made in this browser", now: "Securing your balance, about 10 seconds…", asks: true },
   confirm: { label: "Check it on chain" },
@@ -270,9 +272,14 @@ const CREATE_PHASES: Phase[] = [
   { label: "Set up your private balance", steps: OWNER_WALLET },
 ];
 const COMPANY_STEPS = 5;
-/** A member's wallet steps on their own (invited people, or picking up where a run stopped). */
+/** The owner's wallet steps on their own, picking up where a run stopped. */
+const OWNER_PHASES: Phase[] = [
+  { label: "Prepare your account", steps: [STEP.fund, ...OWNER_WALLET.slice(0, 2)] },
+  { label: "Set up your private balance", steps: [STEP.register, STEP.confirm] },
+];
+/** An invited person's: the company opens their account and pays every fee (lib/sponsor.ts). */
 const MEMBER_PHASES: Phase[] = [
-  { label: "Prepare your account", steps: [STEP.fund, STEP.hold, STEP.approve] },
+  { label: "Prepare your account", steps: [STEP.open, STEP.approve] },
   { label: "Set up your private balance", steps: [STEP.register, STEP.confirm] },
 ];
 
@@ -512,7 +519,7 @@ export function WalletSetup() {
 const underWay = new Map<string, Promise<void>>();
 
 /**
- * Any member's on-chain setup: XLM, tUSDC trustline, allowlist (server agent), registration (ZK proof
+ * Any member's on-chain setup: account and tUSDC trustline (the company pays, except for the owner), allowlist (server agent), registration (ZK proof
  * in this browser). Right after Create a company it carries on the owner's run, with the company steps
  * shown as done. A demo account needs no approvals, so it starts by itself; a connected wallet starts
  * on a click, because the wallet opens next. It ends with an offer of test dollars.
@@ -526,8 +533,10 @@ function MemberSetup({ identity, workspace }: { identity: Identity; workspace: W
     const c = (state as { setup?: Partial<CarriedSetup> } | null)?.setup;
     return c?.before && c.wsId === workspace.id ? (c as CarriedSetup) : null;
   });
-  const phases = carried ? CREATE_PHASES : MEMBER_PHASES;
-  const defs = carried ? OWNER_WALLET : stepsOf(MEMBER_PHASES); // the owner was funded a moment ago
+  const covered = feesCovered(workspace.me.role);
+  const hold = covered ? STEP.open : STEP.hold;
+  const phases = carried ? CREATE_PHASES : covered ? MEMBER_PHASES : OWNER_PHASES;
+  const defs = carried ? OWNER_WALLET : stepsOf(phases); // the owner was funded a moment ago
   const offset = carried ? carried.before.length : 0;
   const { steps, step } = useSteps(defs, carried?.before);
   const at = (d: StepDef) => offset + defs.indexOf(d);
@@ -544,12 +553,12 @@ function MemberSetup({ identity, workspace }: { identity: Identity; workspace: W
       if (getSessionToken() !== session) throw new Error(`Setup stopped because you switched person. Switch back to ${identity.name} and try again.`);
       return api<T>(`${base}${path}`, { method: "POST", body });
     };
-    if (!carried && !d.funded) {
+    if (!covered && !carried && !d.funded) {
       await step(at(STEP.fund), () => friendbotFund(identity.publicKey, TESTNET));
       d.funded = true;
     }
     if (!d.held) {
-      await step(at(STEP.hold), () => wallet.ensureTrustline(), (h) => h, (h) => (h ? "" : "already there"));
+      await step(at(hold), () => wallet.ensureTrustline(), (h) => h, (h) => (h ? "" : "already there"));
       d.held = true;
     }
     // The server's agent adds this address, and waits for the ledger, before the registration below needs it.

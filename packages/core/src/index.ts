@@ -10,6 +10,7 @@ export * from "./amounts.ts";
 export * from "./audit-chain.ts";
 export * from "./deployments.ts";
 export * from "./tx.ts";
+export * from "./sponsor.ts";
 export * from "./wallet.ts";
 export * from "./signature.ts";
 export * from "./workspace.ts";

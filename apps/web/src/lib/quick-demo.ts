@@ -22,6 +22,7 @@ import { ApiError } from "./api";
 import { createIdentity, identitySigner, listIdentities, loadToken, saveAuditorSecret, saveToken, signMessage, type DemoIdentity } from "./identity";
 import { browserProvers } from "./prover";
 import type { WorkspaceInfo } from "./session";
+import { companySponsor } from "./sponsor";
 
 export const QUICK_STEPS = [
   {
@@ -170,7 +171,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
 /** The person's confidential wallet, built exactly as session.tsx builds it, so the app later reads the same local state. */
-function walletOf(id: DemoIdentity, ws: WorkspaceInfo): ConfidentialWallet {
+function walletOf(id: DemoIdentity, ws: WorkspaceInfo, covered = false): ConfidentialWallet {
   return new ConfidentialWallet({
     workspace: ws.contracts,
     deployments: ws.deployments,
@@ -178,6 +179,7 @@ function walletOf(id: DemoIdentity, ws: WorkspaceInfo): ConfidentialWallet {
     fromLedger: ws.fromLedger,
     store: new LocalStorageStore(`ledgerline:state:${ws.contracts.token}:`),
     secret: id.secret,
+    sponsor: covered ? companySponsor(ws.id, (path, body) => as(id, path, body)) : undefined,
   });
 }
 
@@ -209,7 +211,7 @@ export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ own
   if (!globalThis.crossOriginIsolated)
     throw new QuickDemoError("people", new Error("This tab can't make proofs because it isn't cross-origin isolated. Reload the page; if that doesn't help, use a recent Chrome, Edge, Firefox or Safari."));
 
-  // 1. People: three demo identities in this browser, signed in; the two who hold funds get test XLM.
+  // 1. People: three demo identities in this browser, signed in. Only the owner needs XLM: the company pays Ana's fees.
   await step("people", async () => {
     st.ownerPk ??= createIdentity("Olivia (demo owner)").publicKey;
     st.employeePk ??= createIdentity("Ana (demo employee)").publicKey;
@@ -221,7 +223,7 @@ export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ own
       save();
     }
     if (!st.funded) {
-      await Promise.all([friendbotFund(st.ownerPk, TESTNET), friendbotFund(st.employeePk, TESTNET)]);
+      await friendbotFund(st.ownerPk, TESTNET);
       st.funded = true;
     }
   });
@@ -268,7 +270,7 @@ export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ own
   const wsId = st.wsId!;
   const ws = await as<WorkspaceInfo>(owner, `/api/workspaces/${wsId}`);
   const ownerWallet = walletOf(owner, ws);
-  const anaWallet = walletOf(ana, ws);
+  const anaWallet = walletOf(ana, ws, true);
 
   /** As on Set up your wallet (WalletSetup): trustline, allowlist (the server's agent), registration proof here, confirm. */
   const setUp = async (who: DemoIdentity, w: ConfidentialWallet, tx: (label: string, hash: string | null | undefined) => void) => {

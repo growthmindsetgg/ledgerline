@@ -4,7 +4,7 @@
  * skip next, pause, resume, stop, and the capped, expiring tUSDC allowance. A keeper runs due buys.
  */
 import { useMemo, useState, type ReactNode } from "react";
-import { Asset, Operation, rpc } from "@stellar/stellar-sdk";
+import { rpc } from "@stellar/stellar-sdk";
 import {
   SIP_DEFAULT_SLIPPAGE_BPS,
   SIP_MAX_ALLOWANCE_LEDGERS,
@@ -17,7 +17,6 @@ import {
   sipArgs,
   sipReason,
   sipUnits,
-  submitOperations,
   termsToScVal,
   type Balances,
   type SipTerms,
@@ -27,7 +26,7 @@ import { api } from "../../lib/api";
 import { useSession } from "../../lib/session";
 import { Amount, Button, Field, Input, LoadError, Notice, PanelTitle, Select, Sheet, SkeletonRows, StatusPill, TxLink, fmtDate, fmtDateTime, humanError, parseAmountInput, tableCls, tableWrap, td, th, useAction, useLoad, useToast } from "../ui";
 import { Advanced } from "./parts";
-import { shortName, type SipAssetView, type SipConfig } from "./types";
+import { addToAccount, shortName, type SipAssetView, type SipConfig } from "./types";
 
 // ----- API shapes (bigints arrive as strings) ------------------------------------------------
 
@@ -479,7 +478,7 @@ function PlanForm({
         setStep("Checking your account…");
         if (!(await hasTrustline(wallet.address, a.code, a.issuer, wallet.net))) {
           setStep(`Adding ${shortName(a)} to your account…`);
-          await submitOperations(wallet.signer, [Operation.changeTrust({ asset: new Asset(a.code, a.issuer) })], wallet.net);
+          await addToAccount(wallet, a);
         }
       }
       if (changeAllowance && allowanceU > 0n) {

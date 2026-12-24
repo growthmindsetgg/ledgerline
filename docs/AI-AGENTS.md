@@ -37,6 +37,8 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 | Submit a claim (`POST /expenses`) | user | 30 per 10 minutes |
 | Workspace draft (funds a fresh account from Friendbot) | IP and user | 30 per hour per IP, 10 per hour per user |
 | Create a workspace | user | 10 per hour |
+| Cover a network fee (`POST /sponsor/cover`) | user | 60 per 10 minutes, and the daily XLM limits in SECURITY.md |
+| Open an account (`POST /sponsor/setup`) | user | 20 per hour |
 | Test-dollar faucet | IP | 30 per hour |
 
 - Why these numbers: the one-click "Set up a test company for me" flow signs in 3 people and makes 1 draft and 1 workspace, so a room of judges on one network can run it ten times in 10 minutes. The public live test on `/proof` signs nobody in and only uses the faucet, and `pnpm judge` does not call the API. The API test suite, which runs from one address, uses about 35 sign-ins.

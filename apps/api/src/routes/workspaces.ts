@@ -22,6 +22,7 @@ import { chainContext, withLock } from "../chain.ts";
 import { decrypt, encrypt } from "../crypto.ts";
 import { now, tx } from "../db.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
+import { ensureSponsor } from "../sponsor.ts";
 import { sealedAccount } from "../sealed-service.ts";
 import { background, body, membersWithRole, newId, notify } from "../util.ts";
 import {
@@ -142,6 +143,7 @@ workspaceRoutes.post("/workspaces", requireUser, rateLimit(LIMITS.createUser, "u
     });
   });
   background(setupOperators(db, id));
+  background(ensureSponsor(db, id)); // ready before the first person joins; if this fails, the first to need it makes it
   return c.json({ id });
 });
 

@@ -1,7 +1,7 @@
 /** Shapes of GET /api/sip/config, and small helpers the Invest sheets share. */
 import type { ReactNode } from "react";
-import { Asset, Operation } from "@stellar/stellar-sdk";
-import { investReason, submitOperations, type LendAccount, type LendPool, type PositionSummary } from "@ledgerline/core";
+import { Asset } from "@stellar/stellar-sdk";
+import { investReason, type LendAccount, type LendPool, type PositionSummary } from "@ledgerline/core";
 import type { useSession } from "../../lib/session";
 
 export interface FeedPoint {
@@ -66,7 +66,7 @@ export async function plain<T>(run: () => Promise<T>): Promise<T> {
 
 /** Let the account hold `a` (a trustline). It signs for that once per asset. */
 export async function addToAccount(wallet: Wallet, a: SipAssetView): Promise<void> {
-  await submitOperations(wallet.signer, [Operation.changeTrust({ asset: new Asset(a.code, a.issuer) })], wallet.net);
+  await wallet.hold(new Asset(a.code, a.issuer));
 }
 
 /** An asset's everyday name inside a sentence or after a number: "Test stock (made-up company)" is "test stock". */
