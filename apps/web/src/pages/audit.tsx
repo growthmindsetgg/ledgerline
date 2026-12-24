@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { TESTNET, auditWorkspace, formatAmount, type AuditedEntry } from "@ledgerline/core";
+import { TESTNET, auditWorkspace, formatAmount, paidTwice, type AuditedEntry, type PaidRun } from "@ledgerline/core";
 import {
   Amount,
   Button,
@@ -73,7 +73,7 @@ export function Audit() {
     const [log, members, runs, expenses] = await Promise.all([
       api<AuditResp>(`/api/workspaces/${ws}/audit`),
       api<{ display_name: string; stellar_address: string }[]>(`/api/workspaces/${ws}/members`),
-      api<{ period_label: string; items: { tx_hash: string | null; amount: string; display_name: string }[] }[]>(`/api/workspaces/${ws}/payroll/runs`),
+      api<(PaidRun & { items: { amount: string }[] })[]>(`/api/workspaces/${ws}/payroll/runs`),
       api<{ tx_hash: string | null; amount: string; vendor: string; employee_name: string }[]>(`/api/workspaces/${ws}/expenses`),
     ]);
     const names: Record<string, string> = Object.fromEntries(members.map((m) => [m.stellar_address, m.display_name]));
@@ -83,11 +83,12 @@ export function Audit() {
     const appTx = new Map<string, BookRecord>();
     for (const r of runs) for (const i of r.items) if (i.tx_hash) appTx.set(i.tx_hash, { what: `Payroll ${r.period_label}`, name: i.display_name, amount: i.amount });
     for (const e of expenses) if (e.tx_hash) appTx.set(e.tx_hash, { what: `Expense ${e.vendor}`, name: e.employee_name, amount: e.amount });
-    return { log, names, appTx };
+    return { log, names, appTx, twice: paidTwice(runs) };
   }, [ws, workspace]);
   const log = data?.log ?? null;
   const names = data?.names ?? {};
   const appTx = data?.appTx ?? null;
+  const twice = data?.twice ?? [];
 
   const secret = identity && ws ? loadAuditorSecret(identity.publicKey, ws) : null;
   const decrypt = useAction(async () => {
@@ -152,6 +153,14 @@ export function Audit() {
               help="The auditor key opens each private amount and checks it against your records."
             />
             <div className="mt-2">
+              {twice.map((t) => (
+                <div key={t.txs[0]} className="mb-3">
+                  <Notice>
+                    {t.name} was paid {t.txs.length} times for {t.period}. Check that this was meant.{" "}
+                    {t.txs.map((h, i) => <span key={h} className="mr-3"><TxLink hash={h} label={`Payment ${i + 1}`} /></span>)}
+                  </Notice>
+                </div>
+              ))}
               {results !== null && eventArchive.missingBefore !== null && (
                 <div className="mb-3"><Notice>Some of this company's first payments are missing here: the network had already dropped them when Ledgerline started keeping copies.</Notice></div>
               )}
