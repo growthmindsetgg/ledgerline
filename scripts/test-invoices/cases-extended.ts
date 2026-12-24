@@ -1314,6 +1314,6 @@ export const MODEL_CASES: ModelCase[] = [
     upload: "png",
     reply: "refused",
     typed: { vendor: "Marlow & Finch Cafe", amount: "13.23", date: "2026-12-17", category: "meals" },
-    expected: { decision: "auto_approve", why: "typed by hand from a photo nobody read: noted on the record, not a reason to wait" },
+    expected: { decision: "auto_approve", why: "typed by hand from a photo nobody read, but under 25 no receipt is required" },
   },
 ];

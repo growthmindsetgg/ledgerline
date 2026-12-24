@@ -55,7 +55,7 @@ interface Expense {
   /** Set on claims paid through the SealedPay contract: 'offered' until the claimant signs it, then 'filed'. */
   sealed_status?: "offered" | "filed" | null;
 }
-interface Extraction { vendor: string | null; amount: string | null; date: string | null; category: string; description: string | null; confidence: number; source: string; model?: string; notes?: string }
+interface Extraction { vendor: string | null; amount: string | null; date: string | null; category: string; description: string | null; confidence: number; source: string; textFrom?: string | null; model?: string; notes?: string }
 interface Policy { category: string; perClaimMax: string; monthlyMax: string; receiptRequiredOver: string; autoApproveUnder: string }
 type SubmitResult = { id: string; status: string; summary: string; checks: Check[]; sealed?: boolean };
 type TabId = "review" | "all";
@@ -341,10 +341,11 @@ function ClaimsSummary({ items }: { items: Expense[] | undefined }) {
 const withinBudgetAuto = (p: Policy) => BigInt(p.autoApproveUnder) > 0n && BigInt(p.autoApproveUnder) >= BigInt(p.perClaimMax);
 
 /** One line under the claim form: the limits, then, once there is an amount, what happens to it or what it still needs. */
-function whatNext(p: Policy, units: bigint | null, hasFile: boolean) {
+function whatNext(p: Policy, units: bigint | null, hasFile: boolean, unread: boolean) {
   if (!units) return `${sentence(p.category)}: up to ${fmt(p.perClaimMax)} a claim, ${fmt(p.monthlyMax)} a month.`;
   if (units > BigInt(p.perClaimMax)) return null; // the amount field already says it is over the limit
   if (units > BigInt(p.receiptRequiredOver) && !hasFile) return "Attach a photo or PDF of the receipt, or a manager has to check this one.";
+  if (units > BigInt(p.receiptRequiredOver) && unread) return "We couldn't read the amount on this receipt, so a manager checks this one.";
   return units < BigInt(p.autoApproveUnder) || withinBudgetAuto(p) ? "Paid automatically, unless something looks wrong." : "A manager checks this one.";
 }
 
@@ -501,7 +502,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
           <Field label="Category"><Select value={form.category} onChange={set("category")}>{CATEGORIES.map((c) => <option key={c} value={c}>{sentence(c)}</option>)}</Select></Field>
         </div>
         {policy ? (
-          <p className="-mt-1 text-xs text-ink-faint empty:hidden">{whatNext(policy, units, !!file)}</p>
+          <p className="-mt-1 text-xs text-ink-faint empty:hidden">{whatNext(policy, units, !!file, !!x && (!x.amount || x.textFrom === "typed"))}</p>
         ) : policies.error ? (
           <p className="-mt-1 text-xs text-ink-faint">Couldn't load the spending limits. They still apply.</p>
         ) : null}

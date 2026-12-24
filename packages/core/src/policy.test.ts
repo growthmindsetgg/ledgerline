@@ -61,6 +61,18 @@ test("typed or corrected details are noted, and never send a claim within budget
   assert.deepEqual(r.checks.filter((c) => !c.pass).map((c) => [c.rule, c.severity]), [["fields_edited", "note"], ["extraction_confidence", "note"]]);
 });
 
+test("a required receipt whose amount nothing could read needs a person", () => {
+  const whole = { ...ctx, policy: { ...meals, autoApproveUnder: meals.perClaimMax } };
+  const r = evaluateExpense({ ...base, confidence: 0, receiptUnread: true }, whole);
+  assert.equal(r.decision, "needs_approval");
+  assert.match(r.summary, /No amount could be read from the receipt/);
+  assert.equal(evaluateExpense({ ...base, receiptUnread: false }, whole).decision, "auto_approve");
+  // Where the company asks for no receipt, attaching an unreadable one is not worse than attaching none.
+  assert.equal(evaluateExpense({ ...base, amount: A("20"), confidence: 0, receiptUnread: true }, whole).decision, "auto_approve");
+  // The hard limits still come first.
+  assert.equal(evaluateExpense({ ...base, amount: A("150.01"), receiptUnread: true }, whole).decision, "reject");
+});
+
 test("claiming more than the receipt's total needs a person; claiming less doesn't", () => {
   const up = evaluateExpense({ ...base, printedTotal: A("24.50") }, ctx);
   assert.equal(up.decision, "needs_approval");

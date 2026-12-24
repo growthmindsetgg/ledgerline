@@ -9,10 +9,10 @@
  * approve past them in-app; an owner must change the policy first, which is
  * itself audited. A claim within budget is approved without a person unless a
  * soft check finds a sign of a problem: a likely duplicate, a missing receipt,
- * an amount above the printed total, another currency. How the fields got there
- * (typed by hand, corrected, a photo nobody could read) is a note on the record,
- * not a reason to wait. The automatic path is further capped on chain by the
- * expense agent's confidential allowance.
+ * a required receipt whose amount nothing could read, an amount above the
+ * printed total, another currency. Fields typed or corrected by hand are a note
+ * on the record, not a reason to wait. The automatic path is further capped on
+ * chain by the expense agent's confidential allowance.
  */
 
 export interface CategoryPolicy {
@@ -33,6 +33,11 @@ export interface ExpenseClaim {
   category: string;
   /** A real photo, scan or PDF of the receipt (decided from the file bytes). Typed text, pasted or as a .txt file, is not. */
   hasReceipt: boolean;
+  /**
+   * The receipt file is there, but no amount could be read from it (a photo with no AI key, a blurred scan), so the
+   * claimed amount is only what the employee typed. Any picture would do, so it can't stand in for a required receipt.
+   */
+  receiptUnread?: boolean;
   /** 0..1, from the extractor; 1 for manual entry the employee typed. */
   confidence: number;
   /** True if the same receipt file (by SHA-256) was already claimed in this workspace. */
@@ -298,6 +303,14 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
             : `a receipt file (photo, scan or PDF) is required above ${fmt(p.receiptRequiredOver)}; typed or pasted text cannot be verified`
         : "receipt not required at this amount",
     );
+    if (needsReceipt && claim.hasReceipt && claim.receiptUnread !== undefined) {
+      add(
+        "receipt_read",
+        !claim.receiptUnread,
+        "soft",
+        claim.receiptUnread ? "No amount could be read from the receipt file, so a person must check it" : "the receipt's amount was read",
+      );
+    }
   }
 
   if (claim.date) {

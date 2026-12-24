@@ -7,7 +7,8 @@
  * - The AI never decides or pays. It fills fields; evaluateExpense() decides.
  * - The server is the authority: at submit it re-reads its own stored extraction
  *   (never fields or flags from the client) and re-runs the policy.
- * - Edited or hand-typed claims are never auto-approved (confidence forced low).
+ * - A field the employee typed or corrected is noted on the claim and doesn't hold it. Where a receipt is
+ *   required, one whose amount nothing could read never auto-approves.
  * - Near-copies (same vendor, date and total) and receipts whose totals don't add
  *   up, that carry instructions, or that are refunds never auto-approve.
  * - Hard-limit failures are rejected and cannot be approved in-app; approval re-checks the
@@ -214,6 +215,8 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         category: b.category,
         // From the bytes at upload (a photo, scan or PDF); a typed .txt counts as pasted text. Older uploads: by name.
         hasReceipt: !!upload && (ex?.receiptFile ?? upload.file_name !== "pasted-text.txt"),
+        // Text typed beside a file says nothing about what is on the file.
+        receiptUnread: !read?.amount || read.textFrom === "typed",
         confidence,
         duplicate,
         date: b.date,

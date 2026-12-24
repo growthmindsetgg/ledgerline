@@ -60,7 +60,7 @@ Date: 2026-12-11
 TOTAL DUE $400.96
 ```
 
-Submit it. It goes to review, and shows under **Pending bill payments** on her Overview: lodging always needs a receipt file, and pasted text isn't one. With a photo or PDF attached it would be approved automatically, because it is within budget. The expanded claim lists each check.
+Submit it. It goes to review, and shows under **Pending bill payments** on her Overview: lodging always needs a receipt file, and pasted text isn't one. With a PDF whose text can be read it would be approved automatically, because it is within budget. A photo goes to review unless an AI key is set, because nothing can read it. The expanded claim lists each check.
 
 To see a hard limit, submit a claim of 5,000 in "equipment". It is rejected outright.
 

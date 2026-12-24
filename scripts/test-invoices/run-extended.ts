@@ -215,7 +215,7 @@ ${differs.length ? `${rows.length - differs.length} of ${rows.length} give the s
 
 ## 3. Pictures
 
-**No model (the live site today):** ${pngs - readable.length} of ${pngs} PNGs came back empty with confidence 0, as they should${readable.length ? ` (not: ${readable.join(", ")})` : ""}. With the fields typed by hand, ${pngAuto.length} of ${typedFromPng.length} were approved automatically. That is the current rule, not a reader fault: nothing on such a picture has been checked, and the claim is paid on the employee's word up to the per-claim limit.
+**No model (the live site today):** ${pngs - readable.length} of ${pngs} PNGs came back empty with confidence 0, as they should${readable.length ? ` (not: ${readable.join(", ")})` : ""}. With the fields typed by hand, ${pngAuto.length} of ${typedFromPng.length} were approved automatically. That is the current rule, not a reader fault: they are small enough to need no receipt, so they are paid on the employee's word. The rest go to a person.
 
 **Simulated model answers:** ${modelOk} of ${modelRows.length} as expected. The answers are written by hand (\`MODEL_CASES\`). They show what the server does with a given answer, not what a real model would say.
 

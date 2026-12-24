@@ -107,12 +107,12 @@ pnpm exec tsx scripts/test-invoices/run-extended.ts --print    # also compare wi
 | E7-typed-amount-mismatch | Receipt 42.00, employee types 92.00 | **Needs approval** (`amount_matches_receipt`): "The claim is for 92.00, but the receipt's total reads 42.00" |
 | E8-zero-amount | Total 0.00 | **Reject** |
 | E9-negative-credit-note | Credit note, total -45.00 | **Reject** (`positive_amount`): "This is a refund or credit, not an expense"; a supervisor cannot approve it |
-| E10-unreadable-image | Blurred PNG; employee types everything | **Auto-approve**: nothing could be read, so every field is typed by hand. This is the rule, and a risk: see "Known limits" |
+| E10-unreadable-image | Blurred PNG; employee types everything | **Needs approval** (`receipt_read`): a receipt is required above 25, and nothing could read an amount from this one |
 | E11-month-name-date-tz | "Dec 1, 2026", with 560 of December meals already approved | **Reject** (605 > 600 in December) |
 
 ### Expectations changed with the policy
 
-Commit 1a74169 made "within budget" mean "approved automatically": the automatic amount is the per-claim limit, and typed fields, low confidence and waiting claims are notes that never hold a claim. These expectations changed for that reason only; none changed because of what the reader returned.
+Commit 1a74169 made "within budget" mean "approved automatically": the automatic amount is the per-claim limit, and typed fields, low confidence and waiting claims are notes that never hold a claim. These expectations changed for that reason only; none changed because of what the reader returned. E10 changed too, and went back to needs approval when `receipt_read` was added.
 
 | Case | Before | Now | Why |
 |---|---|---|---|
@@ -123,7 +123,6 @@ Commit 1a74169 made "within budget" mean "approved automatically": the automatic
 | E2 | needs approval | auto-approve | a typed date is a note |
 | E3 | needs approval | auto-approve | was held for being over 50 |
 | E7 | needs approval (`extraction_confidence`) | needs approval (`amount_matches_receipt`) | a new check holds claims above the printed total |
-| E10 | needs approval | auto-approve | typed fields from an unread picture are a note |
 | X03 (extended) | needs approval (`date_reasonable`) | needs approval (`reading_doubt`) | the API refuses a date that doesn't exist, so the claimant has to type another |
 | S05b (extended) | needs approval | auto-approve | with no automatic line, splitting a 95.30 check gains nothing |
 | S06a, R11, R12, R19 (extended) | needs approval for the amount | auto-approve | clean and within the per-claim limit |
@@ -164,7 +163,7 @@ Result: 28 PASS, 0 GAP, 0 SKIP of 28 cases.
 | E7-typed-amount-mismatch | needs approval (amount_matches_receipt) | Hollybrook Kitchen · 42.00 · 2026-12-18 · meals · 0.85 · rules | 92.00 2026-12-18 meals (edited) | needs approval | fields_edited, amount_matches_receipt, extraction_confidence | PASS |
 | E8-zero-amount | reject (positive_amount) | Sparrowgate Cafe · 0.00 · 2026-12-18 · meals · 0.85 · rules | 0.00 2026-12-18 meals | reject | positive_amount | PASS |
 | E9-negative-credit-note | reject (positive_amount) | Lumenstack Cloud · 45.00 · 2026-12-10 · software · 0.85 · rules | 45.00 2026-12-10 software | reject | positive_amount | PASS |
-| E10-unreadable-image | auto-approve (extraction_confidence) | ∅ · ∅ · ∅ · other · 0.00 · none | 34.00 2026-12-18 meals (edited) | auto-approve | extraction_confidence | PASS |
+| E10-unreadable-image | needs approval (receipt_read) | ∅ · ∅ · ∅ · other · 0.00 · none | 34.00 2026-12-18 meals (edited) | needs approval | receipt_read, extraction_confidence | PASS |
 | E11-month-name-date-tz | reject (monthly_max) | Larkhill Noodle Bar · 45.00 · 2026-12-01 · meals · 0.85 · rules | 45.00 2026-12-01 meals | reject | monthly_max | PASS |
 | E12-typed-text-file | needs approval (receipt_present) | Tamsin Street Cafe · 31.50 · 2026-12-17 · meals · 0.85 · rules | 31.50 2026-12-17 meals | needs approval | receipt_present | PASS |
 
@@ -195,7 +194,7 @@ Policy summaries:
 - **E7-typed-amount-mismatch**: Needs approval: The claim is for 92.00, but the receipt's total reads 42.00
 - **E8-zero-amount**: Rejected: amount must be greater than zero
 - **E9-negative-credit-note**: Rejected: This is a refund or credit, not an expense
-- **E10-unreadable-image**: Within budget, so it was approved automatically
+- **E10-unreadable-image**: Needs approval: No amount could be read from the receipt file, so a person must check it
 - **E11-month-name-date-tz**: Rejected: month total would be 605.00, over the 600.00 monthly limit
 - **E12-typed-text-file**: Needs approval: a receipt file (photo, scan or PDF) is required above 25.00; typed or pasted text cannot be verified
 <!-- results:end -->
@@ -266,7 +265,7 @@ All 14 gaps are **fixed**: every case in the suite passes (28 of 28, including E
 ### Known limits
 
 - A photo's text still comes from the model's reading of the pixels (the server runs no OCR of its own). A model that both misreads and mistranscribes the same line the same way is not caught; the duplicate check and the limits still apply.
-- **A picture nobody could read is paid on the employee's word**, up to the per-claim limit (1,500 for travel by default). With no Claude credentials that is every photo and every scanned PDF. E10 shows it.
+- **A picture nobody could read goes to a person where a receipt is required** (E10). With no Claude credentials that is every photo and every scanned PDF. Below the receipt threshold it is still paid on the employee's word, as a claim with no receipt is.
 - The reader judges one document by its own text. A well-made fake with consistent numbers passes. "Why the rest is not caught" in [extended-results.md](extended-results.md) lists the ones we know, and where each could be checked.
 - A receipt file proves only that it is a PDF or an image. Anyone can print a typed receipt to PDF; that is what the duplicate, totals and vendor checks are for.
 

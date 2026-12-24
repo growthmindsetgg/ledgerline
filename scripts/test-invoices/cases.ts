@@ -564,7 +564,7 @@ export const CASES: Case[] = [
     },
     upload: "png",
     typed: { vendor: "Corner noodle place", amount: "34.00", date: "2026-12-18", category: "meals" },
-    expected: { decision: "auto_approve", amount: "34.00", category: "meals", failedRule: "extraction_confidence", why: "nothing could be read, so every field is hand-typed: noted on the record, not a reason to wait" },
+    expected: { decision: "needs_approval", amount: "34.00", category: "meals", failedRule: "receipt_read", why: "a receipt is required above 25, and nothing could read an amount from this one" },
   },
   {
     id: "E11-month-name-date-tz",
