@@ -10,7 +10,7 @@ Built for Stellar Hacks: Full Orbit (Dec 2026). Runs on **Stellar testnet** with
 
 **https://ledgerline-stellar.vercel.app**: the landing page explains the product. **Try the demo** ([ledgerline-stellar.vercel.app/demo](https://ledgerline-stellar.vercel.app/demo)) needs no wallet: create a demo account (a fresh testnet key kept in your browser, no install), keep "Show the guided demo" ticked to have the steps beside you, and see [docs/DEMO.md](docs/DEMO.md). In a hurry, **Set up a test company for me** on the same page builds a funded test company with a demo owner, employee and auditor pays the employee once privately and sets a 100 tUSDC expense allowance, in about two minutes of real testnet transactions. **Sign in with a wallet** (header: **Sign in**) opens wallet sign-in (`/start`) for a Stellar wallet set to Testnet; creating a company that way takes up to six wallet approvals. Proofs are made in your tab; a registration proof takes about 10 seconds and a payment about 15. Anyone can run the live test at `/proof` without signing in: it runs the whole money flow on testnet in about two minutes, with a link to each transaction. Company owners also get an **Admin** page (`/admin`) with the 28 specimen invoice checks (a dry run) and the same live test. **How it works** (`/docs`) explains every part of the app with diagrams, in plain words or technically.
 
-The live site is the same code as this repository, deployed on Vercel (web app plus one Node function, with Turso as its database and Vercel crons for scheduled payroll and audit anchoring). It runs its **own copy** of the shared contracts, listed under [Deployed contracts](#deployed-contracts-stellar-testnet); the evidence run below used the canonical copy. Receipt reading uses the rule-based parser there (no Claude key is configured). Anyone with the link can create companies on it; treat everything on it as public test data.
+The live site is the same code as this repository, deployed on Vercel (web app plus one Node function, with Turso as its database and Vercel crons for scheduled payroll and audit anchoring). It runs its **own copy** of the shared contracts, listed under [Deployed contracts](#deployed-contracts-stellar-testnet); the evidence run below used the canonical copy. Claude reads photo receipts there; without a key, the rule-based parser is used. Anyone with the link can create companies on it; treat everything on it as public test data.
 
 ## How to run
 
@@ -118,22 +118,22 @@ From [`deployments/sip-testnet.json`](deployments/sip-testnet.json), set up by `
 | Mock price feeds A and B (simulated prices, separate updater keys) | [`CABJSBWS…`](https://stellar.expert/explorer/testnet/contract/CABJSBWSIO5AGTW6YMALXYYNFVL4BPQQWNTAH6ZUMWWCF7OX3VBJV3C6), [`CBKTU3AO…`](https://stellar.expert/explorer/testnet/contract/CBKTU3AOMSABD2GRKGD63JKHR6HTMY44IR5ZY2J2QT4KENORUO6CWGYS) |
 | Attack instance for `pnpm judge:sip` only (mock venue [`CDMODKEI…`](https://stellar.expert/explorer/testnet/contract/CDMODKEICI4JWVENRJAM4WYNLFC2NHNRJRAVHNK3V3RRPNOQNSJJT4WN)) | [`CAWA52W6…`](https://stellar.expert/explorer/testnet/contract/CAWA52W6IJKWPAZP75BJ5W47OWWT4AYWYOEOB32C25KKUTHTHO2I3TBA) |
 
-[`deployments/sip-run.json`](deployments/sip-run.json) is a full `pnpm judge:sip` run (2026-12-21: 18/18 checks in 431 s). Each refusal was signed while the call would pass and submitted after the attack, so it failed on chain:
+[`deployments/sip-run.json`](deployments/sip-run.json) is a full `pnpm judge:sip` run (2026-12-24: 18/18 checks in 445 s). Each refusal was signed while the call would pass and submitted after the attack, so it failed on chain:
 
 | Step | Result |
 | --- | --- |
-| Keeper buys 25 tUSDC of tGOLDTEST through Soroswap (keeper holds only XLM) | Ana received 0.3114 tGOLDTEST for 25 tUSDC, [`261dc9ba…`](https://stellar.expert/explorer/testnet/tx/261dc9ba315ccd9f0ae394a191b98ee1b5b498321b21d512bc868ca3abafad04) |
-| A second runner submits the same period's buy | refused on chain (error 6), [`1e52f698…`](https://stellar.expert/explorer/testnet/tx/1e52f69883a0496938e97a0bc4faa2283b3c9ec84ec7db54a6e68029a1e9220c) |
-| Feed A moves 100 times up | refused on chain (error 10), [`fee68631…`](https://stellar.expert/explorer/testnet/tx/fee68631e83829d8e67efc376a8f979a4396f71556a49e8d40b256d2b3d6ac0a) |
-| Feed B moves 100 times down | refused on chain (error 10), [`ed1d80ef…`](https://stellar.expert/explorer/testnet/tx/ed1d80ef83d1f17aede17e55675c0c3acfb69c93025fcc5e18ba6a5300ba2f01) |
-| Feed B stops updating (11 minutes old) | refused on chain (error 9), [`836aeccf…`](https://stellar.expert/explorer/testnet/tx/836aeccf58fdc12a56f6e0d8b83c051741b02136349cc056cf9f3e9fccc0dd1d) |
-| Venue delivers half of what it reports | refused on chain (error 13), [`98f99578…`](https://stellar.expert/explorer/testnet/tx/98f9957809a9c4fdd753577284b1a042832497b3472c7c478c5f223944d24712) |
-| Venue delivers nothing | refused on chain (error 13), [`dfeb6e15…`](https://stellar.expert/explorer/testnet/tx/dfeb6e154401296d71d62e8eff3fc3a9aad9b0bb0391dd53aa5c3632c14065e2) |
-| Keeper runs a paused plan | refused on chain (error 2), [`4c465c18…`](https://stellar.expert/explorer/testnet/tx/4c465c181b8b6da86d3e8de74ca1e724a4e4b656938563acfe3c56c009e80a25) |
-| Keeper runs a stopped plan | refused on chain (error 3), [`e1e06e41…`](https://stellar.expert/explorer/testnet/tx/e1e06e4163ce36814d53cee3613e9e7b1201c177ea107417c955771307ee2db8) |
-| Keeper runs after the plan's end date | refused on chain (error 5), [`1ffe3c90…`](https://stellar.expert/explorer/testnet/tx/1ffe3c908ebaa1a936e19768af8c3ae35152dfc2ffee980138f10f29bfb8289e) |
-| The employer tries to raise the amount | refused on chain; amount unchanged, [`f672d2c6…`](https://stellar.expert/explorer/testnet/tx/f672d2c687175dfb85d51af789799cfc872599d251dfca014313ba13266a0564) |
-| A stranger tries to raise the amount | refused on chain; amount unchanged, [`8e0cdbd1…`](https://stellar.expert/explorer/testnet/tx/8e0cdbd1fa43dcea2be5e918c4a426e86bc9e26ed218e27f398a320201488218) |
+| Keeper buys 25 tUSDC of tGOLDTEST through Soroswap (keeper holds only XLM) | Ana received 0.3114 tGOLDTEST for 25 tUSDC, [`cd7b9808…`](https://stellar.expert/explorer/testnet/tx/cd7b98084eab7c2b61335234fb1a0c6ee3e988e0a2ab8a724abbdb7bf34c593e) |
+| A second runner submits the same period's buy | refused on chain (error 6), [`80467430…`](https://stellar.expert/explorer/testnet/tx/80467430780db24efeafedd7c0ace342874390435f47e36eb2ba2dbcfe05a9b6) |
+| Feed A moves 100 times up | refused on chain (error 10), [`890cfb38…`](https://stellar.expert/explorer/testnet/tx/890cfb386bc4cb478bdd7d53e4a7e1744de478d7e232727c2888e07115f65311) |
+| Feed B moves 100 times down | refused on chain (error 10), [`bb86d685…`](https://stellar.expert/explorer/testnet/tx/bb86d6857f0a307ee5274e87fe4b79c1791ace5b3e7ded9f46418a65f476cacd) |
+| Feed B stops updating (11 minutes old) | refused on chain (error 9), [`ecf0e022…`](https://stellar.expert/explorer/testnet/tx/ecf0e02271981bd69bcf2280a366f23841157bfd0258c4f1eca0dea2518b11c4) |
+| Venue delivers half of what it reports | refused on chain (error 13), [`5fe0b470…`](https://stellar.expert/explorer/testnet/tx/5fe0b4705afbbd6b639cfcda568f210ca6e6c1f2f231e63fc4e70bc75824bfab) |
+| Venue delivers nothing | refused on chain (error 13), [`6dafefd9…`](https://stellar.expert/explorer/testnet/tx/6dafefd9a58963ffbf84a60f12dde55c9e9f001f2eb414ea772988f0bb67ffac) |
+| Keeper runs a paused plan | refused on chain (error 2), [`96c52a0f…`](https://stellar.expert/explorer/testnet/tx/96c52a0ff173efb399dd861c2ef48ade635ae1f466b804c5d0ed727e67e220bc) |
+| Keeper runs a stopped plan | refused on chain (error 3), [`74ee40d3…`](https://stellar.expert/explorer/testnet/tx/74ee40d3ef771e3e4a216ee434743702698924ec864962d5ee778933a7ca192f) |
+| Keeper runs after the plan's end date | refused on chain (error 5), [`dcc39e1b…`](https://stellar.expert/explorer/testnet/tx/dcc39e1bd0448ed88594cda14ab1a6596ed83c8d0086cbf3e10bfd56dee59dec) |
+| The employer tries to raise the amount | refused on chain; amount unchanged, [`0e99d307…`](https://stellar.expert/explorer/testnet/tx/0e99d3079d29b8e063241d29c27ccf12d5ab7fad7877eb0e1ea8240b4e9b0173) |
+| A stranger tries to raise the amount | refused on chain; amount unchanged, [`45e6dc86…`](https://stellar.expert/explorer/testnet/tx/45e6dc8698ac63e1c5231ddbae2d4e0e5a1f1fa3ec8459e1c76c80dbdf2c127c) |
 
 ### Evidence run
 
