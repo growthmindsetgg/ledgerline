@@ -922,18 +922,33 @@ input[inputmode="decimal"] {
 }
 .auditor-lens {
   transition:
-    --lx 420ms ease-out,
-    --ly 420ms ease-out;
+    --lx 900ms cubic-bezier(0.65, 0, 0.2, 1),
+    --ly 900ms cubic-bezier(0.65, 0, 0.2, 1);
 }
 .auditor-lens[data-lit] {
   transition-duration: 60ms;
 }
 
 .engraved-ground {
-  container-type: size;
   overflow: hidden;
   pointer-events: none;
   background-image: radial-gradient(ellipse 50% 60% at 74% 55%, var(--atmo-glow), transparent 70%);
+}
+/* A canvas has no colours of its own: each one reads its ink from `color` here (see engraving-motion.tsx). */
+.engraved-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.engraved-print {
+  color: var(--engrave);
+}
+.engraved-strands {
+  color: var(--engrave-line);
+}
+.engraved-band {
+  color: var(--color-seal);
 }
 /* Paper tooth: one static noise tile, faint enough to leave every text ratio alone. */
 .engraved-ground::after {
@@ -943,57 +958,6 @@ input[inputmode="decimal"] {
   opacity: 0.05;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 }
-.engraved-rosette {
-  position: absolute;
-  top: 66%;
-  left: 74%;
-  width: clamp(38rem, 78vw, 70rem);
-  max-width: none;
-  aspect-ratio: 1;
-  translate: -50% -50%;
-  color: var(--engrave);
-  stroke-width: 0.8px;
-}
-/*
- * The gold print shows through a round pool of light. The pool slides one way and the print inside it slides
- * back by the same amount, so the print stays put and the browser only moves layers it has already drawn.
- * Both boxes are the size of the ground, which is what makes a percentage mean the same in each.
- */
-.engraved-light,
-.engraved-light-print {
-  position: absolute;
-  will-change: translate;
-  transition: translate 420ms ease-out;
-}
-.engraved-light {
-  inset: 0;
-  translate: var(--lx) var(--ly);
-}
-.engraved-light-pool {
-  position: absolute;
-  top: -22rem;
-  left: -22rem;
-  width: 44rem;
-  height: 44rem;
-  overflow: hidden;
-  background: radial-gradient(closest-side, var(--engrave-glare), transparent 70%);
-  -webkit-mask-image: radial-gradient(closest-side, #000, transparent 72%);
-  mask-image: radial-gradient(closest-side, #000, transparent 72%);
-}
-.engraved-light-print {
-  top: 22rem;
-  left: 22rem;
-  width: 100cqw;
-  height: 100cqh;
-  translate: calc(-1 * var(--lx)) calc(-1 * var(--ly));
-}
-.engraved-hero[data-lit] :is(.engraved-light, .engraved-light-print) {
-  transition-duration: 60ms;
-}
-.engraved-light .engraved-rosette {
-  color: var(--engrave-light);
-}
-
 /* Stacked layout: the sentence sits over the print, so the print only starts below it. */
 @media (max-width: 63.99rem) {
   .engraved-hero .engraved-ground {
@@ -1023,10 +987,6 @@ input[inputmode="decimal"] {
 .engrave-blank {
   fill: var(--color-sheet);
 }
-.engrave-band {
-  stroke: var(--color-seal);
-  stroke-width: 0.9;
-}
 .engrave-seal {
   fill: var(--color-sheet);
   stroke: var(--color-seal);
@@ -1034,6 +994,36 @@ input[inputmode="decimal"] {
 }
 .engrave-seal-dot {
   fill: var(--color-seal);
+}
+/* Fills the seal for a moment when a payment arrives (engraving.tsx plays it). */
+.engrave-seal-glow {
+  fill: var(--color-seal);
+  fill-opacity: 0.45;
+  opacity: 0;
+}
+/* Paper feeds: the two paid receipts stay under the limit, the third runs over it and comes back. */
+@keyframes engrave-feed {
+  from { transform: translateY(0.5rem); }
+  to { transform: translateY(-0.75rem); }
+}
+@keyframes engrave-feed-over {
+  from { transform: translateY(3.1rem); }
+  to { transform: translateY(-0.5rem); }
+}
+@keyframes engrave-slide {
+  to { transform: translateX(var(--wavelength)); }
+}
+@keyframes engrave-waiting {
+  to { stroke-dashoffset: -36; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .engrave-feed { animation: engrave-feed 3.6s ease-in-out infinite alternate; }
+  .engrave-feed-1 { animation-duration: 4.7s; animation-delay: -2s; }
+  .engrave-feed-over { animation: engrave-feed-over 4.2s cubic-bezier(0.6, 0, 0.2, 1) infinite alternate; }
+  .engrave-slide { --wavelength: -48px; animation: engrave-slide 4s linear infinite; }
+  .engrave-slide-long { --wavelength: -72px; animation-duration: 6s; }
+  .engrave-waiting { animation: engrave-waiting 2.4s linear infinite; }
+  [data-motion-paused] :is(.engrave-feed, .engrave-slide, .engrave-waiting) { animation-play-state: paused; }
 }
 .engrave-limit {
   stroke: var(--color-intaglio);
@@ -1171,7 +1161,6 @@ input[inputmode="decimal"] {
   .engrave-line,
   .engrave-line-strong,
   .engrave-plate,
-  .engrave-band,
   .engrave-seal,
   .engrave-limit {
     stroke: CanvasText;
@@ -1180,6 +1169,9 @@ input[inputmode="decimal"] {
   .engrave-seal,
   .engrave-blank {
     fill: Canvas;
+  }
+  .engrave-seal-glow {
+    display: none;
   }
   .engrave-label,
   .engrave-seal-dot {
@@ -1212,10 +1204,11 @@ input[inputmode="decimal"] {
   }
   /* The hero light rests at the key-light position; keys still press, without travel time. */
   .slab,
-  .engraved-light,
-  .engraved-light-print,
   .auditor-lens {
     transition: none;
+  }
+  .motion-toggle {
+    display: none;
   }
   .btn::after {
     display: none;

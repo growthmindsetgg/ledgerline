@@ -11,6 +11,7 @@ import { SetupSteps, phaseOf, stepsOf, useSteps, type Phase, type Step, type Ste
 import { Button, Field, Initials, Input, Notice, PageHeader, Skeleton, buttonCls, sentence, shortAddr, useAction, useConfirm } from "../components/ui";
 import { ApiError, api, getSessionToken } from "../lib/api";
 import { EngravedGround } from "../components/landing/engraving";
+import { MotionToggle } from "../components/landing/engraving-motion";
 import { TwoViews } from "./landing";
 import { createIdentity, identitySigner, listIdentities, removeIdentity, saveAuditorSecret, saveIntent, saveToken, type EntryIntent, type Identity } from "../lib/identity";
 import { useSession, type Membership, type WorkspaceInfo } from "../lib/session";
@@ -254,6 +255,7 @@ function AuthFrame({ children }: { children: ReactNode }) {
           <div className="mt-8"><TwoViews /></div>
         </aside>
       </main>
+      <div className="absolute right-3 bottom-3 hidden lg:block"><MotionToggle /></div>
     </div>
   );
 }

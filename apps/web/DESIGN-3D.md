@@ -59,14 +59,16 @@ Recessed wells: `#0f1015` fill, inner top shadow; the `field` border is at least
 - **Buttons:** press only.
 
 ## Line engraving
-The landing and the sign-in frame borrow from banknote printing: fine repeated lines that are hard to forge and pleasant to look at. `components/landing/engraving.tsx` computes every path once at module load; there are no image files, canvas or WebGL.
-- **Rosette (`EngravedGround`):** four rings of rotated waves behind the hero, printed faintly. With `lit`, a second gold print shows through a round pool that follows the pointer (`--lx`/`--ly`). The pool and the print slide in opposite directions, so only layers move and nothing is redrawn.
-- **Payroll:** one braid unwinds into a strand per person, each ending in a sealed violet amount.
-- **Expenses:** receipts under a yellow "Your limit" rule, and a dashed one that goes over it.
-- **Auditor view:** amounts are violet bands; a lens that follows the pointer shows the figures, marked "Example".
+The landing and the sign-in frame borrow from banknote printing: fine repeated lines that are hard to forge and pleasant to look at. The print never stops moving. `components/landing/engraving.tsx` draws it, and there are no image files, video or WebGL.
+- **One clock (`engraving-motion.tsx`):** the rosette, the payroll strands and the amount bands are 2D canvases that share one animation frame. It stops when none of them is on screen or the tab is hidden. Pixel ratio is capped at 2, and displays faster than 80Hz skip frames.
+- **Rosette (`EngravedGround`):** four rings of waves turn in alternating directions, the inner ones faster, and every other line in a ring turns back, so the petals open and close. With `lit`, a pool of gold light circles the print and comes to the pointer when there is one.
+- **Payroll:** one turning braid unwinds into a strand per person. Every 7s a gold run travels out, and each person's sealed violet amount lights when it arrives.
+- **Expenses:** receipts feed up and down under a yellow "Your limit" rule; a dashed one goes over it and waits. These are SVG with CSS keyframes.
+- **Auditor view:** amounts are turning violet bands. A lens visits each row and shows its figure, marked "Example"; it follows the pointer instead when there is one.
 - **Headline:** the second line settles out of violet ciphertext once per page load, in 1.1s. Screen readers get the plain sentence.
 - **Colour keeps its meaning:** violet is only ever a confidential value, yellow only the main action, the limit or the light.
-- **Reduced motion:** no ciphertext, and the light and the lens rest where the CSS puts them. **Forced colours:** the hero print is hidden and the drawings use `CanvasText`.
+- **Stopping it:** `MotionToggle` pauses everything (WCAG 2.2.2) and sits in the corner of the hero and of the sign-in page. Any new page that shows the engraving needs one.
+- **Reduced motion:** no ciphertext, every drawing holds one complete frame, the lens rests on a row, and the pause button is hidden. **Forced colours:** the hero print is hidden and the drawings use `CanvasText`.
 
 ## Forced colours
 Buttons get a `ButtonText` border (disabled: `GrayText`); the selected segment and active nav item get a `Highlight` outline.
