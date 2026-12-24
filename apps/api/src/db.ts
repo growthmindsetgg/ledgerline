@@ -373,6 +373,14 @@ CREATE TABLE IF NOT EXISTS sip_runs (
   PRIMARY KEY (sip, tx_hash)
 );
 CREATE INDEX IF NOT EXISTS sip_runs_owner ON sip_runs (sip, owner);
+-- The last round of each background job (jobs.ts): one row per job, times and counts only.
+CREATE TABLE IF NOT EXISTS job_runs (
+  name TEXT PRIMARY KEY,
+  finished_at TEXT NOT NULL,
+  ok INTEGER NOT NULL,
+  problems INTEGER NOT NULL,
+  last_ok_at TEXT
+);
 -- Read by every open tab's background refresh (GET /workspaces/:ws/pulse).
 CREATE INDEX IF NOT EXISTS notifications_workspace_user ON notifications (workspace_id, user_id, created_at);
 CREATE INDEX IF NOT EXISTS invites_workspace ON invites (workspace_id);

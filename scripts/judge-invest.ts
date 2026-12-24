@@ -11,6 +11,9 @@
  * and liquidations use a second lending pool whose feeds this script controls, never the live feeds.
  * Exit code 0 only if every step did what it should. Writes deployments/invest-run.json (hosted) or
  * .local/invest-run-<name>.json.
+ *
+ * Run this and pnpm judge:sip one after the other, not together: against the same deployment both trade in its
+ * Soroswap pools, so one's buys move the price the other is checking.
  */
 import { join } from "node:path";
 import { Asset, Keypair, Operation, scValToNative, xdr } from "@stellar/stellar-sdk";

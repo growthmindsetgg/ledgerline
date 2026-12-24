@@ -13,6 +13,7 @@ import {
   formatAmount,
   horizonUrl,
   parseAmount,
+  plannedSpend,
   prepareInvoke,
   sipArgs,
   sipReason,
@@ -78,13 +79,18 @@ const LEDGER_SECS = 5;
 const periodLabel = (secs: number) => SIP_PERIODS.find((p) => p.secs === secs)?.label ?? `Every ${Math.round(secs / DAY)} days`;
 const statusWord = (s: PlanView["status"], ended: boolean) => (s === "cancelled" ? "stopped" : ended ? "ended" : s);
 
+/** The contract's terms from the strings the API sends. */
+const termsOf = (t: TermsView): SipTerms => ({ ...t, amount: BigInt(t.amount), maxPrice: t.maxPrice === null ? null : BigInt(t.maxPrice), maxAmount: BigInt(t.maxAmount) });
+/** How far ahead money for buys, the limit and a plan's end are checked. */
+const AHEAD_DAYS = 30;
+
 const cardCls = "surface rounded-[14px] p-5 min-[1600px]:p-6";
 
-export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: SipConfig; balances: Balances | null; onChanged: () => Promise<unknown>; onWithdraw: () => void }) {
+export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: SipConfig; balances: Balances | null; onChanged: () => Promise<unknown>; onWithdraw: (amount?: bigint) => void }) {
   const { wallet } = useSession();
   const toast = useToast();
   const mine = useLoad(() => api<Mine>("/api/sip/mine"), []);
-  const [sheet, setSheet] = useState<null | { kind: "new" } | { kind: "edit"; plan: PlanView } | { kind: "allowance" }>(null);
+  const [sheet, setSheet] = useState<null | { kind: "new" } | { kind: "edit"; plan: PlanView } | { kind: "allowance"; amount?: bigint }>(null);
   const [busy, setBusy] = useState(false);
   const assets = cfg.assets ?? [];
   const assetOf = (id: string) => assets.find((a) => a.contractId === id);
@@ -92,9 +98,11 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
     await Promise.all([mine.reload(), onChanged()]);
   };
 
-  const act = useAction(async (label: string, method: string, id: number) => {
+  /** `terms` only for "update": the plan's terms with a change. */
+  const act = useAction(async (label: string, method: string, id: number, terms?: SipTerms) => {
     if (!wallet || !cfg.sip) return;
-    const r = await (await prepareInvoke(cfg.sip, method, [sipArgs.u64(id)], wallet.signer, wallet.net)).submit();
+    const args = [sipArgs.u64(id), ...(terms ? [termsToScVal(terms)] : [])];
+    const r = await (await prepareInvoke(cfg.sip, method, args, wallet.signer, wallet.net)).submit();
     if (!r.ok) throw new Error(`That didn't go through, so your plan hasn't changed (tx ${r.hash}).`);
     toast({ text: `${label}.`, tx: r.hash });
     await mine.reload();
@@ -102,6 +110,17 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
 
   const allowance = mine.data?.allowance ?? null;
   const allowanceLeft = allowance && !allowance.expired ? BigInt(allowance.amount) : 0n;
+  // What the plans will spend in the next 30 days, and whether the public balance and the limit cover it.
+  const nowSecs = Math.floor(Date.now() / 1000);
+  const needWithin = (days: number) =>
+    (mine.data?.plans ?? []).reduce((sum, p) => sum + plannedSpend({ ...p.plan, terms: termsOf(p.plan.terms) }, nowSecs, nowSecs + days * DAY).total, 0n);
+  const need = needWithin(AHEAD_DAYS);
+  const inPublic = balances?.publicBalance ?? null;
+  const short = inPublic !== null && need > inPublic ? need - inPublic : 0n;
+  // Only a limit that ends while a plan still has buys after it matters.
+  const limitDays = allowance?.expiresAt ? Math.max(0, Math.floor((Date.parse(allowance.expiresAt) / 1000 - nowSecs) / DAY)) : 0;
+  const limitEndsSoon = allowanceLeft > 0n && limitDays < AHEAD_DAYS && needWithin(MAX_ALLOWANCE_DAYS) > needWithin(limitDays);
+  const limitShort = need > allowanceLeft || limitEndsSoon;
   // Someone with no plans and no limit left has nothing to manage here yet.
   const funded = !!mine.data && (mine.data.plans.some((p) => p.plan.status !== "cancelled") || allowanceLeft > 0n);
 
@@ -142,7 +161,7 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
                   asset={assetOf(plan.terms.asset)}
                   busy={act.busy || !wallet}
                   onEdit={() => setSheet({ kind: "edit", plan })}
-                  onAction={(label, method) => void act.run(label, method, plan.id)}
+                  onAction={(label, method, terms) => void act.run(label, method, plan.id, terms)}
                 />
               ))}
             </div>
@@ -158,6 +177,9 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
           />
           <dl className="mt-3 text-sm">
             <Row label="Public tUSDC">{balances ? <Amount units={balances.publicBalance} /> : <span className="text-ink-faint">–</span>}</Row>
+            <Row label={`Needed in the next ${AHEAD_DAYS} days`}>
+              {mine.data ? <span className="tabular-nums">{formatAmount(need)} tUSDC</span> : <span className="text-ink-faint">–</span>}
+            </Row>
             <Row label="Plans may still spend">
               {mine.data ? <span className="tabular-nums">{formatAmount(allowanceLeft)} tUSDC</span> : <span className="text-ink-faint">–</span>}
             </Row>
@@ -165,12 +187,26 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
               {allowance?.expiresAt && !allowance.expired ? `about ${fmtDate(allowance.expiresAt)}` : allowance?.expired ? <span className="text-alert">Ended</span> : <span className="text-ink-faint">Not set</span>}
             </Row>
           </dl>
+          {short > 0n || limitShort ? (
+            <div className="mt-3 space-y-2">
+              {short > 0n ? <Notice>Your public tUSDC is {formatAmount(short)} short of the buys planned for the next {AHEAD_DAYS} days. A buy it can't cover has to wait.</Notice> : null}
+              {limitShort ? (
+                <Notice>
+                  {allowanceLeft === 0n
+                    ? "Your plans have no spending limit left, so nothing will be bought."
+                    : need > allowanceLeft
+                      ? `Your spending limit runs out within ${AHEAD_DAYS} days. Buying stops then.`
+                      : `Your spending limit ends about ${fmtDate(allowance!.expiresAt!)}. Buying stops then.`}
+                </Notice>
+              ) : null}
+            </div>
+          ) : null}
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button variant="quiet" size="sm" disabled={!wallet || !balances?.registered} onClick={onWithdraw}>
-              Add public tUSDC
+            <Button variant="quiet" size="sm" disabled={!wallet || !balances?.registered} onClick={() => onWithdraw(short || undefined)}>
+              {short > 0n ? `Add ${formatAmount(short)} tUSDC` : "Add public tUSDC"}
             </Button>
-            <Button variant="quiet" size="sm" disabled={!wallet} onClick={() => setSheet({ kind: "allowance" })}>
-              Change limit
+            <Button variant="quiet" size="sm" disabled={!wallet} onClick={() => setSheet({ kind: "allowance", amount: limitShort ? needWithin(MAX_ALLOWANCE_DAYS) : undefined })}>
+              {limitShort ? "Renew limit" : "Change limit"}
             </Button>
           </div>
         </section>
@@ -245,6 +281,7 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
               sip={cfg.sip}
               tusdc={cfg.underlying.contractId}
               current={allowanceLeft}
+              suggested={sheet?.kind === "allowance" ? sheet.amount : undefined}
               onBusy={setBusy}
               onDone={async () => {
                 setSheet(null);
@@ -282,17 +319,18 @@ function PlanCard({
   asset: SipAssetView | undefined;
   busy: boolean;
   onEdit: () => void;
-  onAction: (label: string, method: string) => void;
+  onAction: (label: string, method: string, terms?: SipTerms) => void;
 }) {
   const [ask, dialog] = useConfirm();
   const t = plan.terms;
-  const ended = quote?.reason === 5;
+  const nowSecs = Math.floor(Date.now() / 1000);
+  const ended = quote?.reason === 5 || t.endAt <= nowSecs;
   const stopped = plan.status === "cancelled";
   const status = statusWord(plan.status, ended);
   const amount = quote ? BigInt(quote.amount) : BigInt(t.amount);
   let next: ReactNode;
   if (stopped) next = "Stopped. It won't buy again.";
-  else if (ended) next = "Ended. Edit it to set a later end date.";
+  else if (ended) next = "Ended. Extend it to buy again.";
   else if (plan.status === "paused") next = "Paused. Resume to buy again.";
   else if (!quote) next = "Couldn't read the next buy.";
   else if (quote.ok) next = <>Due now: {formatAmount(amount)} tUSDC, at least {sipUnits(BigInt(quote.minOut))} {shortName(asset)}</>;
@@ -309,6 +347,8 @@ function PlanCard({
     );
   }
   else next = <>Due, but waiting: {sipReason(quote.reason)}.</>;
+  const endsSoon = t.endAt < nowSecs + AHEAD_DAYS * DAY;
+  const yearOn = Math.max(nowSecs, t.endAt) + 365 * DAY;
   const skipShown = lastSkip && lastSkip.reason !== 0 && lastSkip.reason !== 6 && lastSkip.reason !== 4 ? lastSkip : null;
   return (
     <article className={`${cardCls} min-w-0`} aria-label={`Plan for ${shortName(asset)}`}>
@@ -334,8 +374,16 @@ function PlanCard({
         </Row>
       </dl>
       {skipShown ? <p className="mt-2 text-xs text-warn">Last skipped {fmtDateTime(skipShown.at)}: {sipReason(skipShown.reason)}.</p> : null}
+      {!stopped && endsSoon ? (
+        <p className="mt-2 text-xs text-ink-soft">
+          {ended ? `This plan ended on ${fmtDate(t.endAt * 1000)}. ${plan.status === "active" ? "If you extend it, the next buy may happen right away." : ""}` : `This plan ends on ${fmtDate(t.endAt * 1000)}. It stops buying then.`}
+        </p>
+      ) : null}
       {!stopped ? (
         <div className="mt-3 flex flex-wrap gap-2">
+          {endsSoon ? (
+            <Button size="sm" disabled={busy} onClick={() => onAction(`Plan extended to ${fmtDate(yearOn * 1000)}`, "update", { ...termsOf(t), endAt: yearOn })}>Extend a year</Button>
+          ) : null}
           <Button size="sm" variant="quiet" disabled={busy} onClick={onEdit}>Edit</Button>
           <Button size="sm" variant="quiet" disabled={busy || plan.status !== "active" || ended} onClick={() => onAction("Next buy skipped", "skip_next")}>Skip next</Button>
           {plan.status === "paused" ? (
@@ -583,10 +631,10 @@ function PlanForm({
   );
 }
 
-function AllowanceForm({ sip, tusdc, current, onBusy, onDone }: { sip: string; tusdc: string; current: bigint; onBusy: (b: boolean) => void; onDone: () => Promise<void> }) {
+function AllowanceForm({ sip, tusdc, current, suggested, onBusy, onDone }: { sip: string; tusdc: string; current: bigint; /** What the plans need by the longest end date, when the limit is being renewed. */ suggested?: bigint; onBusy: (b: boolean) => void; onDone: () => Promise<void> }) {
   const { wallet } = useSession();
   const toast = useToast();
-  const [amount, setAmount] = useState(formatAmount(current).replace(/,/g, ""));
+  const [amount, setAmount] = useState(formatAmount(suggested !== undefined && suggested > current ? suggested : current).replace(/,/g, ""));
   const [days, setDays] = useState(String(MAX_ALLOWANCE_DAYS));
   const save = useAction(async () => {
     if (!wallet) return;
@@ -610,7 +658,7 @@ function AllowanceForm({ sip, tusdc, current, onBusy, onDone }: { sip: string; t
         void save.run();
       }}
     >
-      <Field label="Spending limit (tUSDC)" hint="0 stops every plan from buying.">
+      <Field label="Spending limit (tUSDC)" hint={suggested ? `Your plans need about ${formatAmount(suggested)} over the next ${MAX_ALLOWANCE_DAYS} days. 0 stops every plan from buying.` : "0 stops every plan from buying."}>
         <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} disabled={save.busy} autoFocus />
       </Field>
       <Field label="Ends in (days)" hint={`At most ${MAX_ALLOWANCE_DAYS} days.`}>

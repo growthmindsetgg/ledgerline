@@ -467,7 +467,7 @@ function InviteForm({
             <a className="text-ink underline decoration-ink/25 underline-offset-[3px]" href={created.url}>{shownLink(created.url)}</a>
           </div>
           <p className="mt-2 text-[13px] text-ink-soft">
-            {created.role === "auditor" ? "Anyone with this link can read every amount, so send it privately." : "Send it to them. Once they join, approve their wallet here."}
+            {created.role === "auditor" ? "Anyone with this link can read every amount, so send it privately. The key inside can't be changed later: removing them from the team doesn't take it back." : "Send it to them. Once they join, approve their wallet here."}
           </p>
         </div>
         <div className="flex flex-wrap justify-end gap-2">

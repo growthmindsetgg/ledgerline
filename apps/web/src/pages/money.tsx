@@ -291,9 +291,10 @@ function AmountForm({
 const privateTotal = (b: Balances | null) => (b?.registered ? b.spendable + b.receiving : null);
 
 /** The withdraw sheet body, shared by Treasury, My wallet and the employee Overview. */
-export function WithdrawForm({ balances, onDone, onBusy, hint }: { balances: Balances | null; onDone: () => Promise<void>; onBusy: (b: boolean) => void; hint: string }) {
+export function WithdrawForm({ balances, onDone, onBusy, hint, start }: { balances: Balances | null; onDone: () => Promise<void>; onBusy: (b: boolean) => void; hint: string; /** An amount to start with. */ start?: bigint }) {
   const { wallet, identity } = useSession();
   const toast = useToast();
+  const [fill] = useState(() => (start ? { units: start } : null));
   const avail = privateTotal(balances);
   return (
     <AmountForm
@@ -304,6 +305,7 @@ export function WithdrawForm({ balances, onDone, onBusy, hint }: { balances: Bal
       check={(u) => (avail !== null && u > avail ? `You have ${fmt(avail)} tUSDC in the private balance. Enter that or less.` : null)}
       busyText={signingText(identity?.kind, { proof: "withdrawal", n: 3, upTo: true, steps: "a one-time setup if needed, collecting money you received, the withdrawal" })}
       onBusy={onBusy}
+      fill={fill}
       action={async (u) => {
         const tx = await wallet!.withdraw(u);
         toast({ text: `Withdrew ${fmt(u)} tUSDC to your public balance. That amount is now public.`, tx });

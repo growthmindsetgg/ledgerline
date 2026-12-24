@@ -22,6 +22,7 @@ import { withLock } from "../chain.ts";
 import { checkApprovedWallet } from "../approvals.ts";
 import { decAmount, encAmount, of } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
+import { recordJob } from "../jobs.ts";
 import { approvedName, background, body, errMsg, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
 import { checkOwnerPayment, landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
 import { getWorkspace, operatorWallet, ownerAddress } from "../workspace-service.ts";
@@ -516,9 +517,13 @@ export const STALE_PAYMENT_MS = 20 * 60_000;
 /** Every minute, in the long-running Node server. (On Vercel a cron does the same.) */
 export function startPayrollScheduler(db: DB, everyMs = 60_000): () => void {
   const h = setInterval(() => {
-    recoverInterruptedPayments(db, STALE_PAYMENT_MS);
-    void settleLostPayments(db).catch((e) => console.error("[scheduler]", e));
-    void payrollTick(db).catch((e) => console.error("[scheduler]", e));
+    const round = async () => {
+      recoverInterruptedPayments(db, STALE_PAYMENT_MS);
+      const r = await Promise.allSettled([settleLostPayments(db), payrollTick(db)]);
+      for (const x of r) if (x.status === "rejected") console.error("[scheduler]", x.reason);
+      return r.filter((x) => x.status === "rejected").length;
+    };
+    void recordJob(db, "payroll", round, (failed) => failed).catch((e) => console.error("[scheduler]", e));
   }, everyMs);
   return () => clearInterval(h);
 }

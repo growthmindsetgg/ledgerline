@@ -1,7 +1,7 @@
 # Ledgerline 3D finish: "Machined ledger"
 
 ## Concept
-Milled graphite and brass on a night desk: bevelled plates and keys that press down. Light sits on edges, never over text. The one memorable idea: the landing's "December payments" slab catches a specular highlight that follows the pointer along its rim. Everything else holds still.
+Milled graphite and brass on a night desk: bevelled plates and keys that press down. Light sits on edges, never over text. The landing's "December payments" slab catches a specular highlight that follows the pointer along its rim. Behind it sits the memorable idea: the line engraving of a banknote (see "Line engraving").
 
 ## Light model
 - **Key light:** one source, top-left, in every recipe.
@@ -58,15 +58,25 @@ Recessed wells: `#0f1015` fill, inner top shadow; the `field` border is at least
 - **Hero sheen:** one `pointermove` listener on the slab writes `--sx`/`--sy` once per rAF, with no React state. Fine hover pointers only; off under reduced motion, where the light rests top-left. `@property` eases it back on leave.
 - **Buttons:** press only.
 
+## Line engraving
+The landing and the sign-in frame borrow from banknote printing: fine repeated lines that are hard to forge and pleasant to look at. `components/landing/engraving.tsx` computes every path once at module load; there are no image files, canvas or WebGL.
+- **Rosette (`EngravedGround`):** four rings of rotated waves behind the hero, printed faintly. With `lit`, a second gold print shows through a round pool that follows the pointer (`--lx`/`--ly`). The pool and the print slide in opposite directions, so only layers move and nothing is redrawn.
+- **Payroll:** one braid unwinds into a strand per person, each ending in a sealed violet amount.
+- **Expenses:** receipts under a yellow "Your limit" rule, and a dashed one that goes over it.
+- **Auditor view:** amounts are violet bands; a lens that follows the pointer shows the figures, marked "Example".
+- **Headline:** the second line settles out of violet ciphertext once per page load, in 1.1s. Screen readers get the plain sentence.
+- **Colour keeps its meaning:** violet is only ever a confidential value, yellow only the main action, the limit or the light.
+- **Reduced motion:** no ciphertext, and the light and the lens rest where the CSS puts them. **Forced colours:** the hero print is hidden and the drawings use `CanvasText`.
+
 ## Forced colours
 Buttons get a `ButtonText` border (disabled: `GrayText`); the selected segment and active nav item get a `Highlight` outline.
 
 ## Not done, on purpose
-- No glossy 50% split highlights, embossed text, neon glows, tilt or parallax, and no WebGL.
+- No glossy 50% split highlights, embossed text, neon glows, pointer tilt or parallax, and no WebGL.
 - No backdrop blur on large areas. The hero's old `.glass` blur is gone; the one exception is the light-mode slab (a single element, `--slab-blur`).
 - No new text tokens. Contrast was checked at the lightest and darkest stop of every gradient.
 - No pseudo-elements in shared recipes (pages already use `::before`).
-- No changes to copy, layout or routes.
+- No changes to routes. The engraving pass did change the landing's layout and added one statement under the hero; the 3D pass changed neither copy nor layout.
 
 ## Light mode: "Porcelain and aluminium"
 White porcelain plates and aluminium keys in daylight, under the same top-left key light. `lib/theme.ts` sets `<html data-theme="light">`, and one `:root[data-theme="light"]` block in `index.css` swaps every token and recipe variable. Recipes are written once against variables, and the dark values are the original literals.

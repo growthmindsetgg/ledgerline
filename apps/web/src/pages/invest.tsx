@@ -21,7 +21,7 @@ import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 import { WithdrawForm, useBalances } from "./money";
 
-type Open = { kind: "trade"; side: SwapSide; asset?: string } | { kind: "lend"; side: LendSide } | { kind: "borrow"; side: BorrowSide; asset?: string } | { kind: "withdraw"; back?: Open };
+type Open = { kind: "trade"; side: SwapSide; asset?: string } | { kind: "lend"; side: LendSide } | { kind: "borrow"; side: BorrowSide; asset?: string } | { kind: "withdraw"; back?: Open; amount?: bigint };
 
 const TITLES = { trade: "Buy or sell", lend: "Lend tUSDC", borrow: "Borrow or repay", withdraw: "Withdraw to public tUSDC" } as const;
 const ABOUT = {
@@ -189,7 +189,7 @@ export function Invest() {
             </div>
           </div>
 
-          <RecurringBuys cfg={cfg} balances={balances} onChanged={refresh} onWithdraw={() => setSheet({ kind: "withdraw" })} />
+          <RecurringBuys cfg={cfg} balances={balances} onChanged={refresh} onWithdraw={(amount) => setSheet({ kind: "withdraw", amount })} />
         </>
       )}
 
@@ -204,6 +204,7 @@ export function Invest() {
         {!sheet ? null : sheet.kind === "withdraw" ? (
           <WithdrawForm
             balances={balances}
+            start={sheet.amount}
             hint="Invest uses public tUSDC. Others can see the amount you move."
             onBusy={setBusy}
             onDone={async () => {

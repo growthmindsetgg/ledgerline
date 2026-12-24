@@ -168,7 +168,12 @@
   --slab-blur: none;
 
   --atmo-glow: #fdda2414;
-  --atmo-dot: #ffffff10;
+  /* Line engraving (landing, sign-in): print, print in the light, strong outline, sealed band. */
+  --engrave: #ffffff1c;
+  --engrave-light: #fdda24a6;
+  --engrave-line: #ffffff42;
+  --engrave-strong: #ffffff9e;
+  --engrave-glare: #fdda240d;
 }
 
 /*
@@ -318,7 +323,11 @@
   --slab-blur: blur(14px) saturate(1.15);
 
   --atmo-glow: #fdda243d;
-  --atmo-dot: #0f172a17;
+  --engrave: #0f172a1f;
+  --engrave-light: #946800c7;
+  --engrave-line: #0f172a4d;
+  --engrave-strong: #0f172ab3;
+  --engrave-glare: #fdda2433;
 }
 
 html {
@@ -665,7 +674,7 @@ textarea::placeholder {
  * The hero slab. The light is drawn in the 1px border box (rim) and, in dark at most 2% white,
  * in the fill, so ink-faint inside stays >= 4.6:1. In light the fill is frosted white glass
  * (>= 80% white over the paper), so every text colour keeps its paper ratio or better.
- * --sx/--sy are the light's position: top-left at rest, the pointer while it hovers (useSheen).
+ * --sx/--sy are the light's position: top-left at rest, the pointer while it hovers (usePointerLight).
  */
 @property --sx {
   syntax: "<length-percentage>";
@@ -898,17 +907,175 @@ input[inputmode="decimal"] {
   }
 }
 
-/* ---------- Landing atmosphere ---------- */
+/* ---------- Line engraving (components/landing/engraving.tsx) ---------- */
 
-.atmosphere {
-  background-image:
-    radial-gradient(ellipse 60% 50% at 70% 30%, var(--atmo-glow), transparent 70%),
-    radial-gradient(circle at center, var(--atmo-dot) 1px, transparent 1.2px);
-  background-size:
-    100% 100%,
-    24px 24px;
-  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
-  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+/* Where the light falls on the engraving, and where the auditor's lens sits. Inherited, unlike --sx/--sy. */
+@property --lx {
+  syntax: "<length-percentage>";
+  inherits: true;
+  initial-value: 70%;
+}
+@property --ly {
+  syntax: "<length-percentage>";
+  inherits: true;
+  initial-value: 46%;
+}
+.auditor-lens {
+  transition:
+    --lx 420ms ease-out,
+    --ly 420ms ease-out;
+}
+.auditor-lens[data-lit] {
+  transition-duration: 60ms;
+}
+
+.engraved-ground {
+  container-type: size;
+  overflow: hidden;
+  pointer-events: none;
+  background-image: radial-gradient(ellipse 50% 60% at 74% 55%, var(--atmo-glow), transparent 70%);
+}
+/* Paper tooth: one static noise tile, faint enough to leave every text ratio alone. */
+.engraved-ground::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.05;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+.engraved-rosette {
+  position: absolute;
+  top: 66%;
+  left: 74%;
+  width: clamp(38rem, 78vw, 70rem);
+  max-width: none;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  color: var(--engrave);
+  stroke-width: 0.8px;
+}
+/*
+ * The gold print shows through a round pool of light. The pool slides one way and the print inside it slides
+ * back by the same amount, so the print stays put and the browser only moves layers it has already drawn.
+ * Both boxes are the size of the ground, which is what makes a percentage mean the same in each.
+ */
+.engraved-light,
+.engraved-light-print {
+  position: absolute;
+  will-change: translate;
+  transition: translate 420ms ease-out;
+}
+.engraved-light {
+  inset: 0;
+  translate: var(--lx) var(--ly);
+}
+.engraved-light-pool {
+  position: absolute;
+  top: -22rem;
+  left: -22rem;
+  width: 44rem;
+  height: 44rem;
+  overflow: hidden;
+  background: radial-gradient(closest-side, var(--engrave-glare), transparent 70%);
+  -webkit-mask-image: radial-gradient(closest-side, #000, transparent 72%);
+  mask-image: radial-gradient(closest-side, #000, transparent 72%);
+}
+.engraved-light-print {
+  top: 22rem;
+  left: 22rem;
+  width: 100cqw;
+  height: 100cqh;
+  translate: calc(-1 * var(--lx)) calc(-1 * var(--ly));
+}
+.engraved-hero[data-lit] :is(.engraved-light, .engraved-light-print) {
+  transition-duration: 60ms;
+}
+.engraved-light .engraved-rosette {
+  color: var(--engrave-light);
+}
+
+.engraved-panel {
+  border: 1px solid var(--color-rule);
+  border-radius: 28px;
+  background: var(--color-sheet);
+}
+.engrave-line {
+  stroke: var(--engrave-line);
+  stroke-width: 0.8;
+}
+.engrave-line-strong {
+  stroke: var(--engrave-strong);
+  stroke-width: 1.3;
+}
+.engrave-plate {
+  fill: var(--color-card);
+  stroke: var(--engrave-strong);
+  stroke-width: 1.2;
+}
+.engrave-blank {
+  fill: var(--color-sheet);
+}
+.engrave-band {
+  stroke: var(--color-seal);
+  stroke-width: 0.9;
+}
+.engrave-seal {
+  fill: var(--color-sheet);
+  stroke: var(--color-seal);
+  stroke-width: 1.2;
+}
+.engrave-seal-dot {
+  fill: var(--color-seal);
+}
+.engrave-limit {
+  stroke: var(--color-intaglio);
+  stroke-width: 2;
+}
+.engrave-label {
+  fill: var(--color-ink);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+/* The lens cuts through the sealed rows to the auditor's rows, which lie underneath in the same places. */
+.auditor-lens {
+  --lx: calc(100% - 5.6rem);
+  --ly: 50%;
+}
+@media (min-width: 40rem) {
+  .auditor-lens {
+    --lx: calc(100% - 6.5rem);
+  }
+}
+.auditor-lens-open {
+  background: var(--color-card);
+  -webkit-mask-image: radial-gradient(circle at var(--lx) var(--ly), #000 4.75rem, transparent calc(4.75rem + 1px));
+  mask-image: radial-gradient(circle at var(--lx) var(--ly), #000 4.75rem, transparent calc(4.75rem + 1px));
+}
+.auditor-lens-ring {
+  position: absolute;
+  top: var(--ly);
+  left: var(--lx);
+  width: 9.6rem;
+  height: 9.6rem;
+  translate: -50% -50%;
+  border: 1.5px solid var(--color-seal);
+  border-radius: 50%;
+  box-shadow: 0 18px 40px -18px #00000080;
+  pointer-events: none;
+}
+
+/* A letter still in cipher: the real one keeps its room, the glyph stands in front of it. */
+.cipher {
+  position: relative;
+  color: transparent;
+}
+.cipher::before {
+  content: attr(data-cipher);
+  position: absolute;
+  inset-inline: -0.2em;
+  text-align: center;
+  color: var(--color-seal);
 }
 
 /* ---------- Light-only chips ---------- */
@@ -989,6 +1156,27 @@ input[inputmode="decimal"] {
   .text-lit {
     -webkit-text-fill-color: currentColor;
   }
+  /* The print is decoration; the drawings keep their lines in the reader's own colour. */
+  .engraved-ground {
+    display: none;
+  }
+  .engrave-line,
+  .engrave-line-strong,
+  .engrave-plate,
+  .engrave-band,
+  .engrave-seal,
+  .engrave-limit {
+    stroke: CanvasText;
+  }
+  .engrave-plate,
+  .engrave-seal,
+  .engrave-blank {
+    fill: Canvas;
+  }
+  .engrave-label,
+  .engrave-seal-dot {
+    fill: CanvasText;
+  }
 }
 
 /* Everything above is gated on reduced motion. */
@@ -1015,7 +1203,10 @@ input[inputmode="decimal"] {
     animation: none;
   }
   /* The hero light rests at the key-light position; keys still press, without travel time. */
-  .slab {
+  .slab,
+  .engraved-light,
+  .engraved-light-print,
+  .auditor-lens {
     transition: none;
   }
   .btn::after {

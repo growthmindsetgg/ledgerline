@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { Button, Card, Notice, PageHeader, Section, rowHover, sentence, tableCls, tableWrap, td, th, useAction } from "../components/ui";
+import { Button, Card, LoadError, Notice, PageHeader, Section, SkeletonRows, fmtDateTime, rowHover, sentence, tableCls, tableWrap, td, th, useAction, useLoad } from "../components/ui";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 import { resetTour } from "../components/welcome-tour";
@@ -60,9 +60,88 @@ export function Admin() {
         lede="Nothing here changes your payroll, claims or balances."
       />
       <InvoiceChecks wsId={workspace.id} />
+      <BackgroundJobs wsId={workspace.id} />
       <SelfTest />
       <Walkthroughs />
     </>
+  );
+}
+
+interface Job {
+  name: "payroll" | "archive" | "anchor" | "keepalive" | "sip";
+  everySecs: number;
+  lastRunAt: string | null;
+  lastOkAt: string | null;
+  ok: boolean;
+  problems: number;
+  late: boolean;
+}
+const JOB: Record<Job["name"], { title: string; what: string }> = {
+  payroll: { title: "Scheduled payroll", what: "Pays approved runs when they fall due" },
+  archive: { title: "Payment history", what: "Saves wallet history before the network drops it" },
+  anchor: { title: "Audit log", what: "Records each company's log on the blockchain" },
+  keepalive: { title: "Contracts", what: "Keeps the blockchain contracts from expiring" },
+  sip: { title: "Recurring buys", what: "Makes investment buys that are due" },
+};
+const every = (secs: number) => (secs === 60 ? "every minute" : secs === 3600 ? "every hour" : `every ${secs / 60} minutes`);
+
+function jobState(j: Job): { text: string; cls: string } {
+  if (!j.lastRunAt) return { text: "Not run yet", cls: "text-ink-soft" };
+  if (j.late) return { text: "Late", cls: "text-alert" };
+  if (!j.ok) return { text: "Failed", cls: "text-alert" };
+  if (j.problems) return { text: j.problems === 1 ? "1 problem" : `${j.problems} problems`, cls: "text-warn" };
+  return { text: "OK", cls: "text-ok" };
+}
+
+/** When the server last did its regular work. If one stops, nothing else on screen says so. */
+function BackgroundJobs({ wsId }: { wsId: string }) {
+  const { data, error, reload } = useLoad(() => api<{ jobs: Job[] }>(`/api/workspaces/${wsId}/admin/jobs`), [wsId]);
+  const late = data?.jobs.filter((j) => j.late) ?? [];
+  return (
+    <Section title="Background jobs" help="The work the server does by itself, for every company on it.">
+      {error && !data && <LoadError what="the background jobs" error={error} onRetry={() => void reload()} />}
+      {!data && !error && <SkeletonRows rows={5} label="Loading background jobs" />}
+      {late.length > 0 && (
+        <div className="mb-3">
+          <Notice tone="error">
+            {late.map((j) => JOB[j.name].title).join(", ")} {late.length === 1 ? "hasn't" : "haven't"} run on time. Check the server's logs.
+          </Notice>
+        </div>
+      )}
+      {data && (
+        <div className={`${tableWrap} overflow-x-auto`}>
+          <table className={tableCls}>
+            <thead>
+              <tr>
+                <th className={th}>Job</th>
+                <th className={`${th} hidden sm:table-cell`}>Runs</th>
+                <th className={th}>Last run</th>
+                <th className={`${th} text-right`}>Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.jobs.map((j) => {
+                const state = jobState(j);
+                return (
+                  <tr key={j.name}>
+                    <td className={td}>
+                      <span className="block text-ink">{JOB[j.name].title}</span>
+                      <span className="block text-[13px] text-ink-soft">{JOB[j.name].what}</span>
+                    </td>
+                    <td className={`${td} hidden text-ink-soft sm:table-cell`}>{sentence(every(j.everySecs))}</td>
+                    <td className={`${td} text-ink-soft tabular-nums`}>
+                      {j.lastRunAt ? fmtDateTime(j.lastRunAt) : "None"}
+                      {j.lastRunAt && state.text !== "OK" && j.lastOkAt && <span className="block text-[13px]">Last OK {fmtDateTime(j.lastOkAt)}</span>}
+                    </td>
+                    <td className={`${td} text-right font-medium ${state.cls}`}>{state.text}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Section>
   );
 }
 
