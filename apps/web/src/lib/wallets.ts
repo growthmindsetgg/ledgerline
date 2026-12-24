@@ -269,11 +269,15 @@ export function walletSigner(id: string, address: string): Signer {
     publicKey: address,
     async sign(txXdr: string) {
       const m = await moduleFor(id);
+      let signed: string | undefined;
       try {
-        return (await withWallet(m, () => m.signTransaction(txXdr, { address, networkPassphrase: Networks.TESTNET }))).signedTxXdr;
+        signed = (await withWallet(m, () => m.signTransaction(txXdr, { address, networkPassphrase: Networks.TESTNET }))).signedTxXdr;
       } catch (e) {
         throw walletError(e, nameOf(id));
       }
+      // Freighter answers with neither a signature nor an error when its window goes away before anyone approved.
+      if (!signed) throw new Error(`${nameOf(id)} closed without signing, so nothing was sent. Try again, then unlock the wallet and approve the request in its window.`);
+      return signed;
     },
   };
 }
