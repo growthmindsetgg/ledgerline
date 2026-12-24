@@ -112,10 +112,12 @@ ConfidentialWallet.prototype.payFromAllowance = async function (_owner: string, 
 /** What the chain says about a noted transaction: it landed, or (once `settledChain`) it never will. */
 let settledChain = true;
 const treasury = new Set<string>(); // transactions the owner's own wallet sent
+const paidTo = new Map<string, string>(); // and who they paid, where a test says
 setTxFate(
   async (t) => (treasury.has(t.hash) || [...chain.values()].some((a) => a.sent.some((s) => s.tx === t.hash)) ? "landed" : settledChain ? "never" : "waiting"),
-  async (hash) => {
+  async (hash, _source, _contract, payee) => {
     if (!treasury.has(hash)) throw new Error("not a payment from the treasury");
+    if (paidTo.has(hash) && paidTo.get(hash) !== payee) throw new Error("that transaction paid someone else");
   },
 );
 
@@ -712,7 +714,7 @@ test("in: renaming yourself to the name on a receipt doesn't make it yours", asy
 
 const onPayroll = async (c: Company, who: Person, salary = "100") =>
   assert.equal((await call(c.owner, `/workspaces/${c.id}/employees`, { userId: who.id, title: "Designer", salary, payFrequency: "monthly" })).status, 200);
-const newRun = async (c: Company, label = "December") => (await call(c.owner, `/workspaces/${c.id}/payroll/runs`, { periodLabel: label })).json as { id: string; items: { id: string }[] };
+const newRun = async (c: Company, label = "December", more: Record<string, unknown> = {}) => (await call(c.owner, `/workspaces/${c.id}/payroll/runs`, { periodLabel: label, ...more })).json as { id: string; items: { id: string }[] };
 const due = (c: Company, when: string, auto = 1) => db.prepare("UPDATE workspaces SET next_payroll_at = ?, payday_day = ?, payroll_auto = ? WHERE id = ?").run(when, new Date(when).getUTCDate(), auto, c.id);
 
 test("out: a payday pays once: not in the past, not again while a round is still paying", async () => {
@@ -776,7 +778,7 @@ test("out: a prepared run skips people who have left, and can be closed", async 
   assert.equal((await call(c.owner, `${base}/${run.id}/close`, {})).status, 409, "everyone left in it is paid");
 
   // Nobody paid yet: the whole run goes. Not while a payment is under way.
-  const draft = await newRun(c, "Extra");
+  const draft = await newRun(c, "Extra", { kind: "bonus" });
   const item = `${base}/${draft.id}/items/${draft.items[0]!.id}`;
   assert.equal((await call(c.owner, `${item}/start`, {})).status, 200);
   assert.equal((await call(c.owner, `${base}/${draft.id}/close`, {})).status, 409);
@@ -850,4 +852,115 @@ test("out: a payment that went through counts even if a restart marked it failed
   assert.equal(status(0), "paid");
   assert.equal((await call(c.owner, `${two}/start`, {})).status, 200);
   assert.equal((await call(c.owner, `${two}/result`, { tx })).status, 409, "one transaction pays one payslip");
+});
+
+test("out: a month's pay reaches each person once, and a bonus run is the way to pay again", async () => {
+  const c = await company(2);
+  const [ana, ben] = c.staff as [Person, Person];
+  await onPayroll(c, ana);
+  const runs = `/workspaces/${c.id}/payroll/runs`;
+  const month = { periodLabel: "January 2027", period: "2027-01" };
+  assert.equal((await call(c.owner, runs, month)).status, 200);
+  const again = await call(c.owner, runs, { ...month, periodLabel: "Jan again" });
+  assert.equal(again.status, 409, "the month is what counts, not the name typed for it");
+  assert.match(again.json.error, /January 2027/);
+  // Someone who joins later still gets that month, alone.
+  await onPayroll(c, ben);
+  const late = await call(c.owner, runs, month);
+  assert.deepEqual(late.json.items.map((i: { recipient_address: string }) => i.recipient_address), [ben.kp.publicKey()]);
+  assert.equal((await call(c.owner, runs, { periodLabel: "Bonus", period: "2027-01", kind: "bonus" })).json.items.length, 2);
+  assert.equal((await call(c.owner, runs, { periodLabel: "February 2027", period: "2027-02" })).json.items.length, 2, "a bonus doesn't use up a month");
+  for (const bad of [{ periodLabel: "   " }, { periodLabel: "x", period: "2027-13" }, { periodLabel: "x", period: "2099-01" }]) assert.equal((await call(c.owner, runs, bad)).status, 400);
+});
+
+test("out: a payday names its month and leaves out whoever was paid for it already", async () => {
+  const c = await company(1);
+  await onPayroll(c, c.staff[0]!);
+  c.payroll.left = $("1000");
+  const when = new Date(Date.now() - 60_000).toISOString();
+  await newRun(c, "By hand", { period: when.slice(0, 7) });
+  due(c, when);
+  await payrollTick(db);
+  assert.equal(c.payroll.sent.length, 0);
+  db.prepare("UPDATE payroll_runs SET period = '2020-01' WHERE workspace_id = ?").run(c.id);
+  due(c, when);
+  await payrollTick(db);
+  assert.equal(c.payroll.sent.length, 1);
+  const label = new Date(when).toLocaleString("en", { month: "long", year: "numeric", timeZone: "UTC" });
+  assert.ok(db.prepare("SELECT 1 FROM payroll_runs WHERE workspace_id = ? AND period_label = ?").get(c.id, label));
+});
+
+test("out: people see a payslip once paying starts, not while the run is being prepared", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  await onPayroll(c, ana);
+  const run = await newRun(c);
+  const mine = async () => (await call(ana, `/workspaces/${c.id}/payroll/mine`)).json.length;
+  assert.equal(await mine(), 0);
+  await call(c.owner, `/workspaces/${c.id}/payroll/runs/${run.id}/items/${run.items[0]!.id}/start`, {});
+  assert.equal(await mine(), 1);
+});
+
+test("in: pay is monthly and within reason, and payday within a year", async () => {
+  const c = await company(1);
+  const add = (body: Record<string, unknown>) => call(c.owner, `/workspaces/${c.id}/employees`, { userId: c.staff[0]!.id, title: "Designer", salary: "100", payFrequency: "monthly", ...body });
+  for (const bad of [{ payFrequency: "weekly" }, { salary: "10000001" }, { title: "  " }]) assert.equal((await add(bad)).status, 400, JSON.stringify(bad));
+  assert.equal((await add({})).status, 200);
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/payroll/schedule`, { nextPayrollAt: "2199-01-01T09:00:00.000Z", auto: true }, "PUT")).status, 400);
+});
+
+test("out: a payment to someone else can't mark a payslip paid", async () => {
+  const c = await company(2);
+  const [ana, ben] = c.staff as [Person, Person];
+  await onPayroll(c, ana);
+  const run = await newRun(c);
+  const item = `/workspaces/${c.id}/payroll/runs/${run.id}/items/${run.items[0]!.id}`;
+  await call(c.owner, `${item}/start`, {});
+  const [wrong, right] = [randomBytes(32).toString("hex"), randomBytes(32).toString("hex")];
+  for (const [tx, who] of [[wrong, ben], [right, ana]] as const) {
+    treasury.add(tx);
+    paidTo.set(tx, who.kp.publicKey());
+  }
+  assert.notEqual((await call(c.owner, `${item}/result`, { tx: wrong })).status, 200);
+  assert.equal((await call(c.owner, `${item}/result`, { tx: right })).status, 200);
+});
+
+test("out: the payee is read from the transfer itself, and from nothing else", async () => {
+  const { transferPayee } = await import("./workspace-service.ts");
+  const { Address, Contract, xdr } = await import("@stellar/stellar-sdk");
+  const [from, to] = [Keypair.random().publicKey(), Keypair.random().publicKey()];
+  const callOf = (fn: string, args: string[]) =>
+    new Contract(contract()).call(fn, ...args.map((a) => new Address(a).toScVal())).body().invokeHostFunctionOp().hostFunction().invokeContract();
+  assert.equal(transferPayee(callOf("confidential_transfer", [from, to])), to);
+  assert.notEqual(transferPayee(callOf("withdraw", [from, to])), to);
+  assert.notEqual(transferPayee(callOf("confidential_transfer", [from])), from);
+});
+
+test("in: an owner's own claim waits for someone else, and a manager can pass it", async () => {
+  const c = await company(1);
+  const own = await claim(c, c.owner, "20.00");
+  assert.equal(own.json.status, "flagged");
+  assert.ok(failed(own, "second_person"));
+  assert.notEqual((await call(c.owner, at(c, own.json.id, "approve"), {})).status, 200);
+  assert.equal((await call(c.manager, at(c, own.json.id, "approve"), {})).status, 200);
+});
+
+test("in: a vendor typed over the receipt's is flagged, and a blank one refused", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  const changed = await claim(c, ana, "20.00", { vendor: "Somewhere Else Entirely" });
+  assert.equal(changed.json.status, "flagged");
+  assert.ok(failed(changed, "vendor_matches_receipt"));
+  assert.equal((await typed(c, ana, { vendor: "   ", amount: "5" })).status, 400);
+});
+
+test("in: small claims without receipts add up to a person's review", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  const seen: string[] = [];
+  for (let i = 0; i < 4; i++) seen.push((await typed(c, ana, { vendor: `Cafe ${i}`, amount: "30.00" })).json.status);
+  assert.equal(seen[0], "approved");
+  assert.ok(seen.includes("flagged"), seen.join());
+  const told = db.prepare("SELECT message FROM notifications WHERE workspace_id = ? AND user_id = ?").all(c.id, c.owner.id) as { message: string }[];
+  assert.ok(told.length > 0, "the owner hears about automatic approvals");
 });

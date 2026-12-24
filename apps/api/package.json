@@ -8,7 +8,7 @@
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "tsx --test src/api.test.ts src/agent-limits.test.ts src/extract.test.ts src/alerts.test.ts src/sealed.test.ts src/sip.test.ts"
+    "test": "tsx --test src/api.test.ts src/agent-limits.test.ts src/extract.test.ts src/alerts.test.ts src/sealed.test.ts src/sip.test.ts src/event-archive.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",

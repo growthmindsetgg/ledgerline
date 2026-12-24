@@ -31,10 +31,20 @@ export const noteSent = (db: DB, table: PaymentTable, id: string, by: Payer = "o
   if (r.changes === 0) throw new HTTPException(409, { message: "another payment of this is already under way. Nothing was sent." });
 };
 
-/** A payment the owner's browser reports: it must be on chain, from the owner, and not already count for something else. */
-export async function checkOwnerPayment(db: DB, wsId: string, hash: string, id: string): Promise<void> {
+/** Who an expense or payslip pays. */
+const payeeOf = (db: DB, table: PaymentTable, id: string) =>
+  (db
+    .prepare(
+      table === "payroll_items"
+        ? "SELECT recipient_address AS a FROM payroll_items WHERE id = ?"
+        : "SELECT u.stellar_address AS a FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.id = ?",
+    )
+    .get(id) as { a: string }).a;
+
+/** A payment the owner's browser reports: it must be on chain, from the owner to `payee`, and not already count for something else. */
+export async function checkOwnerPayment(db: DB, wsId: string, hash: string, table: PaymentTable, id: string): Promise<void> {
   const ws = getWorkspace(db, wsId);
-  await verify(hash, ownerAddress(db, ws), ws.token_contract);
+  await verify(hash, ownerAddress(db, ws), ws.token_contract, payeeOf(db, table, id));
   const other = db
     .prepare(
       `SELECT id FROM expenses WHERE workspace_id = ? AND tx_hash = ? AND id != ?
@@ -56,7 +66,7 @@ export async function landedAttempt(db: DB, wsId: string, table: PaymentTable, i
   if (f === "landed") {
     // The owner's browser reported this hash, so it is checked like any payment it reports.
     const ws = getWorkspace(db, wsId);
-    if (by === "owner") await verify(sent.hash, ownerAddress(db, ws), ws.token_contract);
+    if (by === "owner") await verify(sent.hash, ownerAddress(db, ws), ws.token_contract, payeeOf(db, table, id));
     return { hash: sent.hash, by };
   }
   if (f === "waiting") throw new HTTPException(409, { message: `the last payment attempt may still go through; try again in a few minutes (tx ${sent.hash})` });

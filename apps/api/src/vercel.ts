@@ -14,6 +14,7 @@ import { buildApp } from "./app.ts";
 import { anchorTick } from "./audit.ts";
 import { chainContext, useLeases } from "./chain.ts";
 import { leaseStore, openDb } from "./db.ts";
+import { archiveTick } from "./event-archive.ts";
 import { STALE_PAYMENT_MS, payrollTick, recoverInterruptedPayments, settleLostPayments } from "./routes/payroll.ts";
 import { sipTick } from "./sip.ts";
 
@@ -35,6 +36,8 @@ const app = buildApp(db, (app) => {
   });
   app.get("/api/cron/anchor", async (c) => {
     if (!fromCron(c.req.header("authorization"))) return c.json({ error: "cron only" }, 401);
+    // Saved first and on its own: a failed audit anchor must not cost a wallet its history.
+    await archiveTick(db).catch((e) => console.error("[archive]", (e as Error).message));
     await anchorTick(db);
     return c.json({ ok: true });
   });

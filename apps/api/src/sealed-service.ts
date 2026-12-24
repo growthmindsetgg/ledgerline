@@ -11,6 +11,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { HTTPException } from "hono/http-exception";
 import { Address, Operation, xdr } from "@stellar/stellar-sdk";
 import {
   SEALED_PAY_WASM_SHA256,
@@ -139,5 +140,5 @@ export async function createSealedAccount(db: DB, ws: WorkspaceRow, owner: strin
 export async function verifySealedAccount(ws: WorkspaceRow, account: SealedAccountRow, owner: string): Promise<void> {
   const ctx = await chainContext();
   await verifySealedContract(chainClient(ctx.d, ws.token_contract), account.contract, { owner, token: ws.token_contract });
-  if (!(await (await operatorFor(ws, account)).registered())) throw new Error("the SealedPay contract is not registered on the token yet");
+  if (!(await (await operatorFor(ws, account)).registered())) throw new HTTPException(409, { message: "the SealedPay contract is not registered on the token yet" });
 }

@@ -34,6 +34,13 @@ export async function body<T extends z.ZodTypeAny>(c: Context, schema: T): Promi
   return r.data;
 }
 
+/**
+ * SQL for a member's name as the owner accepted it (memberships.joined_name), falling back to the display
+ * name. People can change their display name whenever they sign in, so it must not be what a manager pays by.
+ */
+export const approvedName = (workspaceCol: string, user = "u") =>
+  `COALESCE((SELECT jn.joined_name FROM memberships jn WHERE jn.workspace_id = ${workspaceCol} AND jn.user_id = ${user}.id), ${user}.display_name)`;
+
 export function notify(db: DB, workspaceId: string, userIds: string[], kind: string, message: string, link?: string): void {
   const stmt = db.prepare(
     "INSERT INTO notifications (id, workspace_id, user_id, kind, message, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",

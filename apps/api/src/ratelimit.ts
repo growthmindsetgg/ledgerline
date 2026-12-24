@@ -31,6 +31,9 @@ const MIN = 60_000;
  *   does a few a minute; 30 per 10 minutes is ~180 an hour, and the AI spend cap bounds the cost on top.
  * - Workspace creation (per user and per IP): a draft funds a fresh account from Friendbot. The
  *   quick demo makes 1 draft and 1 workspace per run.
+ * - Auditor-key registration (per IP): needs no sign-in and costs a transaction. The /proof self-test and
+ *   the quick demo make 1 each, so it gets the faucet's allowance.
+ * - Saved events (per IP): a wallet asks only when its history is over a week old, one call per 1,000 events.
  */
 export const LIMITS = {
   challenge: { scope: "auth.challenge", limit: 60, windowMs: 10 * MIN },
@@ -39,6 +42,8 @@ export const LIMITS = {
   submit: { scope: "expenses.submit", limit: 30, windowMs: 10 * MIN },
   draftUser: { scope: "workspaces.draft.user", limit: 10, windowMs: 60 * MIN },
   draftIp: { scope: "workspaces.draft.ip", limit: 30, windowMs: 60 * MIN },
+  auditorKey: { scope: "chain.auditorKey", limit: 30, windowMs: 60 * MIN },
+  events: { scope: "chain.events", limit: 300, windowMs: 10 * MIN },
   createUser: { scope: "workspaces.create.user", limit: 10, windowMs: 60 * MIN },
 } as const satisfies Record<string, Limit>;
 

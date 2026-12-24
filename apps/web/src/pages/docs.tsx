@@ -1,8 +1,9 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { DOCS, Ext, REPO } from "../components/landing/evidence";
 import { HeroLedger } from "../components/landing/hero-ledger";
 import { Site } from "../components/landing/site";
+import { usePageTitle } from "../components/ui";
 
 /**
  * /docs: how the whole app works, in two reading levels. "Simply" is for anyone;
@@ -50,12 +51,7 @@ export function Docs({ inApp = false }: { inApp?: boolean }) {
     next.set("view", l === "tech" ? "technical" : "simple");
     setParams(next, { replace: true, preventScrollReset: true });
   };
-  useEffect(() => {
-    document.title = "How Ledgerline works · Docs";
-    return () => {
-      document.title = "Ledgerline";
-    };
-  }, []);
+  usePageTitle("How Ledgerline works");
 
   const body = (
     <LevelCtx.Provider value={level}>

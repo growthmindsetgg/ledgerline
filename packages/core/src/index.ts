@@ -7,6 +7,7 @@
 export * from "stellar-confidential-token-sdk";
 export * from "./network.ts";
 export * from "./amounts.ts";
+export * from "./archive.ts";
 export * from "./audit-chain.ts";
 export * from "./deployments.ts";
 export * from "./tx.ts";

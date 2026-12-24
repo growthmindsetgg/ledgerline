@@ -1,4 +1,6 @@
 /** Tiny fetch wrapper for the Ledgerline API: JSON in/out, session header, readable errors. */
+import { archiveOverHttp, type ArchivePage } from "@ledgerline/core";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -43,5 +45,8 @@ function plainStatus(res: Response): string {
   if (res.status >= 500) return "The Ledgerline server didn't answer. Wait a moment and try again.";
   return `${res.status} ${res.statusText}`.trim();
 }
+
+/** Payment history older than the public network keeps, from the server's copy of each company token's events. */
+export const eventArchive = archiveOverHttp((path) => api<ArchivePage>(path));
 
 export const getSessionToken = () => sessionToken;

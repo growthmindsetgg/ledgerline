@@ -10,6 +10,7 @@
  *
  * Every approval is an audit event carrying the address, so it is in the hash chain and the on-chain anchor.
  */
+import { HTTPException } from "hono/http-exception";
 import { appendAudit } from "./audit.ts";
 import { now, type DB } from "./db.ts";
 
@@ -68,11 +69,11 @@ export function payeeFor(db: DB, wsId: string, expenseId: string, userId: string
     const u = db
       .prepare("SELECT u.stellar_address, m.onchain_status FROM users u JOIN memberships m ON m.user_id = u.id AND m.workspace_id = ? WHERE u.id = ?")
       .get(wsId, userId) as { stellar_address: string; onchain_status: string } | undefined;
-    if (!u || !["allowlisted", "registered"].includes(u.onchain_status)) throw new Error("the claimant's wallet is not set up, so there is no payout address");
+    if (!u || !["allowlisted", "registered"].includes(u.onchain_status)) throw new HTTPException(409, { message: "the claimant's wallet is not set up, so there is no payout address" });
     pinPayee(db, expenseId, u.stellar_address);
     pinned = u.stellar_address;
   }
   const approved = approvedAddress(db, wsId, userId);
-  if (approved && approved !== pinned) throw new Error("the payout address does not match the wallet the owner approved");
+  if (approved && approved !== pinned) throw new HTTPException(409, { message: "the payout address does not match the wallet the owner approved" });
   return pinned;
 }

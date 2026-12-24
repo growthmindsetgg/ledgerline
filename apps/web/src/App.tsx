@@ -8,7 +8,7 @@ import { GuidedContext } from "./components/guide-mode";
 import { Icon } from "./components/icons";
 import { ThemeToggle } from "./components/theme-toggle";
 import { WelcomeTour, openTour } from "./components/welcome-tour";
-import { Button, Info, Notice, Skeleton, buttonCls, fmtDateTime, humanError, sentence, useAction, useToast } from "./components/ui";
+import { Button, Info, Notice, PageHeader, Skeleton, buttonCls, fmtDateTime, humanError, sentence, useAction, useToast } from "./components/ui";
 import { api } from "./lib/api";
 import { onLive, sameData } from "./lib/live";
 import { endSession, listIdentities, loadIntent, saveIntent, type Identity } from "./lib/identity";
@@ -105,7 +105,9 @@ export function App() {
           <Route path="/docs" element={<Docs />} />
           <Route path="/admin" element={<Navigate to="/demo" replace />} />
           <Route path="/join" element={<Navigate to="/start?as=employee" replace />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          {/* A link into the app opens sign-in; an address that was never a page says so. */}
+          {APP_PATHS.map((p) => <Route key={p} path={p} element={<Navigate to="/" replace />} />)}
+          <Route path="*" element={<div className="mx-auto max-w-5xl px-6 py-10"><NotFound /></div>} />
         </>
       ) : (
         <>
@@ -139,8 +141,19 @@ function WorkspaceRoutes() {
       <Route path="/admin" element={<RoleRoute path="/admin"><Admin /></RoleRoute>} />
       <Route path="/docs" element={<Docs inApp />} />
       <Route path="/new" element={<CreateWorkspace />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<NotFound />} />
     </Routes>
+  );
+}
+
+const APP_PATHS = ["/setup", "/treasury", "/payroll", "/expenses", "/company", "/people", "/wallet", "/invest", "/reports", "/audit", "/new"];
+
+function NotFound() {
+  return (
+    <div>
+      <PageHeader title="Page not found" lede="There's nothing at this address. The link may be old or mistyped." />
+      <Link to="/" className={buttonCls("primary")}>Go to the start page</Link>
+    </div>
   );
 }
 
@@ -997,20 +1010,6 @@ function AccountMenu({
           >
             Add or switch person…
           </button>
-          {workspace && (
-            <button
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              className={`${menuItemCls} px-2.5 text-ink-soft hover:text-ink focus-visible:text-ink`}
-              onClick={() => {
-                setOpen(false);
-                openTour();
-              }}
-            >
-              Take the welcome tour
-            </button>
-          )}
           <button
             type="button"
             role="menuitem"

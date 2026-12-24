@@ -14,6 +14,7 @@ import {
   PageHeader,
   PanelTitle,
   Person,
+  Select,
   Sheet,
   Skeleton,
   SkeletonRows,
@@ -31,6 +32,7 @@ import {
   th,
   txHashIn,
   useAction,
+  useConfirm,
   useLoad,
   useToast,
 } from "../components/ui";
@@ -41,6 +43,7 @@ import { PROOF_WHY } from "../lib/proof-text";
 
 interface Item {
   id: string;
+  employee_id: string;
   recipient_address: string;
   amount: string;
   status: string;
@@ -50,7 +53,7 @@ interface Item {
   /** When the item was last claimed for payment; tells a fresh operator attempt from an old failure. */
   paying_since?: string | null;
 }
-interface Run { id: string; period_label: string; status: string; method: string | null; created_at: string; completed_at?: string | null; items: Item[]; total: string }
+interface Run { id: string; period_label: string; period?: string | null; kind?: string | null; status: string; method: string | null; created_at: string; completed_at?: string | null; items: Item[]; total: string }
 interface Member { user_id: string; display_name: string; role: string; status: string; onchain_status: string }
 interface Employee { id: string; user_id: string; salary: string; active: number }
 
@@ -58,17 +61,14 @@ const LEDGERS_PER_DAY = 17_280; // ~5 s per ledger
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
 const sumOf = (items: Item[]) => items.reduce((a, i) => a + BigInt(i.amount), 0n);
-const sameLabel = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const monthLabel = (d: Date) => d.toLocaleString("en", { month: "long", year: "numeric" });
-
-/** The first month from this one on that has no run yet, so the default never repeats a paid period. */
-function nextFreePeriod(runs: Run[], now = new Date()): string {
-  for (let i = 0; i < 36; i++) {
-    const label = monthLabel(new Date(now.getFullYear(), now.getMonth() + i, 1));
-    if (!runs.some((r) => sameLabel(r.period_label, label))) return label;
-  }
-  return monthLabel(now);
-}
+/** "2027-01" → "January 2027". */
+const monthLabel = (month: string) => new Date(`${month}-01T00:00:00Z`).toLocaleString("en", { month: "long", year: "numeric", timeZone: "UTC" });
+const monthFrom = (n: number, now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + n, 1)).toISOString().slice(0, 7);
+/** The month a run pays, and whether it is that month's pay, read the way the server reads them. */
+const monthOf = (r: Run) => r.period ?? r.created_at.slice(0, 7);
+const isRegular = (r: Run) => (r.kind ?? "regular") === "regular";
+/** Everyone who has a payslip in that month's regular pay already. */
+const paidIn = (runs: Run[], month: string) => new Set(runs.filter((r) => isRegular(r) && monthOf(r) === month).flatMap((r) => r.items.map((i) => i.employee_id)));
 
 /*
  * Paid on chain, not yet recorded: the tx hash is kept per run and item until the server has checked it,
@@ -104,15 +104,15 @@ const unpaidOf = (r: Run) => r.items.filter((i) => (i.status === "pending" || i.
 const failedOnChain = (e: unknown) => e instanceof ApiError && /transaction failed on chain/i.test(e.message);
 
 /** Who a new run would pay, mirroring the server: on payroll, an active member, wallet registered. */
-type Exclusion = "Wallet not set up" | "No pay set" | "Off payroll";
-interface Team { included: { id: string; name: string; amount: string }[]; excluded: { id: string; name: string; reason: Exclusion }[] }
+type Exclusion = "Wallet not set up" | "No pay set" | "Off payroll" | "Already has a payslip";
+interface Team { included: { id: string; employeeId: string; name: string; amount: string }[]; excluded: { id: string; name: string; reason: Exclusion }[] }
 function teamFor(members: Member[], employees: Employee[]): Team {
   const team: Team = { included: [], excluded: [] };
   for (const m of members) {
     if (m.status !== "active") continue;
     const e = employees.find((x) => x.user_id === m.user_id);
     if (e?.active && m.onchain_status === "registered") {
-      team.included.push({ id: m.user_id, name: m.display_name, amount: e.salary });
+      team.included.push({ id: m.user_id, employeeId: e.id, name: m.display_name, amount: e.salary });
       continue;
     }
     if (!e && (m.role === "owner" || m.role === "auditor")) continue; // not expected on payroll, so not missing from it
@@ -196,7 +196,7 @@ export function Payroll() {
   const runNeedsPaying = list.some((r) => unpaidOf(r).length > 0);
   // A run still being prepared or paid blocks a new one: finishing it is the next step.
   const moving = list.find((r) => r.status === "draft" || r.status === "in_progress");
-  const thisMonthPaid = list.some((r) => sameLabel(r.period_label, monthLabel(new Date())) && r.status === "completed");
+  const thisMonthPaid = list.some((r) => isRegular(r) && monthOf(r) === monthFrom(0) && r.status === "completed");
   const prepareIsPrimary = runs !== undefined && !nobodyToPay && !runNeedsPaying && !moving && !thisMonthPaid;
   const closeSheet = () => setSheet(null);
   // The newest run and anything unfinished stay open; older completed runs collapse to one line each.
@@ -468,46 +468,58 @@ function PrepareForm({
   onDone: (run: Run) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [period, setPeriod] = useState(() => nextFreePeriod(runs));
-  // The explicit "second run" confirmation belongs to the label it was given for.
-  const [secondFor, setSecondFor] = useState<string | null>(null);
-  const label = period.trim();
-  const clash = label ? runs.find((r) => sameLabel(r.period_label, label)) : undefined;
-  const secondConfirmed = !!clash && secondFor !== null && sameLabel(secondFor, label);
-  const nobody = !!team && team.included.length === 0;
+  // Last month to five ahead, starting on the first one from now on that has no run yet.
+  const months = Array.from({ length: 7 }, (_, i) => monthFrom(i - 1));
+  const [month, setMonth] = useState(() => months.slice(1).find((m) => !runs.some((r) => isRegular(r) && monthOf(r) === m)) ?? months[1]!);
+  const [bonus, setBonus] = useState(false);
+  const [bonusName, setBonusName] = useState("");
+  const label = bonus ? bonusName.trim() || `${monthLabel(month)} bonus` : monthLabel(month);
+  // A regular run holds each person once a month; the server leaves out the same people.
+  const already = bonus ? new Set<string>() : paidIn(runs, month);
+  const included = team?.included.filter((p) => !already.has(p.employeeId)) ?? [];
+  const excluded = [
+    ...(team?.included.filter((p) => already.has(p.employeeId)).map((p) => ({ id: p.id, name: p.name, reason: "Already has a payslip" as Exclusion })) ?? []),
+    ...(team?.excluded ?? []),
+  ];
+  const noTeam = !!team && team.included.length === 0;
+  const allPaid = !!team && !noTeam && included.length === 0;
   const create = useAction(async () => {
-    const run = await api<Run>(`/api/workspaces/${ws}/payroll/runs`, { body: { periodLabel: label } });
+    const run = await api<Run>(`/api/workspaces/${ws}/payroll/runs`, { body: { periodLabel: label, period: month, kind: bonus ? "bonus" : "regular" } });
     await onDone(run);
   });
-  const total = team?.included.reduce((a, p) => a + BigInt(p.amount), 0n) ?? 0n;
+  const total = included.reduce((a, p) => a + BigInt(p.amount), 0n);
   return (
     <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void create.run(); }}>
-      <Field label="Pay period">
-        <Input value={period} onChange={(e) => setPeriod(e.target.value)} autoFocus />
+      <Field label="Month">
+        <Select value={month} onChange={(e) => setMonth(e.target.value)} autoFocus>
+          {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
+        </Select>
       </Field>
-      {clash && (
-        <div className="space-y-3">
-          <Notice tone="error">
-            <span className="font-medium">{clash.period_label} already has a pay run</span> ({runStatusText(clash).toLowerCase()}). Preparing another pays everyone in it again.
-          </Notice>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" checked={secondConfirmed} onChange={(e) => setSecondFor(e.target.checked ? label : null)} className="mt-0.5 size-4" />
-            This is a second run for {clash.period_label}
-          </label>
-        </div>
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" checked={bonus} onChange={(e) => setBonus(e.target.checked)} className="mt-0.5 size-4" />
+        This is an extra run, on top of the month's pay
+      </label>
+      {bonus && (
+        <>
+          <Field label="Name on the payslip" optional>
+            <Input value={bonusName} onChange={(e) => setBonusName(e.target.value)} placeholder={`${monthLabel(month)} bonus`} maxLength={40} />
+          </Field>
+          <Notice tone="error">Everyone listed gets a full month's pay again, even if {monthLabel(month)} is already paid.</Notice>
+        </>
       )}
+      {allPaid && <Notice tone="info">Everyone already has a payslip for {monthLabel(month)}. Choose another month, or make this an extra run.</Notice>}
       <div>
         {teamError ? (
           <LoadError what="who is on payroll" error={teamError} onRetry={onRetryTeam} />
         ) : !team ? (
           <SkeletonRows rows={2} label="Loading who is on payroll" />
-        ) : nobody ? (
+        ) : noTeam ? (
           <Empty action={<Link to="/people" className={buttonCls("quiet", "sm")}>Open Team</Link>}>No one can be paid yet. Set pay on Team for someone whose wallet is set up.</Empty>
         ) : (
           <>
-            <h3 className="text-[13px] font-medium text-ink-soft">Included ({team.included.length})</h3>
+            <h3 className="text-[13px] font-medium text-ink-soft">Included ({included.length})</h3>
             <ul className="m-0 mt-1 list-none divide-y divide-rule p-0 text-sm">
-              {team.included.map((p) => (
+              {included.map((p) => (
                 <li key={p.id} className="flex min-h-10 items-center justify-between gap-4">
                   <span className="min-w-0 truncate">{p.name}</span>
                   <span className="font-medium tabular-nums"><Amount units={p.amount} /></span>
@@ -518,11 +530,11 @@ function PrepareForm({
                 <span className="tabular-nums"><span className="font-medium text-ink"><Amount units={total} /></span> tUSDC</span>
               </li>
             </ul>
-            {team.excluded.length > 0 && (
+            {excluded.length > 0 && (
               <>
-                <h3 className="mt-5 text-[13px] font-medium text-ink-soft">Not included ({team.excluded.length})</h3>
+                <h3 className="mt-5 text-[13px] font-medium text-ink-soft">Not included ({excluded.length})</h3>
                 <ul className="m-0 mt-1 list-none divide-y divide-rule p-0 text-sm">
-                  {team.excluded.map((p) => (
+                  {excluded.map((p) => (
                     <li key={p.id} className="flex min-h-10 items-center justify-between gap-4">
                       <span className="min-w-0 truncate text-ink-soft">{p.name}</span>
                       <span className="text-xs text-ink-faint">{p.reason}</span>
@@ -537,7 +549,7 @@ function PrepareForm({
       {create.error && <Notice tone="error">{create.error}</Notice>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="quiet" onClick={onCancel} disabled={create.busy}>Cancel</Button>
-        <Button type="submit" busy={create.busy} disabled={!label || (!!clash && !secondConfirmed) || nobody}>Prepare pay run</Button>
+        <Button type="submit" busy={create.busy} disabled={!team || included.length === 0}>Prepare pay run</Button>
       </div>
     </form>
   );
@@ -779,6 +791,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
 
   // Nothing is sent for what is left. A run nobody was paid from disappears.
   const someonePaid = run.items.some((i) => i.status === "paid");
+  const [ask, dialog] = useConfirm();
   const closeRun = useAction(async () => {
     await api(`${base}/close`, { method: "POST" });
     await reload();
@@ -812,7 +825,12 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
             busy={closeRun.busy}
             disabled={busy}
             onClick={() => {
-              if (confirm(someonePaid ? `Close ${run.period_label} without paying ${people(unpaid.length)}?` : `Discard ${run.period_label}? Nobody in it has been paid.`)) void closeRun.run();
+              ask({
+                title: someonePaid ? `Close ${run.period_label}?` : `Discard ${run.period_label}?`,
+                body: someonePaid ? `${people(unpaid.length)} in it won't be paid.` : "Nobody in it has been paid.",
+                yes: someonePaid ? "Close without paying" : "Discard",
+                onYes: () => void closeRun.run(),
+              });
             }}
           >
             {someonePaid ? "Close without paying" : "Discard"}
@@ -832,6 +850,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
         </p>
       )}
       {error && <div className="mt-3"><Notice tone="error">{error}</Notice></div>}
+      {dialog}
       <ReviewPay
         method={review}
         period={run.period_label}

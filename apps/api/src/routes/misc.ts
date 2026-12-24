@@ -10,7 +10,7 @@ import { anchorWorkspace, appendAudit, listAudit, verifyAudit } from "../audit.t
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { decAmount, encAmount } from "../crypto.ts";
 import { now, type DB } from "../db.ts";
-import { body, newId } from "../util.ts";
+import { approvedName, body, newId } from "../util.ts";
 
 export const miscRoutes = new Hono<AppEnv>();
 
@@ -20,14 +20,14 @@ miscRoutes.get("/workspaces/:ws/subscriptions", requireUser, requireMember("owne
   const rows = c
     .get("db")
     .prepare(
-      "SELECT s.*, u.display_name AS owner_name FROM subscriptions s LEFT JOIN users u ON u.id = s.owner_user_id WHERE s.workspace_id = ? ORDER BY s.status, s.next_renewal",
+      `SELECT s.*, ${approvedName("s.workspace_id")} AS owner_name FROM subscriptions s LEFT JOIN users u ON u.id = s.owner_user_id WHERE s.workspace_id = ? ORDER BY s.status, s.next_renewal`,
     )
     .all(c.req.param("ws")) as ({ amount_enc: string } & Record<string, unknown>)[];
   return c.json(rows.map(({ amount_enc, ...r }) => ({ ...r, amount: decAmount(amount_enc).toString() })));
 });
 
 const subSchema = z.object({
-  vendor: z.string().min(1).max(60),
+  vendor: z.string().trim().min(1, "enter the vendor").max(60),
   amount: z.string().regex(/^\d+(\.\d{1,2})?$/),
   cycle: z.enum(["monthly", "yearly"]),
   nextRenewal: z.string().refine(isCalendarDate, "that date doesn't exist"),
@@ -66,13 +66,13 @@ interface LedgerLine {
 function ledger(db: DB, wsId: string): LedgerLine[] {
   const pay = db
     .prepare(
-      `SELECT r.created_at AS date, u.display_name AS party, pi.amount_enc, pi.status, pi.tx_hash, r.period_label FROM payroll_items pi
+      `SELECT r.created_at AS date, ${approvedName("r.workspace_id")} AS party, pi.amount_enc, pi.status, pi.tx_hash, r.period_label FROM payroll_items pi
        JOIN payroll_runs r ON r.id = pi.run_id JOIN employees e ON e.id = pi.employee_id JOIN users u ON u.id = e.user_id WHERE r.workspace_id = ?`,
     )
     .all(wsId) as { date: string; party: string; amount_enc: string; status: string; tx_hash: string | null; period_label: string }[];
   const exp = db
     .prepare(
-      "SELECT e.expense_date AS date, u.display_name AS party, e.category, e.amount_enc, e.status, e.tx_hash FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.workspace_id = ?",
+      `SELECT e.expense_date AS date, ${approvedName("e.workspace_id")} AS party, e.category, e.amount_enc, e.status, e.tx_hash FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.workspace_id = ?`,
     )
     .all(wsId) as { date: string; party: string; category: string; amount_enc: string; status: string; tx_hash: string | null }[];
   const subs = db.prepare("SELECT vendor, amount_enc, cycle, next_renewal, status FROM subscriptions WHERE workspace_id = ?").all(wsId) as {
@@ -124,10 +124,18 @@ miscRoutes.get("/workspaces/:ws/reports/summary", requireUser, requireMember("ow
   });
 });
 
+/**
+ * One CSV cell. Names and vendors are typed by people, and a spreadsheet runs a cell starting with = + - @
+ * as a formula when the file is opened, so those get a leading apostrophe (shown as plain text). Numbers don't.
+ */
+export function csvCell(s: string): string {
+  const safe = /^\s*[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s) ? `'${s}` : s;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
 miscRoutes.get("/workspaces/:ws/reports/ledger.csv", requireUser, requireMember("owner", "manager", "auditor"), (c) => {
-  const esc = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
   const rows = ledger(c.get("db"), c.req.param("ws")).map((l) =>
-    [l.date, l.kind, l.party, l.category, formatAmount(l.amount).replace(/,/g, ""), l.status, l.tx ?? ""].map(esc).join(","),
+    [l.date, l.kind, l.party, l.category, formatAmount(l.amount).replace(/,/g, ""), l.status, l.tx ?? ""].map(csvCell).join(","),
   );
   appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "report.exported", "ledger.csv", { rows: rows.length });
   c.header("content-type", "text/csv; charset=utf-8");
@@ -153,8 +161,7 @@ miscRoutes.post("/workspaces/:ws/audit/anchor", requireUser, requireMember("owne
 
 /**
  * Modules beside payroll and expenses, listed so the UI can show them honestly. The SIP runs on
- * testnet (test assets, simulated prices); the others are designed, not integrated: no partner
- * protocol is called for them.
+ * testnet (test assets, simulated prices), and so does lending; yield is designed, not integrated.
  */
 miscRoutes.get("/modules", (c) =>
   c.json([
@@ -168,10 +175,10 @@ miscRoutes.get("/modules", (c) =>
     },
     {
       key: "lending",
-      name: "Treasury credit line",
-      status: "stub",
-      interface: "quote(collateral, amount) -> terms; draw(termsId) -> tx; repay(amount) -> tx",
-      note: "A Soroban lending market (for example Blend) could back this; not integrated or tested.",
+      name: "Lend and borrow against test assets",
+      status: "testnet",
+      interface: "Lending contract (contracts/lend): supply | withdraw | borrow | repay, signed by the person; anyone may liquidate a loan past its limit.",
+      note: "Ledgerline's own contract, tested on Stellar testnet with test assets and simulated prices. It has no reserve fund and no pause, has not been audited, and stays off on a server until its deployment file is set up.",
     },
     {
       key: "yield",

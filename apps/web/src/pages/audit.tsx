@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { auditWorkspace, formatAmount, type AuditedEntry } from "@ledgerline/core";
+import { TESTNET, auditWorkspace, formatAmount, type AuditedEntry } from "@ledgerline/core";
 import {
   Amount,
   Button,
@@ -27,7 +27,7 @@ import {
   useLoad,
   useToast,
 } from "../components/ui";
-import { api } from "../lib/api";
+import { api, eventArchive } from "../lib/api";
 import { loadAuditorSecret } from "../lib/identity";
 import { can, useSession } from "../lib/session";
 
@@ -92,7 +92,7 @@ export function Audit() {
   const secret = identity && ws ? loadAuditorSecret(identity.publicKey, ws) : null;
   const decrypt = useAction(async () => {
     if (!workspace || !secret) return;
-    const entries = await auditWorkspace(workspace.deployments, workspace.contracts.token, BigInt(`0x${secret}`), workspace.fromLedger);
+    const entries = await auditWorkspace(workspace.deployments, workspace.contracts.token, BigInt(`0x${secret}`), workspace.fromLedger, TESTNET, eventArchive);
     setChain(entries);
     setRunNo((n) => n + 1);
     const v = entries.map((e) => verdictOf(e, appTx));
@@ -100,7 +100,7 @@ export function Audit() {
     const attention = v.filter((x) => x === "differs" || x === "unbooked").length;
     toast(
       entries.length === 0
-        ? { tone: "info", text: "No payments in the last 7 days." }
+        ? { tone: "info", text: "No payments yet." }
         : !appTx
           ? { tone: "info", text: `Opened ${entries.length} ${entries.length === 1 ? "payment" : "payments"}. Your records didn't load, so they aren't compared yet.` }
           : {
@@ -149,23 +149,26 @@ export function Audit() {
             <PanelTitle
               id="onchain-title"
               title="Payments"
-              help="The auditor key opens each private amount and checks it against your records. Covers about the last 7 days."
+              help="The auditor key opens each private amount and checks it against your records."
             />
             <div className="mt-2">
+              {results !== null && eventArchive.missingBefore !== null && (
+                <div className="mb-3"><Notice>Some of this company's first payments are missing here: the network had already dropped them when Ledgerline started keeping copies.</Notice></div>
+              )}
               {!secret ? (
                 <Notice>This browser doesn't have the auditor key, so it can't show private amounts. The key comes with the auditor's invite link.</Notice>
               ) : decrypt.busy ? (
                 <div aria-live="polite">
                   <p role="status" className="flex flex-wrap items-center gap-2 border-t border-rule py-3 text-sm text-ink-soft">
                     <Sealed label="decrypting…" />
-                    Reading the last 7 days of payments…
+                    Reading the payments…
                   </p>
                   <SkeletonRows rows={3} label="Decrypting payments" />
                 </div>
               ) : results === null ? (
                 <p className="border-y border-rule py-4 text-sm text-ink-soft">Choose Decrypt with auditor key to see recent payments and check them against your records.</p>
               ) : results.length === 0 ? (
-                <Empty>No payments in the last 7 days.</Empty>
+                <Empty>{eventArchive.missingBefore ? "No payments found in the history Ledgerline has saved." : "No payments yet."}</Empty>
               ) : (
                 <div className={tableWrap}>
                   <table className={tableCls}>

@@ -13,7 +13,8 @@ import {
   auditWithdraw,
   deployAllowlistAndToken,
   disallowUser,
-  fetchEvents,
+  hybridFetchEvents,
+  type IndexerClient,
   isAllowed,
   pointToBytes,
   randomScalar,
@@ -150,9 +151,11 @@ export async function auditWorkspace(
   auditorSecret: bigint,
   fromLedger: number,
   net: NetworkConfig = TESTNET,
+  /** Events older than the RPC keeps; without it the view covers about the last 7 days. */
+  archive?: IndexerClient,
 ): Promise<AuditedEntry[]> {
   const client = chainClient(d, token, net);
-  const { events } = await fetchEvents(client, { startLedger: fromLedger });
+  const { events } = await hybridFetchEvents(client, archive, { fromLedger });
   const out: AuditedEntry[] = [];
   for (const ev of events as any[]) {
     const base = { ledger: Number(ev.ledger ?? 0), txHash: String(ev.txHash ?? "") };

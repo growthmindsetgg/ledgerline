@@ -54,6 +54,8 @@ interface Expense {
   payee_address?: string | null;
   /** Set on claims paid through the SealedPay contract: 'offered' until the claimant signs it, then 'filed'. */
   sealed_status?: "offered" | "filed" | null;
+  /** Set while the receipt's amount is in another currency; the approver enters it in USD. */
+  foreign_currency?: string | null;
 }
 interface Extraction { vendor: string | null; amount: string | null; date: string | null; category: string; description: string | null; confidence: number; source: string; textFrom?: string | null; model?: string; notes?: string }
 interface Policy { category: string; perClaimMax: string; monthlyMax: string; receiptRequiredOver: string; autoApproveUnder: string }
@@ -78,6 +80,7 @@ function unitsOf(text: string): bigint | null {
 const fmt = (units: string | bigint) => formatAmount(BigInt(units));
 
 /** An approved claim whose payment is still being made (by the operator, right after approval). */
+const money = (e: Expense) => `${fmt(e.amount)} ${e.foreign_currency ?? "tUSDC"}`;
 const inFlight = (e: Expense) => e.status === "paying" || (e.status === "approved" && !e.payment_error);
 
 /** Approved, but the payment didn't happen: someone still has to pay it, so it stays with the claims to review. */
@@ -127,6 +130,7 @@ export function Expenses() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [keptIds, setKeptIds] = useState<string[]>([]);
   const [rejecting, setRejecting] = useState<Expense | null>(null);
+  const [confirming, setConfirming] = useState<Expense | null>(null);
   const [approving, setApproving] = useState<Expense | null>(null);
   const ws = workspace?.id;
   const { data: items, error, reload } = useLoad(() => (ws ? api<Expense[]>(`/api/workspaces/${ws}/expenses`) : Promise.resolve([] as Expense[])), [ws]);
@@ -244,12 +248,8 @@ export function Expenses() {
                         keep(e.id);
                         setOpenId((id) => (id === e.id ? null : e.id));
                       }}
-                      onApproved={() => {
-                        keep(e.id);
-                        setOpenId(e.id);
-                      }}
                       onReject={() => setRejecting(e)}
-                      onApproveSealed={() => setApproving(e)}
+                      onApprove={() => (e.sealed_status ? setApproving(e) : setConfirming(e))}
                       onDone={load}
                       unrecorded={unrecorded[e.id] ?? null}
                       onUnrecorded={(tx) => setUnrecorded(e.id, tx)}
@@ -266,6 +266,15 @@ export function Expenses() {
 
       {canClaim && <SubmitExpense open={claimOpen} onClose={() => setClaimOpen(false)} onSubmitted={() => setClaimOpen(false)} onDone={load} />}
       <RejectSheet e={rejecting} onClose={() => setRejecting(null)} onDone={load} />
+      <ApproveSheet
+        e={confirming}
+        onClose={() => setConfirming(null)}
+        onApproved={(x) => {
+          keep(x.id);
+          setOpenId(x.id);
+        }}
+        onDone={load}
+      />
       <ApproveSealedSheet
         e={approving}
         onClose={() => setApproving(null)}
@@ -519,9 +528,8 @@ function ExpenseRow({
   showEmployee,
   open,
   onToggle,
-  onApproved,
   onReject,
-  onApproveSealed,
+  onApprove,
   onDone,
   unrecorded,
   onUnrecorded,
@@ -531,9 +539,9 @@ function ExpenseRow({
   showEmployee: boolean;
   open: boolean;
   onToggle: () => void;
-  onApproved: () => void;
   onReject: () => void;
-  onApproveSealed: () => void;
+  /** Opens the confirmation: nothing is approved from the list in one click. */
+  onApprove: () => void;
   onDone: () => Promise<void>;
   unrecorded: Unrecorded | null;
   onUnrecorded: (u: Unrecorded | null) => void;
@@ -550,14 +558,6 @@ function ExpenseRow({
     if (!wallet) throw new Error("Unlock your wallet first.");
     const tx = await signClaim(wallet, workspace!, e.id, BigInt(e.amount));
     toast({ text: `Signed ${e.vendor}, ${amount} tUSDC, and sent it for review.`, tx });
-    await onDone();
-  });
-  const approve = useAction(async () => {
-    // A sealed claim is signed only from the confirmation sheet, after the approver has seen the full payee address.
-    if (sealed) return onApproveSealed();
-    await api(`${base}/approve`, { body: {} });
-    toast({ tone: "info", text: `Approved ${e.vendor}, ${amount} tUSDC. It's being paid now.` });
-    onApproved();
     await onDone();
   });
   const retry = useAction(async () => {
@@ -618,7 +618,7 @@ function ExpenseRow({
     onUnrecorded({ tx, confirmed: true });
     await record.run(tx);
   });
-  const err = sign.error ?? approve.error ?? retry.error ?? payDirect.error ?? record.error;
+  const err = sign.error ?? retry.error ?? payDirect.error ?? record.error;
   const receipt = e.file_name === "pasted-text.txt" ? "Receipt pasted as text." : e.file_name ? `Receipt: ${e.file_name}.` : "No receipt attached.";
   const detailsId = `claim-${e.id}`;
   const unrecordedTx = unrecorded?.tx ?? null;
@@ -666,7 +666,7 @@ function ExpenseRow({
                     Rejected{e.decided_by_name ? ` by ${e.decided_by_name}` : ""}: {reason}
                   </span>
                 ) : open ? null : (
-                  <span className="mt-0.5 line-clamp-2 max-w-[34rem] text-xs leading-snug text-ink-soft" title={reason}>{reason}</span>
+                  <span className="mt-0.5 block max-w-[34rem] text-xs leading-snug text-ink-soft">{reason}</span>
                 ))}
             </span>
           </span>
@@ -674,16 +674,14 @@ function ExpenseRow({
         <td className={`${td} hidden whitespace-nowrap text-ink-soft tabular-nums sm:table-cell`}>{fmtDate(e.expense_date)}</td>
         <td className={`${td} hidden text-ink-soft capitalize md:table-cell`}>{e.category}</td>
         <td className={`${td} text-right`}>
-          <div className="font-medium tabular-nums"><Amount units={e.amount} /></div>
+          <div className="font-medium tabular-nums"><Amount units={e.amount} />{e.foreign_currency && ` ${e.foreign_currency}`}</div>
           <div className="mt-1 sm:hidden">{status}</div>
         </td>
         <td className={`${td} hidden sm:table-cell`}>
           <span className="flex flex-wrap items-center gap-2">
             {status}
             {reviewer && e.status === "flagged" && !open && !unsigned && (
-              <Button size="sm" variant="quiet" busy={approve.busy} onClick={(ev) => { ev.stopPropagation(); void approve.run(); }}>
-                Approve and pay
-              </Button>
+              <Button size="sm" variant="quiet" onClick={(ev) => { ev.stopPropagation(); onApprove(); }}>Review</Button>
             )}
           </span>
         </td>
@@ -778,12 +776,13 @@ function ExpenseRow({
                 )}
                 {reviewer && e.status === "flagged" && (
                   <div className="flex flex-wrap gap-2">
-                    <Button onClick={() => approve.run()} busy={approve.busy} disabled={unsigned}>Approve and pay</Button>
+                    <Button onClick={onApprove} disabled={unsigned}>Approve and pay</Button>
                     <Button variant="danger" onClick={onReject}>Reject</Button>
                   </div>
                 )}
                 {reviewer && canPay && (
                   <div className="flex flex-wrap gap-2">
+                    <Button variant="danger" onClick={onReject} disabled={retry.busy || payDirect.busy}>Reject</Button>
                     <Button variant="quiet" onClick={() => retry.run()} busy={retry.busy} disabled={payDirect.busy}>{sealed ? "Pay approved claim" : "Pay with expense operator"}</Button>
                     {workspace!.me.role === "owner" && !sealed && <Button variant="quiet" onClick={() => payDirect.run()} busy={payDirect.busy} disabled={retry.busy}>Pay from treasury now</Button>}
                   </div>
@@ -868,6 +867,72 @@ function ApproveSealedSheet({ e, onClose, onApproved, onDone }: { e: Expense | n
   );
 }
 
+/**
+ * The last look before a claim is paid: who gets how much, and every warning in full. A receipt in another
+ * currency is paid at the USD amount entered here, since the number on it is not dollars.
+ */
+function ApproveSheet({ e, onClose, onApproved, onDone }: { e: Expense | null; onClose: () => void; onApproved: (e: Expense) => void; onDone: () => Promise<void> }) {
+  const { workspace } = useSession();
+  const toast = useToast();
+  const [usd, setUsd] = useState("");
+  const typed = parseAmountInput(usd);
+  const usdError = usd && !typed.error && !(Number(typed.value) > 0) ? "Enter an amount above zero." : typed.error;
+  const foreign = e?.foreign_currency ?? null;
+  const approve = useAction(async (x: Expense) => {
+    await api(`/api/workspaces/${workspace!.id}/expenses/${x.id}/approve`, { body: foreign ? { amount: typed.value } : {} });
+    toast({ tone: "info", text: `Approved ${x.vendor}, ${fmt(foreign ? parseAmount(typed.value!) : x.amount)} tUSDC. It's being paid now.` });
+    onApproved(x);
+    await onDone();
+    return true;
+  });
+  const close = () => {
+    setUsd("");
+    approve.setError(null);
+    onClose();
+  };
+  const go = async () => {
+    if (e && (!foreign || (typed.value && !usdError)) && (await approve.run(e))) close();
+  };
+  const warnings = e?.checks.filter((c) => !c.pass && c.severity !== "note") ?? [];
+  return (
+    <Sheet
+      open={e !== null}
+      onClose={close}
+      title="Approve and pay"
+      description={e ? `${e.vendor}, ${fmtDate(e.expense_date)}` : undefined}
+      footer={
+        <>
+          <Button type="button" variant="quiet" disabled={approve.busy} onClick={close}>Cancel</Button>
+          <Button type="submit" form="approve-claim-form" busy={approve.busy} disabled={!!foreign && (!typed.value || !!usdError)}>Approve and pay</Button>
+        </>
+      }
+    >
+      {e && (
+        <form id="approve-claim-form" onSubmit={(ev) => { ev.preventDefault(); void go(); }} className="space-y-4">
+          <p>
+            Pay <strong className="font-medium">{e.employee_name}</strong>{" "}
+            <strong className="font-medium tabular-nums">{foreign ? "for a receipt of " : ""}{money(e)}</strong>.
+          </p>
+          {warnings.length > 0 && (
+            <div>
+              <p className="text-sm font-medium text-warn">Check before you pay</p>
+              <ul className="m-0 mt-1.5 list-disc space-y-1.5 pl-5 text-sm text-ink-soft">
+                {warnings.map((c) => <li key={c.rule}>{sentence(c.detail)}</li>)}
+              </ul>
+            </div>
+          )}
+          {foreign && (
+            <Field label="Amount to pay, in USD" hint={`What ${money(e)} is worth in dollars. The spending limits apply to this amount.`} error={usdError}>
+              <Input inputMode="decimal" value={usd} onChange={(ev) => setUsd(ev.target.value)} placeholder="0.00" autoFocus />
+            </Field>
+          )}
+          {approve.error && <Notice tone="error">{approve.error}</Notice>}
+        </form>
+      )}
+    </Sheet>
+  );
+}
+
 function RejectSheet({ e, onClose, onDone }: { e: Expense | null; onClose: () => void; onDone: () => Promise<void> }) {
   const { workspace, wallet } = useSession();
   const toast = useToast();
@@ -882,7 +947,7 @@ function RejectSheet({ e, onClose, onDone }: { e: Expense | null; onClose: () =>
     // An approval on chain keeps the claim payable, so it is withdrawn there first.
     if (x.sealed_status === "filed") await withdrawApproval(wallet, workspace!, x.id);
     await api(`/api/workspaces/${workspace!.id}/expenses/${x.id}/reject`, { body: { reason } });
-    toast({ text: `Rejected ${x.vendor}, ${fmt(x.amount)} tUSDC. ${x.employee_name} has been told why.` });
+    toast({ text: `Rejected ${x.vendor}, ${money(x)}. ${x.employee_name} has been told why.` });
     await onDone();
     return true;
   });
