@@ -36,6 +36,7 @@ pnpm test           # policy engine (13) and API (auth, RBAC, offboarding, audit
 pnpm test:contracts # AuditAnchor, SealedPay and the SIP (needs Rust; optional)
 pnpm judge:sealed   # SealedPay on testnet with real proofs, and 8 attacks it must refuse
 pnpm judge:sip      # the SIP on testnet: one Soroswap buy and every refusal in docs/SIP-SPEC.md
+pnpm keep:contracts # restore archived testnet contracts and pay to keep them 90 days
 pnpm judge:sponsor  # people holding 0 XLM join, are paid, invest, cash out and leave; then misuse of the fee account
 pnpm judge:invest   # buy, sell, lend, borrow, repay and liquidate on testnet: docs/LEND-SPEC.md
 ```
@@ -84,6 +85,7 @@ How the hosted API differs from `pnpm dev:api` (details in [docs/ARCHITECTURE.md
 - Work for one Stellar account is serialized across instances by leases in the `locks` table, not only in process.
 - Payments and operator setup run after the response through `waitUntil` (`background()` in `apps/api/src/util.ts`).
 - Vercel crons call `/api/cron/payroll` every minute (scheduled runs, plus marking payments abandoned for 20 minutes for review) `/api/cron/anchor` every 5 minutes and `/api/cron/sip` every 2 minutes (updates the two simulated price feeds, then runs due SIP buys; does nothing until the three SIP keys are set).
+- `/api/cron/keepalive` runs every hour and keeps the contracts from being archived (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#8-hosting-on-vercel)). `pnpm keep:contracts` does the same by hand, for the live site's shared contracts and the copy behind `pnpm judge`. If payments fail with `txSorobanInvalid`, run it first.
 
 ## Layout
 

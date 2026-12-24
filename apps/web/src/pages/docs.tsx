@@ -821,7 +821,7 @@ function Limits() {
           its automatic payers can only spend the allowances you grant.
         </li>
         <li>Amounts moved into or out of a private balance are public. Withdrawing a whole salary at once reveals it.</li>
-        <li>Freighter has joined a company on the live site. Creating a company, paying and withdrawing were tested with demo accounts and a development wallet, not yet with a wallet extension.</li>
+        <li>On the live site a Freighter wallet has joined a company and been paid a salary. Creating a company, sending payments and withdrawing were tested with demo accounts and a development wallet, not yet with a wallet extension.</li>
         <li>The public Stellar network keeps events for about 7 days. Ledgerline copies them every 5 minutes so history lasts, but events dropped before it began copying a company's can't be recovered.</li>
         <li>
           On the live site no AI key is configured: typed receipts and digital PDFs are read automatically, and for photos the employee types the

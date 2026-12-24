@@ -15,6 +15,7 @@ import { anchorTick } from "./audit.ts";
 import { chainContext, useLeases } from "./chain.ts";
 import { leaseStore, openDb } from "./db.ts";
 import { archiveTick } from "./event-archive.ts";
+import { keepAliveTick } from "./keepalive.ts";
 import { STALE_PAYMENT_MS, payrollTick, recoverInterruptedPayments, settleLostPayments } from "./routes/payroll.ts";
 import { sipTick } from "./sip.ts";
 
@@ -40,6 +41,12 @@ const app = buildApp(db, (app) => {
     await archiveTick(db).catch((e) => console.error("[archive]", (e as Error).message));
     await anchorTick(db);
     return c.json({ ok: true });
+  });
+  // Stellar archives contracts nobody pays to keep, and then no payment goes through.
+  app.get("/api/cron/keepalive", async (c) => {
+    if (!fromCron(c.req.header("authorization"))) return c.json({ error: "cron only" }, 401);
+    const r = await keepAliveTick(db);
+    return c.json({ ok: r.errors.length === 0, restored: r.restored.length, extended: r.extended.length, left: r.left }, r.errors.length ? 500 : 200);
   });
   // Adjustable SIP keeper: simulated feed prices, then quote-and-execute for due plans. Does nothing
   // (200) until LEDGERLINE_SIP_KEEPER_SECRET and the two feed secrets are set.

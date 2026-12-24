@@ -8,6 +8,7 @@ import { buildApp } from "./app.ts";
 import { chainContext } from "./chain.ts";
 import { openDb } from "./db.ts";
 import { startArchiveJob } from "./event-archive.ts";
+import { startKeepAliveJob } from "./keepalive.ts";
 import { recoverInterruptedPayments, startPayrollScheduler } from "./routes/payroll.ts";
 import { keeperKeys, sipDeploymentFor, startSipKeeper } from "./sip.ts";
 
@@ -25,6 +26,7 @@ const ctx = await chainContext();
 const app = buildApp(db);
 startPayrollScheduler(db);
 startArchiveJob(db);
+startKeepAliveJob(db);
 startAnchorJob(db, Number(process.env.ANCHOR_EVERY_MS ?? 5 * 60_000));
 // The SIP keeper runs here only if this machine holds its keys (.local/ or env) and it is not switched off.
 const sip = sipDeploymentFor(ctx.d.underlying.contractId);

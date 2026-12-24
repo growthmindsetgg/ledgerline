@@ -142,7 +142,7 @@ The live site (https://ledgerline-stellar.vercel.app) runs the same API code as 
 | Deploys its own contracts on first start | Reads the deployment and admin keys from environment variables; refuses to deploy on a cold start |
 | `withLock` queue per account, in process | The same queue plus a lease per account in the database |
 | Fire-and-forget payments | `waitUntil`, so the function stays alive until the payment settles (max 800 s) |
-| `setInterval` scheduler, anchor job and SIP keeper | Vercel crons: payroll every minute, anchor every 5 minutes, SIP keeper every 2 minutes, guarded by `CRON_SECRET` |
+| `setInterval` scheduler, anchor job, SIP keeper and contract upkeep | Vercel crons: payroll every minute, anchor every 5 minutes, SIP keeper every 2 minutes, contract upkeep every hour, guarded by `CRON_SECRET` |
 | bb.js parameters in `~/.bb-crs` | Shipped with the function and copied to `/tmp` on a cold start |
 
 Measured on the live site (17 Dec 2026): a server-side register proof takes about 2.5 s cold and 1.2 s warm on one vCPU (231 MB). The browser self-test (then at `/lab`, now on `/admin`) completed in 106 s. A full company setup, an operator-paid expense, an operator-paid payroll run and cron anchoring were run in a browser against it.

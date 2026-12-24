@@ -144,6 +144,8 @@ writeFileSync(
       crons: [
         { path: "/api/cron/payroll", schedule: "* * * * *" },
         { path: "/api/cron/anchor", schedule: "*/5 * * * *" },
+        // Keeps the contracts from being archived.
+        { path: "/api/cron/keepalive", schedule: "17 * * * *" },
         // SIP keeper: feeds are stale after 10 minutes, so update every 2.
         { path: "/api/cron/sip", schedule: "*/2 * * * *" },
       ],
