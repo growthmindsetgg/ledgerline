@@ -1,8 +1,10 @@
 /**
  * Employees who never hold XLM, on Stellar testnet: a company is made, two people join at the same moment, get paid,
- * invest, cash out and leave, with the company's fee account paying every network fee. Then the ways to misuse it.
+ * invest, set up a recurring buy, sign a sealed claim, cash out and leave, with the company's fee account paying every
+ * network fee. Then the ways to misuse it.
  *
- *   pnpm judge:sponsor
+ *   pnpm judge:sponsor            the deployment the API would pick
+ *   pnpm judge:sponsor --hosted   the live site's (.hosted/), the one with investing set up
  *
  * Runs the real API (in this process, on a throwaway database) and the same wallet code as the browser, against
  * whichever deployment the API would use. Exit code 0 only if every step did what it should.
@@ -10,26 +12,45 @@
 process.env.LEDGERLINE_DB = ":memory:";
 process.env.LEDGERLINE_DATA_KEY ??= Buffer.alloc(32, 7).toString("base64");
 process.env.LEDGERLINE_AI = "off";
-import { Account, Asset, Contract, FeeBumpTransaction, Keypair, Operation, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+if (process.argv.includes("--hosted")) {
+  const read = (name: string) => readFileSync(new URL(`../.hosted/${name}`, import.meta.url), "utf8");
+  const keys = JSON.parse(read("secrets.json")) as { deployer: string; issuer: string };
+  process.env.LEDGERLINE_DEPLOYMENT = read("testnet.json");
+  process.env.LEDGERLINE_DEPLOYER_SECRET = keys.deployer;
+  process.env.LEDGERLINE_ISSUER_SECRET = keys.issuer;
+}
+import { readFileSync } from "node:fs";
+import { Account, Asset, Contract, FeeBumpTransaction, Keypair, Operation, TransactionBuilder, scValToNative, xdr } from "@stellar/stellar-sdk";
 import {
   ConfidentialWallet,
   MANAGER_ROLE,
   TESTNET as net,
+  approveClaim,
   chainClient,
   createWorkspaceToken,
+  fileClaim,
   friendbotFund,
   generateAuditorKey,
   hasRole,
   lendSupply,
   parseAmount,
+  prepareInvoke,
   quoteSwap,
   readHoldings,
+  readPlan,
+  readQuote,
+  registerSealedContract,
   rpcServer,
+  sealAmount,
   secretSigner,
   sendAndWait,
+  setSealedApprover,
+  sipArgs,
+  sipReason,
   spareXlm,
   submitOperations,
   swap,
+  termsToScVal,
   unitsToDecimal,
   type Deployments,
   type FeeSponsor,
@@ -133,6 +154,36 @@ async function main() {
   const fee = (await olivia.get<{ sponsor: { address: string } }>(`${base}/sponsor`)).sponsor.address;
   record("The fee account has no power over the company's token", !(await hasRole(chainClient(d, made.token), made.policy, fee, MANAGER_ROLE)), "not an allowlist manager");
 
+  /** A weekly buy as the app sets it up; the keeper's part is played by Olivia, since anyone may run a due buy. */
+  const recurringBuy = async (sip: Pick<SipDeployment, "sip" | "underlying">, stock: SipDeployment["assets"][number]) => {
+    const { addr, i128, u32, u64 } = sipArgs;
+    const call = async (contract: string, method: string, args: xdr.ScVal[], by = wAna.signer) => (await prepareInvoke(contract, method, args, by, net)).submit();
+    const { sequence } = await server.getLatestLedger();
+    const allowed = await call(sip.underlying.contractId, "approve", [addr(wAna.address), addr(sip.sip), i128(parseAmount("30")), u32(sequence + 17_280)]);
+    await zero("Ana allows her plan up to 30", allowed.hash);
+    const at = Math.floor(Date.now() / 1000);
+    const terms = { asset: stock.contractId, amount: parseAmount("10"), periodSecs: 604_800, startAt: at - 60, endAt: at + 12 * 604_800, maxSlippageBps: 100, maxPrice: null, stepUpBps: 0, maxAmount: 0n };
+    const created = await call(sip.sip, "create", [addr(wAna.address), termsToScVal(terms)]);
+    const id = Number(scValToNative(created.returnValue!));
+    await zero(`Ana sets up weekly buys of 10 (plan ${id})`, created.hash);
+    try {
+      const q = await readQuote(sip.sip, id, net);
+      if (!q.ok) console.log(`  - the first buy was skipped: ${sipReason(q.reason)}`);
+      else {
+        const buy = await call(sip.sip, "execute", [u64(id)], wOlivia.signer);
+        const plan = await readPlan(sip.sip, id, net);
+        record("The first buy runs without her", plan.runs === 1, `${plan.runs} buy done`, buy.hash);
+        await zero("And costs her no XLM", buy.hash);
+      }
+      await zero("Ana pauses it", (await call(sip.sip, "pause", [u64(id)])).hash);
+      await zero("Ana resumes it", (await call(sip.sip, "resume", [u64(id)])).hash);
+    } finally {
+      // Always stopped, so the live keeper never buys for a throwaway account.
+      const stopped = await call(sip.sip, "cancel", [u64(id)]);
+      record("Ana stops it for good", (await readPlan(sip.sip, id, net)).status === "cancelled", "cancelled", stopped.hash);
+    }
+  };
+
   console.log("Paid, invested, cashed out, sent on");
   await olivia.post("/api/chain/faucet", { address: olivia.kp.publicKey(), amount: "500" });
   await retry("public balance", async () => {
@@ -148,7 +199,7 @@ async function main() {
   });
   const sent = await submitOperations(wAna.signer, [Operation.payment({ destination: bo.kp.publicKey(), asset: usd, amount: "20" })], net);
   await zero("Ana sends 20 of it to Bo", sent.hash);
-  const sip = await ana.get<{ enabled: boolean } & Pick<SipDeployment, "venue" | "feeds" | "underlying" | "assets"> & { lend: SipDeployment["lend"] | null }>("/api/sip/config");
+  const sip = await ana.get<{ enabled: boolean } & Pick<SipDeployment, "sip" | "venue" | "feeds" | "underlying" | "assets"> & { lend: SipDeployment["lend"] | null }>("/api/sip/config");
   if (sip.enabled) {
     const stock = sip.assets.find((x) => x.code === "tSTOCKTEST") ?? sip.assets[0]!;
     const held = await wAna.hold(new Asset(stock.code, stock.issuer));
@@ -161,8 +212,43 @@ async function main() {
       await zero(`Ana buys ${unitsToDecimal(got.amountOut)} ${stock.code}`, got.hash);
     }
     if (sip.lend) await zero("Ana lends 5", (await lendSupply(sip.lend.contractId, parseAmount("5"), wAna.signer, net)).hash);
+    await recurringBuy(sip, stock);
   } else console.log("  - investing skipped: not set up for this deployment");
   console.log(`    fees for these: ${unitsToDecimal(before - (await xlmOf(fee))!)} XLM`);
+
+  console.log("A sealed claim");
+  await retry("operators", async () => {
+    const { operatorsStatus } = await olivia.get<{ operatorsStatus: string }>(base);
+    if (operatorsStatus !== "ready") throw new Error(`the operators are ${operatorsStatus}`);
+  }, 12);
+  const { contract, registration } = await olivia.post<{ contract: string; registration: string | null }>(`${base}/sealed`);
+  if (registration) await registerSealedContract(wOlivia.client, wOlivia.signer, contract, reg.auditorId, registration);
+  await setSealedApprover(wOlivia.client, wOlivia.signer, contract, wOlivia.address, true);
+  await wOlivia.setSpender(contract, parseAmount("100"), (await server.getLatestLedger()).sequence + 17_280);
+  await olivia.post(`${base}/sealed/ready`);
+  const amount = parseAmount("28.40");
+  const claim = await bo.post<{ id: string; status: string; sealed?: boolean }>(`${base}/expenses`, { vendor: "Corner Deli", amount: "28.40", date: new Date().toISOString().slice(0, 10), category: "meals", description: "Specimen, no receipt" });
+  record("Bo's claim over the receipt limit, with no receipt, waits for a person", claim.status === "flagged" && !!claim.sealed, `${claim.status}, ${claim.sealed ? "sealed" : "not sealed"}`);
+  const s = await bo.post<{ claimId: string; commitment: string }>(`${base}/expenses/${claim.id}/seal`, { blinding: sealAmount(amount).blinding });
+  const filed = await fileClaim(wBo.client, wBo.signer, contract, s.claimId, s.commitment);
+  await zero("Bo signs the sealed claim", filed);
+  await bo.post(`${base}/expenses/${claim.id}/filed`, { tx: filed });
+  const privateOf = async (w: ConfidentialWallet) => {
+    const { spendable, receiving } = await w.balances();
+    return spendable + receiving;
+  };
+  const boHad = await privateOf(wBo);
+  const open = await olivia.get<{ blinding: string; payee: string }>(`${base}/expenses/${claim.id}/sealed?for=approve`);
+  await approveClaim(wOlivia.client, wOlivia.signer, contract, s.claimId, { payee: open.payee, amount, blinding: open.blinding });
+  await olivia.post(`${base}/expenses/${claim.id}/approve`, {});
+  let paid: { id: string; status: string; tx_hash?: string | null; error?: string | null } | undefined;
+  for (let i = 0; i < 40 && !["paid", "failed"].includes(paid?.status ?? ""); i++) {
+    await new Promise((r) => setTimeout(r, 3_000));
+    paid = (await olivia.get<NonNullable<typeof paid>[]>(`${base}/expenses`)).find((x) => x.id === claim.id);
+  }
+  const rose = (await privateOf(wBo)) - boHad;
+  record("Olivia approves it and the contract pays Bo", paid?.status === "paid" && rose === amount, `${paid?.status}, Bo's private balance rose by ${unitsToDecimal(rose)}`, paid?.tx_hash);
+  await zero("Bo still needed no XLM", paid?.tx_hash);
 
   console.log("Misuse");
   const sign = async (ops: xdr.Operation[], by: Keypair, source = by.publicKey()) => {

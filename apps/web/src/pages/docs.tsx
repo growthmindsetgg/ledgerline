@@ -608,7 +608,7 @@ function Expenses() {
             "the receipt contains instructions aimed at a reviewer or the AI",
             "it is in another currency (the approver enters the amount in dollars), or billed to someone else",
             "the vendor typed isn't the one on the receipt",
-            "small claims without a receipt add up over the month",
+            "small claims without a receipt, that nobody has checked, add up over the month",
             "an owner is claiming for themselves",
             "the vendor name looks made up, or the date is in the future or too old",
           ]}

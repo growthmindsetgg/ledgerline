@@ -21,3 +21,4 @@ export * from "./sealed.ts";
 export * from "./sip.ts";
 export * from "./invest.ts";
 export * from "./paid-twice.ts";
+export * from "./heic.ts";

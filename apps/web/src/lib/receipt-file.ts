@@ -1,16 +1,21 @@
 /**
  * Phone photos are often 5 to 12 MB, and the host refuses requests over 4.5 MB. A receipt stays readable at a
  * fraction of that, so a photo that is too large is redrawn smaller here, before it is sent. Files that fit are
- * sent untouched: the server recognises a receipt it has seen by its bytes.
+ * sent untouched: the server recognises a receipt it has seen by its bytes. The exception is an iPhone's HEIC photo,
+ * which can't be read or shown to a reviewer: it is always redrawn as a JPEG, where the browser can open it.
  */
+import { isHeic } from "@ledgerline/core";
+
 const MAX_BYTES = 4 * 1024 * 1024; // MAX_UPLOAD in apps/api/src/routes/expenses.ts
 /** Longest side in pixels, and JPEG quality: tried in order until the file fits. */
 const STEPS = [[2600, 0.85], [2000, 0.8], [1500, 0.7]] as const;
 
 export async function fitForUpload(file: File): Promise<File> {
-  if (file.size <= MAX_BYTES) return file;
-  if (!file.type.startsWith("image/")) throw new Error("This file is over 4 MB. Attach a smaller PDF, or a photo of the receipt.");
+  const heic = isHeic(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
+  if (file.size <= MAX_BYTES && !heic) return file;
+  if (!heic && !file.type.startsWith("image/")) throw new Error("This file is over 4 MB. Attach a smaller PDF, or a photo of the receipt.");
   const image = await createImageBitmap(file).catch(() => null); // applies the photo's own rotation
+  if (!image && heic) throw new Error("This is an iPhone HEIC photo, and this browser can't open it. Save it as a JPEG, or attach a screenshot of it.");
   if (!image) throw new Error("This photo is over 4 MB and your browser can't shrink it. Save it as a JPEG, or attach a smaller one.");
   try {
     for (const [side, quality] of STEPS) {

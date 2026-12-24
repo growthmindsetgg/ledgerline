@@ -964,3 +964,16 @@ test("in: small claims without receipts add up to a person's review", async () =
   const told = db.prepare("SELECT message FROM notifications WHERE workspace_id = ? AND user_id = ?").all(c.id, c.owner.id) as { message: string }[];
   assert.ok(told.length > 0, "the owner hears about automatic approvals");
 });
+
+test("in: a claim without a receipt that a manager approved no longer counts as unchecked", async () => {
+  const c = await company(1, { receiptRequiredOver: "25" });
+  const [ana] = c.staff as [Person];
+  assert.equal((await typed(c, ana, { amount: "15.00" })).json.status, "approved");
+  const big = await typed(c, ana, { amount: "45.00" });
+  assert.equal(big.json.status, "flagged");
+  assert.equal((await typed(c, ana, { amount: "6.00" })).json.status, "flagged", "45.00 is still waiting for a person");
+  const ok = await approve(c, big.json.id);
+  assert.equal(ok.status, 200, ok.json.error);
+  assert.equal((await typed(c, ana, { amount: "2.00" })).json.status, "approved", "15 + 6 + 2 is within the limit");
+  assert.equal((await typed(c, ana, { amount: "20.00" })).json.status, "flagged", "claims nobody checked still add up");
+});

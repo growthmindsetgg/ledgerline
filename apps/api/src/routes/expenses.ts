@@ -24,7 +24,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { billedToMatches, describeEdits, evaluateExpense, formatAmount, isCalendarDate, isOwnVendor, parseAmount, vendorKey, vendorChange, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
+import { billedToMatches, describeEdits, evaluateExpense, formatAmount, isCalendarDate, isHeic, isOwnVendor, parseAmount, vendorKey, vendorChange, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
 import { aiMeter } from "../ai-usage.ts";
 import { appendAudit } from "../audit.ts";
 import { payeeFor, pinPayee } from "../approvals.ts";
@@ -100,6 +100,8 @@ expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, rateLimit(LI
   if (file && typeof file !== "string") {
     if (file.size > MAX_UPLOAD) throw new HTTPException(413, { message: "receipt files are limited to 4 MB" });
     f = { bytes: Buffer.from(await file.arrayBuffer()), mime: file.type || "application/octet-stream", name: file.name };
+    // The site turns these into JPEGs before sending; one that arrives anyway can't be read, or shown to a reviewer.
+    if (isHeic(f.bytes)) throw new HTTPException(415, { message: "this is an iPhone HEIC photo, which can't be read here; save it as a JPEG, or attach a screenshot of it" });
   }
   if (!f && !text) throw new HTTPException(400, { message: "upload a receipt file or paste its text" });
   const sha256 = createHash("sha256").update(f ? f.bytes : Buffer.from(text!, "utf8")).digest("hex");
@@ -360,8 +362,8 @@ function movedBudget(db: DB, wsId: string, userId: string, read: Extraction, sen
 /** Statuses that count against the monthly limit: approved and owed, being paid, or paid. */
 const SPENT = ["approved", "paying", "paid", "failed"];
 
-/** Claims with no receipt anyone could read. Rows from before has_receipt existed say so by their file. */
-const UNRECEIPTED = "COALESCE(has_receipt, file_name IS NOT NULL AND file_name != 'pasted-text.txt') = 0";
+/** Claims with no receipt anyone could read, and that no person has approved. Rows from before has_receipt existed say so by their file. */
+const UNRECEIPTED = "COALESCE(has_receipt, file_name IS NOT NULL AND file_name != 'pasted-text.txt') = 0 AND decided_by IS NULL";
 
 /** An employee's claims in one category and calendar month (of `date`) with one of `statuses`, summed. */
 function monthTotal(db: DB, wsId: string, userId: string, category: string, date: string, statuses: string[], exceptId?: string, unreceiptedOnly = false): bigint {

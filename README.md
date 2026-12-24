@@ -53,7 +53,7 @@ pnpm dev:web     # terminal 2, open http://localhost:5173
 2. The policy engine in `packages/core/src/policy.ts` (27 tests) decides:
    - **Rejects:** over the per-claim or monthly limit, duplicate receipt.
    - **Approves within budget:** anything under the category limits, unless something looks wrong. The owner can set a lower amount per category, or review everything.
-   - **Sends to a human:** no receipt file where one is required, a required receipt whose amount couldn't be read, a likely duplicate, an amount above the receipt's total, totals that don't add up, a vendor that isn't the one on the receipt, small claims without a receipt that add up over the month, an owner's own claim, another currency (the approver enters the amount in USD), someone else's bill, text aimed at the reviewer, a date out of range.
+   - **Sends to a human:** no receipt file where one is required, a required receipt whose amount couldn't be read, a likely duplicate, an amount above the receipt's total, totals that don't add up, a vendor that isn't the one on the receipt, small claims without a receipt that add up over the month (ones a person approved no longer count), an owner's own claim, another currency (the approver enters the amount in USD), someone else's bill, text aimed at the reviewer, a date out of range.
    - **Notes on the record:** details the employee typed or corrected.
    - Nobody can approve their own claim.
 3. Automatically approved claims are paid by the expense operator, which can only spend the confidential allowance the owner granted, until it expires. When the allowance is short, the payment is refused before anything is sent (the contract would refuse it too), and the claim waits with the reason shown.

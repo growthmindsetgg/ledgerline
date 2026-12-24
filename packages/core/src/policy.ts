@@ -88,7 +88,7 @@ export interface PolicyContext {
   spentThisMonth: bigint;
   /** This employee's claims in this category this month still waiting for a reviewer (flagged). */
   pendingThisMonth?: bigint;
-  /** This employee's other claims in this category this month that had no receipt anyone could read. */
+  /** This employee's other claims in this category this month that had no receipt anyone could read and that no person approved. */
   unreceiptedThisMonth?: bigint;
   /** Today, ISO date (injected for determinism). */
   today: string;
