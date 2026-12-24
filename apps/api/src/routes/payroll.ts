@@ -19,7 +19,8 @@ import { parseAmount } from "@ledgerline/core";
 import { appendAudit } from "../audit.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { withLock } from "../chain.ts";
-import { decAmount, encAmount } from "../crypto.ts";
+import { checkApprovedWallet } from "../approvals.ts";
+import { decAmount, encAmount, of } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { approvedName, background, body, errMsg, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
 import { checkOwnerPayment, landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
@@ -54,13 +55,13 @@ payrollRoutes.get("/workspaces/:ws/employees", requireUser, requireMember(), (c)
   const m = c.get("member");
   const rows = db
     .prepare(
-      `SELECT e.id, e.user_id, e.title, e.salary_enc, e.pay_frequency, e.active, COALESCE(mb.joined_name, u.display_name) AS display_name, u.stellar_address, mb.onchain_status
+      `SELECT e.id, e.workspace_id, e.user_id, e.title, e.salary_enc, e.pay_frequency, e.active, COALESCE(mb.joined_name, u.display_name) AS display_name, u.stellar_address, mb.onchain_status
        FROM employees e JOIN users u ON u.id = e.user_id
        JOIN memberships mb ON mb.workspace_id = e.workspace_id AND mb.user_id = e.user_id
        WHERE e.workspace_id = ? ${m.role === "employee" ? "AND e.user_id = ?" : ""} ORDER BY display_name`,
     )
-    .all(...[c.req.param("ws"), ...(m.role === "employee" ? [m.user_id] : [])]) as ({ salary_enc: string } & Record<string, unknown>)[];
-  return c.json(rows.map(({ salary_enc, ...r }) => ({ ...r, salary: decAmount(salary_enc).toString() })));
+    .all(...[c.req.param("ws"), ...(m.role === "employee" ? [m.user_id] : [])]) as ({ salary_enc: string; workspace_id: string; user_id: string; stellar_address: string } & Record<string, unknown>)[];
+  return c.json(rows.map(({ salary_enc, workspace_id, ...r }) => ({ ...r, salary: decAmount(salary_enc, of.salary({ workspace_id, ...r })).toString() })));
 });
 
 /** Whoever can start payroll must not set their own pay: the owner sets it for managers. */
@@ -77,9 +78,9 @@ const nameOf = (db: DB, wsId: string, userId: string) => (db.prepare(`SELECT ${a
 payrollRoutes.post("/workspaces/:ws/employees", requireUser, requireMember("owner", "manager"), async (c) => {
   const db = c.get("db");
   const b = await body(c, z.object({ userId: z.string(), title, salary: amount, payFrequency }));
-  const member = db.prepare("SELECT role FROM memberships WHERE workspace_id = ? AND user_id = ? AND status = 'active'").get(c.req.param("ws"), b.userId) as
-    | { role: string }
-    | undefined;
+  const member = db
+    .prepare("SELECT m.role, m.workspace_id, m.user_id, u.stellar_address FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ? AND m.status = 'active'")
+    .get(c.req.param("ws"), b.userId) as { role: string; workspace_id: string; user_id: string; stellar_address: string } | undefined;
   if (!member) throw new HTTPException(404, { message: "not an active member of this workspace" });
   payIsTheirsToSet(c, member.role);
   const salary = parseAmount(b.salary);
@@ -91,7 +92,7 @@ payrollRoutes.post("/workspaces/:ws/employees", requireUser, requireMember("owne
       c.req.param("ws"),
       b.userId,
       b.title,
-      encAmount(salary),
+      encAmount(salary, of.salary(member)),
       b.payFrequency,
       now(),
     );
@@ -109,17 +110,17 @@ payrollRoutes.patch("/workspaces/:ws/employees/:id", requireUser, requireMember(
   const b = await body(c, z.object({ title: title.optional(), salary: amount.optional(), active: z.boolean().optional() }));
   const row = db
     .prepare(
-      `SELECT e.id, e.active, e.user_id, mb.role, mb.status AS member_status FROM employees e
+      `SELECT e.id, e.workspace_id, e.user_id, u.stellar_address, mb.role, mb.status AS member_status FROM employees e JOIN users u ON u.id = e.user_id
        JOIN memberships mb ON mb.workspace_id = e.workspace_id AND mb.user_id = e.user_id WHERE e.id = ? AND e.workspace_id = ?`,
     )
-    .get(c.req.param("id"), c.req.param("ws")) as { id: string; active: number; user_id: string; role: string; member_status: string } | undefined;
+    .get(c.req.param("id"), c.req.param("ws")) as { id: string; workspace_id: string; user_id: string; stellar_address: string; role: string; member_status: string } | undefined;
   if (!row) throw new HTTPException(404, { message: "employee not found" });
   // Offboarded people stay off payroll: their account may already be off the allowlist.
   if (row.member_status !== "active") throw new HTTPException(409, { message: "this person was offboarded; their pay record is closed" });
   payIsTheirsToSet(c, row.role);
   if (b.salary && parseAmount(b.salary) <= 0n) throw new HTTPException(400, { message: "salary must be positive" });
   if (b.title) db.prepare("UPDATE employees SET title = ? WHERE id = ?").run(b.title, c.req.param("id"));
-  if (b.salary) db.prepare("UPDATE employees SET salary_enc = ? WHERE id = ?").run(encAmount(parseAmount(b.salary)), c.req.param("id"));
+  if (b.salary) db.prepare("UPDATE employees SET salary_enc = ? WHERE id = ?").run(encAmount(parseAmount(b.salary), of.salary(row)), c.req.param("id"));
   if (b.active !== undefined) db.prepare("UPDATE employees SET active = ? WHERE id = ?").run(b.active ? 1 : 0, c.req.param("id"));
   appendAudit(db, c.req.param("ws"), actorOf(c), "employee.updated", c.req.param("id"), {
     fields: Object.keys(b).filter((k) => (b as Record<string, unknown>)[k] !== undefined),
@@ -168,12 +169,12 @@ const hasPayslip = (db: DB, wsId: string, month: string) =>
 function createRun(db: DB, wsId: string, periodLabel: string, { month, kind }: Period, actorUserId: string, actor: string): string {
   const everyone = db
     .prepare(
-      `SELECT e.id, e.salary_enc, u.stellar_address FROM employees e
+      `SELECT e.id, e.workspace_id, e.user_id, e.salary_enc, u.stellar_address, ${approvedName("e.workspace_id")} AS name FROM employees e
        JOIN users u ON u.id = e.user_id
        JOIN memberships m ON m.workspace_id = e.workspace_id AND m.user_id = e.user_id
        WHERE e.workspace_id = ? AND e.active = 1 AND m.status = 'active' AND m.onchain_status = 'registered'`,
     )
-    .all(wsId) as { id: string; salary_enc: string; stellar_address: string }[];
+    .all(wsId) as { id: string; workspace_id: string; user_id: string; salary_enc: string; stellar_address: string; name: string }[];
   if (!everyone.length) throw new HTTPException(400, { message: "no active employees registered on the workspace token yet" });
   const id = newId("run");
   tx(db, () => {
@@ -190,7 +191,15 @@ function createRun(db: DB, wsId: string, periodLabel: string, { month, kind }: P
       now(),
     );
     const stmt = db.prepare("INSERT INTO payroll_items (id, run_id, employee_id, recipient_address, amount_enc, status) VALUES (?, ?, ?, ?, ?, 'pending')");
-    for (const e of emps) stmt.run(newId("pi"), id, e.id, e.stellar_address, e.salary_enc);
+    for (const e of emps) {
+      try {
+        checkApprovedWallet(db, wsId, e.user_id, e.stellar_address);
+      } catch {
+        throw new HTTPException(409, { message: `${e.name}'s wallet isn't the one the owner approved, so nobody was put on a pay run. Check it on Team.` });
+      }
+      const slip = { id: newId("pi"), employee_id: e.id, recipient_address: e.stellar_address };
+      stmt.run(slip.id, id, e.id, e.stellar_address, encAmount(decAmount(e.salary_enc, of.salary(e)), of.payslip(slip)));
+    }
     appendAudit(db, wsId, actor, "payroll.run_created", id, { periodLabel, period: month, kind, items: emps.length });
   });
   return id;
@@ -217,7 +226,7 @@ function runView(db: DB, runId: string) {
        WHERE pi.run_id = ? ORDER BY display_name`,
     )
     .all(runId) as unknown as ItemRow[];
-  const view = items.map(({ amount_enc, ...i }) => ({ ...i, amount: decAmount(amount_enc).toString() }));
+  const view = items.map(({ amount_enc, ...i }) => ({ ...i, amount: decAmount(amount_enc, of.payslip(i)).toString() }));
   return { ...run, items: view, total: view.reduce((s, i) => s + BigInt(i.amount), 0n).toString() };
 }
 
@@ -226,6 +235,22 @@ payrollRoutes.get("/workspaces/:ws/payroll/runs", requireUser, requireMember("ow
   const runs = db.prepare("SELECT id FROM payroll_runs WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50").all(c.req.param("ws")) as { id: string }[];
   return c.json(runs.map((r) => runView(db, r.id)));
 });
+
+/**
+ * A manager's own pay is in the runs they prepare, so they get the one that can't pay anyone twice or early: this month's
+ * regular pay. Extra runs and other months are the owner's to prepare. Once one is, a manager may still pay it.
+ */
+const MANAGERS_RUN = "Managers can prepare this month's pay. Ask the owner for extra pay or another month.";
+/** A run only an owner could have prepared, but didn't: from before that rule, or by someone who isn't an owner any more. */
+function needsOwner(db: DB, wsId: string, runId: string): boolean {
+  const r = db
+    .prepare(
+      `SELECT COALESCE(r.kind, 'regular') AS kind, COALESCE(r.period, substr(r.created_at, 1, 7)) AS period, substr(r.created_at, 1, 7) AS made, m.role
+       FROM payroll_runs r LEFT JOIN memberships m ON m.workspace_id = r.workspace_id AND m.user_id = r.created_by WHERE r.id = ? AND r.workspace_id = ?`,
+    )
+    .get(runId, wsId) as { kind: string; period: string; made: string; role: string | null };
+  return r.role !== "owner" && (r.kind !== "regular" || r.period !== r.made);
+}
 
 /** The month `n` months from now, as YYYY-MM. */
 const monthAhead = (n: number) => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + n, 1)).toISOString().slice(0, 7);
@@ -240,6 +265,7 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs", requireUser, requireMember("o
     }),
   );
   const month = b.period ?? now().slice(0, 7);
+  if (c.get("member").role === "manager" && (b.kind !== "regular" || month !== monthAhead(0))) throw new HTTPException(403, { message: MANAGERS_RUN });
   if (month > monthAhead(12)) throw new HTTPException(400, { message: "Choose a month within the next year." });
   const id = createRun(c.get("db"), c.req.param("ws"), b.periodLabel, { month, kind: b.kind }, c.get("user").id, actorOf(c));
   return c.json(runView(c.get("db"), id));
@@ -280,6 +306,12 @@ const onPayroll = (db: DB, employeeId: string) =>
     .prepare("SELECT 1 FROM employees e JOIN memberships m ON m.workspace_id = e.workspace_id AND m.user_id = e.user_id WHERE e.id = ? AND e.active = 1 AND m.status = 'active'")
     .get(employeeId);
 const LEFT_PAYROLL = "no longer on payroll, so not paid";
+/** The payslip's wallet must still be the one the owner approved for that person. Its amount opens only for that wallet too. */
+function checkPayslip(db: DB, wsId: string, item: ItemRow): bigint {
+  const { user_id } = db.prepare("SELECT user_id FROM employees WHERE id = ?").get(item.employee_id) as { user_id: string };
+  checkApprovedWallet(db, wsId, user_id, item.recipient_address);
+  return decAmount(item.amount_enc, of.payslip(item));
+}
 
 /** Owner-signed path, step 1: claim an item before proving, so two tabs cannot pay it twice. */
 payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/items/:item/start", requireUser, requireMember("owner"), async (c) => {
@@ -292,6 +324,7 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/items/:item/start", requir
     throw new HTTPException(409, { message: "an earlier payment to this person did go through; it is marked paid now" });
   }
   if (own && !onPayroll(db, own.employee_id)) throw new HTTPException(409, { message: LEFT_PAYROLL });
+  if (own) checkPayslip(db, c.req.param("ws"), own);
   const r = db
     .prepare("UPDATE payroll_items SET status = 'paying', paying_since = ?, error = NULL WHERE id = ? AND run_id = ? AND status IN ('pending','failed')")
     .run(now(), own?.id ?? "", c.req.param("run"));
@@ -346,6 +379,7 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/execute-operator", require
   const ws = getWorkspace(db, c.req.param("ws"));
   if (ws.operators_status !== "ready") throw new HTTPException(409, { message: `payroll operator not ready (${ws.operators_status})` });
   const run = runView(db, c.req.param("run")); // 404s if missing
+  if (c.get("member").role === "manager" && needsOwner(db, ws.id, c.req.param("run"))) throw new HTTPException(403, { message: "The owner has to pay this run: it is extra pay, or for another month." });
   tellOwner(c, `started payroll "${String((run as { period_label?: unknown }).period_label)}"`, "/payroll");
   background(executeRunWithOperator(db, ws.id, c.req.param("run"), actorOf(c)));
   return c.json({ started: true }, 202);
@@ -367,8 +401,7 @@ export async function executeRunWithOperator(db: DB, wsId: string, runId: string
         const landed = await landedAttempt(db, wsId, "payroll_items", item.id);
         if (!landed && !onPayroll(db, item.employee_id)) throw new Error(LEFT_PAYROLL);
         const hash =
-          landed?.hash ??
-          (await operator.payFromAllowance(owner, item.recipient_address, decAmount(item.amount_enc), noteSent(db, "payroll_items", item.id)));
+          landed?.hash ?? (await operator.payFromAllowance(owner, item.recipient_address, checkPayslip(db, wsId, item), noteSent(db, "payroll_items", item.id)));
         itemPaid(db, wsId, item, hash, actor, { method: "operator", operator: operator.address });
       } catch (e) {
         const { msg, stop } = operatorPaymentError(e, "payroll");
@@ -423,12 +456,12 @@ payrollRoutes.get("/workspaces/:ws/payroll/mine", requireUser, requireMember(), 
   const rows = c
     .get("db")
     .prepare(
-      `SELECT pi.id, pi.amount_enc, pi.status, pi.tx_hash, r.period_label, r.created_at FROM payroll_items pi
+      `SELECT pi.id, pi.employee_id, pi.recipient_address, pi.amount_enc, pi.status, pi.tx_hash, r.period_label, r.created_at FROM payroll_items pi
        JOIN payroll_runs r ON r.id = pi.run_id JOIN employees e ON e.id = pi.employee_id
        WHERE r.workspace_id = ? AND e.user_id = ? AND r.status != 'draft' ORDER BY r.created_at DESC`,
     )
-    .all(c.req.param("ws"), c.get("user").id) as ({ amount_enc: string } & Record<string, unknown>)[];
-  return c.json(rows.map(({ amount_enc, ...r }) => ({ ...r, amount: decAmount(amount_enc).toString() })));
+    .all(c.req.param("ws"), c.get("user").id) as ({ amount_enc: string; id: string; employee_id: string; recipient_address: string } & Record<string, unknown>)[];
+  return c.json(rows.map(({ amount_enc, employee_id, recipient_address, ...r }) => ({ ...r, amount: decAmount(amount_enc, of.payslip({ ...r, employee_id, recipient_address })).toString() })));
 });
 
 // ----- schedule ----------------------------------------------------------------

@@ -6,7 +6,7 @@
  *    Members already on chain before approvals existed keep working (their address is already allowlisted).
  *  - Payout pinning: an expense is paid to the address the claimant had when they submitted it
  *    (expense_payees), never to whatever the users table says at payment time. If the member has an
- *    approved wallet, the pinned address must match it, or the payment is refused.
+ *    approved wallet, the pinned address must match it, or the payment is refused. Payslips are held to the same rule.
  *
  * Every approval is an audit event carrying the address, so it is in the hash chain and the on-chain anchor.
  */
@@ -17,6 +17,12 @@ import { now, type DB } from "./db.ts";
 export function approvedAddress(db: DB, wsId: string, userId: string): string | null {
   const r = db.prepare("SELECT address FROM member_approvals WHERE workspace_id = ? AND user_id = ?").get(wsId, userId) as { address: string } | undefined;
   return r?.address ?? null;
+}
+
+/** Members on chain since before approvals existed have none to compare with; their address is already on the allowlist. */
+export function checkApprovedWallet(db: DB, wsId: string, userId: string, address: string): void {
+  const approved = approvedAddress(db, wsId, userId);
+  if (approved && approved !== address) throw new HTTPException(409, { message: "the payout address does not match the wallet the owner approved" });
 }
 
 export function recordApproval(db: DB, wsId: string, userId: string, address: string, approvedBy: string, actor: string): void {
@@ -73,7 +79,6 @@ export function payeeFor(db: DB, wsId: string, expenseId: string, userId: string
     pinPayee(db, expenseId, u.stellar_address);
     pinned = u.stellar_address;
   }
-  const approved = approvedAddress(db, wsId, userId);
-  if (approved && approved !== pinned) throw new HTTPException(409, { message: "the payout address does not match the wallet the owner approved" });
+  checkApprovedWallet(db, wsId, userId, pinned);
   return pinned;
 }

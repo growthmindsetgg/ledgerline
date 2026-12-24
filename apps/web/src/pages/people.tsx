@@ -318,6 +318,9 @@ export function People() {
             </Notice>
           </div>
         )}
+        {dialog?.kind === "offboard" && dialog.member.role === "manager" && pending.some((i) => i.role === "employee") && (
+          <p className="mb-4 text-sm text-ink-soft">Unused employee invites stop working too, because {dialog.member.display_name} could have copied them. Send new ones after this.</p>
+        )}
         {dialog?.kind === "offboard" && (
           <ConfirmAction
             path={`/api/workspaces/${workspace.id}/members/${dialog.member.user_id}/offboard`}

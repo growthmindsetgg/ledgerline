@@ -4,14 +4,16 @@
  * Turso (libSQL) database on Vercel, through the same synchronous call shapes.
  *
  * Money columns ending in `_enc` hold AES-256-GCM ciphertext (see crypto.ts):
- * salaries and expense amounts are encrypted at rest. The server key lives in
- * .secrets/, so this protects a leaked DB file, not a compromised server.
+ * salaries and expense amounts are encrypted at rest, each sealed to its own row
+ * (seal-amounts.ts). The server key lives in .secrets/, so this protects a leaked
+ * or edited DB file, not a compromised server.
  */
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { REPO_ROOT } from "@ledgerline/core/node";
+import { sealOldAmounts } from "./seal-amounts.ts";
 
 const SCHEMA = `
 PRAGMA foreign_keys = ON;
@@ -24,8 +26,11 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS sessions (
-  token TEXT PRIMARY KEY,
+-- Only a keyed hash of each sign-in token (crypto.ts sessionKey). The older table held the tokens themselves, so
+-- dropping it signs everyone out once.
+DROP TABLE IF EXISTS sessions;
+CREATE TABLE IF NOT EXISTS user_sessions (
+  token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id),
   expires_at TEXT NOT NULL
 );
@@ -418,15 +423,25 @@ const MIGRATIONS = [
 ];
 
 /**
- * Companies made before "within budget" became the default hold the old, lower auto-approve amounts. Rows whose
- * owner never saved that category follow the new default (auto_default = 1); a saved one keeps exactly what was
- * saved. Added at 0, so a migration cut short leaves the stricter, older amounts in force.
+ * Rows whose owner never saved that category follow today's default automatic amount (auto_default = 1, policy.ts
+ * defaultAutoApprove); a saved one keeps exactly what was saved.
  */
-const AUTO_DEFAULT = [
-  "ALTER TABLE expense_policies ADD COLUMN auto_default INTEGER NOT NULL DEFAULT 0",
-  `UPDATE expense_policies SET auto_default = 1 WHERE NOT EXISTS (
+const FOLLOW_DEFAULT = `UPDATE expense_policies SET auto_default = 1 WHERE NOT EXISTS (
      SELECT 1 FROM audit_events a WHERE a.workspace_id = expense_policies.workspace_id
-       AND json_extract(a.body_json, '$.action') = 'policy.updated' AND json_extract(a.body_json, '$.subject') = expense_policies.category)`,
+       AND json_extract(a.body_json, '$.action') = 'policy.updated' AND json_extract(a.body_json, '$.subject') = expense_policies.category)`;
+const AUTO_DEFAULT = ["ALTER TABLE expense_policies ADD COLUMN auto_default INTEGER NOT NULL DEFAULT 0", FOLLOW_DEFAULT];
+/** What one person may have approved automatically in a month. NULL: the default (policy.ts). Companies made until then stored the old default as if it were saved. */
+const AUTO_MONTH = ["ALTER TABLE workspaces ADD COLUMN auto_month_max_enc TEXT", FOLLOW_DEFAULT];
+
+/** When someone was last offboarded: only an invite made after that lets them back in. */
+const LEFT_AT = ["ALTER TABLE memberships ADD COLUMN left_at TEXT", "UPDATE memberships SET left_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE status != 'active'"];
+
+/** 1 when someone who came back may still be on the token's allowlist from last time, whatever onchain_status says. */
+const MAYBE_LISTED = [
+  "ALTER TABLE memberships ADD COLUMN maybe_listed INTEGER NOT NULL DEFAULT 0",
+  `UPDATE memberships SET maybe_listed = 1 WHERE onchain_status = 'pending' AND EXISTS (
+     SELECT 1 FROM audit_events a JOIN users u ON u.id = memberships.user_id WHERE a.workspace_id = memberships.workspace_id
+       AND json_extract(a.body_json, '$.action') IN ('member.allowlisted', 'member.registered') AND json_extract(a.body_json, '$.subject') = u.stellar_address)`,
 ];
 
 /**
@@ -447,11 +462,12 @@ function migrate(db: DB): void {
     } catch {}
   }
   // The first statement of each fails once the column exists, so the second runs only right after it is added.
-  for (const once of [AUTO_DEFAULT, JOINED_NAME]) {
+  for (const once of [AUTO_DEFAULT, JOINED_NAME, AUTO_MONTH, LEFT_AT, MAYBE_LISTED]) {
     try {
       for (const sql of once) db.exec(sql);
     } catch {}
   }
+  sealOldAmounts(db);
 }
 
 /**

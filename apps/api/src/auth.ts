@@ -11,6 +11,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import type { Context, MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { sessionKey } from "./crypto.ts";
 import { now, type DB } from "./db.ts";
 
 export type Role = "owner" | "manager" | "employee" | "auditor";
@@ -90,9 +91,10 @@ export function verifyChallenge(
     db.prepare("UPDATE users SET display_name = ? WHERE id = ?").run(displayName.trim(), user.id);
     user.display_name = displayName.trim();
   }
-  const token = randomBytes(32).toString("base64url");
+  // The token names its person, so a session row pointed at someone else signs nobody in.
+  const token = `${user.id}.${randomBytes(32).toString("base64url")}`;
   const expires = new Date(Date.now() + SESSION_DAYS * 86_400_000).toISOString();
-  db.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)").run(token, user.id, expires);
+  db.prepare("INSERT INTO user_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(sessionKey(token), user.id, expires);
   return { token, user };
 }
 
@@ -102,10 +104,10 @@ export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   const db = c.get("db");
   const user = db
     .prepare(
-      "SELECT u.id, u.stellar_address, u.display_name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?",
+      "SELECT u.id, u.stellar_address, u.display_name FROM user_sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?",
     )
-    .get(token, now()) as SessionUser | undefined;
-  if (!user) throw new HTTPException(401, { message: "session expired; sign in again" });
+    .get(sessionKey(token), now()) as SessionUser | undefined;
+  if (!user || !token.startsWith(`${user.id}.`)) throw new HTTPException(401, { message: "session expired; sign in again" });
   c.set("user", user);
   await next();
 };

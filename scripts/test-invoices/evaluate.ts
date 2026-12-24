@@ -19,7 +19,8 @@ import { CASES, CLAIMANT, TODAY, type Case, type Category, type Doc } from "./ca
 import { renderTxt } from "./render.ts";
 
 // Copied from apps/api/src/routes/workspaces.ts seedDefaultPolicies() (not exported): keep in sync.
-// [category, per claim, per month, receipt over]; the automatic amount is the per-claim limit.
+// [category, per claim, per month, receipt over]. The automatic amount is the per-claim limit, the widest an owner can
+// choose, with no monthly total: a receipt is held here only for what is wrong with it. A company's own defaults are lower.
 const DEFAULTS: [Category, string, string, string][] = [
   ["meals", "150", "600", "25"],
   ["travel", "1500", "4000", "25"],

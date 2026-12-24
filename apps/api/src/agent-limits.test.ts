@@ -13,8 +13,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import net from "node:net";
 import { randomBytes } from "node:crypto";
-import { Keypair, StrKey } from "@stellar/stellar-sdk";
-import { ConfidentialWallet, InsufficientBalanceError, parseAmount, type SentTx } from "@ledgerline/core";
+import { Keypair, StrKey, nativeToScVal } from "@stellar/stellar-sdk";
+import { ConfidentialWallet, InsufficientBalanceError, NetworkClient, parseAmount, type SentTx } from "@ledgerline/core";
 
 // Any connection attempt is recorded and refused: nothing here may reach a network.
 const dialled: string[] = [];
@@ -53,7 +53,7 @@ Object.assign(process.env, {
 const { openDb, now } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
 const { sep53Digest } = await import("./auth.ts");
-const { decAmount, encAmount, encrypt } = await import("./crypto.ts");
+const { decAmount, encAmount, encrypt, of } = await import("./crypto.ts");
 const { textPdf } = await import("./pdf.ts");
 const { verifyAudit } = await import("./audit.ts");
 const { payExpense } = await import("./routes/expenses.ts");
@@ -180,7 +180,7 @@ function seed(c: Company, who: Person, amount: string, status: string, o: { cate
   db.prepare(
     `INSERT INTO expenses (id, workspace_id, employee_user_id, vendor, expense_date, amount_enc, category, ai_source, policy_decision, ai_confidence, policy_json, status, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'manual', ?, 1, '[]', ?, ?)`,
-  ).run(id, c.id, who.id, `Seeded Shop ${seeded}`, o.date ?? today, encAmount($(amount)), o.category ?? "meals", status === "rejected" ? "reject" : "needs_approval", status, now());
+  ).run(id, c.id, who.id, `Seeded Shop ${seeded}`, o.date ?? today, encAmount($(amount), of.claim({ id, employee_user_id: who.id })), o.category ?? "meals", status === "rejected" ? "reject" : "needs_approval", status, now());
   return id;
 }
 
@@ -213,7 +213,7 @@ async function settled(c: Company, id: string) {
 const out = (c: Company) => c.allowance.sent.reduce((s, t) => s + t.amount, 0n);
 /** What counts against one person's month in one category. */
 const committed = (c: Company, who: Person, category = "meals") =>
-  (db.prepare("SELECT amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND category = ? AND status IN ('approved','paying','paid','failed')").all(c.id, who.id, category) as { amount_enc: string }[]).reduce((s, r) => s + decAmount(r.amount_enc), 0n);
+  (db.prepare("SELECT id, employee_user_id, amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND category = ? AND status IN ('approved','paying','paid','failed')").all(c.id, who.id, category) as { id: string; employee_user_id: string; amount_enc: string }[]).reduce((s, r) => s + decAmount(r.amount_enc, of.claim(r)), 0n);
 
 // ===== in ================================================================================================
 
@@ -646,9 +646,9 @@ test("in and out: a storm of claims, approvals, retries and failures never break
   assert.equal(c.allowance.mostBusy, 1);
   for (const p of c.staff) assert.ok(committed(c, p) <= $("150"), `${committed(c, p)} is over this person's month`);
   // Every transfer belongs to one paid claim, for its exact amount, to its claimant.
-  const paid = db.prepare("SELECT e.tx_hash, e.amount_enc, u.stellar_address AS payee FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.workspace_id = ? AND e.status = 'paid'").all(c.id) as { tx_hash: string; amount_enc: string; payee: string }[];
+  const paid = db.prepare("SELECT e.id, e.employee_user_id, e.tx_hash, e.amount_enc, u.stellar_address AS payee FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.workspace_id = ? AND e.status = 'paid'").all(c.id) as { id: string; employee_user_id: string; tx_hash: string; amount_enc: string; payee: string }[];
   const key = (t: { tx: string; to: string; amount: bigint }) => `${t.tx} ${t.to} ${t.amount}`;
-  assert.deepEqual(paid.map((r) => key({ tx: r.tx_hash, to: r.payee, amount: decAmount(r.amount_enc) })).sort(), c.allowance.sent.map(key).sort());
+  assert.deepEqual(paid.map((r) => key({ tx: r.tx_hash, to: r.payee, amount: decAmount(r.amount_enc, of.claim(r)) })).sort(), c.allowance.sent.map(key).sort());
   assert.ok(paid.length >= 5, `only ${paid.length} payments were made: the storm did not test much`);
   assert.equal(verifyAudit(db, c.id).ok, true);
 });
@@ -976,4 +976,179 @@ test("in: a claim without a receipt that a manager approved no longer counts as 
   assert.equal(ok.status, 200, ok.json.error);
   assert.equal((await typed(c, ana, { amount: "2.00" })).json.status, "approved", "15 + 6 + 2 is within the limit");
   assert.equal((await typed(c, ana, { amount: "20.00" })).json.status, "flagged", "claims nobody checked still add up");
+});
+
+// ===== people who left, managers, made-up receipts, and an edited database ================================
+
+const inviteFrom = async (c: Company, by: Person, role = "employee") => (await call(by, `/workspaces/${c.id}/invites`, { role })).json.code as string;
+const accept = (who: Person, code: string) => call(who, `/invites/${code}/accept`, {});
+const offboard = (c: Company, who: Person) => call(c.owner, `/workspaces/${c.id}/members/${who.id}/offboard`, {});
+
+test("access: someone who left can't come back on their old link, or on one from before they left", async () => {
+  const c = await company(0);
+  const [mia, ana] = [await person("Mia"), await person("Ana")];
+  const [mias, anas] = [await inviteFrom(c, c.owner, "manager"), await inviteFrom(c, c.owner)];
+  assert.equal((await accept(mia, mias)).status, 200);
+  assert.equal((await accept(ana, anas)).status, 200);
+  assert.equal((await accept(ana, anas)).status, 200, "opening it again while still in changes nothing");
+  const [spare, seen, theirs] = [await inviteFrom(c, c.owner, "auditor"), await inviteFrom(c, c.owner), await inviteFrom(c, mia)];
+
+  assert.equal((await offboard(c, mia)).json.cancelledInvites, 2, "the employee links they made or could read");
+  assert.equal((await offboard(c, ana)).json.cancelledInvites, 0);
+  const shut = async (when: string) => {
+    for (const [who, code] of [[mia, mias], [ana, anas], [mia, spare], [mia, seen], [mia, theirs]] as const) assert.ok([404, 409].includes((await accept(who, code)).status), when);
+    assert.equal((await call(mia, `/workspaces/${c.id}/payroll/runs`)).status, 403, when);
+  };
+  await shut("while offboarding");
+  // Neither ever set up a wallet, so closing needs no transaction.
+  for (const p of [mia, ana]) assert.equal((await call(c.owner, `/workspaces/${c.id}/members/${p.id}/close`, {})).status, 200);
+  await shut("once closed");
+
+  // A link made after they left is the company asking them back.
+  await pause(2);
+  assert.equal((await accept(ana, await inviteFrom(c, c.owner))).status, 200);
+});
+
+test("access: someone who comes back waits for approval again, and closing their account again looks at the chain", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  await offboard(c, ana); // registered on chain, and still on the token's allowlist
+  await pause(2);
+  assert.equal((await accept(ana, await inviteFrom(c, c.owner))).status, 200);
+  const r = await call(ana, `/workspaces/${c.id}/members/me/registered`, { tx: null });
+  assert.equal(r.status, 403, "still registered on chain from last time, but nobody has approved them yet");
+  assert.match(r.json.error, /approve your wallet/);
+  await offboard(c, ana);
+  // The token's allowlist, with Ana still on it.
+  const { simulate, invoke } = NetworkClient.prototype;
+  const asked: string[] = [];
+  NetworkClient.prototype.simulate = (async (_id: string, method: string) => (asked.push(method), nativeToScVal(true))) as typeof simulate;
+  NetworkClient.prototype.invoke = (async (_id: string, method: string) => (asked.push(method), { hash: "removed" })) as unknown as typeof invoke;
+  try {
+    const closed = await call(c.owner, `/workspaces/${c.id}/members/${ana.id}/close`, {});
+    assert.deepEqual([closed.status, closed.json.tx], [200, "removed"]);
+    assert.deepEqual(asked, ["allowed", "disallow"], "it looked, and took the wallet off");
+  } finally {
+    Object.assign(NetworkClient.prototype, { invoke });
+    delete (NetworkClient.prototype as { simulate?: unknown }).simulate; // inherited
+  }
+});
+
+test("out: a manager prepares this month's pay and nothing else, so they can't pay themselves twice or early", async () => {
+  const c = await company(1);
+  await onPayroll(c, c.manager);
+  await onPayroll(c, c.staff[0]!);
+  c.payroll.left = $("100000");
+  const runs = `/workspaces/${c.id}/payroll/runs`;
+  const month = (n: number) => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + n, 1)).toISOString().slice(0, 7);
+  for (const more of [{ kind: "bonus" }, { period: month(-1) }, { period: month(1) }, { period: "2020-01" }, { period: "2001-01" }]) {
+    const r = await call(c.manager, runs, { periodLabel: "Mine", ...more });
+    assert.equal(r.status, 403, JSON.stringify(more));
+  }
+  const mine = await call(c.manager, runs, { periodLabel: "This month" });
+  assert.equal(mine.status, 200, mine.json.error);
+  assert.equal((await call(c.manager, runs, { periodLabel: "Again" })).status, 409);
+  assert.equal((await call(c.manager, `${runs}/${mine.json.id}/execute-operator`, {})).status, 202);
+
+  // One prepared before this rule: only the owner can pay it.
+  const extra = await newRun(c, "Extra", { kind: "bonus" });
+  db.prepare("UPDATE payroll_runs SET created_by = ? WHERE id = ?").run(c.manager.id, extra.id);
+  assert.equal((await call(c.manager, `${runs}/${extra.id}/execute-operator`, {})).status, 403);
+  // Extra pay the owner prepared is the owner's decision; a manager may send it.
+  const agreed = await newRun(c, "Year end", { kind: "bonus" });
+  assert.equal((await call(c.manager, `${runs}/${agreed.id}/execute-operator`, {})).status, 202);
+  for (let i = 0; i < 400 && c.payroll.sent.length < 4; i++) await pause(5);
+  assert.equal(c.payroll.sent.length, 4, "this month and the owner's extra run, two people each");
+});
+
+test("in: made-up receipts stop at the monthly total for one person; the rest go to a manager", async () => {
+  const c = await company(2);
+  c.allowance.left = $("100000");
+  const [ana, ben] = c.staff as [Person, Person];
+  for (const cat of ["meals", "travel"]) await setLimits(c, cat, { perClaimMax: "2000", monthlyMax: "9000", autoApproveUnder: "2000" }); // "Within budget"
+  const total = () => (db.prepare("SELECT id, employee_user_id, amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND policy_decision = 'auto_approve'").all(c.id, ana.id) as { id: string; employee_user_id: string; amount_enc: string }[]).reduce((s, r) => s + decAmount(r.amount_enc, of.claim(r)), 0n);
+  const older = new Date(Date.now() - 45 * 86_400_000).toISOString().slice(0, 10);
+  // Different shops, categories and receipt dates: one total.
+  const got: string[] = [];
+  for (const [amount, edit] of [["120.00", {}], ["120.00", { category: "travel" }], ["90.00", { date: older }], ["60.00", {}], ["0.01", {}]] as const) {
+    const r = await claim(c, ana, amount, edit);
+    got.push(r.json.status);
+    if (amount === "90.00") assert.match(r.json.summary, /330\.00 would be approved automatically this month, over the 300\.00/);
+  }
+  assert.deepEqual(got, ["approved", "approved", "flagged", "approved", "flagged"]);
+  assert.equal(total(), $("300"));
+  assert.equal((await claim(c, ben, "150.00")).json.status, "approved", "everyone has their own");
+  assert.deepEqual((await call(ana, `/workspaces/${c.id}/auto-approval`)).json, { monthMax: "3000000000", used: "3000000000" });
+  // A person can still approve what is over it, and that doesn't count as automatic.
+  const flagged = db.prepare("SELECT id FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND status = 'flagged' LIMIT 1").get(c.id, ana.id) as { id: string };
+  assert.equal((await approve(c, flagged.id)).status, 200);
+  assert.equal((await call(ana, `/workspaces/${c.id}/auto-approval`)).json.used, "3000000000");
+  // The owner decides how much.
+  assert.equal((await call(c.manager, `/workspaces/${c.id}/auto-approval`, { monthMax: "9000" }, "PUT")).status, 403);
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/auto-approval`, { monthMax: "0" }, "PUT")).status, 200);
+  assert.equal((await claim(c, ben, "5.00")).json.status, "flagged");
+});
+
+test("in: a new company approves only small claims by itself", async () => {
+  const c = await company(1);
+  db.prepare("UPDATE expense_policies SET auto_default = 1 WHERE workspace_id = ?").run(c.id);
+  const [ana] = c.staff as [Person];
+  assert.equal((await claim(c, ana, "99.99")).json.status, "approved");
+  await setLimits(c, "travel", { perClaimMax: "1500", monthlyMax: "4000", autoApproveUnder: "1500" });
+  db.prepare("UPDATE expense_policies SET auto_default = 1 WHERE workspace_id = ?").run(c.id);
+  assert.equal((await claim(c, ana, "100.00", { category: "travel" })).json.status, "flagged");
+});
+
+test("out: a payslip or salary changed in the database is never paid", async () => {
+  const c = await company(3);
+  const [ana, ben, eve] = c.staff as [Person, Person, Person];
+  c.payroll.left = $("100000");
+  for (const p of [ana, ben, eve]) await onPayroll(c, p);
+  const runs = `/workspaces/${c.id}/payroll/runs`;
+  const slipOf = (run: string, p: Person) => db.prepare("SELECT i.id, i.amount_enc FROM payroll_items i JOIN employees e ON e.id = i.employee_id WHERE i.run_id = ? AND e.user_id = ?").get(run, p.id) as { id: string; amount_enc: string };
+
+  // Someone else on the company's list as the payee of Ana's payslip; Ben's amount replaced by Eve's.
+  const run = await newRun(c);
+  db.prepare("UPDATE payroll_items SET recipient_address = ? WHERE id = ?").run(eve.kp.publicKey(), slipOf(run.id, ana).id);
+  db.prepare("UPDATE payroll_items SET amount_enc = ? WHERE id = ?").run(slipOf(run.id, eve).amount_enc, slipOf(run.id, ben).id);
+  await executeRunWithOperator(db, c.id, run.id, "test");
+  assert.deepEqual(c.payroll.sent.map((s) => s.to), [eve.kp.publicKey()], "only the untouched payslip");
+  const said = (p: Person) => (db.prepare("SELECT error FROM payroll_items WHERE id = ?").get(slipOf(run.id, p).id) as { error: string }).error;
+  assert.match(said(ana), /changed outside Ledgerline/);
+  assert.match(said(ben), /changed outside Ledgerline/);
+  assert.equal((await call(c.owner, `${runs}/${run.id}/items/${slipOf(run.id, ana).id}/start`, {})).status, 409, "nor from the treasury");
+
+  // A salary copied onto another person, or an address swapped before a run is made: no run at all.
+  const d = await company(2);
+  const [kim, lee] = d.staff as [Person, Person];
+  for (const p of [kim, lee]) await onPayroll(d, p);
+  const salary = (p: Person) => (db.prepare("SELECT salary_enc AS s FROM employees WHERE workspace_id = ? AND user_id = ?").get(d.id, p.id) as { s: string }).s;
+  const kims = salary(kim);
+  db.prepare("UPDATE employees SET salary_enc = ? WHERE workspace_id = ? AND user_id = ?").run(salary(lee), d.id, kim.id);
+  const post = () => call(d.owner, `/workspaces/${d.id}/payroll/runs`, { periodLabel: "x" });
+  assert.equal((await post()).status, 409);
+  db.prepare("UPDATE employees SET salary_enc = ? WHERE workspace_id = ? AND user_id = ?").run(kims, d.id, kim.id);
+  assert.equal((await call(d.owner, `/workspaces/${d.id}/members/${kim.id}/approve`, { address: kim.kp.publicKey() })).status, 200);
+  db.prepare("UPDATE users SET stellar_address = ? WHERE id = ?").run(Keypair.random().publicKey(), kim.id);
+  const r = await post();
+  assert.equal(r.status, 409);
+  assert.match(r.json.error, /wallet isn't the one the owner approved/);
+  assert.equal(db.prepare("SELECT 1 FROM payroll_runs WHERE workspace_id = ?").get(d.id), undefined);
+  db.prepare("UPDATE users SET stellar_address = ? WHERE id = ?").run(kim.kp.publicKey(), kim.id);
+  assert.equal((await post()).status, 200, "put back, it works again");
+});
+
+test("access: the database holds nothing that signs anyone in", async () => {
+  const [ana, eve] = [await person("Ana"), await person("Eve")];
+  const rows = db.prepare("SELECT * FROM user_sessions").all() as { token_hash: string }[];
+  assert.ok(!JSON.stringify(rows).includes(ana.token) && !JSON.stringify(rows).includes(ana.token.split(".")[1]!));
+  const mine = rows.find((r) => (r as unknown as { user_id: string }).user_id === ana.id)!;
+  assert.equal((await call({ ...ana, token: mine.token_hash }, "/me")).status, 401);
+  assert.equal((await call({ ...ana, token: `${ana.id}.${mine.token_hash}` }, "/me")).status, 401);
+  // Eve points her own session at Ana.
+  db.prepare("UPDATE user_sessions SET user_id = ? WHERE user_id = ?").run(ana.id, eve.id);
+  assert.equal((await call(eve, "/me")).status, 401);
+  assert.equal((await call(ana, "/me")).status, 200);
+  assert.equal((await call(ana, "/auth/sign-out", {})).status, 200);
+  assert.equal((await call(ana, "/me")).status, 401);
 });

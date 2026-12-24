@@ -16,7 +16,7 @@ import { opensTo, sealWith } from "@ledgerline/core";
 import { appendAudit } from "../audit.ts";
 import { payeeFor } from "../approvals.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
-import { decAmount, decrypt, encrypt } from "../crypto.ts";
+import { decAmount, decrypt, encrypt, of } from "../crypto.ts";
 import type { DB } from "../db.ts";
 import { createSealedAccount, sealedAccount, sealedChain, sealedClaim, verifySealedAccount } from "../sealed-service.ts";
 import { body, errMsg, membersWithRole, notify } from "../util.ts";
@@ -109,9 +109,10 @@ sealedRoutes.post("/workspaces/:ws/expenses/:id/seal", requireUser, requireMembe
   if (e.status !== "flagged") throw new HTTPException(409, { message: `expense is ${e.status}` });
   if (payee !== c.get("user").stellar_address) throw new HTTPException(409, { message: "your wallet changed since you submitted this claim; submit it again" });
   const b = await body(c, z.object({ blinding: z.string().regex(/^[0-9a-f]{64}$/) }));
+  const amount = decAmount(e.amount_enc, of.claim(e));
   let commitment: string;
   try {
-    commitment = sealWith(decAmount(e.amount_enc), b.blinding);
+    commitment = sealWith(amount, b.blinding);
   } catch {
     throw new HTTPException(400, { message: "invalid blinding factor" });
   }
@@ -158,7 +159,7 @@ export async function requireChainApproval(db: DB, wsId: string, expenseId: stri
   if (!s) return;
   const { account, payee, e } = sealedExpense(db, wsId, expenseId);
   const onChain = await sealedChain().readClaim(getWorkspace(db, wsId), account.contract, s.claim_id);
-  const matches = onChain && onChain.payee === payee && opensTo(onChain.commitment, decAmount(e.amount_enc), decrypt(s.blinding_enc!));
+  const matches = onChain && onChain.payee === payee && opensTo(onChain.commitment, decAmount(e.amount_enc, of.claim(e)), decrypt(s.blinding_enc!));
   if (!matches || onChain.status !== "approved") throw new HTTPException(409, { message: "this claim needs your signature on chain before it can be paid" });
 }
 

@@ -274,6 +274,7 @@ export function Payroll() {
         {sheet === "prepare" && (
           <PrepareForm
             ws={workspace.id}
+            isOwner={isOwner}
             runs={list}
             team={team}
             teamError={teamQ.error}
@@ -426,6 +427,7 @@ function ScheduleCard({ workspace, isOwner, allowance }: { workspace: WorkspaceI
 
 function PrepareForm({
   ws,
+  isOwner,
   runs,
   team,
   teamError,
@@ -434,6 +436,7 @@ function PrepareForm({
   onCancel,
 }: {
   ws: string;
+  isOwner: boolean;
   runs: Run[];
   team: Team | undefined;
   teamError: string | null;
@@ -441,9 +444,10 @@ function PrepareForm({
   onDone: (run: Run) => Promise<void>;
   onCancel: () => void;
 }) {
-  // Last month to five ahead, starting on the first one from now on that has no run yet.
+  // Last month to five ahead, starting on the first one from now on that has no run yet. A manager prepares this month's
+  // pay only (the server refuses the rest): their own pay is in it.
   const months = Array.from({ length: 7 }, (_, i) => monthFrom(i - 1));
-  const [month, setMonth] = useState(() => months.slice(1).find((m) => !runs.some((r) => isRegular(r) && monthOf(r) === m)) ?? months[1]!);
+  const [month, setMonth] = useState(() => (isOwner ? months.slice(1).find((m) => !runs.some((r) => isRegular(r) && monthOf(r) === m)) : undefined) ?? months[1]!);
   const [bonus, setBonus] = useState(false);
   const [bonusName, setBonusName] = useState("");
   const label = bonus ? bonusName.trim() || `${monthLabel(month)} bonus` : monthLabel(month);
@@ -463,15 +467,21 @@ function PrepareForm({
   const total = included.reduce((a, p) => a + BigInt(p.amount), 0n);
   return (
     <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void create.run(); }}>
-      <Field label="Month">
-        <Select value={month} onChange={(e) => setMonth(e.target.value)} autoFocus>
-          {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
-        </Select>
-      </Field>
-      <label className="flex items-start gap-2 text-sm">
-        <input type="checkbox" checked={bonus} onChange={(e) => setBonus(e.target.checked)} className="mt-0.5 size-4" />
-        This is an extra run, on top of the month's pay
-      </label>
+      {isOwner ? (
+        <>
+          <Field label="Month">
+            <Select value={month} onChange={(e) => setMonth(e.target.value)} autoFocus>
+              {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
+            </Select>
+          </Field>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={bonus} onChange={(e) => setBonus(e.target.checked)} className="mt-0.5 size-4" />
+            This is an extra run, on top of the month's pay
+          </label>
+        </>
+      ) : (
+        <p className="text-sm text-ink-soft">Pay for {monthLabel(month)}. The owner prepares extra pay and other months.</p>
+      )}
       {bonus && (
         <>
           <Field label="Name on the payslip" optional>
@@ -480,7 +490,7 @@ function PrepareForm({
           <Notice tone="error">Everyone listed gets a full month's pay again, even if {monthLabel(month)} is already paid.</Notice>
         </>
       )}
-      {allPaid && <Notice tone="info">Everyone already has a payslip for {monthLabel(month)}. Choose another month, or make this an extra run.</Notice>}
+      {allPaid && <Notice tone="info">Everyone already has a payslip for {monthLabel(month)}.{isOwner ? " Choose another month, or make this an extra run." : ""}</Notice>}
       <div>
         {teamError ? (
           <LoadError what="who is on payroll" error={teamError} onRetry={onRetryTeam} />

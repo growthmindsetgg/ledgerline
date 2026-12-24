@@ -72,7 +72,8 @@ Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what m
 1. Claude only proposes fields. The deterministic policy engine (`packages/core/src/policy.ts`) decides:
    - Hard rules reject: per-claim limit, monthly limit, duplicate receipt, non-positive amount.
    - Soft rules send the claim to a human: no receipt file where required, a likely duplicate, an amount above the printed total, totals that don't add up, another currency, a date outside the policy window, no category policy.
-   - Anything else within budget is approved. Edited or hand-entered details are recorded on the claim as a note.
+   - A claim above the automatic amount for its category (100 by default), or past the person's monthly automatic total (300 by default), goes to a human.
+   - Anything else is approved. Edited or hand-entered details are recorded on the claim as a note.
    - Nobody approves their own claim.
 2. An auto-approved claim is paid by the expense operator, which can only spend its on-chain allowance.
 3. A shortfall leaves the claim approved and unpaid, with the reason shown. It is never partly paid.
@@ -98,10 +99,11 @@ Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what m
 
 SQLite tables (see `apps/api/src/db.ts`):
 
-- users, sessions, sign_in_challenges (several pending per address)
+- users, user_sessions (a keyed hash of each token, never the token), sign_in_challenges (several pending per address)
 - workspaces (encrypted agent and operator keys, schedule), memberships (role, status, on-chain status), invites
 - employees (salary encrypted), payroll_runs, payroll_items (tx hash per payslip)
 - expense_policies (limits encrypted), uploads (SHA-256 per receipt), receipt_files (the receipt itself, encrypted; deleted after a day if never claimed), expenses (policy checks, decision, payment error, tx hash)
+- Every encrypted amount is sealed to its own row (`of` in `apps/api/src/crypto.ts`): a salary to its person and wallet, a payslip to its payee. Copied elsewhere, it doesn't open. Databases from before this are sealed once when opened (`seal-amounts.ts`), and older code can't read them afterwards.
 - subscriptions, audit_events (hash chain, anchor tx), notifications
 - sip_plans, sip_runs: caches for the Invest screen (plan ids the keeper has seen, the last skip reason, buy transaction hashes). The SIP contract is the record of every plan.
 
