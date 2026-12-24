@@ -36,8 +36,8 @@ export function Landing() {
 
       <section aria-label="Who can read an amount" className="border-t border-rule">
         <p className="mx-auto max-w-[1200px] px-5 py-20 text-[clamp(1.75rem,4.4vw,3.5rem)] leading-[1.08] font-medium tracking-[-0.035em] text-balance sm:px-6 sm:py-28 lg:py-36">
-          You, the person paid and your auditor can read the amount.{" "}
-          <span className="text-ink-faint">Anyone else looking at Stellar finds it sealed.</span>
+          On Stellar, you, the person paid and your auditor can read the amount.{" "}
+          <span className="text-ink-faint">Everyone else finds it sealed.</span>
         </p>
       </section>
 
