@@ -27,6 +27,7 @@ import {
   deriveKeys,
   encodeRegisterData,
   encodeSpenderTransferData,
+  newClaimId,
   addressToField,
   faucetPay,
   formatAmount,
@@ -165,8 +166,9 @@ async function main() {
   const amount = parseAmount("42.50");
   const r = randomScalar();
   const sealed = commit(amount, r);
-  const id = createHash("sha256").update(randomBytes(32)).digest(); // stands in for a keyed hash of the receipt
+  const id = Buffer.from(newClaimId(W.ana.address), "hex");
   const honest = await prove(W.ana.address, amount);
+  await mustRefuse("Mallory files under Ana's id first", 4010, () => call("mallory", "request", bytes(id), addr(W.mallory.address), bytes(pointToBytes(sealed))));
   record("Ana files the claim", "amount sealed", (await call("ana", "request", bytes(id), addr(W.ana.address), bytes(pointToBytes(sealed)))).hash);
 
   const pay = (x: { data: xdr.ScVal; blinding: bigint }) => call("operator", "pay", bytes(id), delta(x.blinding, r), x.data);
@@ -178,6 +180,14 @@ async function main() {
   const stored = onChain.map()!.find((e) => e.key().sym().toString() === "commitment")!.val().bytes();
   if (!pointFromBytes(new Uint8Array(stored)).equals(commit(amount, r))) throw new Error("the claim on chain does not open to 42.50");
   record("manager opens it (42.50) and approves", "approved", (await call("manager", "approve", addr(kp.manager.publicKey()), bytes(id), bytes(stored))).hash);
+
+  // The owner removes that manager, then adds them back: the approval they had given is gone for good.
+  const setManager = (on: boolean) => call("owner", "set_approver", addr(kp.manager.publicKey()), xdr.ScVal.scvBool(on));
+  await setManager(false);
+  await mustRefuse("operator pays on the approval of someone removed since", 4006, () => pay(honest));
+  await setManager(true);
+  await mustRefuse("operator pays on it once they are back", 4006, () => pay(honest));
+  record("manager approves again", "approved", (await call("manager", "approve", addr(kp.manager.publicKey()), bytes(id), bytes(stored))).hash);
 
   console.log("\n4. A hacked operator server, holding every key it has, tries to cheat");
   const over = await prove(W.ana.address, amount + 1n);
@@ -216,6 +226,7 @@ async function main() {
   const out = { ranAt: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), sealedPay, token: ws.token, wasmSha256: createHash("sha256").update(wasm).digest("hex"), cost, steps };
   writeFileSync(join(LOCAL_DIR, "sealed-pay-run.json"), JSON.stringify(out, null, 2) + "\n");
   console.log(`\nAll steps passed and every attack was refused, in ${out.seconds}s.`);
+  process.exit(0); // the provers can keep Node open
 }
 
 main().catch((e) => {

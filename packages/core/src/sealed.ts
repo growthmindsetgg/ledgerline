@@ -11,7 +11,7 @@
  * The server holds the contract's confidential keys, so it can build payments,
  * but the contract releases only approved ones. Browser-safe.
  */
-import { Address, xdr, type rpc } from "@stellar/stellar-sdk";
+import { Address, hash, xdr, type rpc } from "@stellar/stellar-sdk";
 import {
   Fp,
   SpenderWallet,
@@ -34,7 +34,13 @@ import {
 import { InsufficientBalanceError, type ProverFactory } from "./wallet.ts";
 
 /** sha256 of contracts/wasm/sealed_pay.wasm. Owners check it on chain before trusting a contract the server deployed. */
-export const SEALED_PAY_WASM_SHA256 = "d19b4e3a7b1ff2dde50f49bb5ed37c25b29e7226e6758148b069a7c5ea9a42f9";
+export const SEALED_PAY_WASM_SHA256 = "f97a9546328f81b0624c625d04f2c39421d33f4209f2947dff84b5ea10652ba8";
+/**
+ * Earlier published builds. A company that turned sealed claims on with one keeps it, because the contract has no
+ * upgrade function; no new company gets one. On the first build, removing an approver leaves the approvals they had
+ * already given in force, and someone who sees a claim id before it is filed can file under it first.
+ */
+export const SEALED_PAY_EARLIER_SHA256: readonly string[] = ["d19b4e3a7b1ff2dde50f49bb5ed37c25b29e7226e6758148b069a7c5ea9a42f9"];
 
 const CLAIM_NOT_FOUND = 4002;
 const STATUSES = ["requested", "approved", "rejected", "paid"] as const;
@@ -86,6 +92,15 @@ export function opensTo(commitment: string, amount: bigint, blinding: string): b
 
 // ----- the contract --------------------------------------------------------------
 
+/**
+ * A fresh claim id for `payee`. The contract takes it from nobody else: the first 16 bytes are the start of the sha256
+ * of their address, the rest are random. (The first published build takes any id, so these work there too.)
+ */
+export function newClaimId(payee: string): string {
+  return hex(hash(addressArg(payee).toXDR()).subarray(0, 16)) + hex(toBytes32BE(randomScalar()).subarray(16));
+}
+
+/** A claim as the contract sees it now: one whose approver was removed before it was paid is `requested` again. */
 export async function readSealedClaim(client: ChainClient, contract: string, claimId: string): Promise<SealedClaim | null> {
   let v: xdr.ScVal;
   try {
@@ -142,14 +157,21 @@ export async function isSealedApprover(client: ChainClient, contract: string, ad
   return (await client.simulate(contract, "is_approver", [addressArg(address)])).b();
 }
 
+/** The sha256 of the code a contract runs, or null for one that is not a wasm. */
+export async function contractCode(client: ChainClient, contract: string): Promise<string | null> {
+  const entry: rpc.Api.LedgerEntryResult = await client.server.getContractData(contract, xdr.ScVal.scvLedgerKeyContractInstance());
+  const code = entry.val.contractData().val().instance().executable();
+  return code.switch().name === "contractExecutableWasm" ? hex(code.wasmHash()) : null;
+}
+
 /**
  * Check a SealedPay contract someone else deployed: it runs exactly the
  * published code (which has no upgrade function) for this owner and token.
+ * `earlier` also allows the earlier builds: only for a company already using one.
  */
-export async function verifySealedContract(client: ChainClient, contract: string, expected: { owner: string; token: string }): Promise<void> {
-  const entry: rpc.Api.LedgerEntryResult = await client.server.getContractData(contract, xdr.ScVal.scvLedgerKeyContractInstance());
-  const code = entry.val.contractData().val().instance().executable();
-  if (code.switch().name !== "contractExecutableWasm" || hex(code.wasmHash()) !== SEALED_PAY_WASM_SHA256)
+export async function verifySealedContract(client: ChainClient, contract: string, expected: { owner: string; token: string; earlier: boolean }): Promise<void> {
+  const code = await contractCode(client, contract);
+  if (code !== SEALED_PAY_WASM_SHA256 && !(expected.earlier && code && SEALED_PAY_EARLIER_SHA256.includes(code)))
     throw new Error("this contract does not run the published SealedPay code");
   const read = async (fn: string) => Address.fromScVal(await client.simulate(contract, fn, [])).toString();
   const [owner, token] = await Promise.all([read("owner"), read("token")]);

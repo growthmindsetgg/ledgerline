@@ -5,8 +5,10 @@
 //! on its OpenZeppelin confidential token. Money then leaves that allowance
 //! only through [`SealedPay::pay`], for a claim that was:
 //!
-//! 1. filed by the payee, with a sealed amount `C = v*G + r*H`;
-//! 2. approved on chain by an approver who is not the payee;
+//! 1. filed by the payee, with a sealed amount `C = v*G + r*H`, under an id
+//!    that only this payee can use;
+//! 2. approved on chain by an approver who is not the payee, and who is still
+//!    an approver when it is paid;
 //! 3. matched by the transfer. The token's own proof shows the transfer moves
 //!    the value inside `C_t = a*G + s*H`. The caller reveals `d = s - r` and
 //!    this contract checks `C_t - C = d*H`, which holds only if `a = v`.
@@ -24,7 +26,9 @@ mod blinding;
 
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    panic_with_error, xdr::FromXdr, Address, Bytes, BytesN, Env,
+    panic_with_error,
+    xdr::{FromXdr, ToXdr},
+    Address, Bytes, BytesN, Env,
 };
 use stellar_confidential::SpenderTransferData;
 use stellar_contract_utils::crypto::grumpkin::{Grumpkin, Point};
@@ -63,6 +67,8 @@ pub enum Error {
     InvalidData = 4008,
     /// The sealed amount is not a valid curve point.
     InvalidCommitment = 4009,
+    /// The id does not start with the payee's tag, so it is not theirs to use.
+    InvalidId = 4010,
 }
 
 #[contracttype]
@@ -82,6 +88,11 @@ pub struct Claim {
     /// `v*G + r*H`: the hidden amount.
     pub commitment: BytesN<64>,
     pub status: Status,
+    /// Set while the claim is approved, and kept once it is paid.
+    pub approved_by: Option<Address>,
+    /// The grant they approved under (0: none). Removing an approver ends their
+    /// grant for good, so being added again does not revive old approvals.
+    pub grant: u32,
 }
 
 #[contracttype]
@@ -89,6 +100,9 @@ enum DataKey {
     /// Company owner: owns the funds, the allowance and the approver list.
     Owner,
     Token,
+    /// How many grants were ever made; numbers the next one.
+    Grants,
+    /// The approver's current grant. Absent: not an approver.
     Approver(Address),
     Claim(BytesN<32>),
 }
@@ -135,11 +149,17 @@ impl SealedPay {
         );
     }
 
+    /// Add or remove an approver. Removing one cancels every approval of theirs
+    /// that has not been paid: those claims wait for an approver again.
     pub fn set_approver(e: Env, approver: Address, allowed: bool) {
         Self::owner(e.clone()).require_auth();
         let key = DataKey::Approver(approver.clone());
         if allowed {
-            e.storage().persistent().set(&key, &true);
+            if !e.storage().persistent().has(&key) {
+                let grant: u32 = e.storage().instance().get(&DataKey::Grants).unwrap_or(0) + 1;
+                e.storage().instance().set(&DataKey::Grants, &grant);
+                e.storage().persistent().set(&key, &grant);
+            }
             extend(&e, &key);
         } else {
             e.storage().persistent().remove(&key);
@@ -147,12 +167,17 @@ impl SealedPay {
         ApproverSet { approver, allowed }.publish(&e);
     }
 
-    /// File a claim for a hidden amount. `id` is single-use: deriving it from
-    /// the receipt makes a second claim for the same receipt fail.
+    /// File a claim for a hidden amount. `id` is single-use, and its first half
+    /// must be the payee's tag (see [`payee_tag`]): nobody else can file under
+    /// it first and block the claim. The second half is the payee's to choose:
+    /// deriving it from the receipt makes their second claim for it fail.
     pub fn request(e: Env, id: BytesN<32>, payee: Address, commitment: BytesN<64>) {
         payee.require_auth();
         if !Grumpkin::is_on_curve(&e, &commitment) {
             panic_with_error!(&e, Error::InvalidCommitment);
+        }
+        if id.to_array()[..TAG] != payee_tag(&e, &payee) {
+            panic_with_error!(&e, Error::InvalidId);
         }
         if e.storage().persistent().has(&DataKey::Claim(id.clone())) {
             panic_with_error!(&e, Error::ClaimExists);
@@ -164,6 +189,8 @@ impl SealedPay {
                 payee,
                 commitment,
                 status: Status::Requested,
+                approved_by: None,
+                grant: 0,
             },
         );
     }
@@ -171,7 +198,7 @@ impl SealedPay {
     /// Approve a claim. The approver signs over the sealed amount itself, so
     /// what they opened and checked is what gets paid.
     pub fn approve(e: Env, approver: Address, id: BytesN<32>, commitment: BytesN<64>) {
-        let mut claim = Self::review(&e, &approver, &id);
+        let (mut claim, grant) = Self::review(&e, &approver, &id);
         if claim.payee == approver {
             panic_with_error!(&e, Error::SelfApproval);
         }
@@ -182,16 +209,18 @@ impl SealedPay {
             panic_with_error!(&e, Error::WrongStatus);
         }
         claim.status = Status::Approved;
+        (claim.approved_by, claim.grant) = (Some(approver), grant);
         save(&e, &id, &claim);
     }
 
     /// Refuse a claim, or withdraw an approval that has not been paid yet.
     pub fn reject(e: Env, approver: Address, id: BytesN<32>) {
-        let mut claim = Self::review(&e, &approver, &id);
+        let (mut claim, _) = Self::review(&e, &approver, &id);
         if claim.status != Status::Requested && claim.status != Status::Approved {
             panic_with_error!(&e, Error::WrongStatus);
         }
         claim.status = Status::Rejected;
+        (claim.approved_by, claim.grant) = (None, 0);
         save(&e, &id, &claim);
     }
 
@@ -223,15 +252,29 @@ impl SealedPay {
         );
     }
 
+    /// The claim as it stands now. One whose approver has been removed since is
+    /// `Requested` again, here and in every step that reads it.
     pub fn claim(e: Env, id: BytesN<32>) -> Claim {
-        e.storage()
+        let mut claim: Claim = e
+            .storage()
             .persistent()
             .get(&DataKey::Claim(id))
-            .unwrap_or_else(|| panic_with_error!(&e, Error::ClaimNotFound))
+            .unwrap_or_else(|| panic_with_error!(&e, Error::ClaimNotFound));
+        if claim.status == Status::Approved {
+            let stands = claim
+                .approved_by
+                .as_ref()
+                .is_some_and(|by| grant_of(&e, by) == Some(claim.grant));
+            if !stands {
+                claim.status = Status::Requested;
+                (claim.approved_by, claim.grant) = (None, 0);
+            }
+        }
+        claim
     }
 
     pub fn is_approver(e: Env, address: Address) -> bool {
-        e.storage().persistent().has(&DataKey::Approver(address))
+        grant_of(&e, &address).is_some()
     }
 
     pub fn owner(e: Env) -> Address {
@@ -244,14 +287,32 @@ impl SealedPay {
 }
 
 impl SealedPay {
-    /// Checks the approver and loads the claim.
-    fn review(e: &Env, approver: &Address, id: &BytesN<32>) -> Claim {
+    /// Checks the approver, and loads the claim and the approver's grant.
+    fn review(e: &Env, approver: &Address, id: &BytesN<32>) -> (Claim, u32) {
         approver.require_auth();
-        if !Self::is_approver(e.clone(), approver.clone()) {
-            panic_with_error!(e, Error::NotApprover);
-        }
-        Self::claim(e.clone(), id.clone())
+        let Some(grant) = grant_of(e, approver) else {
+            panic_with_error!(e, Error::NotApprover)
+        };
+        (Self::claim(e.clone(), id.clone()), grant)
     }
+}
+
+/// Bytes of a claim id that name its payee. Taking someone's id means finding
+/// another address with the same 128-bit tag.
+const TAG: usize = 16;
+
+/// The first bytes of sha256 over the payee's address (as `ScVal` XDR).
+fn payee_tag(e: &Env, payee: &Address) -> [u8; TAG] {
+    let hash = e.crypto().sha256(&payee.to_xdr(e)).to_array();
+    let mut tag = [0; TAG];
+    tag.copy_from_slice(&hash[..TAG]);
+    tag
+}
+
+fn grant_of(e: &Env, approver: &Address) -> Option<u32> {
+    e.storage()
+        .persistent()
+        .get(&DataKey::Approver(approver.clone()))
 }
 
 fn save(e: &Env, id: &BytesN<32>, claim: &Claim) {

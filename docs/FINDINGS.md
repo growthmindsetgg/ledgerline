@@ -33,7 +33,7 @@ Until then: test assets only, and never say that privacy is proven.
 | Can a contract check that a hidden payment equals a hidden approved claim without a new circuit? | Yes. Both are commitments, so it checks that they differ only in blinding |
 | Compute per sealed payment | About 150M of the 400M instruction limit |
 | Fee per sealed payment | About 0.29 XLM. About 97% is storage rent, because the token extends its own entries by 30 days. We expect that part to recur about monthly rather than on every payment |
-| Attacks refused | 8 of 8: early payment, self-approval, wrong amount (twice), wrong payee, bypassing the contract, paying twice, reusing a receipt |
+| Attacks refused | 11 of 11: taking someone's claim id, paying on the approval of someone removed since (twice), early payment, self-approval, wrong amount (twice), wrong payee, bypassing the contract, paying twice, reusing a receipt |
 
 The contract, the test script and the app changes are in the SealedPay pull request ([#1](https://github.com/growthmindsetgg/ledgerline/pull/1)).
 

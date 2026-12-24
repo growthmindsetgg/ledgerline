@@ -22,11 +22,11 @@
  *   paid through the SealedPay contract instead, which refuses it without that
  *   person's own signature over the amount.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { DEFAULT_AUTO_MONTH, billedToMatches, defaultAutoApprove, describeEdits, evaluateExpense, formatAmount, isCalendarDate, isHeic, isOwnVendor, parseAmount, vendorKey, vendorChange, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
+import { DEFAULT_AUTO_MONTH, billedToMatches, defaultAutoApprove, describeEdits, evaluateExpense, formatAmount, isCalendarDate, isHeic, isOwnVendor, newClaimId, parseAmount, vendorKey, vendorChange, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
 import { aiMeter } from "../ai-usage.ts";
 import { appendAudit } from "../audit.ts";
 import { payeeFor, pinPayee } from "../approvals.ts";
@@ -336,7 +336,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
     });
     // A sealed claim reaches the reviewers once its claimant has signed it on chain.
     const sealed = status === "flagged" && sealedAccount(db, wsId)?.status === "ready";
-    if (sealed) db.prepare("INSERT INTO sealed_claims (expense_id, claim_id, status) VALUES (?, ?, 'offered')").run(id, randomBytes(32).toString("hex"));
+    if (sealed) db.prepare("INSERT INTO sealed_claims (expense_id, claim_id, status) VALUES (?, ?, 'offered')").run(id, newClaimId(user.stellar_address));
     const reviewers = membersWithRole(db, wsId, "owner", "manager").filter((u) => u !== user.id);
     if (status === "flagged" && !sealed) notify(db, wsId, reviewers, "expense", `${joinedName} submitted an expense for review`, "/expenses");
     if (status === "approved") notify(db, wsId, membersWithRole(db, wsId, "owner").filter((u) => u !== user.id), "expense", `${joinedName}'s ${b.category} claim was within budget and was approved automatically`, "/expenses");
@@ -543,6 +543,9 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/paid", requireUser, requireMemb
   return c.json({ ok: true });
 });
 
+/** The approver was removed before their claim was paid, so the contract wants another approval. */
+class ApprovalCancelled extends Error {}
+
 /**
  * Pay a sealed claim through its contract. The contract pays each claim once, so after an interrupted
  * payment the chain says whether it went through. If it had, the paying transaction is looked up (from the
@@ -559,6 +562,8 @@ async function paySealed(db: DB, ws: WorkspaceRow, s: SealedClaimRow, to: string
       return null; // the claim is paid either way; only the link is missing
     }
   }
+  // It was approved on chain when it was approved here (requireChainApproval); only removing the approver undoes that.
+  if (onChain?.status === "requested") throw new ApprovalCancelled("its approver was removed before it was paid, so it needs approval again");
   if (onChain?.status !== "approved") throw new Error("this claim is not approved on chain");
   return sealedChain().pay(ws, account, ownerAddress(db, ws), s.claim_id, to, amount, decrypt(s.blinding_enc!));
 }
@@ -604,6 +609,12 @@ export async function payExpense(db: DB, wsId: string, id: string, actor: string
     appendAudit(db, wsId, actor, "expense.paid", id, { tx: hash, via, operator: publicKeyOf(ws.expense_operator_secret_enc) });
     notify(db, wsId, [e.employee_user_id], "expense", "Your expense was reimbursed (confidential)", "/wallet");
   } catch (err) {
+    if (err instanceof ApprovalCancelled) {
+      db.prepare("UPDATE expenses SET status = 'flagged', decided_by = NULL, decision_reason = ?, payment_error = NULL WHERE id = ?").run(err.message, id);
+      appendAudit(db, wsId, actor, "expense.approval_cancelled", id, {});
+      notify(db, wsId, membersWithRole(db, wsId, "owner", "manager").filter((u) => u !== e.employee_user_id), "expense", `An expense needs approval again: ${err.message}`, "/expenses");
+      return;
+    }
     const { msg, stop: short } = operatorPaymentError(err, sealed ? "sealed claims" : "expense");
     // Allowance missing, short or expired: refused before anything was sent, so the claim stays approved and payable.
     // Other errors: mark failed for review.

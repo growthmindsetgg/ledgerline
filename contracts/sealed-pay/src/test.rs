@@ -9,7 +9,7 @@ use stellar_contract_utils::crypto::grumpkin::Grumpkin;
 
 use crate::{
     blinding::{mul_h, TABLE},
-    Error, SealedPay, SealedPayClient, Status,
+    payee_tag, Error, SealedPay, SealedPayClient, Status, TAG,
 };
 
 #[path = "vectors.rs"]
@@ -56,6 +56,13 @@ struct World<'a> {
     sealed: BytesN<64>,
 }
 
+/// An id `payee` may use: their tag, then `n`.
+fn claim_id(e: &Env, payee: &Address, n: u8) -> BytesN<32> {
+    let mut id = [n; 32];
+    id[..TAG].copy_from_slice(&payee_tag(e, payee));
+    BytesN::from_array(e, &id)
+}
+
 fn world<'a>() -> World<'a> {
     let e = Env::default();
     e.cost_estimate().budget().reset_unlimited();
@@ -68,7 +75,7 @@ fn world<'a>() -> World<'a> {
     let token = MockTokenClient::new(&e, &e.register(MockToken, ()));
     let pay = SealedPayClient::new(&e, &e.register(SealedPay, (&owner, &token.address)));
     pay.set_approver(&manager, &true);
-    let id = BytesN::from_array(&e, &[7; 32]);
+    let id = claim_id(&e, &ana, 7);
     let sealed = BytesN::from_array(&e, &CLAIM);
     World {
         e,
@@ -243,6 +250,83 @@ fn a_receipt_is_claimed_once_even_after_rejection() {
 }
 
 #[test]
+fn removing_an_approver_cancels_their_unpaid_approvals() {
+    let w = world();
+    let (delta, data) = (BytesN::from_array(&w.e, &DELTA), transfer(&w.e, &TRANSFER));
+    let second = Address::generate(&w.e);
+    w.pay.set_approver(&second, &true);
+    w.pay.request(&w.id, &w.ana, &w.sealed);
+    w.pay.approve(&w.manager, &w.id, &w.sealed);
+
+    w.pay.set_approver(&w.manager, &false);
+    let claim = w.pay.claim(&w.id);
+    assert_eq!((claim.status, claim.approved_by), (Status::Requested, None));
+    refused!(w.pay.try_pay(&w.id, &delta, &data), Error::WrongStatus);
+
+    // Being an approver again later does not bring the old approval back.
+    w.pay.set_approver(&w.manager, &true);
+    refused!(w.pay.try_pay(&w.id, &delta, &data), Error::WrongStatus);
+    assert_eq!(w.token.payments(), 0);
+
+    // Someone else can approve it, and that one does not depend on the manager.
+    w.pay.approve(&second, &w.id, &w.sealed);
+    w.pay.set_approver(&w.manager, &false);
+    w.pay.pay(&w.id, &delta, &data);
+    assert_eq!(w.token.payments(), 1);
+
+    // What is paid stays paid, whoever leaves.
+    w.pay.set_approver(&second, &false);
+    let claim = w.pay.claim(&w.id);
+    assert_eq!(claim.status, Status::Paid);
+    assert_eq!(claim.approved_by, Some(second));
+}
+
+#[test]
+fn adding_an_approver_again_changes_nothing() {
+    let w = world();
+    w.pay.request(&w.id, &w.ana, &w.sealed);
+    w.pay.approve(&w.manager, &w.id, &w.sealed);
+    w.pay.set_approver(&w.manager, &true);
+    let claim = w.pay.claim(&w.id);
+    assert_eq!(claim.status, Status::Approved);
+    assert_eq!((claim.approved_by, claim.grant), (Some(w.manager), 1));
+}
+
+#[test]
+fn nobody_can_take_another_persons_id() {
+    let w = world();
+    let mallory = Address::generate(&w.e);
+    refused!(
+        w.pay.try_request(&w.id, &mallory, &w.sealed),
+        Error::InvalidId
+    );
+    // One wrong bit in the tag is enough.
+    for i in 0..TAG {
+        let mut near = w.id.to_array();
+        near[i] ^= 1;
+        refused!(
+            w.pay
+                .try_request(&BytesN::from_array(&w.e, &near), &w.ana, &w.sealed),
+            Error::InvalidId
+        );
+    }
+    w.pay.request(&w.id, &w.ana, &w.sealed);
+    assert_eq!(w.pay.claim(&w.id).payee, w.ana);
+}
+
+/// The same address and tag as in packages/core/src/sealed.test.ts: apps must build ids this contract takes.
+#[test]
+fn payee_tag_matches_the_app() {
+    let e = Env::default();
+    let payee = Address::from_str(&e, "GDVEU3DD4KOFECV66VIHWEZOYX4ZKR3WV27L464SIIPOU2IUI3JCZA57");
+    let tag = [
+        0x58, 0x62, 0x5b, 0x2d, 0xc0, 0xbc, 0xa4, 0x64, 0xa0, 0xbf, 0x16, 0xcb,
+        0x62, 0x92, 0xe9, 0x23,
+    ];
+    assert_eq!(payee_tag(&e, &payee), tag);
+}
+
+#[test]
 fn refuses_a_sealed_amount_off_the_curve() {
     let w = world();
     let bad = BytesN::from_array(&w.e, &[1; 64]);
@@ -262,7 +346,7 @@ fn every_step_needs_the_right_signature() {
     let w = world();
     w.pay.request(&w.id, &w.ana, &w.sealed);
     w.e.set_auths(&[]);
-    let id2 = BytesN::from_array(&w.e, &[8; 32]);
+    let id2 = claim_id(&w.e, &w.ana, 8);
     assert!(w.pay.try_request(&id2, &w.ana, &w.sealed).is_err());
     assert!(w.pay.try_approve(&w.manager, &w.id, &w.sealed).is_err());
     assert!(w.pay.try_reject(&w.manager, &w.id).is_err());

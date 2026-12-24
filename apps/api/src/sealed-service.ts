@@ -19,6 +19,7 @@ import {
   TESTNET,
   allowMember,
   chainClient,
+  contractCode,
   randomScalar,
   readSealedClaim,
   sealedPaidTx,
@@ -101,13 +102,14 @@ function sealedPayWasm(): Buffer {
 /**
  * Deploy the workspace's SealedPay contract and allowlist it. Repeating it
  * returns the same contract, so an owner who closed the tab can carry on.
+ * One left unfinished on an earlier build is replaced: it holds no money yet.
  */
 export async function createSealedAccount(db: DB, ws: WorkspaceRow, owner: string): Promise<{ contract: string; registration: string | null }> {
   const ctx = await chainContext();
   const agent = agentSigner(ws);
   const account = await withLock(agent.publicKey, async () => {
     const existing = sealedAccount(db, ws.id);
-    if (existing) return existing;
+    if (existing && (existing.status === "ready" || (await contractCode(chainClient(ctx.d, ws.token_contract), existing.contract)) === SEALED_PAY_WASM_SHA256)) return existing;
     const wasm = sealedPayWasm();
     await submitOperations(agent, [Operation.uploadContractWasm({ wasm })], TESTNET);
     const made = await submitOperations(
@@ -123,7 +125,7 @@ export async function createSealedAccount(db: DB, ws: WorkspaceRow, owner: strin
       TESTNET,
     );
     const contract = Address.fromScVal(made.returnValue as xdr.ScVal).toString();
-    db.prepare("INSERT INTO sealed_accounts (workspace_id, contract, secret_enc, status, created_at) VALUES (?, ?, ?, 'pending', ?)").run(
+    db.prepare("INSERT OR REPLACE INTO sealed_accounts (workspace_id, contract, secret_enc, status, created_at) VALUES (?, ?, ?, 'pending', ?)").run(
       ws.id,
       contract,
       encrypt(randomScalar().toString(16)),
@@ -139,6 +141,6 @@ export async function createSealedAccount(db: DB, ws: WorkspaceRow, owner: strin
 /** Checked on chain before the workspace starts sending claims to the contract. */
 export async function verifySealedAccount(ws: WorkspaceRow, account: SealedAccountRow, owner: string): Promise<void> {
   const ctx = await chainContext();
-  await verifySealedContract(chainClient(ctx.d, ws.token_contract), account.contract, { owner, token: ws.token_contract });
+  await verifySealedContract(chainClient(ctx.d, ws.token_contract), account.contract, { owner, token: ws.token_contract, earlier: account.status === "ready" });
   if (!(await (await operatorFor(ws, account)).registered())) throw new HTTPException(409, { message: "the SealedPay contract is not registered on the token yet" });
 }
