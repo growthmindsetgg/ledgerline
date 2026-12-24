@@ -60,7 +60,7 @@ None are required. None hold secrets that ship with the repo.
 | `LEDGERLINE_DEPLOYMENT`, `LEDGERLINE_DEPLOYER_SECRET`, `LEDGERLINE_ISSUER_SECRET` | unset | The deployment JSON and its two admin keys, instead of `.local/` or `.secrets/`. All three or none. Hosted instance only. |
 | `CRON_SECRET` | unset | Bearer token Vercel sends to the cron routes. Required on Vercel. |
 | `LEDGERLINE_SIP_KEEPER_SECRET`, `LEDGERLINE_SIP_FEED_A_SECRET`, `LEDGERLINE_SIP_FEED_B_SECRET` | `.local/sip-<name>-secrets.json` (not on Vercel) | The SIP keeper (holds only XLM) and the two feed updater keys. All three or none; their public keys must match the SIP deployment. Without them the Invest screen works but no buys run. |
-| `LEDGERLINE_SIP_LIQUIDITY_SECRET` | `.local/sip-<name>-secrets.json` (not on Vercel) | Optional. The account that funded the test pools; with it the keeper trades drifted pools back to the feeds. Without it, buys on the Invest screen are refused once a pool drifts more than the slippage allows. |
+| `LEDGERLINE_SIP_LIQUIDITY_SECRET` | `.local/sip-<name>-secrets.json`; on Vercel since 2026-12-24 | Optional. The account that funded the test pools; with it the keeper trades drifted pools back to the feeds. Without it, buys on the Invest screen are refused once a pool drifts more than the slippage allows, and the job reports a problem. |
 | `LEDGERLINE_SIP_DEPLOYMENT` | `deployments/sip-testnet.json` or `.local/sip-*.json` | SIP deployment JSON, used only when its tUSDC matches the app's. |
 | `LEDGERLINE_SIP_KEEPER`, `SIP_KEEPER_EVERY_MS` | on, `120000` | `off` stops the local server's SIP keeper; how often it runs. |
 

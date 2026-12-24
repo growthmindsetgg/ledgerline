@@ -190,11 +190,12 @@ async function rebalancePools(dep: SipDeployment, secret: string): Promise<{ don
       const tx = await withLock(signer.publicKey, async () => {
         const stock = BigInt(scValToNative(await sipRead(trade.side === "buy" ? dep.underlying.contractId : a.contractId, "balance", [sipArgs.addr(signer.publicKey)], net)) as bigint);
         const amountIn = trade.amountIn < stock ? trade.amountIn : stock;
-        if (amountIn <= 0n) return null;
+        if (amountIn <= 0n) throw new Error(`off the simulated price, and the liquidity account has nothing left to ${trade.side} with`);
         const q = await quoteSwap(venue, a.contractId, trade.side, amountIn, SIP_MAX_SLIPPAGE_BPS, net);
-        return q.problem ? null : (await swap(venue, a.contractId, q, signer, net)).hash;
+        if (q.problem) throw new Error(q.problem);
+        return (await swap(venue, a.contractId, q, signer, net)).hash;
       });
-      if (tx) done.push({ asset: a.code, tx });
+      done.push({ asset: a.code, tx });
     } catch (e) {
       errors.push(`pool ${a.code}: ${errMsg(e)}`);
     }
@@ -280,6 +281,8 @@ export interface TickResult {
 }
 
 const MAX_PLANS_PER_TICK = 40;
+/** Counted as a problem, so Testing tools and the alerts show it: without the key, pools drift until buys are refused. */
+export const NO_LIQUIDITY_KEY = "pools: no usable liquidity key, so drifted pools are not traded back";
 
 export async function sipTick(db: DB, tusdc: string): Promise<TickResult> {
   const out: TickResult = { checked: 0, bought: [], errors: [] };
@@ -306,6 +309,8 @@ export async function sipTick(db: DB, tusdc: string): Promise<TickResult> {
     const r = await rebalancePools(dep, keys.liquidity);
     out.pools = r.done;
     out.errors.push(...r.errors);
+  } else {
+    out.errors.push(NO_LIQUIDITY_KEY);
   }
 
   // 3. Due plans: quote, then execute.
