@@ -301,6 +301,17 @@ CREATE TABLE IF NOT EXISTS sealed_claims (
   status TEXT NOT NULL CHECK (status IN ('offered','filed')),
   filed_tx TEXT
 );
+
+-- A payslip the owner approves through SealedPay: its on-chain id and the opening of its sealed amount.
+-- 'approved' once the owner's approval was seen on chain. No row: the payslip is paid another way.
+CREATE TABLE IF NOT EXISTS sealed_payslips (
+  item_id TEXT PRIMARY KEY REFERENCES payroll_items(id),
+  claim_id TEXT NOT NULL UNIQUE,
+  blinding_enc TEXT NOT NULL,
+  commitment TEXT NOT NULL,
+  offered_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('offered','approved'))
+);
 CREATE INDEX IF NOT EXISTS alert_outbox_workspace ON alert_outbox (workspace_id, created_at);
 
 -- Test-dollar faucet calls per client IP per hour (routes/chain.ts). The IP is stored only as a keyed hash.
@@ -428,6 +439,8 @@ const MIGRATIONS = [
   // The upload a claim came from, for opening its receipt. NULL on older claims, whose files weren't kept.
   "ALTER TABLE expenses ADD COLUMN upload_id TEXT",
   "CREATE INDEX IF NOT EXISTS expenses_upload ON expenses (upload_id)",
+  // The hash of the SealedPay build this company runs. NULL on contracts from before payroll could be approved there.
+  "ALTER TABLE sealed_accounts ADD COLUMN code TEXT",
 ];
 
 /**

@@ -23,7 +23,7 @@ import { decrypt, encAmount, encrypt, of, sessionKey } from "../crypto.ts";
 import { now, tx } from "../db.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
 import { ensureSponsor } from "../sponsor.ts";
-import { sealedAccount } from "../sealed-service.ts";
+import { payrollAccount, sealedAccount } from "../sealed-service.ts";
 import { background, body, membersWithRole, nameKey, newId, notify } from "../util.ts";
 import {
   agentSigner,
@@ -203,7 +203,7 @@ workspaceRoutes.get("/workspaces/:ws", requireUser, requireMember(), async (c) =
     payrollOperator: publicKeyOf(ws.payroll_operator_secret_enc),
     expenseOperator: publicKeyOf(ws.expense_operator_secret_enc),
     operatorsStatus: operatorStatusOf(db, ws),
-    sealed: sealed ? { contract: sealed.contract, status: sealed.status } : null,
+    sealed: sealed ? { contract: sealed.contract, status: sealed.status, payroll: !!payrollAccount(db, ws.id) } : null,
     nextPayrollAt: ws.next_payroll_at,
     payrollAuto: !!ws.payroll_auto,
     me: { ...c.get("member"), wallet_approved: walletApproved(db, ws.id, c.get("member"), c.get("user").stellar_address) },

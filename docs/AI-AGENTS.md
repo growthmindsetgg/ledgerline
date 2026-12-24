@@ -50,7 +50,7 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 
 **Spending caps**
 - Each operator can spend only from a confidential allowance the owner grants with an expiry (default 30 days). Revoking returns the unspent balance at once.
-- A compromised server can at most spend what remains of the two allowances, and only to allowlisted accounts. With sealed claims on, claims that a person approves use a third allowance it cannot spend by itself: once a claim is filed and signed, the server cannot change its amount or payee. It could still try to substitute a different claim or approver, which the approver's and owner's full-address checks are there to catch. The SealedPay contract is not audited ([SECURITY.md](SECURITY.md#sealed-claims-what-a-hacked-server-can-and-cannot-do)).
+- A compromised server can at most spend what remains of the two allowances, and only to allowlisted accounts. A company that approves its pay runs on chain (sealed claims and pay) needs no payroll allowance at all. With sealed claims on, claims that a person approves use a third allowance it cannot spend by itself: once a claim is filed and signed, the server cannot change its amount or payee. It could still try to substitute a different claim or approver, which the approver's and owner's full-address checks are there to catch. The SealedPay contract is not audited ([SECURITY.md](SECURITY.md#sealed-claims-what-a-hacked-server-can-and-cannot-do)).
 - If an allowance is short or expired, nothing is sent: the claim stays approved and the owner can pay it from the treasury.
 
 **What can still happen without a person**

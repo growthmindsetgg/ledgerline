@@ -740,7 +740,7 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
   const finish = async (c: string, reviewed: ApproverChange[]) => {
     await finishSealedSetup(wallet!, workspace!, c, reviewed);
     setReview(null);
-    toast({ text: "Sealed claims are on. Next, set money aside to pay them from." });
+    toast({ text: "Sealed claims and pay are on. Next, set money aside for them." });
     await refresh();
   };
   const setup = useAction(async () => {
@@ -783,7 +783,7 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
     return (
       <div className="py-4 last:pb-0">
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-          <h3 className="text-sm font-medium">Sealed claims</h3>
+          <h3 className="text-sm font-medium">Sealed claims and pay</h3>
           <Button variant="quiet" busy={setup.busy} disabled={workspace.operatorsStatus !== "ready"} onClick={() => void setup.run()}>Turn on</Button>
         </div>
         <p className="mt-1 text-sm text-ink-soft">
@@ -791,7 +791,7 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
             ? identity?.kind === "wallet"
               ? "Approve the setup in your wallet. Then you check who can approve claims."
               : "This takes about a minute."
-            : "Locks who is paid and how much once you approve. Not audited yet."}
+            : "You approve each claim and pay run once. Then only those people can be paid, and only those amounts. Not audited yet."}
         </p>
         {setup.error && <div className="mt-3"><Notice tone="error">{setup.error}</Notice></div>}
         {sheet}
@@ -799,7 +799,7 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
     );
   return (
     <div>
-      <AllowanceRow label="Sealed claims" turnOn="Set money aside" off="Nothing set aside" spender={contract} ready="ready" available={available} onChanged={onChanged} onLoaded={onLoaded} />
+      <AllowanceRow label={workspace.sealed?.payroll ? "Sealed claims and pay" : "Sealed claims"} turnOn="Set money aside" off="Nothing set aside" spender={contract} ready="ready" available={available} onChanged={onChanged} onLoaded={onLoaded} />
       {changes.length > 0 && (
         <div className="mb-4 rounded-xl border border-warn/30 bg-warn-soft px-3.5 py-3 text-sm">
           <p className="text-ink">

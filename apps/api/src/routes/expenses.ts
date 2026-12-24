@@ -38,7 +38,7 @@ import { CATEGORIES, extractReceipt, type Extraction } from "../extract.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
 import { keepReceipt, readReceipt } from "../receipt-files.ts";
 import { checkOwnerPayment, landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
-import { sealedAccount, sealedChain, sealedClaim, type SealedClaimRow } from "../sealed-service.ts";
+import { paySealed, sealedAccount, sealedClaim, sealedPaid, type SealedClaimRow } from "../sealed-service.ts";
 import { approvedName, background, body, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
 import { getWorkspace, operatorWallet, ownerAddress, publicKeyOf, type WorkspaceRow } from "../workspace-service.ts";
 import { requireChainApproval, requireNoChainApproval } from "./sealed.ts";
@@ -546,26 +546,14 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/paid", requireUser, requireMemb
 /** The approver was removed before their claim was paid, so the contract wants another approval. */
 class ApprovalCancelled extends Error {}
 
-/**
- * Pay a sealed claim through its contract. The contract pays each claim once, so after an interrupted
- * payment the chain says whether it went through. If it had, the paying transaction is looked up (from the
- * hash in the earlier attempt's error, else the contract's events) and recorded; null only if it can't be found.
- */
-async function paySealed(db: DB, ws: WorkspaceRow, s: SealedClaimRow, to: string, amount: bigint, lastError: string | null): Promise<string | null> {
-  const account = sealedAccount(db, ws.id)!;
-  const onChain = await sealedChain().readClaim(ws, account.contract, s.claim_id);
-  if (onChain?.status === "paid") {
-    const hint = /\(tx ([0-9a-f]{64})\)/.exec(lastError ?? "")?.[1] ?? null;
-    try {
-      return (await sealedChain().paidTx?.(ws, account.contract, s.claim_id, hint)) ?? null;
-    } catch {
-      return null; // the claim is paid either way; only the link is missing
-    }
-  }
+/** Pay a sealed claim through its contract, or find the payment an interrupted attempt had made. */
+async function payClaim(db: DB, ws: WorkspaceRow, s: SealedClaimRow, to: string, amount: bigint, lastError: string | null): Promise<string | null> {
+  const { status, tx } = await sealedPaid(db, ws, s.claim_id, lastError);
+  if (status === "paid") return tx;
   // It was approved on chain when it was approved here (requireChainApproval); only removing the approver undoes that.
-  if (onChain?.status === "requested") throw new ApprovalCancelled("its approver was removed before it was paid, so it needs approval again");
-  if (onChain?.status !== "approved") throw new Error("this claim is not approved on chain");
-  return sealedChain().pay(ws, account, ownerAddress(db, ws), s.claim_id, to, amount, decrypt(s.blinding_enc!));
+  if (status === "requested") throw new ApprovalCancelled("its approver was removed before it was paid, so it needs approval again");
+  if (status !== "approved") throw new Error("this claim is not approved on chain");
+  return paySealed(db, ws, s, to, amount);
 }
 
 const viaOf = (by: "operator" | "owner") => (by === "owner" ? "owner" : "expense-operator");
@@ -603,7 +591,7 @@ export async function payExpense(db: DB, wsId: string, id: string, actor: string
     const to = payeeFor(db, wsId, id, e.employee_user_id);
     const amount = decAmount(e.amount_enc, of.claim(e));
     const { hash, via } = sealed
-      ? { hash: await paySealed(db, ws, sealed, to, amount, e.payment_error), via: "sealed-pay" }
+      ? { hash: await payClaim(db, ws, sealed, to, amount, e.payment_error), via: "sealed-pay" }
       : await payFromOperator(db, ws, id, to, amount);
     db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = ?, payment_error = NULL WHERE id = ?").run(hash, via, id);
     appendAudit(db, wsId, actor, "expense.paid", id, { tx: hash, via, operator: publicKeyOf(ws.expense_operator_secret_enc) });

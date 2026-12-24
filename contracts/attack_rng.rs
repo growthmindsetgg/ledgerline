@@ -51,7 +51,8 @@ impl Rng {
     }
 }
 
-fn var(name: &str) -> Option<u64> {
+#[allow(dead_code)]
+pub fn var(name: &str) -> Option<u64> {
     std::env::var(name).ok()?.parse().ok()
 }
 

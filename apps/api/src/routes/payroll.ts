@@ -5,12 +5,14 @@
  * item moves pending → paying → paid | failed exactly once per attempt; a
  * paid item is never paid again, so retrying a run only touches what failed.
  *
- * Two ways to pay a run:
+ * Three ways to pay a run:
  * - owner_signed: the owner's browser proves one confidential transfer per
  *   item and reports each tx hash, which the server checks on chain.
  * - operator: the server's payroll operator pays from the owner's on-chain
  *   allowance (set_spender). The chain refuses anything past that allowance
  *   or after its expiry, whatever the server does.
+ * - approved: the owner signs the whole run on chain once (pay-approval.ts), and the SealedPay contract
+ *   pays exactly those people those amounts. A payslip approved there is never paid another way.
  */
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -25,7 +27,8 @@ import { now, tx, type DB } from "../db.ts";
 import { recordJob } from "../jobs.ts";
 import { approvedName, background, body, errMsg, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
 import { checkOwnerPayment, landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
-import { getWorkspace, operatorWallet, ownerAddress } from "../workspace-service.ts";
+import { getWorkspace, operatorWallet, ownerAddress, type WorkspaceRow } from "../workspace-service.ts";
+import { OFFER_MS, paySealed, payrollAccount, sealedPaid, sealedPayslip, type SealedPayslipRow } from "../sealed-service.ts";
 import { recordIfLanded } from "./expenses.ts";
 
 export const payrollRoutes = new Hono<AppEnv>();
@@ -132,7 +135,7 @@ payrollRoutes.patch("/workspaces/:ws/employees/:id", requireUser, requireMember(
 
 // ----- runs ------------------------------------------------------------------------
 
-interface ItemRow {
+export interface ItemRow {
   id: string;
   run_id: string;
   employee_id: string;
@@ -223,7 +226,8 @@ function runView(db: DB, runId: string) {
   if (!run) throw new HTTPException(404, { message: "run not found" });
   const items = db
     .prepare(
-      `SELECT pi.*, ${approvedName("e.workspace_id")} AS display_name FROM payroll_items pi JOIN employees e ON e.id = pi.employee_id JOIN users u ON u.id = e.user_id
+      `SELECT pi.*, ${approvedName("e.workspace_id")} AS display_name, s.status AS approval, s.claim_id FROM payroll_items pi JOIN employees e ON e.id = pi.employee_id
+       JOIN users u ON u.id = e.user_id LEFT JOIN sealed_payslips s ON s.item_id = pi.id
        WHERE pi.run_id = ? ORDER BY display_name`,
     )
     .all(runId) as unknown as ItemRow[];
@@ -287,8 +291,18 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/close", requireUser, requi
   if (!run) throw new HTTPException(404, { message: "run not found" });
   // A payment whose answer was lost may have gone through: that one is paid, not given up.
   for (const i of db.prepare("SELECT * FROM payroll_items WHERE run_id = ? AND status = 'failed' AND sent_json IS NOT NULL").all(runId) as unknown as ItemRow[]) await settleItem(db, wsId, i, actorOf(c));
+  // Approved on chain means payable there: giving up on it takes the owner's signature first.
+  for (const i of db.prepare("SELECT i.* FROM payroll_items i JOIN sealed_payslips s ON s.item_id = i.id WHERE i.run_id = ? AND i.status IN ('pending','failed')").all(runId) as unknown as ItemRow[]) {
+    const approval = await chainApproval(db, wsId, i).catch((e: unknown) => {
+      throw new HTTPException(409, { message: errMsg(e) });
+    });
+    if (approval?.paid) itemPaid(db, wsId, i, approval.tx, actorOf(c), { method: "approved", found: "after a lost answer" });
+    else if (approval) throw new HTTPException(409, { message: "this pay run is approved on chain; the owner has to cancel that before it can be closed" });
+  }
   const left = tx(db, () => {
     if (db.prepare("SELECT 1 FROM payroll_items WHERE run_id = ? AND status = 'paying'").get(runId)) throw new HTTPException(409, { message: "a payment in this run is under way; wait for it to finish" });
+    if (db.prepare(`SELECT 1 FROM payroll_items WHERE run_id = ? AND status != 'paid' AND ${BEING_SIGNED}`).get(runId, offeredSince())) throw new HTTPException(409, { message: SIGNING });
+    db.prepare("DELETE FROM sealed_payslips WHERE item_id IN (SELECT id FROM payroll_items WHERE run_id = ? AND status IN ('pending','failed') AND sent_json IS NULL)").run(runId);
     const dropped = Number(db.prepare("DELETE FROM payroll_items WHERE run_id = ? AND status IN ('pending','failed') AND sent_json IS NULL").run(runId).changes);
     if (dropped === 0) throw new HTTPException(409, { message: "everyone in this run has been paid" });
     const { n } = db.prepare("SELECT COUNT(*) AS n FROM payroll_items WHERE run_id = ?").get(runId) as { n: number };
@@ -302,16 +316,43 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/close", requireUser, requi
 });
 
 /** Still on payroll? A run prepared earlier must not pay someone who has left or was taken off since. */
-const onPayroll = (db: DB, employeeId: string) =>
+export const onPayroll = (db: DB, employeeId: string) =>
   !!db
     .prepare("SELECT 1 FROM employees e JOIN memberships m ON m.workspace_id = e.workspace_id AND m.user_id = e.user_id WHERE e.id = ? AND e.active = 1 AND m.status = 'active'")
     .get(employeeId);
 const LEFT_PAYROLL = "no longer on payroll, so not paid";
 /** The payslip's wallet must still be the one the owner approved for that person. Its amount opens only for that wallet too. */
-function checkPayslip(db: DB, wsId: string, item: ItemRow): bigint {
+export function checkPayslip(db: DB, wsId: string, item: ItemRow): bigint {
   const { user_id } = db.prepare("SELECT user_id FROM employees WHERE id = ?").get(item.employee_id) as { user_id: string };
   checkApprovedWallet(db, wsId, user_id, item.recipient_address);
   return decAmount(item.amount_enc, of.payslip(item));
+}
+
+const SIGNING = "the owner is approving this pay run right now; try again in 10 minutes";
+/** SQL: a payslip the owner may still be signing for. Takes one parameter, `offeredSince()`. */
+const BEING_SIGNED = "EXISTS (SELECT 1 FROM sealed_payslips s WHERE s.item_id = payroll_items.id AND s.status = 'offered' AND s.offered_at > ?)";
+const offeredSince = () => new Date(Date.now() - OFFER_MS).toISOString();
+
+/**
+ * Did the owner approve this payslip on chain? Then only the contract may pay it, and it may have done so already (`tx`
+ * is that payment, null if it can't be found). An approval whose answer was lost counts. Null: pay it another way.
+ */
+async function chainApproval(db: DB, wsId: string, item: ItemRow): Promise<{ slip: SealedPayslipRow; paid: boolean; tx: string | null } | null> {
+  const slip = sealedPayslip(db, item.id);
+  if (!slip) return null;
+  const { status, tx: hash } = await sealedPaid(db, getWorkspace(db, wsId), slip.claim_id, item.error);
+  if (status === "approved" || status === "paid") {
+    db.prepare("UPDATE sealed_payslips SET status = 'approved' WHERE item_id = ?").run(item.id);
+    return { slip, paid: status === "paid", tx: hash };
+  }
+  if (status === null) {
+    if (slip.status === "approved") throw new Error("the network has not caught up with the owner's approval; try again in a minute");
+    if (slip.offered_at > offeredSince()) throw new Error(SIGNING);
+    return null;
+  }
+  // Cancelled by the owner, for good.
+  db.prepare("DELETE FROM sealed_payslips WHERE item_id = ?").run(item.id);
+  return null;
 }
 
 /** Owner-signed path, step 1: claim an item before proving, so two tabs cannot pay it twice. */
@@ -326,9 +367,15 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/items/:item/start", requir
   }
   if (own && !onPayroll(db, own.employee_id)) throw new HTTPException(409, { message: LEFT_PAYROLL });
   if (own) checkPayslip(db, c.req.param("ws"), own);
+  if (own) {
+    const approval = await chainApproval(db, c.req.param("ws"), own).catch((e: unknown) => {
+      throw new HTTPException(409, { message: errMsg(e) });
+    });
+    if (approval) throw new HTTPException(409, { message: "this payslip is approved on chain and paid from there; paying it from the treasury too would pay it twice" });
+  }
   const r = db
-    .prepare("UPDATE payroll_items SET status = 'paying', paying_since = ?, error = NULL WHERE id = ? AND run_id = ? AND status IN ('pending','failed')")
-    .run(now(), own?.id ?? "", c.req.param("run"));
+    .prepare(`UPDATE payroll_items SET status = 'paying', paying_since = ?, error = NULL WHERE id = ? AND run_id = ? AND status IN ('pending','failed') AND NOT ${BEING_SIGNED}`)
+    .run(now(), own?.id ?? "", c.req.param("run"), offeredSince());
   if (r.changes === 0) throw new HTTPException(409, { message: "item is already paid or being paid" });
   db.prepare("UPDATE payroll_runs SET method = 'owner_signed' WHERE id = ?").run(c.req.param("run"));
   refreshRunStatus(db, c.req.param("run"));
@@ -386,28 +433,45 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/execute-operator", require
   return c.json({ started: true }, 202);
 });
 
-/** Pay every unpaid item from the payroll operator's on-chain allowance. Stops at the first allowance shortfall. */
-export async function executeRunWithOperator(db: DB, wsId: string, runId: string, actor: string): Promise<void> {
+/**
+ * Pay every unpaid item: the ones the owner approved on chain through the contract, the others from the payroll
+ * operator's on-chain allowance (left alone with `approvedOnly`). Stops at the first allowance shortfall.
+ */
+export async function executeRunWithOperator(db: DB, wsId: string, runId: string, actor: string, approvedOnly = false): Promise<void> {
   const ws = getWorkspace(db, wsId);
   const operator = await operatorWallet(ws, "payroll", db);
   const owner = ownerAddress(db, ws);
   db.prepare("UPDATE payroll_runs SET method = 'operator' WHERE id = ?").run(runId);
-  const items = db.prepare("SELECT * FROM payroll_items WHERE run_id = ? AND status IN ('pending','failed')").all(runId) as unknown as ItemRow[];
+  const items = db
+    .prepare(
+      `SELECT i.* FROM payroll_items i LEFT JOIN sealed_payslips s ON s.item_id = i.id
+       WHERE i.run_id = ? AND i.status IN ('pending','failed') AND (? = 0 OR s.status = 'approved')`,
+    )
+    .all(runId, approvedOnly ? 1 : 0) as unknown as ItemRow[];
   await withLock(operator.address, async () => {
     for (const item of items) {
       const claimed = db.prepare("UPDATE payroll_items SET status = 'paying', paying_since = ?, error = NULL WHERE id = ? AND status IN ('pending','failed')").run(now(), item.id);
       if (claimed.changes === 0) continue;
       refreshRunStatus(db, runId);
+      let approved = false;
       try {
         const landed = await landedAttempt(db, wsId, "payroll_items", item.id);
-        if (!landed && !onPayroll(db, item.employee_id)) throw new Error(LEFT_PAYROLL);
+        const approval = landed ? null : await chainApproval(db, wsId, item);
+        approved = !!approval;
+        if (!landed && !approval?.paid && !onPayroll(db, item.employee_id)) throw new Error(LEFT_PAYROLL);
+        if (approval) {
+          const hash = approval.paid ? approval.tx : await paySealed(db, ws, approval.slip, item.recipient_address, checkPayslip(db, wsId, item));
+          itemPaid(db, wsId, item, hash, actor, { method: "approved" });
+          continue;
+        }
+        if (approvedOnly) throw new Error("the owner cancelled this payslip");
         const hash =
           landed?.hash ?? (await operator.payFromAllowance(owner, item.recipient_address, checkPayslip(db, wsId, item), noteSent(db, "payroll_items", item.id)));
         itemPaid(db, wsId, item, hash, actor, { method: "operator", operator: operator.address });
       } catch (e) {
-        const { msg, stop } = operatorPaymentError(e, "payroll");
+        const { msg, stop } = operatorPaymentError(e, approved ? "sealed claims" : "payroll");
         db.prepare("UPDATE payroll_items SET status = 'failed', error = ? WHERE id = ?").run(msg, item.id);
-        appendAudit(db, wsId, actor, "payroll.item_failed", item.id, { run: runId, error: msg, method: "operator" });
+        appendAudit(db, wsId, actor, "payroll.item_failed", item.id, { run: runId, error: msg, method: approved ? "approved" : "operator" });
         if (stop) {
           notify(db, wsId, membersWithRole(db, wsId, "owner"), "payroll", `Payroll stopped: ${msg}`, "/treasury");
           break;
@@ -418,14 +482,14 @@ export async function executeRunWithOperator(db: DB, wsId: string, runId: string
   refreshRunStatus(db, runId);
 }
 
-function itemPaid(db: DB, wsId: string, item: ItemRow, hash: string, actor: string, how: Record<string, unknown>) {
+function itemPaid(db: DB, wsId: string, item: ItemRow, hash: string | null, actor: string, how: Record<string, unknown>) {
   db.prepare("UPDATE payroll_items SET status = 'paid', tx_hash = ?, error = NULL WHERE id = ?").run(hash, item.id);
   appendAudit(db, wsId, actor, "payroll.item_paid", item.id, { run: item.run_id, to: item.recipient_address, tx: hash, ...how });
   notifyPaid(db, wsId, item);
 }
 
 /** An unpaid payslip whose last payment did land: mark it paid with that transaction. True if it was. */
-async function settleItem(db: DB, wsId: string, item: ItemRow, actor: string): Promise<boolean> {
+export async function settleItem(db: DB, wsId: string, item: ItemRow, actor: string): Promise<boolean> {
   const landed = await landedAttempt(db, wsId, "payroll_items", item.id);
   if (!landed) return false;
   itemPaid(db, wsId, item, landed.hash, actor, { method: landed.by === "owner" ? "owner_signed" : "operator", found: "after a lost answer" });
@@ -488,6 +552,17 @@ export function nextPayday(from: string, day: number, after = Date.now()): strin
   }
 }
 
+/** Has the owner set money aside for payroll without approval? If that can't be read, paying is tried and says what is wrong. */
+async function operatorCanPay(db: DB, wsId: string): Promise<boolean> {
+  const ws = getWorkspace(db, wsId);
+  try {
+    const a = await (await operatorWallet(ws, "payroll", db)).allowanceFrom(ownerAddress(db, ws));
+    return !!a && a.v > 0n && a.status !== "expired";
+  } catch {
+    return true;
+  }
+}
+
 /** Workspaces whose payroll is due get one run, however late it is; with auto on, the operator pays it. */
 export async function payrollTick(db: DB): Promise<void> {
   {
@@ -502,7 +577,9 @@ export async function payrollTick(db: DB): Promise<void> {
       try {
         const month = w.next_payroll_at.slice(0, 7);
         const runId = createRun(db, w.id, monthName(month), { month, kind: "regular" }, w.owner_user_id, "payroll-scheduler");
-        if (w.payroll_auto) await executeRunWithOperator(db, w.id, runId, "payroll-scheduler");
+        if (w.payroll_auto && payrollAccount(db, w.id) && !(await operatorCanPay(db, w.id)))
+          notify(db, w.id, membersWithRole(db, w.id, "owner"), "payroll", `Pay for ${monthName(month)} is ready. Approve it and everyone is paid.`, "/payroll");
+        else if (w.payroll_auto) await executeRunWithOperator(db, w.id, runId, "payroll-scheduler");
         else notify(db, w.id, membersWithRole(db, w.id, "owner", "manager"), "payroll", "A scheduled payroll run is ready to pay", "/payroll");
       } catch (e) {
         notify(db, w.id, membersWithRole(db, w.id, "owner"), "payroll", `Scheduled payroll could not start: ${errMsg(e)}`, "/payroll");

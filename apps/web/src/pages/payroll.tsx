@@ -37,6 +37,7 @@ import {
 } from "../components/ui";
 import { api, ApiError } from "../lib/api";
 import { onLive } from "../lib/live";
+import { approvePayRun, cancelPayRun, checkPayRun, type CheckedPayRun } from "../lib/sealed";
 import { useSession, type WorkspaceInfo } from "../lib/session";
 import { PROOF_WHY } from "../lib/proof-text";
 
@@ -51,6 +52,9 @@ interface Item {
   display_name: string;
   /** When the item was last claimed for payment; tells a fresh operator attempt from an old failure. */
   paying_since?: string | null;
+  /** 'approved': the owner signed for it on chain, so only the SealedPay contract pays it. */
+  approval?: string | null;
+  claim_id?: string | null;
 }
 interface Run { id: string; period_label: string; period?: string | null; kind?: string | null; status: string; method: string | null; created_at: string; completed_at?: string | null; items: Item[]; total: string }
 interface Member { user_id: string; display_name: string; role: string; status: string; onchain_status: string }
@@ -390,6 +394,7 @@ function ScheduleCard({ workspace, isOwner, allowance }: { workspace: WorkspaceI
   let pill: ReactNode = null;
   if (workspace.operatorsStatus !== "ready") pill = <StatusPill status={workspace.operatorsStatus.startsWith("failed") ? "failed" : workspace.operatorsStatus} />;
   else if (!isOwner) pill = null; // only the owner can see the allowance
+  else if (workspace.sealed?.payroll && allowance.state !== "live") pill = null; // the owner approves each run instead
   else if (allowance.state === "live") pill = <Pill tone={allowance.left > 0n ? "ok" : "warn"}>{formatAmount(allowance.left)} left</Pill>;
   else if (allowance.state === "none" || allowance.state === "expired") {
     pill = (
@@ -411,7 +416,7 @@ function ScheduleCard({ workspace, isOwner, allowance }: { workspace: WorkspaceI
         {workspace.nextPayrollAt ? (
           <div className="flex min-h-12 items-center justify-between gap-4 border-b border-rule last:border-b-0">
             <dt className="text-ink-soft">On payday</dt>
-            <dd className="text-right">{workspace.payrollAuto ? "Paid automatically" : isOwner ? "You get a reminder" : "Paid by hand"}</dd>
+            <dd className="text-right">{workspace.payrollAuto ? (isOwner && workspace.sealed?.payroll && allowance.state !== "live" ? "You approve, then it's paid" : "Paid automatically") : isOwner ? "You get a reminder" : "Paid by hand"}</dd>
           </div>
         ) : null}
         {pill ? (
@@ -611,6 +616,9 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
   const [, bump] = useState(0);
   const base = `/api/workspaces/${workspace?.id}/payroll/runs/${run.id}`;
   const unpaid = unpaidOf(run);
+  const approves = isOwner && !!workspace?.sealed?.payroll;
+  const [approving, setApproving] = useState(false);
+  const signedFor = unpaid.filter((i) => i.approval === "approved");
   const unrecorded = run.items.flatMap((item) => {
     const tx = item.status === "paid" ? null : savedHash(run.id, item.id);
     return tx ? [{ item, tx }] : [];
@@ -718,10 +726,16 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
 
   // Operator: the server answers 202 and pays in the background, so watch the run until it settles.
   const [watch, setWatch] = useState<{ ids: string[]; since: Record<string, string | null | undefined>; at: number } | null>(null);
+  const watchItems = (targets: Item[]) => setWatch({ ids: targets.map((i) => i.id), since: Object.fromEntries(targets.map((i) => [i.id, i.paying_since])), at: Date.now() });
   const payOperator = useAction(async () => {
     const targets = unpaidOf(run);
     await api(`${base}/execute-operator`, { method: "POST" });
-    setWatch({ ids: targets.map((i) => i.id), since: Object.fromEntries(targets.map((i) => [i.id, i.paying_since])), at: Date.now() });
+    watchItems(targets);
+  });
+  /** Already signed for, not paid yet (a payment failed): no new signature needed. */
+  const payApproved = useAction(async () => {
+    await api(`${base}/approved`, { method: "POST" });
+    watchItems(signedFor);
   });
   const latest = useRef({ reload, toast, allowance, runId: run.id });
   latest.current = { reload, toast, allowance, runId: run.id };
@@ -776,13 +790,14 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
   const someonePaid = run.items.some((i) => i.status === "paid");
   const [ask, dialog] = useConfirm();
   const closeRun = useAction(async () => {
+    if (approves) await cancelPayRun(wallet!, workspace!, run);
     await api(`${base}/close`, { method: "POST" });
     await reload();
   });
 
-  const busy = paySigned.busy || payOperator.busy || recordAgain.busy || closeRun.busy || !!watch;
+  const busy = paySigned.busy || payOperator.busy || payApproved.busy || recordAgain.busy || closeRun.busy || !!watch;
   const watched = watch ? run.items.filter((i) => watch.ids.includes(i.id)) : [];
-  const error = paySigned.error ?? payOperator.error ?? recordAgain.error ?? closeRun.error;
+  const error = paySigned.error ?? payOperator.error ?? payApproved.error ?? recordAgain.error ?? closeRun.error;
 
   const controls = (
     <>
@@ -801,9 +816,12 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
       )}
       {unpaid.length > 0 && (
         <div className="mt-5 flex flex-wrap items-center gap-2">
-          {isOwner && <Button onClick={() => setReview("treasury")} busy={paySigned.busy} disabled={busy}>Pay {people(unpaid.length)}</Button>}
+          {approves && signedFor.length < unpaid.length && <Button onClick={() => setApproving(true)} disabled={busy}>Approve and pay {people(unpaid.length)}</Button>}
+          {approves && signedFor.length === unpaid.length && <Button onClick={() => void payApproved.run()} busy={payApproved.busy || !!watch} disabled={busy}>Pay {people(unpaid.length)}</Button>}
+          {isOwner && !approves && <Button onClick={() => setReview("treasury")} busy={paySigned.busy} disabled={busy}>Pay {people(unpaid.length)}</Button>}
+          {approves && !signedFor.length && <Button variant="quiet" onClick={() => setReview("treasury")} busy={paySigned.busy} disabled={busy}>Pay from the treasury</Button>}
           {/* The owner sees this only with money set aside; a manager can't read that, so it is always there. */}
-          {!isOwner || (allowance.read.state !== "none" && allowance.read.state !== "expired") ? (
+          {!isOwner || (!signedFor.length && allowance.read.state !== "none" && allowance.read.state !== "expired") ? (
             <Button variant={isOwner ? "quiet" : "primary"} onClick={() => setReview("operator")} busy={payOperator.busy || !!watch} disabled={busy}>Pay from set-aside money</Button>
           ) : null}
           <Button
@@ -813,7 +831,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
             onClick={() => {
               ask({
                 title: someonePaid ? `Close ${run.period_label}?` : `Discard ${run.period_label}?`,
-                body: someonePaid ? `${people(unpaid.length)} in it won't be paid.` : "Nobody in it has been paid.",
+                body: `${someonePaid ? `${people(unpaid.length)} in it won't be paid.` : "Nobody in it has been paid."}${approves && signedFor.length ? " You approved it on chain, so taking that back needs your signature." : ""}`,
                 yes: someonePaid ? "Close without paying" : "Discard",
                 onYes: () => void closeRun.run(),
               });
@@ -837,6 +855,18 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
       )}
       {error && <div className="mt-3"><Notice tone="error">{error}</Notice></div>}
       {dialog}
+      {approves && (
+        <ApprovePay
+          open={approving}
+          run={run}
+          onClose={() => setApproving(false)}
+          onApproved={async (slips) => {
+            setApproving(false);
+            watchItems(run.items.filter((i) => slips.includes(i.id)));
+            await reload();
+          }}
+        />
+      )}
       <ReviewPay
         method={review}
         period={run.period_label}
@@ -965,6 +995,94 @@ function ReviewPay({
           </Notice>
         </div>
       )}
+    </Sheet>
+  );
+}
+
+/**
+ * The owner approves a run on chain: every person, wallet and amount, checked by this browser first. One signature,
+ * then the contract pays exactly these.
+ */
+function ApprovePay({ open, run, onClose, onApproved }: { open: boolean; run: Run; onClose: () => void; onApproved: (items: string[]) => Promise<void> }) {
+  const { workspace, wallet, identity } = useSession();
+  const [checked, setChecked] = useState<CheckedPayRun | null>(null);
+  const [part, setPart] = useState<string | null>(null);
+  const setAside = useOperatorAllowance(open ? workspace?.sealed?.contract : undefined);
+  const opened = useRef(0);
+  const check = useAction(async () => {
+    const mine = opened.current;
+    const c = await checkPayRun(wallet!, workspace!, run);
+    if (opened.current === mine) setChecked(c);
+  });
+  const sign = useAction(async (c: CheckedPayRun) => {
+    await approvePayRun(wallet!, workspace!, run.id, c, (n, of) => setPart(of > 1 ? ` (${n} of ${of})` : ""));
+    await onApproved(c.slips.map((s) => s.item));
+  });
+  useEffect(() => {
+    opened.current++;
+    setChecked(null);
+    setPart(null);
+    check.setError(null);
+    sign.setError(null);
+    if (open) void check.run();
+  }, [open, run.id]); // once per opening: the list being signed must not change under the owner
+  const total = checked?.slips.reduce((a, s) => a + BigInt(s.amount), 0n) ?? 0n;
+  const left = setAside.read.state === "live" ? setAside.read.left : setAside.read.state === "none" || setAside.read.state === "expired" ? 0n : null;
+  const short = checked && left !== null && left < total ? total - left : null;
+  const row = "flex min-h-10 items-center justify-between gap-4";
+  return (
+    <Sheet
+      open={open}
+      onClose={() => !sign.busy && onClose()}
+      title={`Approve ${run.period_label}`}
+      description="Once you sign, exactly these people are paid exactly these amounts."
+      footer={
+        <>
+          <Button variant="quiet" disabled={sign.busy} onClick={onClose}>Cancel</Button>
+          <Button busy={sign.busy} disabled={!checked || checked.slips.length === 0 || short !== null} onClick={() => checked && void sign.run(checked)}>
+            {checked ? `Approve ${formatAmount(total)} tUSDC` : "Approve"}
+          </Button>
+        </>
+      }
+    >
+      {check.busy && <p role="status" className="text-sm text-ink-soft">Checking every payslip…</p>}
+      {check.error && <Notice tone="error">{check.error}</Notice>}
+      {checked && (
+        <>
+          <ul className="m-0 list-none divide-y divide-rule p-0 text-sm">
+            {checked.slips.map((s) => (
+              <li key={s.item} className="py-2.5">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="min-w-0 truncate">{s.name}</span>
+                  <span className="font-medium tabular-nums"><Amount units={s.amount} /></span>
+                </div>
+                <div className="mt-0.5 font-mono text-xs leading-relaxed break-all text-ink-faint">{s.payee}</div>
+              </li>
+            ))}
+          </ul>
+          <dl className="mt-2 border-t border-rule text-sm">
+            <div className={`${row} border-b border-rule`}>
+              <dt className="text-ink-soft">Total</dt>
+              <dd className="tabular-nums"><span className="font-medium"><Amount units={total} /></span> tUSDC</dd>
+            </div>
+            <div className={row}>
+              <dt className="text-ink-soft">Set aside</dt>
+              <dd className="text-right tabular-nums">{left !== null ? <><Amount units={left} /> tUSDC</> : <span className="text-ink-faint">{setAside.read.state === "reading" ? "Checking…" : "Couldn't read it"}</span>}</dd>
+            </div>
+          </dl>
+          <div className="mt-4 space-y-3 empty:hidden">
+            {!isRegular(run) && <Notice tone="info">This is extra pay, on top of the month's.</Notice>}
+            {checked.leftOut.length > 0 && <Notice tone="info">Not included, no longer on payroll: {checked.leftOut.join(", ")}.</Notice>}
+            {short !== null && (
+              <Notice tone="error">
+                Short by {formatAmount(short)} tUSDC. Set more aside for sealed claims and pay on <Link to="/treasury" className="underline decoration-current/40 underline-offset-2">Treasury</Link> first.
+              </Notice>
+            )}
+          </div>
+        </>
+      )}
+      {sign.busy && <p role="status" className="mt-3 text-sm text-ink-soft">{identity?.kind === "wallet" ? `Approve this in your wallet${part ?? ""}…` : `Signing${part ?? ""}…`}</p>}
+      {sign.error && <div className="mt-3"><Notice tone="error">{sign.error}</Notice></div>}
     </Sheet>
   );
 }

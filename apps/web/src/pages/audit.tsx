@@ -79,7 +79,7 @@ export function Audit() {
     const names: Record<string, string> = Object.fromEntries(members.map((m) => [m.stellar_address, m.display_name]));
     names[workspace.payrollOperator] = "Automatic payroll";
     names[workspace.expenseOperator] = "Automatic expenses";
-    if (workspace.sealed) names[workspace.sealed.contract] = "Sealed claims";
+    if (workspace.sealed) names[workspace.sealed.contract] = workspace.sealed.payroll ? "Sealed claims and pay" : "Sealed claims";
     const appTx = new Map<string, BookRecord>();
     for (const r of runs) for (const i of r.items) if (i.tx_hash) appTx.set(i.tx_hash, { what: `Payroll ${r.period_label}`, name: i.display_name, amount: i.amount });
     for (const e of expenses) if (e.tx_hash) appTx.set(e.tx_hash, { what: `Expense ${e.vendor}`, name: e.employee_name, amount: e.amount });
@@ -413,6 +413,7 @@ const ACTIONS: Record<string, string> = {
   "payroll.item_failed": "Payslip payment failed",
   "payroll.run_created": "Pay run prepared",
   "payroll.run_closed": "Pay run closed",
+  "payroll.approved": "Pay run approved on chain",
   "workspace.operators_retried": "Automatic payments set up again",
   "expense.submitted": "Claim submitted",
   "expense.approved": "Claim approved",

@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import net from "node:net";
 import { randomBytes } from "node:crypto";
 import { Keypair, StrKey, nativeToScVal } from "@stellar/stellar-sdk";
-import { ConfidentialWallet, InsufficientBalanceError, NetworkClient, parseAmount, type SentTx } from "@ledgerline/core";
+import { ConfidentialWallet, InsufficientBalanceError, NetworkClient, SEALED_PAY_WASM_SHA256, opensTo, parseAmount, payslipId, type SealedClaim, type SentTx } from "@ledgerline/core";
 
 // Any connection attempt is recorded and refused: nothing here may reach a network.
 const dialled: string[] = [];
@@ -60,6 +60,7 @@ const { verifyAudit } = await import("./audit.ts");
 const { payExpense } = await import("./routes/expenses.ts");
 const { executeRunWithOperator, nextPayday, payrollTick, recoverInterruptedPayments, settleLostPayments } = await import("./routes/payroll.ts");
 const { setTxFate } = await import("./sent-payments.ts");
+const { setSealedChain } = await import("./sealed-service.ts");
 
 const db = openDb(":memory:");
 const app = buildApp(db);
@@ -1223,4 +1224,206 @@ test("team: the owner is told when a new person's name looks like someone else's
   const flags = (rows: unknown) => (rows as { display_name: string; same_name?: boolean }[]).filter((m) => m.same_name).length;
   assert.equal(flags((await call(c.owner, `/workspaces/${c.id}/members`)).json), 2);
   assert.equal(flags((await call(copy.who, `/workspaces/${c.id}/members`)).json), 0, "the newcomer isn't told");
+});
+
+// ===== pay runs the owner approves on chain ==============================================================
+
+/** A fake SealedPay contract that keeps the real one's rules: what it holds, and what it paid. */
+const onChain = new Map<string, SealedClaim>();
+const contractPaid: { claimId: string; to: string; amount: bigint }[] = [];
+const contractFaults: ("before" | "after")[] = [];
+ConfidentialWallet.prototype.allowanceFrom = async function () {
+  const a = allowanceOf(this.address);
+  return (a.left === null ? null : { v: a.left, status: a.expired ? "expired" : "active" }) as Awaited<ReturnType<ConfidentialWallet["allowanceFrom"]>>;
+};
+setSealedChain({
+  readClaim: async (_ws, _contract, id) => onChain.get(id) ?? null,
+  pay: async (_ws, _account, _owner, claimId, payee, amount, blinding) => {
+    const claim = onChain.get(claimId);
+    if (claim?.status !== "approved" || claim.payee !== payee || !opensTo(claim.commitment, amount, blinding)) throw new Error("the contract refused it");
+    const fault = contractFaults.shift();
+    if (fault === "before") throw new Error("fetch failed");
+    onChain.set(claimId, { ...claim, status: "paid" });
+    contractPaid.push({ claimId, to: payee, amount });
+    if (fault === "after") throw new Error(`pay confirmation timed out (tx ${"9f".repeat(32)})`);
+    return "ab".repeat(32);
+  },
+  paidTx: async (_ws, _contract, _id, hint) => hint,
+});
+
+type Slip = { item: string; claimId: string; payee: string; amount: string; blinding: string; commitment: string; approved: boolean };
+type Run = Awaited<ReturnType<typeof newRun>>;
+async function approvingCompany(staff: number): Promise<Company> {
+  const c = await company(staff);
+  db.prepare("INSERT INTO sealed_accounts (workspace_id, contract, secret_enc, status, created_at, code) VALUES (?, ?, ?, 'ready', ?, ?)").run(c.id, contract(), encrypt("1"), now(), SEALED_PAY_WASM_SHA256);
+  for (const p of c.staff) await onPayroll(c, p);
+  return c;
+}
+const runPath = (c: Company, run: Run, tail: string) => `/workspaces/${c.id}/payroll/runs/${run.id}/${tail}`;
+const offer = async (c: Company, run: Run, signing = true) => {
+  const r = await call(c.owner, runPath(c, run, "approval"), { signing });
+  assert.equal(r.status, 200, r.json.error);
+  return r.json.slips as Slip[];
+};
+/** What the owner's signature does on chain: all of them, or none. */
+const sign = (slips: Slip[]) => {
+  assert.ok(slips.every((s) => !onChain.has(s.claimId)), "ClaimExists");
+  for (const s of slips) onChain.set(s.claimId, { payee: s.payee, commitment: s.commitment, status: "approved" });
+};
+const items = (run: Run) => db.prepare("SELECT id, recipient_address AS [to], status, tx_hash, error FROM payroll_items WHERE run_id = ?").all(run.id) as { id: string; to: string; status: string; tx_hash: string | null; error: string | null }[];
+const quiet = async (run: Run) => {
+  await pause(20);
+  for (let i = 0; i < 200 && items(run).some((x) => x.status === "paying"); i++) await pause(5);
+  return items(run);
+};
+const contractPaidTo = (c: Company) => contractPaid.filter((p) => c.staff.some((s) => s.kp.publicKey() === p.to));
+const offerExpired = (run: Run) => db.prepare("UPDATE sealed_payslips SET offered_at = '2026-01-01T00:00:00.000Z' WHERE item_id IN (SELECT id FROM payroll_items WHERE run_id = ?)").run(run.id);
+
+test("approved pay: the owner signs once, the contract pays each person once, and the payroll allowance is not touched", async () => {
+  const c = await approvingCompany(3);
+  const run = await newRun(c);
+  assert.equal((await call(c.manager, runPath(c, run, "approval"), { signing: false })).status, 403, "only the owner approves pay");
+  const slips = await offer(c, run);
+  assert.equal(slips.length, 3);
+  for (const s of slips) {
+    assert.ok(opensTo(s.commitment, $("100"), s.blinding) && s.amount === String($("100")));
+    assert.equal(s.claimId, payslipId(c.owner.kp.publicKey(), s.payee, now().slice(0, 7), 0), "the browser works out the same id");
+  }
+  assert.equal((await call(c.owner, runPath(c, run, "approved"), {})).status, 409, "a click in the app is not an approval");
+  assert.equal(contractPaidTo(c).length, 0);
+
+  assert.deepEqual(await offer(c, run), slips, "asking again changes nothing");
+  sign(slips);
+  c.payroll.left = $("5000"); // must stay as it is
+  assert.equal((await call(c.owner, runPath(c, run, "approved"), {})).status, 202);
+  assert.ok((await quiet(run)).every((i) => i.status === "paid"));
+  await executeRunWithOperator(db, c.id, run.id, "test");
+  assert.deepEqual(contractPaidTo(c).map((p) => p.to).sort(), c.staff.map((p) => p.kp.publicKey()).sort());
+  assert.equal(c.payroll.sent.length, 0);
+  assert.equal((db.prepare("SELECT status FROM payroll_runs WHERE id = ?").get(run.id) as { status: string }).status, "completed");
+  assert.equal((await verifyAudit(db, c.id)).ok, true);
+});
+
+test("approved pay: a lost answer is found on chain, and nothing approved is paid a second way", async () => {
+  const c = await approvingCompany(3);
+  const run = await newRun(c);
+  sign(await offer(c, run)); // and the owner's tab closes before it can say so
+  c.payroll.left = $("5000");
+  const start = await call(c.owner, runPath(c, run, `items/${run.items[0]!.id}/start`), {});
+  assert.equal(start.status, 409, "not from the treasury");
+  assert.match(start.json.error, /approved on chain/);
+
+  contractFaults.push("after", "before");
+  await executeRunWithOperator(db, c.id, run.id, "test");
+  assert.deepEqual(items(run).map((i) => i.status).sort(), ["failed", "failed", "paid"]);
+  assert.equal(contractPaidTo(c).length, 2, "the money for two people has left");
+  await executeRunWithOperator(db, c.id, run.id, "test");
+  assert.ok(items(run).every((i) => i.status === "paid"));
+  assert.ok(items(run).some((i) => i.tx_hash === "9f".repeat(32)));
+  assert.equal(contractPaidTo(c).length, 3);
+  assert.equal(c.payroll.sent.length, 0);
+});
+
+test("approved pay: while the owner may be signing, nothing is paid another way and the run stays", async () => {
+  const c = await approvingCompany(1);
+  const run = await newRun(c);
+  const start = () => call(c.owner, runPath(c, run, `items/${run.items[0]!.id}/start`), {});
+  await offer(c, run, false); // looking at it holds nothing up
+  assert.equal((await start()).status, 200);
+  assert.deepEqual(await offer(c, run), [], "being paid, so not on offer");
+  await call(c.owner, runPath(c, run, `items/${run.items[0]!.id}/result`), { error: "You declined the request in your wallet." });
+  const slips = await offer(c, run);
+  c.payroll.left = $("5000");
+  assert.match((await start()).json.error, /approving this pay run right now/);
+  await executeRunWithOperator(db, c.id, run.id, "test");
+  assert.match(items(run)[0]!.error ?? "", /approving this pay run right now/);
+  assert.equal((await call(c.owner, runPath(c, run, "close"), {})).status, 409);
+  assert.equal(c.payroll.sent.length, 0);
+
+  // Never signed: once the signature could no longer land, the other ways work again.
+  offerExpired(run);
+  await executeRunWithOperator(db, c.id, run.id, "test");
+  assert.equal(items(run)[0]!.status, "paid");
+  assert.equal(c.payroll.sent.length, 1);
+  assert.deepEqual(await offer(c, run), [], "and what is paid is not on offer");
+  assert.ok(!onChain.has(slips[0]!.claimId));
+});
+
+test("approved pay: closing a run takes the owner's cancellation on chain, and the month can then be approved afresh", async () => {
+  const c = await approvingCompany(2);
+  const run = await newRun(c);
+  const slips = await offer(c, run);
+  sign(slips);
+  assert.equal((await call(c.manager, runPath(c, run, "close"), {})).status, 409);
+  for (const s of slips) onChain.set(s.claimId, { ...onChain.get(s.claimId)!, status: "rejected" });
+  assert.equal((await call(c.owner, runPath(c, run, "close"), {})).status, 200);
+  assert.equal(items(run).length, 0);
+
+  const again = await newRun(c);
+  const next = await offer(c, again);
+  assert.equal(next.length, 2);
+  assert.ok(next.every((s) => !slips.some((old) => old.claimId === s.claimId)), "a cancelled id is never used again");
+  sign(next);
+  assert.equal((await call(c.owner, runPath(c, again, "approved"), {})).status, 202);
+  assert.ok((await quiet(again)).every((i) => i.status === "paid"));
+  assert.equal(contractPaidTo(c).length, 2);
+});
+
+test("approved pay: someone who left, or whose wallet changed, is not paid", async () => {
+  const c = await approvingCompany(3);
+  const run = await newRun(c);
+  const [left, moved] = c.staff as [Person, Person, Person];
+  sign(await offer(c, run));
+  db.prepare("UPDATE memberships SET status = 'offboarded' WHERE workspace_id = ? AND user_id = ?").run(c.id, left.id);
+  db.prepare("INSERT INTO member_approvals (workspace_id, user_id, address, approved_by, approved_at) VALUES (?, ?, ?, ?, ?)").run(c.id, moved.id, Keypair.random().publicKey(), c.owner.id, now());
+  assert.equal((await call(c.owner, runPath(c, run, "approved"), {})).status, 202);
+  const after = await quiet(run);
+  assert.match(after.find((i) => i.to === left.kp.publicKey())!.error ?? "", /no longer on payroll/);
+  assert.match(after.find((i) => i.to === moved.kp.publicKey())!.error ?? "", /does not match the wallet/);
+  assert.equal(contractPaidTo(c).length, 1);
+});
+
+test("approved pay: a second run can't reuse a month the chain already holds, and extra pay is its own", async () => {
+  const c = await approvingCompany(1);
+  const first = await newRun(c);
+  sign(await offer(c, first));
+  assert.equal((await call(c.owner, runPath(c, first, "approved"), {})).status, 202);
+  await quiet(first);
+  // A server that lost its records (or lies about them) prepares the same month again.
+  db.prepare("UPDATE payroll_runs SET period = '2020-01' WHERE id = ?").run(first.id);
+  const again = await newRun(c);
+  const refused = await call(c.owner, runPath(c, again, "approval"), { signing: false });
+  assert.equal(refused.status, 409);
+  assert.match(refused.json.error, /already has an approved payslip/);
+  const kept = () => (db.prepare("SELECT count(*) AS n FROM sealed_payslips WHERE item_id = ?").get(first.items[0]!.id) as { n: number }).n;
+  assert.equal(kept(), 1, "the first run's record stays");
+  db.prepare("DELETE FROM sealed_payslips WHERE item_id = ?").run(first.items[0]!.id);
+  assert.equal((await call(c.owner, runPath(c, again, "approval"), { signing: false })).status, 409, "the chain alone is enough");
+
+  const extra = await newRun(c, "Bonus", { kind: "bonus" });
+  sign(await offer(c, extra));
+  assert.equal((await call(c.owner, runPath(c, extra, "approved"), {})).status, 202);
+  assert.ok((await quiet(extra)).every((i) => i.status === "paid"));
+});
+
+test("approved pay: on payday the owner is asked, unless money is set aside for paying without them", async () => {
+  const [asks, pays] = [await approvingCompany(1), await approvingCompany(1)];
+  pays.payroll.left = $("5000");
+  for (const c of [asks, pays]) due(c, new Date(Date.now() - 60_000).toISOString());
+  await payrollTick(db);
+  const notes = (c: Company) => (db.prepare("SELECT message FROM notifications WHERE workspace_id = ? AND user_id = ?").all(c.id, c.owner.id) as { message: string }[]).map((n) => n.message);
+  assert.ok(notes(asks).some((m) => /Approve it and everyone is paid/.test(m)), notes(asks).join());
+  assert.equal(asks.payroll.sent.length, 0);
+  assert.equal(pays.payroll.sent.length, 1);
+});
+
+test("approved pay: a company on an earlier contract keeps the other two ways", async () => {
+  const c = await approvingCompany(1);
+  db.prepare("UPDATE sealed_accounts SET code = NULL WHERE workspace_id = ?").run(c.id);
+  const run = await newRun(c);
+  assert.equal((await call(c.owner, runPath(c, run, "approval"), { signing: false })).status, 409);
+  assert.equal((await call(c.owner, `/workspaces/${c.id}`)).json.sealed.payroll, false);
+  c.payroll.left = $("5000");
+  await executeRunWithOperator(db, c.id, run.id, "test");
+  assert.equal(c.payroll.sent.length, 1);
 });

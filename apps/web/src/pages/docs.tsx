@@ -545,7 +545,7 @@ function Payroll() {
           Owner-signed: one proof per payslip in the owner's browser; the items are claimed and confirmed through the API.
         </Box>
         <Box title="The automatic payer pays for you" tone="seal">
-          set_spender grants the payroll operator a confidential allowance with expiry. The monthly schedule runs by cron. The contract refuses over-allowance (3506 on replay), revoked (3504) and expired (3505) spends.
+          set_spender grants the payroll operator a confidential allowance with expiry. With sealed claims and pay on, the owner instead signs approve_payroll once per run and the SealedPay contract (not audited) pays exactly those people those amounts. The monthly schedule runs by cron. The contract refuses over-allowance (3506 on replay), revoked (3504) and expired (3505) spends.
         </Box>
       </div>
     </Section>
