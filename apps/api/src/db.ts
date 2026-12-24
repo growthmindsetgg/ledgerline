@@ -384,6 +384,18 @@ CREATE TABLE IF NOT EXISTS sip_runs (
   PRIMARY KEY (sip, tx_hash)
 );
 CREATE INDEX IF NOT EXISTS sip_runs_owner ON sip_runs (sip, owner);
+-- Who has borrowed from the lending pool, found in its events, and the ledger to look from next. Addresses only:
+-- what they owe is read from the chain every time (loans.ts).
+CREATE TABLE IF NOT EXISTS lend_borrowers (
+  lend TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  asset TEXT NOT NULL,
+  PRIMARY KEY (lend, owner, asset)
+);
+CREATE TABLE IF NOT EXISTS lend_scans (
+  lend TEXT PRIMARY KEY,
+  next_ledger INTEGER NOT NULL
+);
 -- The last round of each background job (jobs.ts): one row per job, times and counts only.
 CREATE TABLE IF NOT EXISTS job_runs (
   name TEXT PRIMARY KEY,

@@ -148,6 +148,8 @@ writeFileSync(
         { path: "/api/cron/keepalive", schedule: "17 * * * *" },
         // SIP keeper: feeds are stale after 10 minutes, so update every 2.
         { path: "/api/cron/sip", schedule: "*/2 * * * *" },
+        // Closes unsafe loans, in the minutes between, on the prices just written.
+        { path: "/api/cron/loans", schedule: "1-59/2 * * * *" },
       ],
     },
     null,

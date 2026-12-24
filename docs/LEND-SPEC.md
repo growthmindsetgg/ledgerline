@@ -67,7 +67,7 @@ For real money the answer may be different: Blend is audited and has an insuranc
 What the rules do not stop:
 
 - **Both feeds wrong the same way.** Upwards, a borrower can take up to the ceilings above. Downwards, healthy loans are liquidated. Here one team runs both feeds; real ones must not share a source.
-- **Nobody liquidates.** Anyone may, but no bot of ours does. On testnet an unhealthy loan can sit until someone acts.
+- **Nobody liquidates in time.** Our job does (below), every two minutes, but it is one server with one account. If it is down, out of tUSDC or without a price, an unhealthy loan waits for it or for anyone else.
 - **All tUSDC is lent out.** A supplier then waits for repayments. The steep rate above 80% is what brings money back.
 - **Prices stop.** With no fresh price there is no liquidation, and debts keep growing.
 - **The contract cannot be fixed.** With no admin, a bug stays until people move to a new one.
@@ -76,6 +76,11 @@ What the rules do not stop:
 
 - **The keeper** (`apps/api/src/sip.ts`) refreshes both feeds. Without it, buying, selling and borrowing stop after 10 minutes, on purpose.
 - **Pool upkeep.** Our Soroswap pools are small and nobody else trades them, so each buy leaves the price off the feeds, and later buys would be refused. When a pool is more than 0.25% off, the keeper trades it back using the project's own test liquidity. This makes the test market look deeper than it is. It needs the liquidity key: `LEDGERLINE_SIP_LIQUIDITY_SECRET`, or `.local/sip-<name>-secrets.json`. Without the key the rest still works, but pools drift.
+- **Closing unsafe loans** (`apps/api/src/loans.ts`, every two minutes, a minute after the keeper). It finds borrowers in the pool's events, reads every loan from the ledger, and liquidates the unhealthy ones, the largest first, with the liquidity account's tUSDC. The contract still decides what is unhealthy, so the job can't touch a healthy loan. It stores borrowers' addresses, never amounts.
+  - The pool's own total must match the loans it knows. A loan it missed is reported as a problem on the Testing tools page instead of being ignored. The network keeps events for about 7 days, so a job that was off for longer can miss one until that person borrows again.
+  - It skips debts under 1 tUSDC, which cost more in fees than they protect.
+  - The borrower, and nobody else, gets a notification when health falls below 1.10 and when part of the loan was closed.
+  - The account ends up holding the assets it takes. The pool upkeep above sells them only as pools drift, so after a large fall it can run out of tUSDC. The job then reports it.
 - **Seeded money.** Setup lends 200,000 tUSDC of the project's own and borrows 80,000 against 4,000 tGOLDTEST, so the pool has money to borrow and a rate above zero. That account is `lend.seededBy` in the deployment file.
 - **Keeping the code alive.** Stellar charges rent for a contract's code. Setup pays for about 180 days in three steps, because it costs more than one transaction can carry: about 500 test XLM, from the deployer. In the last week calls top it up a day at a time and the caller pays, about 3 XLM. Rerunning setup before then renews it.
 - **Resource headroom.** Transactions declare their cost from a simulation. One simulated in the same ledger as the pool's last change has no interest to add yet; the real one does, and failed for lack of budget. `withHeadroom` in `packages/core/src/sip.ts` adds room; unused fees are refunded. Any other client needs the same.
@@ -86,6 +91,8 @@ What the rules do not stop:
 
 Random attacks (`contracts/lend/src/attack.rs`): four people try 8,000 supplies, withdrawals, loans, repayments, liquidations, gifts, price jumps and broken feeds per run, with amounts at the exact limits and nonsense ones. After each, the books must equal the real balances, a refused call must have changed nothing, and nobody may have gained by moving their own money around or lost by someone else's. `ATTACK_STEPS=5000 ATTACK_SEED=7 cargo test -p lend attack` runs longer and different ones.
 
+The job that closes unsafe loans (`apps/api/src/loans.test.ts`) runs against a stand-in pool with the contract's rules: 6,000 rounds of random prices, loans, crashes and network failures. After each, no healthy loan may have changed and no unhealthy one may be left without a reported reason.
+
 Known limit: if bad debt wipes out everything in the pool about three times over, the number of shares no longer fits and the empty pool takes no new supply. No money is lost by it.
 
-`pnpm judge:invest --deployment local` does it on testnet with new accounts: buy, sell, lend, withdraw, borrow against two assets, repay, close, and each refusal. Then it attacks a second pool whose feeds it controls. Results with transaction hashes go to `.local/invest-run-<name>.json`, or `deployments/invest-run.json` for the hosted deployment.
+`pnpm judge:invest --deployment local` does it on testnet with new accounts: buy, sell, lend, withdraw, borrow against two assets, repay, close, and each refusal. Then it attacks a second pool whose feeds it controls, and lets the job above find and close an unhealthy loan there. Results with transaction hashes go to `.local/invest-run-<name>.json`, or `deployments/invest-run.json` for the hosted deployment.

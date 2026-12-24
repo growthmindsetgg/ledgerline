@@ -256,10 +256,12 @@ export const newsFor = (reason: number): PlanNews | null => (reason === 14 ? "li
 
 const NEWS_AGAIN_DAYS = 7;
 
-/** Tell a plan's owner, and nobody else, in each company they're active in. The same news at most once a week. */
-export function tellPlanOwner(db: DB, owner: string, news: PlanNews): void {
-  const message = PLAN_NEWS[news];
-  const since = new Date(Date.now() - NEWS_AGAIN_DAYS * 86_400_000).toISOString();
+/** Tell a plan's owner, and nobody else. The same news at most once a week. */
+export const tellPlanOwner = (db: DB, owner: string, news: PlanNews): void => tellInvestor(db, owner, PLAN_NEWS[news], NEWS_AGAIN_DAYS * 86_400_000);
+
+/** Tell the person with this wallet, and nobody else, in each company they're active in. The same words again only after `againMs`. */
+export function tellInvestor(db: DB, owner: string, message: string, againMs: number): void {
+  const since = new Date(Date.now() - againMs).toISOString();
   const rows = db
     .prepare(
       `SELECT m.workspace_id, m.user_id FROM memberships m JOIN users u ON u.id = m.user_id

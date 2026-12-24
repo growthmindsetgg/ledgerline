@@ -13,6 +13,7 @@ export const JOBS = {
   anchor: 300,
   keepalive: 3600,
   sip: 120,
+  loans: 120,
 } as const;
 export type JobName = keyof typeof JOBS;
 

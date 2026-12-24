@@ -263,6 +263,9 @@ export interface LendAccount {
   loans: LendLoan[];
 }
 
+/** Loans of up to 100 tUSDC may be closed in one go (SMALL_LOAN in the contract). */
+export const LEND_SMALL_LOAN = 100n * UNIT;
+
 /** contracts/lend `Error` codes, in plain words. */
 export const LEND_REASONS: Record<number, string> = {
   801: "The lending contract was set up wrongly",

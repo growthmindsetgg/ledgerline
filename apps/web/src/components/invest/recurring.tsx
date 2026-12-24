@@ -10,6 +10,7 @@ import {
   SIP_MAX_ALLOWANCE_LEDGERS,
   SIP_MAX_SLIPPAGE_BPS,
   SIP_PERIODS,
+  firstBuyShort,
   formatAmount,
   horizonUrl,
   parseAmount,
@@ -266,6 +267,11 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
                 tusdc={cfg.underlying.contractId}
                 assets={assets}
                 plan={sheet.kind === "edit" ? sheet.plan : null}
+                inPublic={inPublic}
+                onAddMoney={(units) => {
+                  setSheet(null);
+                  onWithdraw(units);
+                }}
                 allowanceLeft={allowanceLeft}
                 allowanceExpiresAt={allowance && !allowance.expired ? allowance.expiresAt : null}
                 onBusy={setBusy}
@@ -433,6 +439,8 @@ function PlanForm({
   tusdc,
   assets,
   plan,
+  inPublic,
+  onAddMoney,
   allowanceLeft,
   allowanceExpiresAt,
   onBusy,
@@ -442,6 +450,9 @@ function PlanForm({
   tusdc: string;
   assets: SipAssetView[];
   plan: PlanView | null;
+  /** Public tUSDC in the account; null until it is known. */
+  inPublic: bigint | null;
+  onAddMoney: (units: bigint) => void;
   allowanceLeft: bigint;
   allowanceExpiresAt: string | null;
   onBusy: (b: boolean) => void;
@@ -514,8 +525,11 @@ function PlanForm({
   const limitError = allowanceText !== null && allowanceU <= 0n ? "Enter more than zero." : null;
   const limitEnds = changeAllowance || !allowanceExpiresAt ? Date.now() + allowanceDays * DAY * 1000 : allowanceExpiresAt;
 
+  // A new plan buys right away, so the money for that has to be there.
+  const missing = plan ? 0n : firstBuyShort(parsed.amountU, inPublic);
+
   const submit = async () => {
-    if (!wallet || !a) return;
+    if (!wallet || !a || missing > 0n) return;
     if (Object.keys(parsed.errs).length || limitError) {
       setError("Fix the fields marked above.");
       return;
@@ -622,10 +636,16 @@ function PlanForm({
           <Input inputMode="decimal" value={allowanceText ?? formatAmount(suggested).replace(/,/g, "")} onChange={(e) => setAllowanceText(e.target.value)} disabled={busy} />
         </Field>
       </Advanced>
+      {missing > 0n ? (
+        <Notice>
+          The first buy happens right away. Your public tUSDC is {formatAmount(missing)} short of it.{" "}
+          <button type="button" className="underline" onClick={() => onAddMoney(missing)}>Add {formatAmount(missing)} tUSDC</button>
+        </Notice>
+      ) : null}
       {step ? <Notice>{step} {signingText(identity?.kind, { proof: false, n: plan ? 2 : 3, upTo: true, steps: plan ? "the spending limit if it changed, the plan" : "adding the asset if needed, the spending limit, the plan" })}</Notice> : null}
       {error ? <Notice tone="error">{error}</Notice> : null}
       <div className="flex justify-end gap-2">
-        <Button type="submit" busy={busy}>{plan ? "Save changes" : "Create plan"}</Button>
+        <Button type="submit" busy={busy} disabled={missing > 0n}>{plan ? "Save changes" : "Create plan"}</Button>
       </div>
     </form>
   );

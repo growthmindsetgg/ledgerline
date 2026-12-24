@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import net from "node:net";
 import { randomBytes } from "node:crypto";
 import { Keypair, StrKey, nativeToScVal } from "@stellar/stellar-sdk";
+import "./made-up-deployment.ts";
 import { ConfidentialWallet, InsufficientBalanceError, NetworkClient, SEALED_PAY_WASM_SHA256, opensTo, parseAmount, payslipId, type SealedClaim, type SentTx } from "@ledgerline/core";
 
 // Any connection attempt is recorded and refused: nothing here may reach a network.
@@ -28,27 +29,11 @@ net.Socket.prototype.connect = function (this: net.Socket, ...a: unknown[]) {
   return this;
 } as typeof net.Socket.prototype.connect;
 
-// A made-up deployment, so the server never looks for (or deploys) a real one.
-const issuer = Keypair.random();
 const contract = () => StrKey.encodeContract(randomBytes(32));
 Object.assign(process.env, {
   LEDGERLINE_DB: ":memory:",
   LEDGERLINE_DATA_KEY: Buffer.alloc(32, 7).toString("base64"),
   LEDGERLINE_AI: "off",
-  LEDGERLINE_DEPLOYER_SECRET: Keypair.random().secret(),
-  LEDGERLINE_ISSUER_SECRET: issuer.secret(),
-  LEDGERLINE_DEPLOYMENT: JSON.stringify({
-    network: "testnet",
-    deployedAt: "2026-12-01T00:00:00.000Z",
-    ozStellarContracts: "test",
-    underlying: { asset: `tUSDC:${issuer.publicKey()}`, contractId: contract(), issuer: issuer.publicKey() },
-    verifier: contract(),
-    auditorRegistry: contract(),
-    factory: contract(),
-    auditAnchor: contract(),
-    wasmHashes: {},
-    txs: [],
-  }),
 });
 const { openDb, now } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");

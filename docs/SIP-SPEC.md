@@ -40,6 +40,8 @@ The employer has no function here. They cannot create, change, stop or see more 
 
 A refused run changes nothing, so the keeper can retry later in the same period.
 
+The first buy of a new plan is due at once, so the Invest screen creates a plan only when the person's public tUSDC covers it. That check is in our screen, not in the contract.
+
 Regulated stock tokens may refuse a holder who is not verified. In that case the transfer fails and the whole run is undone.
 
 ## Keeper

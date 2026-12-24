@@ -68,7 +68,7 @@ export function Admin() {
 }
 
 interface Job {
-  name: "payroll" | "archive" | "anchor" | "keepalive" | "sip";
+  name: "payroll" | "archive" | "anchor" | "keepalive" | "sip" | "loans";
   everySecs: number;
   lastRunAt: string | null;
   lastOkAt: string | null;
@@ -82,6 +82,7 @@ const JOB: Record<Job["name"], { title: string; what: string }> = {
   anchor: { title: "Audit log", what: "Records each company's log on the blockchain" },
   keepalive: { title: "Contracts", what: "Keeps the blockchain contracts from expiring" },
   sip: { title: "Recurring buys", what: "Makes investment buys that are due" },
+  loans: { title: "Unsafe loans", what: "Closes loans that no longer have enough locked" },
 };
 const every = (secs: number) => (secs === 60 ? "every minute" : secs === 3600 ? "every hour" : `every ${secs / 60} minutes`);
 
@@ -100,7 +101,7 @@ function BackgroundJobs({ wsId }: { wsId: string }) {
   return (
     <Section title="Background jobs" help="The work the server does by itself, for every company on it.">
       {error && !data && <LoadError what="the background jobs" error={error} onRetry={() => void reload()} />}
-      {!data && !error && <SkeletonRows rows={5} label="Loading background jobs" />}
+      {!data && !error && <SkeletonRows rows={6} label="Loading background jobs" />}
       {late.length > 0 && (
         <div className="mb-3">
           <Notice tone="error">

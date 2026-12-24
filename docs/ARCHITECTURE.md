@@ -49,6 +49,7 @@ Packages:
 | Fee account (per workspace) | API, encrypted at rest. Holds only XLM and no role on any contract. | Pays the network fees and account reserves of the company's managers and employees. Cannot move funds or change the allowlist. |
 | Deployer, issuer | Whoever deployed the shared contracts (`.local/secrets.json` on a fresh clone) | Auditor registry manager; testnet faucet for tUSDC. |
 | SIP keeper | API (env `LEDGERLINE_SIP_KEEPER_SECRET`, or `.local/sip-<name>-secrets.json` locally). Holds only XLM. | Calls `execute` on due plans. Can only run a due buy on the employee's own signed terms, or not run it. |
+| Liquidity account | API (env `LEDGERLINE_SIP_LIQUIDITY_SECRET`, or the same local file). Holds test tUSDC and test assets. | Trades the test pools back to the simulated prices, and closes unsafe loans in the lending pool. |
 | SIP feed updaters A and B | API (env `LEDGERLINE_SIP_FEED_A_SECRET`, `LEDGERLINE_SIP_FEED_B_SECRET`) | Write the simulated prices of the two mock feeds. Separate keys, so one stolen key cannot move both feeds; the contract refuses a buy when they differ by more than 1%. |
 
 The server never holds a key that can spend the treasury directly.
@@ -106,6 +107,7 @@ SQLite tables (see `apps/api/src/db.ts`):
 - expense_policies (limits encrypted), uploads (SHA-256 per receipt), receipt_files (the receipt itself, encrypted; deleted after a day if never claimed), expenses (policy checks, decision, payment error, tx hash)
 - Every encrypted amount is sealed to its own row (`of` in `apps/api/src/crypto.ts`): a salary to its person and wallet, a payslip to its payee. Copied elsewhere, it doesn't open. Databases from before this are sealed once when opened (`seal-amounts.ts`), and older code can't read them afterwards.
 - subscriptions, audit_events (hash chain, anchor tx), notifications
+- lend_borrowers, lend_scans: who has borrowed from the lending pool (addresses only) and how far its events were read. What they owe is read from the chain every time.
 - sip_plans, sip_runs: caches for the Invest screen (plan ids the keeper has seen, the last skip reason, buy transaction hashes). The SIP contract is the record of every plan.
 
 ## 6. Failure handling
@@ -145,7 +147,7 @@ The live site (https://ledgerline-stellar.vercel.app) runs the same API code as 
 | Deploys its own contracts on first start | Reads the deployment and admin keys from environment variables; refuses to deploy on a cold start |
 | `withLock` queue per account, in process | The same queue plus a lease per account in the database |
 | Fire-and-forget payments | `waitUntil`, so the function stays alive until the payment settles (max 800 s) |
-| `setInterval` scheduler, anchor job, SIP keeper and contract upkeep | Vercel crons: payroll every minute, anchor every 5 minutes, SIP keeper every 2 minutes, contract upkeep every hour, guarded by `CRON_SECRET` |
+| `setInterval` scheduler, anchor job, SIP keeper, unsafe loans and contract upkeep | Vercel crons: payroll every minute, anchor every 5 minutes, SIP keeper and unsafe loans every 2 minutes, contract upkeep every hour, guarded by `CRON_SECRET` |
 | bb.js parameters in `~/.bb-crs` | Shipped with the function and copied to `/tmp` on a cold start |
 
 Measured on the live site (17 Dec 2026): a server-side register proof takes about 2.5 s cold and 1.2 s warm on one vCPU (231 MB). The browser self-test (then at `/lab`, now on `/admin`) completed in 106 s. A full company setup, an operator-paid expense, an operator-paid payroll run and cron anchoring were run in a browser against it.
