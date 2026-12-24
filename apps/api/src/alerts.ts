@@ -172,7 +172,7 @@ function failureReason(error: unknown): string {
   const e = String(error ?? "");
   if (/allowance/i.test(e) && /expired/i.test(e)) return "the operator allowance has expired";
   if (/allowance/i.test(e) && /no allowance|grant one/i.test(e)) return "the operator has no allowance";
-  if (/allowance/i.test(e)) return "the operator allowance is too low";
+  if (/allowance/i.test(e)) return "not enough money is set aside for automatic payments";
   if (/browser/i.test(e) || !e) return "the browser-signed payment did not complete";
   return "a payment error (details on the page)";
 }

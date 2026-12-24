@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { CalendarClock, ChevronRight, CircleCheck, Repeat } from "lucide-react";
 import { formatAmount, type Balances } from "@ledgerline/core";
-import { CategoryBar, StackedBars, monthShort, useCountUp } from "../components/charts";
+import { StackedBars } from "../components/charts";
 import { useGuided } from "../components/guide-mode";
 import { SetupProgress, useSetupTasks } from "../components/setup-checklist";
 import { Amount, Button, FigureText, Info, LockIcon, PageHeader, Scramble, buttonCls, fmtDayMonth, useAction } from "../components/ui";
@@ -40,7 +40,7 @@ export function Home() {
         ? {
             key: "operators",
             tone: "alert",
-            text: "Payment operators could not be set up",
+            text: "Automatic payments couldn't be set up",
             meta: workspace.operatorsStatus.replace(/^failed:\s*/, "") || undefined,
             action: (
               <Button variant="quiet" size="sm" busy={operators.busy} onClick={() => void operators.run()}>
@@ -52,11 +52,14 @@ export function Home() {
         : {
             key: "operators",
             tone: "neutral",
-            text: workspace.operatorsStatus === "pending" ? "Setting up payment operators" : `Payment operators: ${workspace.operatorsStatus}`,
+            text: workspace.operatorsStatus === "pending" ? "Setting up automatic payments" : `Automatic payments: ${workspace.operatorsStatus}`,
             meta: workspace.operatorsStatus === "pending" ? "About a minute" : undefined,
           },
     );
   }
+  // Offered once setup is done: claims work without it, but someone has to pay each one.
+  if (role === "owner" && setup && !setup.incomplete && setup.autoPay === false && workspace.operatorsStatus === "ready")
+    needs.push({ key: "autopay", tone: "neutral", text: "Turn on automatic expense payments", to: "/treasury" });
   if (needsSetup && role !== "owner") needs.push({ key: "setup", tone: "warn", text: "Set up your private wallet", to: "/setup" });
   if ((role === "owner" || role === "manager") && summary && summary.expensesPendingCount > 0)
     needs.push({
@@ -89,15 +92,15 @@ export function Home() {
 
       {setupHero && setup ? <SetupProgress setup={setup} /> : null}
 
-      {/* One grid. Wide: balance (8) beside Needs you and Coming up (4), then the KPI row, then categories.
-          Narrow: Needs you, balance, KPIs, Coming up, categories. */}
+      {/* One grid. Wide: balance (8) beside Needs you and Coming up (4). Narrow: Needs you, balance, Coming up.
+          Totals by month and category are on Reports. */}
       <div className="grid grid-cols-1 gap-3 sm:gap-6 lg:grid-cols-12 lg:grid-rows-[auto_1fr]">
         <div className="order-2 min-w-0 lg:order-none lg:col-span-8 lg:row-span-2">
           {role === "auditor" ? (
             <section className={`${cardCls} h-full`} aria-labelledby="paid-title">
               <CardHead id="paid-title" title="Paid out, last 6 months" />
               <div className="mt-5">
-                <TrendBlock summary={summary} role={role} />
+                <TrendBlock summary={summary} />
               </div>
             </section>
           ) : (
@@ -108,23 +111,8 @@ export function Home() {
           <NeedsYou needs={needs} loading={expectsSummary && !summary && role !== "auditor"} setupFirst={setupOpen && !paidOnce} />
         </div>
         {expectsSummary ? (
-          <div className="order-4 min-w-0 lg:order-none lg:col-span-4 lg:self-start">
+          <div className="order-3 min-w-0 lg:order-none lg:col-span-4 lg:self-start">
             <ComingUp workspace={workspace} summary={summary} canSchedule={role === "owner" || role === "manager"} />
-          </div>
-        ) : null}
-        {expectsSummary && !(summary && kpisAllZero(summary)) ? (
-          <div className="order-3 min-w-0 lg:order-none lg:col-span-12">
-            <Kpis summary={summary} />
-          </div>
-        ) : null}
-        {summary && Object.values(summary.expensesByCategory).some((v) => BigInt(v) > 0n) ? (
-          <div className="order-5 min-w-0 lg:order-none lg:col-span-12">
-            <section className={cardCls} aria-labelledby="cat-title">
-              <CardHead id="cat-title" title="Spend by category" meta={monthShort(summary.month, true)} />
-              <div className="mt-5">
-                <CategoryBar data={summary.expensesByCategory} empty={null} />
-              </div>
-            </section>
           </div>
         ) : null}
       </div>
@@ -232,7 +220,7 @@ function BalanceCard({
         id="balance-title"
         title={owner ? "Treasury" : "My balance"}
         icon={<LockIcon className="size-3.5 text-seal" />}
-        info={<Info label="About this balance">Only you and your company's auditor can see this amount. Others can see that the account exists, not what's in it.</Info>}
+        info={<Info label="About this balance">Only you and your auditor can see this amount.</Info>}
         action={<ViewLink to={owner ? "/treasury" : "/wallet"}>{owner ? "Open treasury" : "Open my wallet"}</ViewLink>}
       />
       <div className="mt-3 min-h-11">
@@ -268,7 +256,7 @@ function BalanceCard({
       {expectsSummary ? (
         <div className="mt-6 border-t border-rule pt-5">
           <div className="mb-4 text-[13px] font-medium text-ink-soft">{owner ? "Paid out, last 6 months" : "Company payroll and expenses, last 6 months"}</div>
-          <TrendBlock summary={summary} role={role} />
+          <TrendBlock summary={summary} />
         </div>
       ) : null}
     </section>
@@ -284,7 +272,7 @@ function BalanceContext({ balances, owner }: { balances: Balances; owner: boolea
   return <span className="inline-flex flex-wrap gap-x-2">{parts}</span>;
 }
 
-function TrendBlock({ summary, role }: { summary: Summary | null; role: string }) {
+function TrendBlock({ summary }: { summary: Summary | null }) {
   if (!summary) return <Skeleton className="h-[208px] w-full" />;
   const months = summary.trend.map((t) => t.month);
   return (
@@ -295,14 +283,7 @@ function TrendBlock({ summary, role }: { summary: Summary | null; role: string }
         { key: "expenses", label: "Expenses", color: "series-2" },
       ]}
       values={[summary.trend.map((t) => BigInt(t.payroll)), summary.trend.map((t) => BigInt(t.expenses))]}
-      empty={
-        <>
-          <p className="max-w-[40ch] text-sm text-ink-soft">Your first payment will show up here.</p>
-          {role === "owner" || role === "manager" ? (
-            <Link to="/payroll" className={`${buttonCls("quiet")} min-h-8 text-[13px]`}>Open Payroll</Link>
-          ) : null}
-        </>
-      }
+      empty={<p className="max-w-[40ch] text-sm text-ink-soft">Your first payment will show up here.</p>}
     />
   );
 }
@@ -353,92 +334,6 @@ function NeedsYou({ needs, loading, setupFirst }: { needs: Need[]; loading: bool
         </div>
       )}
     </section>
-  );
-}
-
-function deltaLine(cur: bigint, prev: bigint, prevMonth: string | undefined) {
-  if (!prevMonth) return null;
-  const m = monthShort(prevMonth);
-  if (prev === 0n) return null;
-  const pct = Number(((cur - prev) * 1000n) / prev) / 10;
-  const sign = pct > 0 ? "+" : "";
-  return `${sign}${pct.toFixed(Math.abs(pct) < 10 ? 1 : 0)}% vs ${m}`;
-}
-
-function kpisAllZero(s: Summary) {
-  return [s.payrollPaid, s.expensesPaid, s.expensesPending, s.subscriptionsMonthly].every((v) => BigInt(v) === 0n) && s.expensesPendingCount === 0;
-}
-
-/** Four tiles for this month. Collapsed entirely while every one of them is zero. */
-function Kpis({ summary }: { summary: Summary | null }) {
-  if (!summary)
-    return (
-      <div className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-4">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className={`${cardCls} space-y-3`}>
-            <Skeleton className="h-3.5 w-24" />
-            <Skeleton className="h-7 w-32" />
-            <Skeleton className="h-3 w-20" />
-          </div>
-        ))}
-      </div>
-    );
-  if (kpisAllZero(summary)) return null;
-  const vals = [summary.payrollPaid, summary.expensesPaid, summary.expensesPending, summary.subscriptionsMonthly].map((v) => BigInt(v));
-  const prev = summary.trend[summary.trend.length - 2];
-  const cur = summary.trend[summary.trend.length - 1];
-  return (
-    <section aria-label="This month" className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-4">
-      <Kpi
-        label="Payroll paid"
-        units={vals[0]!}
-        context={summary.payrollPeople > 0 ? `${summary.payrollPeople} ${summary.payrollPeople === 1 ? "person" : "people"} this month` : "None this month"}
-        delta={cur && prev ? deltaLine(BigInt(cur.payroll), BigInt(prev.payroll), prev.month) : null}
-      />
-      <Kpi
-        label="Reimbursed"
-        units={vals[1]!}
-        context="This month"
-        delta={cur && prev ? deltaLine(BigInt(cur.expenses), BigInt(prev.expenses), prev.month) : null}
-      />
-      <Kpi
-        label="Awaiting review"
-        dot={summary.expensesPendingCount > 0 ? "bg-warn" : undefined}
-        units={vals[2]!}
-        context={
-          summary.expensesPendingCount > 0
-            ? `${summary.expensesPendingCount} ${summary.expensesPendingCount === 1 ? "claim" : "claims"}`
-            : "No claims"
-        }
-      />
-      <Kpi
-        label="Subscriptions"
-        units={vals[3]!}
-        per="/mo"
-        context={summary.subscriptionsActive > 0 ? `${summary.subscriptionsActive} active` : "None yet"}
-      />
-    </section>
-  );
-}
-
-function Kpi({ label, units, context, delta, dot, per }: { label: string; units: bigint; context: string; delta?: string | null; dot?: string; per?: string }) {
-  const shown = useCountUp(units);
-  return (
-    <div className={`${cardCls} min-w-0`}>
-      <div className="flex items-center gap-2 text-[13px] font-medium text-ink-soft">
-        {dot ? <span className={`size-1.5 rounded-full ${dot}`} aria-hidden /> : null}
-        {label}
-      </div>
-      <div className="mt-2 text-[22px] leading-7 sm:text-[28px] sm:leading-8">
-        <FigureText text={formatAmount(shown ?? units)} className="tracking-[-0.02em]" />
-        {per ? <span className="ml-1 text-sm text-ink-faint">{per}</span> : null}
-        <span className="sr-only"> ({formatAmount(units)})</span>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs">
-        <span className="text-ink-faint">{context}</span>
-        {delta ? <span className="text-ink-soft tabular-nums">{delta}</span> : null}
-      </div>
-    </div>
   );
 }
 

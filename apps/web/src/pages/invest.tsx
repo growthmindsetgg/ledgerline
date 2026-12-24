@@ -139,7 +139,7 @@ export function Invest() {
       <PageHeader
         title="Invest"
         lede="Simulated prices. Amounts here are public."
-        help="You use your public tUSDC here, so others can see the amounts. Your company can't act on or change anything you do."
+        help="This uses your own public tUSDC. Your company can't touch it."
         primary={
           cfg?.enabled && wallet ? (
             <Button disabled={!ready} onClick={() => setSheet({ kind: "trade", side: "buy" })}>

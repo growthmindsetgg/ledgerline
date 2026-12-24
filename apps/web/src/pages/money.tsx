@@ -157,7 +157,7 @@ export function BalanceHero({
       <PanelTitle
         id="balance-title"
         title={title}
-        help="Only you and your company's auditor can see this amount. Others can see that the account exists, not what's in it."
+        help="Only you and your auditor can see this amount."
       />
       <div className="mt-3 text-[2rem] leading-10 font-medium tracking-[-0.03em] sm:text-[2.5rem] sm:leading-[48px]">
         {balances && !balances.registered ? (
@@ -297,7 +297,7 @@ export function WithdrawForm({ balances, onDone, onBusy, hint }: { balances: Bal
   const avail = privateTotal(balances);
   return (
     <AmountForm
-      label="Amount to move to your public balance"
+      label="Amount"
       cta="Withdraw"
       primary
       hint={<>Available: <Amount units={avail} />. {hint}</>}
@@ -378,8 +378,8 @@ export function TransferForm({
   const [code, issuer] = workspace.deployments.underlying.asset.split(":") as [string, string];
   const asset = new Asset(code, issuer);
   const modes: { id: SendMode; label: string }[] = [
-    { id: "teammate", label: "To a teammate, private" },
-    { id: "address", label: "To any Stellar address, public" },
+    { id: "teammate", label: "Teammate (private)" },
+    { id: "address", label: "Any address (public)" },
   ];
 
   return (
@@ -420,7 +420,7 @@ export function TransferForm({
             primary
             hint={
               <>
-                Available: <Amount units={avail} />. Anyone can see that you paid {mate?.display_name ?? "them"}, but not how much.
+                Available: <Amount units={avail} />. The amount stays private.
               </>
             }
             check={(u) =>
@@ -447,7 +447,7 @@ export function TransferForm({
             primary
             hint={
               <>
-                Available in your public balance: <Amount units={pub} />. Anyone can see this payment and its amount.
+                Available in public: <Amount units={pub} />. Anyone can see this payment.
                 {onWithdraw ? (
                   <>
                     {" "}
@@ -488,28 +488,31 @@ export function TransferForm({
   );
 }
 
-/** Owner: company treasury, faucet, wrap/unwrap, and the two operator allowances. */
-/** The account that pays the team's network fees (apps/api/src/sponsor.ts), and when it needs a top-up. */
-function NetworkFees({ wsId }: { wsId: string }) {
+/**
+ * The account that pays the team's network fees (apps/api/src/sponsor.ts), and when it needs a top-up.
+ * On Settings; Treasury passes `onlyLow` and shows it only when it needs money.
+ */
+export function NetworkFees({ wsId, onlyLow = false }: { wsId: string; onlyLow?: boolean }) {
   const { data, error, reload } = useLoad(() => api<{ sponsor: { address: string; spare: string; low: boolean } | null }>(`/api/workspaces/${wsId}/sponsor`), [wsId]);
   const s = data?.sponsor;
+  if (onlyLow && !s?.low) return null;
   return (
-    <section className="surface mt-4 rounded-[14px] p-5 sm:mt-6 min-[1600px]:p-6" aria-labelledby="fees-title">
+    <section className={`surface rounded-[14px] p-5 min-[1600px]:p-6 ${onlyLow ? "mt-4 sm:mt-6" : ""}`} aria-labelledby="fees-title">
       <PanelTitle
         id="fees-title"
         title="Network fees"
-        help="Every action on Stellar costs a small fee in XLM, the network's own coin. Your company pays it for your managers and employees, so they never need XLM. This account can only pay fees; it never touches your dollars."
+        help="Stellar charges a small fee in XLM, its own coin. Your company pays it, so your team never needs XLM. This account can only pay fees."
       />
       {error && !data ? (
         <div className="mt-3"><LoadError what="the fee account" error={error} onRetry={() => void reload()} /></div>
       ) : !data ? (
         <div className="mt-3"><SkeletonRows rows={1} label="Loading the fee account" /></div>
       ) : !s ? (
-        <p className="mt-2 text-sm text-ink-soft">Your company pays these for your team. The account for it is made when the first person joins.</p>
+        <p className="mt-2 text-sm text-ink-soft">Your company pays these for your team. This starts when the first person joins.</p>
       ) : (
         <>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-sm">
-            <span className="text-ink-soft">Paid by your company for managers and employees</span>
+            <span className="text-ink-soft">Your company pays these for your team</span>
             <span className="font-medium tabular-nums">{Number(BigInt(s.spare) / 10_000_000n).toLocaleString("en-US")} XLM left</span>
           </div>
           {s.low && (
@@ -525,6 +528,7 @@ function NetworkFees({ wsId }: { wsId: string }) {
   );
 }
 
+/** Owner: company balance, faucet, wrap/unwrap, and the money set aside for automatic payments. */
 export function Treasury() {
   const { workspace, wallet, identity } = useSession();
   const toast = useToast();
@@ -543,15 +547,15 @@ export function Treasury() {
       setAllow((m) => (m[label]?.a === a && m[label]?.failed === failed ? m : { ...m, [label]: { a, failed } })),
     [],
   );
-  const seenPayroll = useCallback((a: Allowance | null | undefined, f: boolean) => seen("Payroll operator")(a, f), [seen]);
+  const seenPayroll = useCallback((a: Allowance | null | undefined, f: boolean) => seen("Payroll")(a, f), [seen]);
   const seenSealed = useCallback((a: Allowance | null | undefined, f: boolean) => seen("Sealed claims")(a, f), [seen]);
-  const seenExpense = useCallback((a: Allowance | null | undefined, f: boolean) => seen("Expense operator")(a, f), [seen]);
+  const seenExpense = useCallback((a: Allowance | null | undefined, f: boolean) => seen("Expenses")(a, f), [seen]);
   if (!workspace || !wallet || !identity) return null;
   const changed = async () => {
     await reload();
   };
   // One line for all allowances (the card beside lists each): unknown while any is still being read, a dash if one can't be.
-  const asides = ["Payroll operator", "Expense operator", ...(workspace.sealed?.status === "ready" ? ["Sealed claims"] : [])].map((l) => allow[l]);
+  const asides = ["Payroll", "Expenses", ...(workspace.sealed?.status === "ready" ? ["Sealed claims"] : [])].map((l) => allow[l]);
   const setAside = asides.some((s) => s?.failed && s.a === undefined) ? null : asides.some((s) => !s || s.a === undefined) ? undefined : asides.reduce((sum, s) => sum + (s?.a?.v ?? 0n), 0n);
   const pub = balances ? (balances.publicBalance ?? 0n) : null;
   return (
@@ -572,23 +576,31 @@ export function Treasury() {
             title="Company balance"
             balances={balances}
             error={error}
-            parts={[{ label: "Set aside in allowances", units: setAside }]}
+            parts={[{ label: "Set aside for automatic payments", units: setAside }]}
           />
         </div>
         <section className="surface min-w-0 self-start rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-4" aria-labelledby="allow-title">
           <PanelTitle
             id="allow-title"
-            title="Operator allowances"
-            help="Money you set aside so pay and approved claims go out without your signature each time. Take it back whenever you like."
+            title="Automatic payments"
+            help="Set money aside once, and pay or approved claims go out without your signature. Take it back any time."
           />
           <div className="mt-2 divide-y divide-rule">
-            <AllowanceRow label="Payroll operator" spender={workspace.payrollOperator} ready={workspace.operatorsStatus} available={privateTotal(balances)} onChanged={changed} onLoaded={seenPayroll} />
-            <AllowanceRow label="Expense operator" spender={workspace.expenseOperator} ready={workspace.operatorsStatus} available={privateTotal(balances)} onChanged={changed} onLoaded={seenExpense} />
-            <SealedClaims available={privateTotal(balances)} onChanged={changed} onLoaded={seenSealed} />
+            <AllowanceRow label="Payroll" spender={workspace.payrollOperator} ready={workspace.operatorsStatus} available={privateTotal(balances)} onChanged={changed} onLoaded={seenPayroll} />
+            <AllowanceRow label="Expenses" spender={workspace.expenseOperator} ready={workspace.operatorsStatus} available={privateTotal(balances)} onChanged={changed} onLoaded={seenExpense} />
+            {/* Optional and off for most companies: tucked away until it is on. */}
+            {workspace.sealed?.status === "ready" ? (
+              <SealedClaims available={privateTotal(balances)} onChanged={changed} onLoaded={seenSealed} />
+            ) : (
+              <details className="pt-3">
+                <summary className="cursor-pointer text-[13px] text-ink-soft hover:text-ink">Advanced</summary>
+                <SealedClaims available={privateTotal(balances)} onChanged={changed} onLoaded={seenSealed} />
+              </details>
+            )}
           </div>
         </section>
       </div>
-      <NetworkFees wsId={workspace.id} />
+      <NetworkFees wsId={workspace.id} onlyLow />
 
       <Sheet
         open={fundOpen}
@@ -604,7 +616,7 @@ export function Treasury() {
           <AmountForm
             label="1. Get test dollars"
             cta="Request tUSDC"
-            hint="Free test money, up to 10,000 at a time. Anyone can see this amount."
+            hint="Free, up to 10,000 at a time."
             check={(u) => (u > FAUCET_MAX ? "Request at most 10,000 tUSDC at a time." : null)}
             busyText="This can take up to a minute."
             onBusy={setFaucetBusy}
@@ -629,7 +641,7 @@ export function Treasury() {
               label="2. Move into your private balance"
               cta="Add to private balance"
               primary
-              hint={<>Available: <Amount units={balances ? pub : null} />. Anyone can see the amount you move.</>}
+              hint={<>Available: <Amount units={balances ? pub : null} />. This amount is public; what you pay out isn't.</>}
               check={(u) =>
                 pub !== null && u > pub ? (pub > 0n ? `You have ${fmt(pub)} public tUSDC. Enter that or less.` : "You have no public tUSDC yet. Request some above first.") : null
               }
@@ -696,7 +708,7 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
   const finish = async (c: string, reviewed: ApproverChange[]) => {
     await finishSealedSetup(wallet!, workspace!, c, reviewed);
     setReview(null);
-    toast({ text: "Sealed claims are on. Grant an allowance to pay from." });
+    toast({ text: "Sealed claims are on. Next, set money aside to pay them from." });
     await refresh();
   };
   const setup = useAction(async () => {
@@ -755,7 +767,7 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
     );
   return (
     <div>
-      <AllowanceRow label="Sealed claims" spender={contract} ready="ready" available={available} onChanged={onChanged} onLoaded={onLoaded} />
+      <AllowanceRow label="Sealed claims" turnOn="Set money aside" off="Nothing set aside" spender={contract} ready="ready" available={available} onChanged={onChanged} onLoaded={onLoaded} />
       {changes.length > 0 && (
         <div className="mb-4 rounded-xl border border-warn/30 bg-warn-soft px-3.5 py-3 text-sm">
           <p className="text-ink">
@@ -794,8 +806,11 @@ function ApproverChangeList({ changes }: { changes: ApproverChange[] }) {
   );
 }
 
+/** Money set aside for one kind of automatic payment: an on-chain allowance that only that payer can spend, up to the amount and until the date. */
 function AllowanceRow({
   label,
+  turnOn = "Turn on",
+  off = "Off",
   spender,
   ready,
   available,
@@ -803,6 +818,9 @@ function AllowanceRow({
   onLoaded,
 }: {
   label: string;
+  /** The button and the state while nothing is set aside. */
+  turnOn?: string;
+  off?: string;
   spender: string;
   ready: string;
   /** The private balance (spendable + received), or null if unknown. */
@@ -819,7 +837,7 @@ function AllowanceRow({
   const [tried, setTried] = useState(false);
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  /** One read of the allowance; undefined when the read failed (never shown as "No allowance"). */
+  /** One read of the allowance; undefined when the read failed (never shown as "Off"). */
   const read = useCallback(async (): Promise<Allowance | null | undefined> => {
     if (!wallet) return undefined;
     try {
@@ -866,7 +884,7 @@ function AllowanceRow({
     parseAmountInput(amount).error ??
     (units
       ? room !== null && units > room
-        ? `You have ${fmt(room)} tUSDC in the private balance${replacing ? ", counting the current allowance" : ""}. Enter that or less.`
+        ? `You have ${fmt(room)} tUSDC in the private balance${replacing ? ", counting what's set aside now" : ""}. Enter that or less.`
         : null
       : tried
         ? "Enter an amount above 0."
@@ -889,12 +907,12 @@ function AllowanceRow({
       granted = true;
       setAmount("");
       setTried(false);
-      setAllowance(undefined); // "Reading…" until the RPC catches up, instead of a stale "No allowance"
-      toast({ text: `${label} allowance ${revoked ? "changed to" : "set to"} ${fmt(u)} tUSDC for ${d} ${d === 1 ? "day" : "days"}.`, tx });
+      setAllowance(undefined); // "Reading…" until the RPC catches up, instead of a stale "Off"
+      toast({ text: `${label}: ${fmt(u)} tUSDC set aside for ${d} ${d === 1 ? "day" : "days"}.`, tx });
       setOpen(false);
       await onChanged();
     } catch (e) {
-      if (revoked && !granted) throw new Error(`${humanError(e)} The old allowance was already revoked, so what was left of it is back in the company balance. Set the new amount again.`);
+      if (revoked && !granted) throw new Error(`${humanError(e)} What was set aside before is back in the company balance. Set the new amount again.`);
       throw e;
     } finally {
       if (!granted) await load(); // if the revoke landed but the grant failed, show that there is no allowance now
@@ -922,7 +940,7 @@ function AllowanceRow({
     setConfirming(false);
     // The transaction landed, so the allowance is gone even if the RPC still reports it for a few seconds.
     setAllowance(null);
-    toast({ text: `${label} allowance revoked.${left !== null ? ` ${fmt(left)} tUSDC went back to the company balance.` : ""}`, tx });
+    toast({ text: `${label}: automatic payments are off.${left !== null ? ` ${fmt(left)} tUSDC went back to the company balance.` : ""}`, tx });
     await onChanged();
     for (let i = 0; i < 10; i++) {
       const a = await read();
@@ -931,7 +949,7 @@ function AllowanceRow({
     }
     changing.current = false;
   });
-  const cta = allowance ? "Change allowance" : "Grant allowance";
+  const cta = allowance ? "Change" : turnOn;
   const formId = `grant-${spender}`;
   return (
     <div className="py-4 last:pb-0">
@@ -943,7 +961,7 @@ function AllowanceRow({
           </div>
           <div className="mt-1 text-sm text-ink-soft">
             {readError && allowance === undefined ? (
-              <span className="text-alert">Couldn't read the allowance.</span>
+              <span className="text-alert">Couldn't check this.</span>
             ) : allowance === undefined ? (
               "Reading…"
             ) : allowance ? (
@@ -951,7 +969,7 @@ function AllowanceRow({
                 <span className="text-ink"><Sealed units={allowance.v} /></span> left, {allowance.status === "expired" ? "expired" : `for about ${Math.max(0, Math.round(allowance.ledgersRemaining / LEDGERS_PER_DAY))} more days`}
               </>
             ) : (
-              "No allowance"
+              off
             )}
           </div>
           {ready !== "ready" && <p className="mt-1 text-xs text-ink-faint">{ready.startsWith("failed") ? "Setup didn't finish. Try again from Overview." : "Still being set up. This takes about a minute."}</p>}
@@ -962,6 +980,7 @@ function AllowanceRow({
           ) : (
             <Button
               variant="quiet"
+              aria-label={`${cta}: ${label}`}
               disabled={ready !== "ready" || allowance === undefined || revoke.busy}
               onClick={() => {
                 grant.setError(null);
@@ -972,30 +991,30 @@ function AllowanceRow({
               {cta}
             </Button>
           )}
-          {allowance && !confirming && <Button type="button" variant="danger" onClick={() => { revoke.setError(null); setConfirming(true); }}>Revoke</Button>}
+          {allowance && !confirming && <Button type="button" variant="danger" aria-label={`Turn off: ${label}`} onClick={() => { revoke.setError(null); setConfirming(true); }}>Turn off</Button>}
         </div>
       </div>
       {confirming && allowance && (
-        <div role="group" aria-label={`Revoke the ${label} allowance`} className="mt-3 rounded-xl border border-alert/30 bg-alert-soft px-3.5 py-3 text-sm">
-          <p className="text-ink">Payments from it stop now. What's left goes back to the company balance.</p>
+        <div role="group" aria-label={`Turn off: ${label}`} className="mt-3 rounded-xl border border-alert/30 bg-alert-soft px-3.5 py-3 text-sm">
+          <p className="text-ink">Automatic payments stop now. What's left goes back to the company balance.</p>
           <div className="mt-2.5 flex flex-wrap gap-2">
-            <Button size="sm" variant="danger" busy={revoke.busy} onClick={() => void revoke.run()}>Revoke</Button>
+            <Button size="sm" variant="danger" busy={revoke.busy} onClick={() => void revoke.run()}>Turn off</Button>
             <Button size="sm" variant="ghost" disabled={revoke.busy} onClick={() => setConfirming(false)}>Keep it</Button>
           </div>
           {revoke.busy && identity?.kind === "wallet" && <p role="status" className="mt-2 text-xs text-ink-soft">Approve this once in your wallet…</p>}
         </div>
       )}
       {revoke.error && <div className="mt-3"><Notice tone="error">{revoke.error}</Notice></div>}
-      {readError && allowance !== undefined && <p role="alert" className="mt-2 text-xs text-alert">Couldn't refresh the allowance. {readError}</p>}
+      {readError && allowance !== undefined && <p role="alert" className="mt-2 text-xs text-alert">Couldn't refresh this. {readError}</p>}
       <Sheet
         open={open}
         onClose={() => !grant.busy && setOpen(false)}
-        title={`${label}: ${cta.toLowerCase()}`}
-        description={grant.busy ? "Working… keep this open until it finishes." : allowance ? "Replaces the current allowance." : "Set aside from your balance until spent or expired."}
+        title={`Automatic payments: ${label.toLowerCase()}`}
+        description={grant.busy ? "Working… keep this open until it finishes." : allowance ? "Replaces what's set aside now." : "How much may be paid out for you, and for how long."}
         footer={
           <>
             <Button type="button" variant="quiet" disabled={grant.busy} onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" form={formId} busy={grant.busy} disabled={ready !== "ready"}>{cta}</Button>
+            <Button type="submit" form={formId} busy={grant.busy} disabled={ready !== "ready"}>Set aside</Button>
           </>
         }
       >
@@ -1020,8 +1039,8 @@ function AllowanceRow({
           {grant.busy && (
             <p role="status" className="text-xs text-ink-soft">
               {signingText(identity?.kind, replacing
-                ? { proof: "allowance", n: 3, upTo: true, steps: "taking back the old allowance, collecting money you received, setting the new one" }
-                : { proof: "allowance", n: 2, upTo: true, steps: "collecting money you received, then setting the allowance" })}
+                ? { proof: "allowance", n: 3, upTo: true, steps: "taking back the old amount, collecting money you received, setting the new one aside" }
+                : { proof: "allowance", n: 2, upTo: true, steps: "collecting money you received, then setting the money aside" })}
             </p>
           )}
           {grant.error && <Notice tone="error">{grant.error}</Notice>}
@@ -1056,7 +1075,6 @@ export function Wallet() {
   const months = lastSixMonths();
   const paid = (pay ?? []).filter((p) => p.status === "paid");
   const perMonth = months.map((m) => paid.filter((p) => p.created_at.slice(0, 7) === m).reduce((a, p) => a + BigInt(p.amount), 0n));
-  const latest = pay?.[0];
   return (
     <div>
       <PageHeader
@@ -1069,56 +1087,28 @@ export function Wallet() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
-        <div className="min-w-0 lg:col-span-8">
-          <BalanceHero
-            title="My balance"
-            balances={balances}
-            error={error}
-            emptyText="Nothing here yet. Your pay and reimbursements land here."
-            unregisteredText="Set up your private wallet to get paid here."
-          />
-        </div>
-        <section className="surface min-w-0 self-start rounded-[14px] p-5 min-[1600px]:p-6 lg:col-span-4" aria-labelledby="latest-title">
-          <PanelTitle id="latest-title" title="Latest pay" />
-          {payLoad.error && !pay ? (
-            <div className="mt-3"><LoadError what="your pay" error={payLoad.error} onRetry={() => void payLoad.reload()} /></div>
-          ) : !pay ? (
-            <div className="mt-3"><SkeletonRows rows={3} label="Loading your pay" /></div>
-          ) : latest ? (
-            <dl className="mt-3 space-y-0 text-sm">
-              <div className="flex min-h-11 items-center justify-between gap-4 border-b border-rule">
-                <dt className="text-ink-soft">{latest.period_label}</dt>
-                <dd className="font-medium tabular-nums"><Amount units={latest.amount} /></dd>
-              </div>
-              <div className="flex min-h-11 items-center justify-between gap-4">
-                <dt className="text-ink-soft">Status</dt>
-                <dd><StatusPill status={latest.status} /></dd>
-              </div>
-            </dl>
-          ) : (
-            <p className="mt-3 text-sm text-ink-soft">No pay yet.</p>
-          )}
-          {feesCovered(workspace.me.role) && <p className="mt-3 text-[13px] text-ink-soft">{workspace.name} pays your network fees.</p>}
-        </section>
-      </div>
+      <BalanceHero
+        title="My balance"
+        balances={balances}
+        error={error}
+        emptyText="Nothing here yet. Your pay and reimbursements land here."
+        unregisteredText="Set up your private wallet to get paid here."
+      />
+      {feesCovered(workspace.me.role) && <p className="mt-3 text-[13px] text-ink-soft">{workspace.name} pays your network fees.</p>}
 
       <section className="mt-10" aria-labelledby="pay-title">
-        <PanelTitle id="pay-title" title="My pay, last 6 months" />
-        <div className="surface mt-3 rounded-[14px] p-5 min-[1600px]:p-6">
-          {pay ? (
-            <StackedBars
-              months={months}
-              series={[{ key: "pay", label: "Pay received", color: "seal" }]}
-              values={[perMonth]}
-              empty={<p className="max-w-[40ch] text-sm text-ink-soft">Your first payslip will show up here.</p>}
-            />
-          ) : payLoad.error ? (
-            <p className="text-sm text-ink-soft">Your pay history couldn't be loaded. Try again above.</p>
-          ) : (
-            <span className="skeleton block h-[208px] rounded-lg" aria-hidden />
-          )}
-        </div>
+        <PanelTitle id="pay-title" title="My pay" />
+        {payLoad.error && !pay ? (
+          <div className="mt-3"><LoadError what="your pay" error={payLoad.error} onRetry={() => void payLoad.reload()} /></div>
+        ) : !pay ? (
+          <div className="mt-3"><SkeletonRows rows={3} label="Loading your pay" /></div>
+        ) : pay.length === 0 ? (
+          <p className="mt-3 text-sm text-ink-soft">No pay yet.</p>
+        ) : perMonth.filter((v) => v > 0n).length > 1 ? (
+          <div className="surface mt-3 rounded-[14px] p-5 min-[1600px]:p-6">
+            <StackedBars months={months} series={[{ key: "pay", label: "Last 6 months", color: "seal" }]} values={[perMonth]} empty={null} />
+          </div>
+        ) : null}
         {pay && pay.length > 0 && (
           <div className={`${tableWrap} mt-6`}>
             <table className={tableCls}>

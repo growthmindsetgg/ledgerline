@@ -147,7 +147,7 @@ test("no amounts in any alert body, even when the event data carries them", asyn
   for (const figure of ["500", "2,000", "1,234", "1234", "480", "4200", "4,200", "USDC left"]) assert.ok(!text.includes(figure), `alert text leaked "${figure}":\n${text}`);
   assert.match(text, /Over-budget expense claim needs review/);
   assert.match(text, /over the per-claim limit, receipt missing/);
-  assert.match(text, /operator allowance is too low/);
+  assert.match(text, /not enough money is set aside for automatic payments/);
   assert.match(text, /changed Eli's payroll details \(pay amount\)/);
 
   await alerts.flushAlerts(db);

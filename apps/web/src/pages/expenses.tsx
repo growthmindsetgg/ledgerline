@@ -1,7 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { formatAmount, parseAmount, type ConfidentialWallet } from "@ledgerline/core";
-import { CategoryBar } from "../components/charts";
 import {
   Amount,
   Button,
@@ -15,7 +14,6 @@ import {
   LoadError,
   Notice,
   PageHeader,
-  PanelTitle,
   Select,
   Sheet,
   SkeletonRows,
@@ -185,84 +183,78 @@ export function Expenses() {
     <div>
       <PageHeader
         title="Expenses"
-        help="Claims within the limits are paid automatically. Anything unusual waits for a person to check."
-        actions={isOwner ? <Button variant="quiet" onClick={() => setPolicyOpen(true)}>Spending policy</Button> : undefined}
+        help="Claims within the limits are paid automatically. Anything unusual waits for a person."
+        actions={isOwner ? <Button variant="quiet" onClick={() => setPolicyOpen(true)}>Spending limits</Button> : undefined}
         primary={canClaim ? newClaim : undefined}
       />
 
-      <div className="grid grid-cols-1 gap-8 xl:grid-cols-12 xl:gap-6">
-        <div className={`min-w-0 ${items?.length === 0 ? "xl:col-span-12" : "xl:col-span-8"}`}>
-          {reviewer && (
-            <div className="mb-4">
-              <Tabs<TabId>
-                label="Claims"
-                value={tab}
-                onChange={(t) => {
-                  setPicked(t);
-                  setKeptIds([]);
-                }}
-                items={[
-                  { id: "review", label: "Needs review", count: queue.length },
-                  { id: "all", label: "All claims" },
-                ]}
-              />
-            </div>
-          )}
-
-          {error && <div className="mb-4"><LoadError what="claims" error={error} onRetry={() => void reload()} /></div>}
-          {items === undefined ? (
-            error ? null : <SkeletonRows rows={4} label="Loading claims" />
-          ) : rows.length === 0 ? (
-            reviewer && tab === "review" ? (
-              <Empty>Nothing to review.</Empty>
-            ) : !canClaim && workspace.me.role !== "auditor" ? (
-              <Empty action={<Link to="/setup" className={buttonCls("quiet")}>Set up wallet</Link>}>No claims yet. Set up your wallet to submit one.</Empty>
-            ) : (
-              <Empty>No claims yet.</Empty>
-            )
-          ) : (
-            <div className={tableWrap}>
-              <table className={tableCls}>
-                <thead>
-                  <tr>
-                    <th className={th}>Vendor</th>
-                    <th className={`${th} hidden sm:table-cell`}>Date</th>
-                    <th className={`${th} hidden md:table-cell`}>Category</th>
-                    <th className={`${th} text-right`}>Amount</th>
-                    <th className={`${th} hidden sm:table-cell`}>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((e) => (
-                    <ExpenseRow
-                      key={e.id}
-                      e={e}
-                      showEmployee={e.employee_user_id !== user.id}
-                      reviewer={reviewer && e.employee_user_id !== user.id}
-                      open={openId === e.id}
-                      onToggle={() => {
-                        keep(e.id);
-                        setOpenId((id) => (id === e.id ? null : e.id));
-                      }}
-                      onApproved={() => {
-                        keep(e.id);
-                        setOpenId(e.id);
-                      }}
-                      onReject={() => setRejecting(e)}
-                      onApproveSealed={() => setApproving(e)}
-                      onDone={load}
-                      unrecorded={unrecorded[e.id] ?? null}
-                      onUnrecorded={(tx) => setUnrecorded(e.id, tx)}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+      {reviewer && (
+        <div className="mb-4">
+          <Tabs<TabId>
+            label="Claims"
+            value={tab}
+            onChange={(t) => {
+              setPicked(t);
+              setKeptIds([]);
+            }}
+            items={[
+              { id: "review", label: "Needs review", count: queue.length },
+              { id: "all", label: "All claims" },
+            ]}
+          />
         </div>
-        {/* A failed first load already says so on the left; no placeholder beside it. */}
-        {!(error && items === undefined) && <ClaimsSummary items={items} />}
-      </div>
+      )}
+
+      {error && <div className="mb-4"><LoadError what="claims" error={error} onRetry={() => void reload()} /></div>}
+      {items === undefined ? (
+        error ? null : <SkeletonRows rows={4} label="Loading claims" />
+      ) : rows.length === 0 ? (
+        reviewer && tab === "review" ? (
+          <Empty>Nothing to review.</Empty>
+        ) : !canClaim && workspace.me.role !== "auditor" ? (
+          <Empty action={<Link to="/setup" className={buttonCls("quiet")}>Set up wallet</Link>}>No claims yet. Set up your wallet to submit one.</Empty>
+        ) : (
+          <Empty>No claims yet.</Empty>
+        )
+      ) : (
+        <div className={tableWrap}>
+          <table className={tableCls}>
+            <thead>
+              <tr>
+                <th className={th}>Vendor</th>
+                <th className={`${th} hidden sm:table-cell`}>Date</th>
+                <th className={`${th} hidden md:table-cell`}>Category</th>
+                <th className={`${th} text-right`}>Amount</th>
+                <th className={`${th} hidden sm:table-cell`}>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((e) => (
+                <ExpenseRow
+                  key={e.id}
+                  e={e}
+                  showEmployee={e.employee_user_id !== user.id}
+                  reviewer={reviewer && e.employee_user_id !== user.id}
+                  open={openId === e.id}
+                  onToggle={() => {
+                    keep(e.id);
+                    setOpenId((id) => (id === e.id ? null : e.id));
+                  }}
+                  onApproved={() => {
+                    keep(e.id);
+                    setOpenId(e.id);
+                  }}
+                  onReject={() => setRejecting(e)}
+                  onApproveSealed={() => setApproving(e)}
+                  onDone={load}
+                  unrecorded={unrecorded[e.id] ?? null}
+                  onUnrecorded={(tx) => setUnrecorded(e.id, tx)}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {canClaim && <SubmitExpense open={claimOpen} onClose={() => setClaimOpen(false)} onSubmitted={() => setClaimOpen(false)} onDone={load} />}
       <RejectSheet e={rejecting} onClose={() => setRejecting(null)} onDone={load} />
@@ -280,60 +272,13 @@ export function Expenses() {
           side
           open={policyOpen}
           onClose={() => setPolicyOpen(false)}
-          title="Spending policy"
-          help="A claim over a limit is rejected. Within it, it's paid automatically, unless something looks wrong, like a duplicate or a missing receipt."
+          title="Spending limits"
+          help="Per person. A claim over a limit is rejected."
         >
           <PolicyEditor />
         </Sheet>
       )}
     </div>
-  );
-}
-
-/** A side panel: claims by outcome, and what was paid by category, from the claims on this page. */
-function ClaimsSummary({ items }: { items: Expense[] | undefined }) {
-  if (items?.length === 0) return null;
-  const panel = "surface h-fit min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-4";
-  if (items === undefined) {
-    return (
-      <section className={panel} aria-label="Claims so far" aria-busy>
-        <span className="skeleton block h-4 w-28 rounded" aria-hidden />
-        <div className="mt-3"><SkeletonRows rows={3} label="Loading the claims summary" /></div>
-      </section>
-    );
-  }
-  const sum = (xs: Expense[]) => xs.reduce((a, e) => a + BigInt(e.amount), 0n);
-  const waiting = items.filter((e) => e.status === "flagged");
-  const toPay = items.filter((e) => unpaid(e) || inFlight(e));
-  const paid = items.filter((e) => e.status === "paid");
-  const rejected = items.filter((e) => e.status === "rejected");
-  const byCategory: Record<string, string> = {};
-  for (const e of paid) byCategory[e.category] = (BigInt(byCategory[e.category] ?? "0") + BigInt(e.amount)).toString();
-  const line = (label: string, xs: Expense[], dot: string) => (
-    <div className="flex min-h-11 items-center gap-3 border-b border-rule text-sm last:border-b-0">
-      <span className={`size-1.5 shrink-0 rounded-full ${dot}`} aria-hidden />
-      <dt className="min-w-0 flex-1 text-ink-soft">
-        {label} <span className="text-ink-faint tabular-nums">({xs.length})</span>
-      </dt>
-      <dd className="text-right font-medium tabular-nums"><Amount units={sum(xs)} /></dd>
-    </div>
-  );
-  return (
-    <section className={panel} aria-labelledby="claims-sum">
-      <PanelTitle id="claims-sum" title="Claims so far" />
-      <dl className="mt-2">
-        {line("Waiting for review", waiting, "bg-warn")}
-        {toPay.length > 0 && line("Waiting to be paid", toPay, "bg-warn")}
-        {line("Paid", paid, "bg-ok")}
-        {line("Rejected", rejected, "bg-alert")}
-      </dl>
-      {paid.length > 0 && (
-        <>
-          <h3 className="mt-6 mb-4 text-[13px] font-medium text-ink-soft">Paid by category</h3>
-          <CategoryBar compact data={byCategory} empty={null} />
-        </>
-      )}
-    </section>
   );
 }
 
@@ -621,8 +566,9 @@ function ExpenseRow({
   const err = sign.error ?? approve.error ?? retry.error ?? payDirect.error ?? record.error;
   const receipt = e.file_name === "pasted-text.txt" ? "Receipt pasted as text." : e.file_name ? `Receipt: ${e.file_name}.` : "No receipt attached.";
   const detailsId = `claim-${e.id}`;
-  const unrecordedTx = unrecorded?.tx ?? null;
-  const canPay = !unrecorded && (e.status === "approved" || e.status === "failed");
+  // While the payment is being recorded this is a normal step, not a problem to warn about.
+  const kept = payDirect.busy ? null : unrecorded;
+  const canPay = !kept && (e.status === "approved" || e.status === "failed");
   const recordable = e.status === "approved" || e.status === "failed" || (e.status === "paying" && e.paid_via === "owner");
   const dismiss = () => {
     onUnrecorded(null);
@@ -631,9 +577,9 @@ function ExpenseRow({
     setNotFound(false);
   };
   const reason = (e.status === "rejected" || e.status === "flagged") && e.decision_reason ? plainReason(e.decision_reason) : null;
-  const status = unrecorded ? (
+  const status = kept ? (
     <span className="inline-flex h-5 items-center gap-1.5 rounded-full bg-warn-soft px-2 text-xs font-medium whitespace-nowrap text-warn before:size-1.5 before:rounded-full before:bg-warn before:content-['']">
-      {!recordable ? "Check payment" : unrecorded.confirmed ? "Not recorded" : "Not confirmed"}
+      {!recordable ? "Check payment" : kept.confirmed ? "Not recorded" : "Not confirmed"}
     </span>
   ) : (
     <StatusPill status={claimStatus(e)} />
@@ -697,7 +643,7 @@ function ExpenseRow({
                 {e.decision_reason && !/^approved by supervisor$/i.test(e.decision_reason) && e.status !== "rejected" && !(e.status === "flagged" && e.checks.some((c) => !c.pass && c.severity !== "note")) && (
                   <p className="text-ink">{plainReason(e.decision_reason)}</p>
                 )}
-                {e.payment_error && e.status !== "paid" && e.status !== "paying" && !unrecordedTx && <p className="mt-1 text-alert">{payProblem(e.payment_error)}</p>}
+                {e.payment_error && e.status !== "paid" && e.status !== "paying" && !kept && <p className="mt-1 text-alert">{payProblem(e.payment_error)}</p>}
                 {e.checks.some((c) => !c.pass) && (
                   <ul className="mt-3 space-y-1.5">
                     {e.checks.filter((c) => !c.pass).map((c) => (
@@ -723,22 +669,22 @@ function ExpenseRow({
                   {e.decided_by_name && ` Decided by ${e.decided_by_name}.`}
                 </p>
                 {e.tx_hash && <p><TxLink hash={e.tx_hash} label="View payment" /></p>}
-                {unrecorded && (
+                {kept && (
                   <div role="status" className="rounded-xl border border-warn/30 bg-warn-soft px-3.5 py-2.5 text-sm">
                     {!recordable ? (
                       <>
-                        <p className="font-medium text-warn">{e.status === "paid" ? (unrecorded.confirmed ? "Paid twice" : "Check for a second payment") : "Treasury payment on a rejected claim"}</p>
+                        <p className="font-medium text-warn">{e.status === "paid" ? (kept.confirmed ? "Paid twice" : "Check for a second payment") : "Treasury payment on a rejected claim"}</p>
                         <p className="mt-0.5 text-ink-soft">
                           {e.status === "paid" ? (
                             <>
                               This claim is already marked paid (<TxLink hash={e.tx_hash} label="transaction" />), and the treasury{" "}
-                              {unrecorded.confirmed ? `also sent ${amount} tUSDC` : "also sent a payment the network hadn't confirmed"} (<TxLink hash={unrecorded.tx} label="transaction" />).{" "}
-                              {unrecorded.confirmed ? `Settle the extra payment with ${e.employee_name} outside Ledgerline.` : "Check whether it went through."}
+                              {kept.confirmed ? `also sent ${amount} tUSDC` : "also sent a payment the network hadn't confirmed"} (<TxLink hash={kept.tx} label="transaction" />).{" "}
+                              {kept.confirmed ? `Settle the extra payment with ${e.employee_name} outside Ledgerline.` : "Check whether it went through."}
                             </>
                           ) : (
                             <>
-                              The treasury {unrecorded.confirmed ? `sent ${amount} tUSDC to ${e.employee_name}` : "sent a payment the network hadn't confirmed"} (<TxLink hash={unrecorded.tx} label="transaction" />) and the claim is now rejected.{" "}
-                              {unrecorded.confirmed ? "Settle it with them outside Ledgerline." : "Check whether it went through."}
+                              The treasury {kept.confirmed ? `sent ${amount} tUSDC to ${e.employee_name}` : "sent a payment the network hadn't confirmed"} (<TxLink hash={kept.tx} label="transaction" />) and the claim is now rejected.{" "}
+                              {kept.confirmed ? "Settle it with them outside Ledgerline." : "Check whether it went through."}
                             </>
                           )}
                         </p>
@@ -746,17 +692,17 @@ function ExpenseRow({
                       </>
                     ) : (
                       <>
-                        <p className="font-medium text-warn">{unrecorded.confirmed ? "Paid, but not recorded here yet" : "Sent, not confirmed yet"}</p>
+                        <p className="font-medium text-warn">{kept.confirmed ? "Paid, but not recorded here yet" : "Sent, not confirmed yet"}</p>
                         <p className="mt-0.5 text-ink-soft">
-                          {unrecorded.confirmed
+                          {kept.confirmed
                             ? `The treasury sent ${amount} tUSDC to ${e.employee_name}. Don't pay it again. Choose Record again to mark it paid.`
                             : `A payment of ${amount} tUSDC to ${e.employee_name} was sent but the network hadn't confirmed it. Check the transaction before paying again.`}{" "}
-                          <TxLink hash={unrecorded.tx} label="View transaction" />
+                          <TxLink hash={kept.tx} label="View transaction" />
                         </p>
                         {workspace!.me.role === "owner" && (
                           <div className="mt-2 flex flex-wrap gap-2">
-                            <Button size="sm" variant="quiet" busy={record.busy} onClick={() => void record.run(unrecorded.tx)}>Record again</Button>
-                            {!unrecorded.confirmed && notFound && (
+                            <Button size="sm" variant="quiet" busy={record.busy} onClick={() => void record.run(kept.tx)}>Record again</Button>
+                            {!kept.confirmed && notFound && (
                               <Button size="sm" variant="ghost" onClick={dismiss}>Not on the explorer? Clear it</Button>
                             )}
                           </div>
@@ -784,7 +730,7 @@ function ExpenseRow({
                 )}
                 {reviewer && canPay && (
                   <div className="flex flex-wrap gap-2">
-                    <Button variant="quiet" onClick={() => retry.run()} busy={retry.busy} disabled={payDirect.busy}>{sealed ? "Pay approved claim" : "Pay with expense operator"}</Button>
+                    <Button variant="quiet" onClick={() => retry.run()} busy={retry.busy} disabled={payDirect.busy}>{sealed ? "Pay approved claim" : "Pay from set-aside money"}</Button>
                     {workspace!.me.role === "owner" && !sealed && <Button variant="quiet" onClick={() => payDirect.run()} busy={payDirect.busy} disabled={retry.busy}>Pay from treasury now</Button>}
                   </div>
                 )}

@@ -112,7 +112,7 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
           <PanelTitle
             id="plans-title"
             title="Recurring buys"
-            help="Buys a test asset for you on a schedule, within limits you set. Only you can change or stop a plan."
+            help="Buys a test asset for you on a schedule. Only you can change or stop it."
             aside={
               wallet ? (
                 <Button size="sm" variant="quiet" onClick={() => setSheet({ kind: "new" })} disabled={!assets.length}>
@@ -154,7 +154,7 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
           <PanelTitle
             id="funds-title"
             title="Money for buys"
-            help="Plans spend your public tUSDC, up to the limit you set. When the limit runs out or ends, buying stops until you set a new one."
+            help="The most your plans may spend. When it runs out or ends, buying stops."
           />
           <dl className="mt-3 text-sm">
             <Row label="Public tUSDC">{balances ? <Amount units={balances.publicBalance} /> : <span className="text-ink-faint">–</span>}</Row>

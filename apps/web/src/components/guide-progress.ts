@@ -116,7 +116,7 @@ export function stepProgress(key: StepKey, sig: Signals, emp: MemberRow | undefi
       return owner?.onchain_status === "registered" ? { done: true, note: "The company exists and the owner's wallet is set up." } : { done: false };
     }
     case "fund":
-      return sig.allowance === undefined ? {} : sig.allowance ? { done: true, note: "The expense operator has its allowance." } : { done: false };
+      return sig.allowance === undefined ? {} : sig.allowance ? { done: true, note: "Automatic expense payments are on." } : { done: false };
     case "invite": {
       const has = (role: Role) => !!members?.some((m) => m.role === role) || !!invites?.some((i) => i.role === role);
       if (has("employee") && has("auditor")) return { done: true, note: "There's an invite for the employee and one for the auditor." };

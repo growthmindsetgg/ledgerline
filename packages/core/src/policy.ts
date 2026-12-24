@@ -299,8 +299,8 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
         ? claim.hasReceipt
           ? "receipt attached"
           : p.receiptRequiredOver === 0n
-            ? "a receipt file (photo, scan or PDF) is required for this category; typed or pasted text cannot be verified"
-            : `a receipt file (photo, scan or PDF) is required above ${fmt(p.receiptRequiredOver)}; typed or pasted text cannot be verified`
+            ? "a receipt photo or PDF is needed for this category"
+            : `a receipt photo or PDF is needed above ${fmt(p.receiptRequiredOver)}`
         : "receipt not required at this amount",
     );
     if (needsReceipt && claim.hasReceipt && claim.receiptUnread !== undefined) {

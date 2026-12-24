@@ -43,22 +43,21 @@ const STEPS: {
           <>{nm(c.company, "")} is created.</>
         ) : (
           <>
-            Name your company (for example <b>Northwind Studio</b>) and choose <b>Create company</b>.
+            Enter a name and choose <b>Create company</b>. The rest runs by itself. Keep this tab open.
           </>
-        )}{" "}
-        Your wallet is then set up by itself. Keep this tab open.
+        )}
       </>
     ),
   },
   {
     key: "fund",
-    title: "Fund the treasury",
+    title: "Add funds",
     who: "owner",
     link: () => ({ to: "/treasury", go: "Open Treasury" }),
     body: () => (
       <>
-        Choose <b>Add funds</b>: get <b>5,000</b> tUSDC (skip this if you already did), then move <b>4,500</b> into your private balance. Under{" "}
-        <b>Operator allowances</b>, grant the <b>expense operator</b> <b>400</b> for 30 days.
+        Choose <b>Add funds</b>: get <b>5,000</b>, then move <b>4,500</b> into your private balance. Under <b>Automatic payments</b>, turn on <b>Expenses</b> with{" "}
+        <b>400</b>.
       </>
     ),
   },
@@ -69,8 +68,8 @@ const STEPS: {
     link: () => ({ to: "/people", go: "Open Team" }),
     body: () => (
       <>
-        On Team, choose <b>Add team member</b> and invite an employee (for example <b>Ana Ruiz</b>). Then choose <b>Add another</b> and invite an auditor (for
-        example <b>Priya</b>).
+        Choose <b>Add team member</b> and invite an employee, for example <b>Ana Ruiz</b>. Then choose <b>Add another</b> and invite an auditor, for example{" "}
+        <b>Priya</b>.
       </>
     ),
   },
@@ -81,8 +80,7 @@ const STEPS: {
     link: () => ({ to: "/people", go: "Open Team" }),
     body: () => (
       <>
-        Under <b>Pending invites</b> on Team, choose <b>Open link</b> for the employee, enter their name and choose <b>Accept invite</b>. You're now acting as
-        them.
+        Under <b>Pending invites</b>, open the employee's link and choose <b>Accept invite</b>. You're now acting as them.
       </>
     ),
   },
@@ -93,8 +91,7 @@ const STEPS: {
     link: () => ({ to: "/people", go: "Open Team" }),
     body: (c) => (
       <>
-        As the owner, on Team, choose <b>Approve wallet</b> on {poss(c.employee, "the employee's")} row, check the address and confirm. Leave the pay empty for
-        now.
+        Choose <b>Approve wallet</b> on {poss(c.employee, "the employee's")} row and confirm. Leave the pay empty for now.
       </>
     ),
   },
@@ -105,47 +102,44 @@ const STEPS: {
     link: () => ({ to: "/setup", go: "Open wallet setup" }),
     body: (c) => (
       <>
-        As {nm(c.employee, "the employee")}, setup starts by itself (with a connected wallet, choose <b>Set up wallet</b>). Keep this tab open, then choose{" "}
-        <b>Skip to Overview</b>.
+        As {nm(c.employee, "the employee")}, wait for setup to finish (with a connected wallet, choose <b>Set up wallet</b>), then choose <b>Skip to Overview</b>.
       </>
     ),
   },
   {
     key: "claims",
-    title: "Claims that pay themselves, and claims that don't",
+    title: "Submit two claims",
     who: "employee",
     link: (c) => (c.here && !c.registered ? { to: "/setup", go: "Open wallet setup" } : { to: "/", go: "Open your Overview" }),
     receipts: true,
-    body: (c) => (
+    body: () => (
       <>
-        As {nm(c.employee, "the employee")}, copy the coffee receipt below. Choose <b>Upload invoice</b>, then <b>Paste receipt text instead</b>, paste it, and
-        choose <b>Read receipt</b> and <b>Submit claim</b>: it's paid automatically. Do the same with the hotel folio: it goes to review, because it needs a
-        receipt file.
+        Choose <b>New claim</b>, then <b>Paste receipt text instead</b>, and submit the coffee receipt below: it's paid automatically. Do the same with the hotel
+        folio: it waits for a person.
       </>
     ),
   },
   {
     key: "review",
-    title: "Review a claim, and see the limit hold",
+    title: "Review a claim",
     who: "owner",
     link: () => ({ to: "/expenses", go: "Open Expenses" }),
     body: (c) => (
       <>
-        Under <b>Needs review</b>, open {poss(c.employee, "the employee's")} hotel claim and choose <b>Approve and pay</b>. It's more than the 381.60 still set
-        aside, so nothing is sent. Then choose <b>Pay from treasury now</b>.
+        Open {poss(c.employee, "the employee's")} hotel claim and choose <b>Approve and pay</b>. It's more than the money set aside, so nothing is sent. Then choose{" "}
+        <b>Pay from treasury now</b>.
       </>
     ),
   },
   {
     key: "payroll",
-    title: "Payroll, two ways",
+    title: "Pay a salary",
     who: "owner",
     link: () => ({ to: "/people", go: "Open Team" }),
     body: (c) => (
       <>
-        On Team, choose <b>Set pay</b> on {poss(c.employee, "the employee's")} row: 1,200 a month. On Payroll, choose <b>Prepare pay run</b> for{" "}
-        <b>December 2026</b>, then <b>Pay 1 now from treasury</b>, and confirm. Next, grant the payroll operator 1,500 on Treasury, prepare <b>January 2027</b> and
-        choose <b>Pay with payroll operator</b>.
+        On Team, choose <b>Set pay</b> on {poss(c.employee, "the employee's")} row: 1,200 a month. On Payroll, choose <b>Prepare pay run</b>, then{" "}
+        <b>Pay 1 person</b>, and confirm.
       </>
     ),
   },
@@ -159,23 +153,22 @@ const STEPS: {
         {c.auditor ? (
           <>As {nm(c.auditor, "")}, on</>
         ) : (
-          <>Open the auditor's invite link from Team (under <b>Pending invites</b>) and join as a new person. On</>
+          <>On Team, open the auditor's invite link and join. On</>
         )}{" "}
-        Audit, choose <b>Decrypt with auditor key</b> to match each payment to its pay or claim record. The <b>Tamper check</b> shows whether anyone changed a
-        past entry.
+        Audit, choose <b>Show amounts</b> to match each payment to the records.
       </>
     ),
   },
   {
     key: "offboard",
-    title: "Cash out, and offboarding",
+    title: "Withdraw, then offboard",
     who: "employee",
     then: { who: "owner", to: "/people" },
     link: () => ({ to: "/", go: "Open your Overview" }),
     body: (c) => (
       <>
-        As {nm(c.employee, "the employee")}, on the Overview, choose <b>Withdraw</b> and move 100 to the public balance; that amount becomes public. Then, as{" "}
-        {nm(c.owner, "the owner")}, on Team, <b>Offboard</b> {nm(c.employee, "the employee")}, then <b>Close account</b>. After that they can't be paid.
+        As {nm(c.employee, "the employee")}, choose <b>Withdraw</b> and take out 100. That amount becomes public. Then, as {nm(c.owner, "the owner")}, on Team,
+        choose <b>Offboard</b>, then <b>Close account</b>.
       </>
     ),
   },

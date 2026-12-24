@@ -196,7 +196,7 @@ Policy summaries:
 - **E9-negative-credit-note**: Rejected: This is a refund or credit, not an expense
 - **E10-unreadable-image**: Needs approval: No amount could be read from the receipt file, so a person must check it
 - **E11-month-name-date-tz**: Rejected: month total would be 605.00, over the 600.00 monthly limit
-- **E12-typed-text-file**: Needs approval: a receipt file (photo, scan or PDF) is required above 25.00; typed or pasted text cannot be verified
+- **E12-typed-text-file**: Needs approval: a receipt photo or PDF is needed above 25.00
 <!-- results:end -->
 
 ## Gaps, ranked by risk

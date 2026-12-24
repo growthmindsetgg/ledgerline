@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { formatAmount } from "@ledgerline/core";
-import { StackedBars } from "../components/charts";
 import {
   Amount,
   Button,
@@ -155,14 +154,6 @@ function useOperatorAllowance(spender: string | undefined) {
 }
 type OperatorAllowance = ReturnType<typeof useOperatorAllowance>;
 
-/** The last six calendar months as "YYYY-MM", oldest first. */
-function lastSixMonths(now = new Date()): string[] {
-  return Array.from({ length: 6 }, (_, i) => {
-    const d = new Date(now.getFullYear(), now.getMonth() - 5 + i, 1);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-  });
-}
-
 export function Payroll() {
   const { workspace, wallet } = useSession();
   const toast = useToast();
@@ -208,17 +199,11 @@ export function Payroll() {
   const setPay = <Link to="/people" className={buttonCls("primary")}>Set pay on Team</Link>;
   const primary = runs === undefined || moving ? undefined : prepareIsPrimary ? prepare : nobodyToPay && !runNeedsPaying ? setPay : undefined;
 
-  // Paid per month, from the payslips the page already has.
-  const months = lastSixMonths();
-  const perMonth = months.map((m) =>
-    list.reduce((a, r) => ((r.completed_at ?? r.created_at).slice(0, 7) === m ? a + r.items.filter((i) => i.status === "paid").reduce((b, i) => b + BigInt(i.amount), 0n) : a), 0n),
-  );
-
   return (
     <div>
       <PageHeader
         title="Payroll"
-        help="Other people can see who was paid and when, never how much. Your auditor can see every amount."
+        help="Others can see who was paid, never how much. Your auditor can."
         lede={
           moving
             ? moving.status === "in_progress"
@@ -228,7 +213,7 @@ export function Payroll() {
         }
         actions={
           <>
-            {isOwner && <Button variant="quiet" onClick={() => setSheet("schedule")}>Schedule</Button>}
+            {isOwner && <Button variant="quiet" onClick={() => setSheet("schedule")}>Set payday</Button>}
             {runs !== undefined && !moving && !prepareIsPrimary ? prepare : null}
           </>
         }
@@ -245,7 +230,7 @@ export function Payroll() {
       <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
         <div className="min-w-0 xl:col-span-8">
           {current ? (
-            <CurrentRun run={current} isOwner={isOwner} reload={reloadRuns} months={months} perMonth={perMonth} allowance={allowance} />
+            <CurrentRun run={current} isOwner={isOwner} reload={reloadRuns} allowance={allowance} />
           ) : (
             <section className="surface h-full rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="run-title">
               <PanelTitle id="run-title" title="Pay runs" />
@@ -306,8 +291,8 @@ export function Payroll() {
         <Sheet
           open={sheet === "schedule"}
           onClose={closeSheet}
-          title="Payroll schedule"
-          help="Without automatic payment you get a reminder to pay. With it, the payroll operator pays until its allowance runs out."
+          title="Payday"
+          help="Automatic payment uses the money you set aside on Treasury. Without it, you get a reminder."
         >
           <ScheduleForm onDone={closeSheet} onCancel={closeSheet} />
         </Sheet>
@@ -370,20 +355,16 @@ function RunStatus({ run }: { run: Run }) {
   return run.status === "partial" ? <Pill tone="warn">{runStatusText(run)}</Pill> : <StatusPill status={run.status} />;
 }
 
-/** The current run as the hero: total, progress, the ways to pay it, and paid per month. */
+/** The current run as the hero: total, progress and the ways to pay it. */
 function CurrentRun({
   run,
   isOwner,
   reload,
-  months,
-  perMonth,
   allowance,
 }: {
   run: Run;
   isOwner: boolean;
   reload: () => Promise<Run[] | undefined>;
-  months: string[];
-  perMonth: bigint[];
   allowance: OperatorAllowance;
 }) {
   const pay = useRunPayment(run, isOwner, reload, allowance);
@@ -399,35 +380,28 @@ function CurrentRun({
         {completed ? `, paid ${fmtDate(run.completed_at ?? run.created_at)}` : null}
       </p>
       {pay.controls}
-      {perMonth.some((v) => v > 0n) ? (
-        <div className="mt-6 border-t border-rule pt-5">
-          <h3 className="mb-4 text-[13px] font-medium text-ink-soft">Payroll paid, last 6 months</h3>
-          <StackedBars months={months} series={[{ key: "payroll", label: "Payroll", color: "seal" }]} values={[perMonth]} empty={null} />
-        </div>
-      ) : null}
     </section>
   );
 }
 
-/** Next payday and how runs get paid. A line under it appears only when the operator can't pay yet. */
+/** Next payday and how runs get paid. While automatic payments are off, their row links to where they are turned on. */
 function ScheduleCard({ workspace, isOwner, allowance }: { workspace: WorkspaceInfo; isOwner: boolean; allowance: AllowanceRead }) {
   let pill: ReactNode = null;
-  let note: ReactNode = null;
   if (workspace.operatorsStatus !== "ready") pill = <StatusPill status={workspace.operatorsStatus.startsWith("failed") ? "failed" : workspace.operatorsStatus} />;
   else if (!isOwner) pill = null; // only the owner can see the allowance
   else if (allowance.state === "live") pill = <Pill tone={allowance.left > 0n ? "ok" : "warn"}>{formatAmount(allowance.left)} left</Pill>;
   else if (allowance.state === "none" || allowance.state === "expired") {
-    pill = <Pill tone="warn">{allowance.state === "none" ? "No allowance" : "Allowance expired"}</Pill>;
-    note = (
-      <>
-        To let it pay for you, <Link to="/treasury" className="text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink">grant an allowance on Treasury</Link>.
-      </>
+    pill = (
+      <span className="flex items-center gap-3">
+        <span className="text-ink-faint">{allowance.state === "none" ? "Off" : "Ended"}</span>
+        <Link to="/treasury" className="text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink">Turn on</Link>
+      </span>
     );
   } else if (allowance.state === "reading") pill = <span className="text-xs text-ink-faint">Checking…</span>;
   else pill = <StatusPill status="registered" />;
   return (
     <section className="surface min-w-0 self-start rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-4" aria-labelledby="sched-title">
-      <PanelTitle id="sched-title" title="Payday" help="The payroll operator can pay people for you, only from the money you set aside for it on Treasury." />
+      <PanelTitle id="sched-title" title="Payday" />
       <dl className="mt-3 text-sm">
         <div className="flex min-h-12 items-center justify-between gap-4 border-b border-rule last:border-b-0">
           <dt className="text-ink-soft">Next payday</dt>
@@ -441,12 +415,11 @@ function ScheduleCard({ workspace, isOwner, allowance }: { workspace: WorkspaceI
         ) : null}
         {pill ? (
           <div className="flex min-h-12 items-center justify-between gap-4">
-            <dt className="text-ink-soft">Payroll operator</dt>
+            <dt className="text-ink-soft">Automatic payments</dt>
             <dd>{pill}</dd>
           </div>
         ) : null}
       </dl>
-      {note ? <p className="mt-2 text-[13px] leading-relaxed text-ink-soft">{note}</p> : null}
     </section>
   );
 }
@@ -758,14 +731,14 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
           else
             toast({
               tone: "error",
-              text: `Payroll operator stopped: ${failed[0]?.error ?? "a payment failed"}${paid.length > 0 ? ` Paid ${paid.length} of ${t.length}, ${formatAmount(sum)} tUSDC.` : ""}`,
+              text: `Payment stopped. ${sentence(humanError(failed[0]?.error ?? "A payment failed."))}${paid.length > 0 ? ` Paid ${paid.length} of ${t.length}, ${formatAmount(sum)} tUSDC.` : ""}`,
             });
           return;
         }
       }
       if (elapsed > 90_000) {
         finish();
-        toast({ tone: "info", text: "The payroll operator is still working. This page updates when it finishes." });
+        toast({ tone: "info", text: "Still paying. This page updates when it finishes." });
         return;
       }
       timer = window.setTimeout(() => void tick(), 2000);
@@ -790,7 +763,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
 
   const controls = (
     <>
-      {unrecorded.length > 0 && (
+      {unrecorded.length > 0 && !paySigned.busy && (
         <div className="mt-5 space-y-2">
           {unrecorded.map(({ item, tx }) => (
             <div key={item.id} role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn/30 bg-warn-soft px-3.5 py-2.5 text-sm text-warn">
@@ -805,8 +778,11 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
       )}
       {unpaid.length > 0 && (
         <div className="mt-5 flex flex-wrap items-center gap-2">
-          {isOwner && <Button onClick={() => setReview("treasury")} busy={paySigned.busy} disabled={busy}>Pay {unpaid.length} now from treasury</Button>}
-          <Button variant={isOwner ? "quiet" : "primary"} onClick={() => setReview("operator")} busy={payOperator.busy || !!watch} disabled={busy}>Pay with payroll operator</Button>
+          {isOwner && <Button onClick={() => setReview("treasury")} busy={paySigned.busy} disabled={busy}>Pay {people(unpaid.length)}</Button>}
+          {/* The owner sees this only with money set aside; a manager can't read that, so it is always there. */}
+          {!isOwner || (allowance.read.state !== "none" && allowance.read.state !== "expired") ? (
+            <Button variant={isOwner ? "quiet" : "primary"} onClick={() => setReview("operator")} busy={payOperator.busy || !!watch} disabled={busy}>Pay from set-aside money</Button>
+          ) : null}
           <Button
             variant="ghost"
             busy={closeRun.busy}
@@ -828,7 +804,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
       )}
       {watch && (
         <p className="mt-3 text-sm text-ink-soft" role="status">
-          Payroll operator is paying… {watched.filter((i) => i.status === "paid").length} of {watched.length} paid
+          Paying… {watched.filter((i) => i.status === "paid").length} of {watched.length} paid
         </p>
       )}
       {error && <div className="mt-3"><Notice tone="error">{error}</Notice></div>}
@@ -902,7 +878,7 @@ function ReviewPay({
   if (treasury) source = balance === undefined ? <span className="text-ink-faint">Checking…</span> : balance === null ? <span className="text-ink-faint">Couldn't read it</span> : <><Amount units={balance} /> tUSDC</>;
   else if (!isOwner) source = null; // only the owner can see the allowance
   else if (allowance.state === "live") source = <><Amount units={allowance.left} /> tUSDC</>;
-  else if (allowance.state === "none") source = <span className="text-warn">No allowance</span>;
+  else if (allowance.state === "none") source = <span className="text-warn">Nothing set aside</span>;
   else if (allowance.state === "expired") source = <span className="text-warn">Expired</span>;
   else if (allowance.state === "reading") source = <span className="text-ink-faint">Checking…</span>;
   else source = <span className="text-ink-faint">Couldn't read it</span>;
@@ -915,7 +891,7 @@ function ReviewPay({
       description={
         treasury
           ? "From the treasury. You approve each person's payment."
-          : "From the payroll operator's allowance. You don't need to sign."
+          : "From the money set aside on Treasury. No signature needed."
       }
       footer={
         <>
@@ -942,7 +918,7 @@ function ReviewPay({
         </div>
         {source ? (
           <div className={row}>
-            <dt className="text-ink-soft">{treasury ? "Available" : "Allowance left"}</dt>
+            <dt className="text-ink-soft">{treasury ? "Available" : "Set aside"}</dt>
             <dd className="text-right tabular-nums">{source}</dd>
           </div>
         ) : null}
@@ -954,7 +930,7 @@ function ReviewPay({
               <>Short by {formatAmount(short)} tUSDC. Add funds on {treasuryLink} first.</>
             ) : (
               <>
-                The allowance is short by {formatAmount(short)} tUSDC, so some payments won't go through. Raise it on {treasuryLink}.
+                Short by {formatAmount(short)} tUSDC, so some payments won't go through. Set more aside on {treasuryLink}.
               </>
             )}
           </Notice>
@@ -1003,12 +979,12 @@ function ScheduleForm({ onDone, onCancel }: { onDone: () => void; onCancel: () =
       <Field label="Next payday" hint="Repeats every month."><Input type="datetime-local" min={toLocalInput(new Date().toISOString())} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="size-4" />
-        Pay automatically with the payroll operator
+        Pay automatically
       </label>
       {save.error && <Notice tone="error">{save.error}</Notice>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="quiet" onClick={onCancel} disabled={save.busy}>Cancel</Button>
-        <Button type="submit" busy={save.busy}>Save schedule</Button>
+        <Button type="submit" busy={save.busy}>Save</Button>
       </div>
     </form>
   );

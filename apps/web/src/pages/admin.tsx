@@ -56,8 +56,8 @@ export function Admin() {
   return (
     <>
       <PageHeader
-        title="Admin"
-        lede="Testing tools. Nothing here changes your payroll, claims or balances."
+        title="Testing tools"
+        lede="Nothing here changes your payroll, claims or balances."
       />
       <InvoiceChecks wsId={workspace.id} />
       <SelfTest />
@@ -78,7 +78,7 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
   return (
     <Section
       title="Invoice checks"
-      help="Made-up invoices go through the same checks as a real claim. A gap means Ledgerline decided differently from a careful finance team."
+      help="Made-up invoices go through the same checks as a real claim."
       aside={<Button variant={data ? "quiet" : "primary"} onClick={() => void run.run()} busy={run.busy}>{data ? "Run again" : "Run invoice checks"}</Button>}
     >
       {run.error && <div className="mb-3"><Notice tone="error">{run.error}</Notice></div>}
@@ -224,7 +224,7 @@ function Walkthroughs() {
               location.assign("/");
             }}
           >
-            Show welcome tour
+            Show quick tour
           </Button>
           <Button
             variant="quiet"

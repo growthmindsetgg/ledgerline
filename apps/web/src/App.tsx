@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useId, useRef, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { Bell, Check, ChevronsUpDown, CircleHelp, Menu, Plus, X } from "lucide-react";
+import { Bell, Check, ChevronsUpDown, Menu, Plus, X } from "lucide-react";
 import { Mark, Wordmark } from "./components/brand";
 import { DemoGuide } from "./components/demo-guide";
 import { ErrorBoundary } from "./components/error-boundary";
@@ -50,15 +50,15 @@ function PageFallback() {
 const NAV: { to: string; label: string; roles: Role[] }[] = [
   { to: "/", label: "Overview", roles: ["owner", "manager", "employee", "auditor"] },
   { to: "/treasury", label: "Treasury", roles: ["owner"] },
+  { to: "/wallet", label: "My wallet", roles: ["manager", "employee"] },
   { to: "/payroll", label: "Payroll", roles: ["owner", "manager"] },
   { to: "/expenses", label: "Expenses", roles: ["owner", "manager", "employee", "auditor"] },
-  { to: "/company", label: "Settings", roles: ["owner", "manager"] },
-  { to: "/people", label: "Team", roles: ["owner", "manager", "employee", "auditor"] },
-  { to: "/wallet", label: "My wallet", roles: ["manager", "employee"] },
   { to: "/invest", label: "Invest", roles: ["manager", "employee"] },
+  { to: "/people", label: "Team", roles: ["owner", "manager", "employee", "auditor"] },
   { to: "/reports", label: "Reports", roles: ["owner", "manager", "auditor"] },
   { to: "/audit", label: "Audit", roles: ["owner", "manager", "auditor"] },
-  { to: "/admin", label: "Admin", roles: ["owner"] },
+  { to: "/company", label: "Settings", roles: ["owner", "manager"] },
+  { to: "/admin", label: "Testing tools", roles: ["owner"] },
   { to: "/docs", label: "How it works", roles: ["owner", "manager", "employee", "auditor"] },
 ];
 
@@ -184,13 +184,10 @@ function NoWorkspace() {
 }
 
 type NavItem = (typeof NAV)[number];
-const GROUPS: { label: string | null; paths: string[] }[] = [
-  { label: null, paths: ["/"] },
-  { label: "Money", paths: ["/treasury", "/payroll", "/expenses", "/wallet", "/invest"] },
-  { label: "Company", paths: ["/company", "/people"] },
-  { label: "Records", paths: ["/reports", "/audit"] },
-  { label: "Testing", paths: ["/admin"] },
-  { label: "Help", paths: ["/docs"] },
+/** The menu: everyday pages, then a rule, then the rest. Testing tools are linked from Settings, not listed here. */
+const GROUPS: string[][] = [
+  ["/", "/treasury", "/wallet", "/payroll", "/expenses", "/invest", "/people", "/reports", "/audit"],
+  ["/company", "/docs"],
 ];
 const EXTRA_TITLES: Record<string, string> = { "/setup": "Wallet setup", "/new": "New company", "/join": "Join a company" };
 
@@ -328,7 +325,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                 </Notice>
               </div>
             )}
-            {/* Mounted for every page and during the guided demo: the top bar's Quick tour opens it anywhere. */}
+            {/* Mounted for every page and during the guided demo: the account menu and How it works open it anywhere. */}
             <WelcomeTour />
             <WalletGate>
               {/* Inside the shell, so the menu still works; keyed by page, so leaving the broken one clears it. */}
@@ -365,12 +362,11 @@ function SideNav({ compact, onNavigate }: { compact: boolean; onNavigate?: () =>
   if (items.length === 0) return null;
   return (
     <nav aria-label="Pages" className={compact ? "px-3 pt-2" : "px-3 pt-1 pb-3"}>
-      {GROUPS.map((g) => {
-        const group = items.filter((n) => g.paths.includes(n.to));
+      {GROUPS.map((paths, i) => {
+        const group = items.filter((n) => paths.includes(n.to));
         if (group.length === 0) return null;
         return (
-          <div key={g.label ?? "top"} className={g.label ? (compact ? "mt-3 border-t border-rule pt-3" : "mt-6 [@media(max-height:820px)]:mt-3.5") : ""}>
-            {g.label && !compact ? <div className="mb-1.5 px-2.5 text-xs font-medium text-ink-faint">{g.label}</div> : null}
+          <div key={i} className={i > 0 ? "mt-3 border-t border-rule pt-3" : ""}>
             <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
               {group.map((n) => (
                 <li key={n.to} className="group/nav relative">
@@ -582,22 +578,13 @@ function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: b
         <Menu className="size-5" aria-hidden />
       </button>
       <div className="md:hidden"><Mark size={24} /></div>
-      <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-2 text-sm font-medium md:flex">
-        {/* The full sidebar already names the company; the icon rail doesn't. */}
-        {workspace ? <span className="truncate text-ink-faint lg:hidden">{workspace.name}</span> : null}
-        {workspace && page ? <span className="text-ink-faint/60 lg:hidden" aria-hidden>/</span> : null}
+      {/* Beside the icon rail only: the full sidebar already names the company and marks the page. */}
+      <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-2 text-sm font-medium md:flex lg:hidden">
+        {workspace ? <span className="truncate text-ink-faint">{workspace.name}</span> : null}
+        {workspace && page ? <span className="text-ink-faint/60" aria-hidden>/</span> : null}
         {page ? <span className="truncate text-ink" aria-current="page">{page}</span> : null}
       </nav>
       <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
-        <button
-          type="button"
-          onClick={openTour}
-          aria-label="Quick tour of Ledgerline"
-          className="shell-press inline-flex h-9 items-center gap-1.5 rounded-full px-2 text-sm text-ink-soft hover:text-ink lg:px-2.5"
-        >
-          <CircleHelp className="size-[18px]" aria-hidden />
-          <span className="hidden lg:inline">Quick tour</span>
-        </button>
         <NetworkBadge />
         {workspace ? <Updates workspaceId={workspace.id} /> : null}
         {account}
@@ -1008,7 +995,7 @@ function AccountMenu({
                 openTour();
               }}
             >
-              Take the welcome tour
+              Take the quick tour
             </button>
           )}
           <button
