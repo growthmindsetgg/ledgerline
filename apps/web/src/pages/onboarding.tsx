@@ -10,6 +10,7 @@ import { GetTestDollars } from "../components/get-test-dollars";
 import { SetupSteps, phaseOf, stepsOf, useSteps, type Phase, type Step, type StepDef } from "../components/setup-steps";
 import { Button, Field, Initials, Input, Notice, PageHeader, Skeleton, buttonCls, sentence, shortAddr, useAction, useConfirm } from "../components/ui";
 import { ApiError, api, getSessionToken } from "../lib/api";
+import { EngravedGround } from "../components/landing/engraving";
 import { TwoViews } from "./landing";
 import { createIdentity, identitySigner, listIdentities, removeIdentity, saveAuditorSecret, saveIntent, saveToken, type EntryIntent, type Identity } from "../lib/identity";
 import { useSession, type Membership, type WorkspaceInfo } from "../lib/session";
@@ -235,7 +236,7 @@ function EntryChoice({ legend, value, onChange }: { legend: string; value: Entry
 function AuthFrame({ children }: { children: ReactNode }) {
   return (
     <div className="relative isolate min-h-screen overflow-hidden">
-      <div className="atmosphere pointer-events-none absolute inset-y-0 right-0 -z-10 h-[48rem] w-full lg:w-3/5" aria-hidden />
+      <EngravedGround className="absolute inset-0 -z-10 hidden lg:block" />
       <header className="mx-auto flex max-w-[1200px] items-center justify-between px-5 py-4 sm:px-6">
         <Link to="/" aria-label="Ledgerline home" className="inline-flex min-h-11 items-center"><Wordmark /></Link>
         <div className="flex items-center gap-2">
@@ -249,7 +250,7 @@ function AuthFrame({ children }: { children: ReactNode }) {
       <main className="mx-auto grid max-w-[1200px] items-start gap-12 px-5 pt-4 pb-20 sm:px-6 sm:pt-12 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-16 lg:pt-20 xl:gap-24">
         <div className="min-w-0">{children}</div>
         <aside className="hidden min-w-0 lg:block" aria-label="What Ledgerline keeps private">
-          <p className="max-w-[24ch] text-[1.75rem] leading-9 font-medium tracking-[-0.02em]">Payroll in stablecoins. Amounts stay private.</p>
+          <p className="max-w-[24ch] text-[clamp(2rem,3.4vw,2.75rem)] leading-[1.04] font-medium tracking-[-0.035em]">Payroll in stablecoins. Amounts stay private.</p>
           <div className="mt-8"><TwoViews /></div>
         </aside>
       </main>

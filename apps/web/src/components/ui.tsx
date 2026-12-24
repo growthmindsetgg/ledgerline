@@ -89,7 +89,7 @@ export function FigureText({ text, className = "", suffix }: { text: string; cla
   );
 }
 
-const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+export const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 /**
  * Plays a short digit scramble into `text` when mounted (the decrypt reveal),
