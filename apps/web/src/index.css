@@ -994,6 +994,14 @@ input[inputmode="decimal"] {
   color: var(--engrave-light);
 }
 
+/* Stacked layout: the sentence sits over the print, so the print only starts below it. */
+@media (max-width: 63.99rem) {
+  .engraved-hero .engraved-ground {
+    -webkit-mask-image: linear-gradient(transparent 46%, #000 66%);
+    mask-image: linear-gradient(transparent 46%, #000 66%);
+  }
+}
+
 .engraved-panel {
   border: 1px solid var(--color-rule);
   border-radius: 28px;
