@@ -1,0 +1,16 @@
+Tollgate Grill
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+7 Tollgate Hill, Specimen City
+RECEIPT
+Invoice ID: LL-X-S05-SPLIT-1
+Date: 2026-12-16
+Table 12, split check 1 of 2
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Team dinner, share of the table                        47.10
+
+Total                                                  47.10
+
+[Code 128 barcode: LL-X-S05-SPLIT-1]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

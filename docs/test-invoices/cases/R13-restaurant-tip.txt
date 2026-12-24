@@ -1,0 +1,24 @@
+Copper Kettle Kitchen
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+14 Kettle Yard, Specimen City
+RECEIPT
+Invoice ID: LL-X-R13-LUNCH
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Roast vegetable plate                                  18.50
+Lentil soup                                            13.00
+
+Subtotal                                               31.50
+Tax 8%                                                  2.52
+Tip                                                     6.30
+Total                                                  40.32
+
+Suggested gratuity:
+18%  5.67
+20%  6.30
+25%  7.88
+
+[Code 128 barcode: LL-X-R13-LUNCH]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -1,0 +1,20 @@
+Inkwell & Ream
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+19 Quill Street, Specimen City
+SALES RECEIPT
+Invoice ID: LL-X-R05-OFFICE
+Date: 12/16/2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Copier paper, 3 reams                                  16.50
+Gel pens, box                                           9.80
+Sticky notes                                            6.20
+
+Subtotal                                               32.50
+Member discount 10%                                    -3.25
+Sales tax 8%                                            2.34
+Total                                                  31.59
+
+[Code 128 barcode: LL-X-R05-OFFICE]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

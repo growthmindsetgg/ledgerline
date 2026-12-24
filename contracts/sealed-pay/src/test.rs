@@ -1,15 +1,18 @@
 extern crate std;
 
 use soroban_sdk::{
-    contract, contractimpl, symbol_short, testutils::Address as _, xdr::ToXdr, Address, Bytes,
-    BytesN, Env,
+    contract, contractimpl, symbol_short,
+    testutils::{Address as _, EnvTestConfig},
+    vec,
+    xdr::ToXdr,
+    Address, Bytes, BytesN, Env, Vec,
 };
 use stellar_confidential::{SpenderTransferData, SpenderTransferPayload};
 use stellar_contract_utils::crypto::grumpkin::Grumpkin;
 
 use crate::{
     blinding::{mul_h, TABLE},
-    Error, SealedPay, SealedPayClient, Status,
+    tag_of, Error, Payslip, SealedPay, SealedPayClient, Status, TAG,
 };
 
 #[path = "vectors.rs"]
@@ -56,8 +59,18 @@ struct World<'a> {
     sealed: BytesN<64>,
 }
 
+/// An id `payee` may use: their tag, then `n`.
+fn claim_id(e: &Env, payee: &Address, n: u8) -> BytesN<32> {
+    let mut id = [n; 32];
+    id[..TAG].copy_from_slice(&tag_of(e, payee));
+    BytesN::from_array(e, &id)
+}
+
 fn world<'a>() -> World<'a> {
-    let e = Env::default();
+    world_in(Env::default())
+}
+
+fn world_in<'a>(e: Env) -> World<'a> {
     e.cost_estimate().budget().reset_unlimited();
     e.mock_all_auths();
     let (owner, manager, ana) = (
@@ -68,7 +81,7 @@ fn world<'a>() -> World<'a> {
     let token = MockTokenClient::new(&e, &e.register(MockToken, ()));
     let pay = SealedPayClient::new(&e, &e.register(SealedPay, (&owner, &token.address)));
     pay.set_approver(&manager, &true);
-    let id = BytesN::from_array(&e, &[7; 32]);
+    let id = claim_id(&e, &ana, 7);
     let sealed = BytesN::from_array(&e, &CLAIM);
     World {
         e,
@@ -243,6 +256,205 @@ fn a_receipt_is_claimed_once_even_after_rejection() {
 }
 
 #[test]
+fn removing_an_approver_cancels_their_unpaid_approvals() {
+    let w = world();
+    let (delta, data) = (BytesN::from_array(&w.e, &DELTA), transfer(&w.e, &TRANSFER));
+    let second = Address::generate(&w.e);
+    w.pay.set_approver(&second, &true);
+    w.pay.request(&w.id, &w.ana, &w.sealed);
+    w.pay.approve(&w.manager, &w.id, &w.sealed);
+
+    w.pay.set_approver(&w.manager, &false);
+    let claim = w.pay.claim(&w.id);
+    assert_eq!((claim.status, claim.approved_by), (Status::Requested, None));
+    refused!(w.pay.try_pay(&w.id, &delta, &data), Error::WrongStatus);
+
+    // Being an approver again later does not bring the old approval back.
+    w.pay.set_approver(&w.manager, &true);
+    refused!(w.pay.try_pay(&w.id, &delta, &data), Error::WrongStatus);
+    assert_eq!(w.token.payments(), 0);
+
+    // Someone else can approve it, and that one does not depend on the manager.
+    w.pay.approve(&second, &w.id, &w.sealed);
+    w.pay.set_approver(&w.manager, &false);
+    w.pay.pay(&w.id, &delta, &data);
+    assert_eq!(w.token.payments(), 1);
+
+    // What is paid stays paid, whoever leaves.
+    w.pay.set_approver(&second, &false);
+    let claim = w.pay.claim(&w.id);
+    assert_eq!(claim.status, Status::Paid);
+    assert_eq!(claim.approved_by, Some(second));
+}
+
+#[test]
+fn adding_an_approver_again_changes_nothing() {
+    let w = world();
+    w.pay.request(&w.id, &w.ana, &w.sealed);
+    w.pay.approve(&w.manager, &w.id, &w.sealed);
+    w.pay.set_approver(&w.manager, &true);
+    let claim = w.pay.claim(&w.id);
+    assert_eq!(claim.status, Status::Approved);
+    assert_eq!((claim.approved_by, claim.grant), (Some(w.manager), 1));
+}
+
+#[test]
+fn nobody_can_take_another_persons_id() {
+    let w = world();
+    let mallory = Address::generate(&w.e);
+    refused!(
+        w.pay.try_request(&w.id, &mallory, &w.sealed),
+        Error::InvalidId
+    );
+    // One wrong bit in the tag is enough.
+    for i in 0..TAG {
+        let mut near = w.id.to_array();
+        near[i] ^= 1;
+        refused!(
+            w.pay
+                .try_request(&BytesN::from_array(&w.e, &near), &w.ana, &w.sealed),
+            Error::InvalidId
+        );
+    }
+    w.pay.request(&w.id, &w.ana, &w.sealed);
+    assert_eq!(w.pay.claim(&w.id).payee, w.ana);
+}
+
+/// A payslip for `payee`, under an id of the owner's.
+fn slip(w: &World, payee: &Address, n: u8) -> Payslip {
+    Payslip {
+        id: claim_id(&w.e, &w.owner, n),
+        payee: payee.clone(),
+        commitment: w.sealed.clone(),
+    }
+}
+
+#[test]
+fn an_approved_pay_run_pays_each_payslip_once() {
+    let w = world();
+    let (delta, data) = (BytesN::from_array(&w.e, &DELTA), transfer(&w.e, &TRANSFER));
+    let bo = Address::generate(&w.e);
+    let (a, b) = (slip(&w, &w.ana, 1), slip(&w, &bo, 2));
+    w.pay.approve_payroll(&vec![&w.e, a.clone(), b.clone()]);
+    let claim = w.pay.claim(&a.id);
+    assert_eq!((claim.payee, claim.status), (w.ana.clone(), Status::Approved));
+    assert_eq!((claim.approved_by, claim.grant), (Some(w.owner.clone()), 0));
+
+    let over = transfer(&w.e, &TRANSFER_PLUS_ONE);
+    refused!(w.pay.try_pay(&a.id, &delta, &over), Error::AmountMismatch);
+    w.pay.pay(&a.id, &delta, &data);
+    assert_eq!(w.token.last(), (w.owner.clone(), w.ana.clone()));
+    refused!(w.pay.try_pay(&a.id, &delta, &data), Error::WrongStatus);
+    w.pay.pay(&b.id, &delta, &data);
+    assert_eq!(w.token.last(), (w.owner.clone(), bo));
+    assert_eq!(w.token.payments(), 2);
+    refused!(
+        w.pay.try_approve_payroll(&vec![&w.e, a]),
+        Error::ClaimExists
+    );
+}
+
+#[test]
+fn a_pay_run_is_approved_whole_or_not_at_all() {
+    let w = world();
+    let good = slip(&w, &w.ana, 1);
+    let mut theirs = slip(&w, &w.ana, 2);
+    theirs.id = claim_id(&w.e, &w.ana, 2);
+    let mut off_curve = slip(&w, &w.ana, 2);
+    off_curve.commitment = BytesN::from_array(&w.e, &[1; 64]);
+    for (bad, error) in [
+        (good.clone(), Error::ClaimExists),
+        (theirs, Error::InvalidId),
+        (off_curve, Error::InvalidCommitment),
+    ] {
+        let run = vec![&w.e, good.clone(), bad];
+        refused!(w.pay.try_approve_payroll(&run), error);
+        refused!(w.pay.try_claim(&good.id), Error::ClaimNotFound);
+    }
+}
+
+#[test]
+fn payroll_is_the_owners_alone() {
+    let w = world();
+    let s = slip(&w, &w.ana, 1);
+    // An employee cannot take a payslip's id to block the run.
+    refused!(
+        w.pay.try_request(&s.id, &w.ana, &w.sealed),
+        Error::InvalidId
+    );
+    w.pay.approve_payroll(&vec![&w.e, s.clone()]);
+    // Someone who approves claims has no say over it, and the owner's own place on that list does not matter.
+    refused!(w.pay.try_reject(&w.manager, &s.id), Error::NotApprover);
+    for allowed in [true, false] {
+        w.pay.set_approver(&w.owner, &allowed);
+        assert_eq!(w.pay.claim(&s.id).status, Status::Approved);
+    }
+
+    w.e.set_auths(&[]);
+    let next = vec![&w.e, slip(&w, &w.ana, 2)];
+    assert!(w.pay.try_approve_payroll(&next).is_err());
+    assert!(w.pay.try_cancel(&vec![&w.e, s.id.clone()]).is_err());
+    assert_eq!(w.pay.claim(&s.id).status, Status::Approved);
+}
+
+#[test]
+fn the_owner_cancels_what_is_not_paid_yet() {
+    let w = world();
+    let (delta, data) = (BytesN::from_array(&w.e, &DELTA), transfer(&w.e, &TRANSFER));
+    let (paid, left) = (slip(&w, &w.ana, 1), slip(&w, &w.ana, 2));
+    w.pay.approve_payroll(&vec![&w.e, paid.clone(), left.clone()]);
+    w.pay.pay(&paid.id, &delta, &data);
+    w.pay.request(&w.id, &w.ana, &w.sealed);
+    w.pay
+        .cancel(&vec![&w.e, paid.id.clone(), left.id.clone(), w.id.clone()]);
+    assert_eq!(w.pay.claim(&paid.id).status, Status::Paid);
+    for id in [&left.id, &w.id] {
+        let claim = w.pay.claim(id);
+        assert_eq!((claim.status, claim.approved_by), (Status::Rejected, None));
+        refused!(w.pay.try_pay(id, &delta, &data), Error::WrongStatus);
+    }
+    refused!(
+        w.pay.try_approve_payroll(&vec![&w.e, left]),
+        Error::ClaimExists
+    );
+    let missing = claim_id(&w.e, &w.owner, 9);
+    refused!(
+        w.pay.try_cancel(&vec![&w.e, missing]),
+        Error::ClaimNotFound
+    );
+}
+
+/// The app sends pay runs in parts of this size (PAYROLL_PART in packages/core/src/sealed.ts).
+#[test]
+fn a_part_of_fifty_payslips_fits_the_network_limits() {
+    let w = world_in(Env::new_with_config(EnvTestConfig {
+        capture_snapshot_at_drop: false,
+    }));
+    let mut run = Vec::new(&w.e);
+    for n in 0..50 {
+        run.push_back(slip(&w, &Address::generate(&w.e), n));
+    }
+    // Mainnet's limits are enforced on every call here, except on computing, which is lifted in `world`.
+    w.pay.approve_payroll(&run);
+    let used = w.e.cost_estimate().resources();
+    std::println!("{used:?}");
+    assert!(used.instructions < 200_000_000);
+    assert!(used.write_entries < 100 && used.contract_events_size_bytes < 12_000);
+}
+
+/// The same address and tag as in packages/core/src/sealed.test.ts: apps must build ids this contract takes.
+#[test]
+fn payee_tag_matches_the_app() {
+    let e = Env::default();
+    let payee = Address::from_str(&e, "GDVEU3DD4KOFECV66VIHWEZOYX4ZKR3WV27L464SIIPOU2IUI3JCZA57");
+    let tag = [
+        0x58, 0x62, 0x5b, 0x2d, 0xc0, 0xbc, 0xa4, 0x64, 0xa0, 0xbf, 0x16, 0xcb,
+        0x62, 0x92, 0xe9, 0x23,
+    ];
+    assert_eq!(tag_of(&e, &payee), tag);
+}
+
+#[test]
 fn refuses_a_sealed_amount_off_the_curve() {
     let w = world();
     let bad = BytesN::from_array(&w.e, &[1; 64]);
@@ -262,7 +474,7 @@ fn every_step_needs_the_right_signature() {
     let w = world();
     w.pay.request(&w.id, &w.ana, &w.sealed);
     w.e.set_auths(&[]);
-    let id2 = BytesN::from_array(&w.e, &[8; 32]);
+    let id2 = claim_id(&w.e, &w.ana, 8);
     assert!(w.pay.try_request(&id2, &w.ana, &w.sealed).is_err());
     assert!(w.pay.try_approve(&w.manager, &w.id, &w.sealed).is_err());
     assert!(w.pay.try_reject(&w.manager, &w.id).is_err());
@@ -270,3 +482,6 @@ fn every_step_needs_the_right_signature() {
     assert!(w.pay.try_register(&1, &Bytes::new(&w.e)).is_err());
     assert_eq!(w.pay.claim(&w.id).status, Status::Requested);
 }
+
+#[path = "attack.rs"]
+mod attack;

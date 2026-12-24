@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { evaluateExpense, vendorKey, type CategoryPolicy, type ExpenseClaim } from "./policy.ts";
+import { DEFAULT_AUTO_MONTH, defaultAutoApprove, evaluateExpense, isCalendarDate, isOwnVendor, vendorChange, vendorKey, type CategoryPolicy, type ExpenseClaim } from "./policy.ts";
 import { parseAmount as A } from "./amounts.ts";
 
 const meals: CategoryPolicy = {
@@ -19,6 +19,16 @@ test("small, receipted, confident claim is auto-approved", () => {
 
 test("above auto-approve threshold needs a supervisor", () => {
   assert.equal(evaluateExpense({ ...base, amount: A("80") }, ctx).decision, "needs_approval");
+});
+
+test("with the automatic limit at the per-claim limit, everything within budget is approved, to the cent", () => {
+  const whole = { ...ctx, policy: { ...meals, autoApproveUnder: meals.perClaimMax } };
+  assert.equal(evaluateExpense({ ...base, amount: A("149.99") }, whole).decision, "auto_approve");
+  assert.equal(evaluateExpense({ ...base, amount: A("150") }, whole).decision, "auto_approve");
+  assert.equal(evaluateExpense({ ...base, amount: A("150.01") }, whole).decision, "reject");
+  // Within budget doesn't switch off the checks for a problem.
+  assert.equal(evaluateExpense({ ...base, amount: A("120"), hasReceipt: false }, whole).decision, "needs_approval");
+  assert.equal(evaluateExpense({ ...base, amount: A("120"), similarClaim: { submittedOn: "2026-12-10", sameEmployee: true } }, whole).decision, "needs_approval");
 });
 
 test("exactly at the threshold is not auto-approved", () => {
@@ -45,8 +55,42 @@ test("missing receipt above threshold routes to a human even when small", () => 
   assert.equal(evaluateExpense({ ...base, amount: A("20"), hasReceipt: false }, ctx).decision, "auto_approve");
 });
 
-test("low extraction confidence blocks automatic payment", () => {
-  assert.equal(evaluateExpense({ ...base, confidence: 0.6 }, ctx).decision, "needs_approval");
+test("typed or corrected details are noted, and never send a claim within budget to a manager", () => {
+  const r = evaluateExpense({ ...base, confidence: 0, edits: ['vendor "INVOICE" → "Harbourlight"', "category other → meals"] }, ctx);
+  assert.equal(r.decision, "auto_approve");
+  assert.deepEqual(r.checks.filter((c) => !c.pass).map((c) => [c.rule, c.severity]), [["fields_edited", "note"], ["extraction_confidence", "note"]]);
+});
+
+test("a required receipt whose amount nothing could read needs a person", () => {
+  const whole = { ...ctx, policy: { ...meals, autoApproveUnder: meals.perClaimMax } };
+  const r = evaluateExpense({ ...base, confidence: 0, receiptUnread: true }, whole);
+  assert.equal(r.decision, "needs_approval");
+  assert.match(r.summary, /No amount could be read from the receipt/);
+  assert.equal(evaluateExpense({ ...base, receiptUnread: false }, whole).decision, "auto_approve");
+  // Where the company asks for no receipt, attaching an unreadable one is not worse than attaching none.
+  assert.equal(evaluateExpense({ ...base, amount: A("20"), confidence: 0, receiptUnread: true }, whole).decision, "auto_approve");
+  // The hard limits still come first.
+  assert.equal(evaluateExpense({ ...base, amount: A("150.01"), receiptUnread: true }, whole).decision, "reject");
+});
+
+test("claiming more than the receipt's total needs a person; claiming less doesn't", () => {
+  const up = evaluateExpense({ ...base, printedTotal: A("24.50") }, ctx);
+  assert.equal(up.decision, "needs_approval");
+  assert.ok(up.checks.some((c) => c.rule === "amount_matches_receipt" && !c.pass));
+  assert.equal(evaluateExpense({ ...base, printedTotal: A("42.50") }, ctx).decision, "auto_approve");
+  assert.equal(evaluateExpense({ ...base, printedTotal: A("60") }, ctx).decision, "auto_approve");
+});
+
+test("a reading that couldn't be trusted needs a person", () => {
+  const r = evaluateExpense({ ...base, readingDoubt: "the receipt mentions a refund or credit" }, ctx);
+  assert.equal(r.decision, "needs_approval");
+  assert.match(r.summary, /mentions a refund/);
+});
+
+test("other claims waiting for review don't hold up one that is within budget", () => {
+  const r = evaluateExpense(base, { ...ctx, pendingThisMonth: A("390") });
+  assert.equal(r.decision, "auto_approve");
+  assert.ok(r.checks.some((c) => c.rule === "monthly_max_incl_pending" && !c.pass && c.severity === "note"));
 });
 
 test("unknown category needs a supervisor", () => {
@@ -56,6 +100,11 @@ test("unknown category needs a supervisor", () => {
 test("future or stale dates need a human", () => {
   assert.equal(evaluateExpense({ ...base, date: "2027-01-10" }, ctx).decision, "needs_approval");
   assert.equal(evaluateExpense({ ...base, date: "2026-06-01" }, ctx).decision, "needs_approval");
+});
+
+test("a date that isn't on the calendar needs a person", () => {
+  for (const date of ["2026-11-31", "2026-13-01", "2026-02-29"]) assert.equal(evaluateExpense({ ...base, date }, ctx).decision, "needs_approval", date);
+  assert.ok(isCalendarDate("2028-02-29") && !isCalendarDate("2026-02-29") && !isCalendarDate("12/12/2026"));
 });
 
 test("zero or negative amounts are rejected", () => {
@@ -99,5 +148,55 @@ test("a refund or credit note is rejected even with a positive amount", () => {
 test("vendorKey ignores case, punctuation, accents and company suffixes", () => {
   assert.equal(vendorKey("Fennimore Noodle Kitchen, LLC"), vendorKey("FENNIMORE  noodle-kitchen"));
   assert.equal(vendorKey("Café Lyon"), vendorKey("Cafe Lyon"));
+  assert.equal(vendorKey("Marlow & Finch Cafe"), vendorKey("Marlow and Finch Cafe"));
   assert.notEqual(vendorKey("Cafe Lyon"), vendorKey("Cafe Lyons"));
+});
+
+test("a claim naming another business than its receipt goes to a person; a tidied name doesn't", () => {
+  assert.equal(vendorChange("Fennimore Noodle Kitchen, LLC", "fennimore noodle kitchen"), null);
+  assert.equal(vendorChange("Larkspur Kitchen", "Larkspur"), null);
+  assert.equal(vendorChange(null, "Anything"), null, "nothing was read, so nothing was changed");
+  assert.equal(vendorChange("Larkspur Kitchen", "Dell"), "Larkspur Kitchen");
+  assert.equal(vendorChange("Dell Technologies", "De"), "Dell Technologies");
+  const r = evaluateExpense({ ...base, vendor: "Dell", vendorChangedFrom: "Larkspur Kitchen" }, ctx);
+  assert.equal(r.decision, "needs_approval");
+  assert.match(r.summary, /receipt is from "Larkspur Kitchen", but the claim names "Dell"/);
+});
+
+test("an owner's own claim always needs a second person", () => {
+  assert.equal(evaluateExpense({ ...base, ownersClaim: true }, ctx).decision, "needs_approval");
+  assert.equal(evaluateExpense({ ...base, ownersClaim: false }, ctx).decision, "auto_approve");
+});
+
+test("small claims without a receipt are automatic only until together they would need one", () => {
+  const limits = { ...ctx, policy: { ...ctx.policy!, receiptRequiredOver: 250_000_000n } }; // 25.00
+  const small = { ...base, amount: 100_000_000n, printedTotal: null, hasReceipt: false };
+  assert.equal(evaluateExpense(small, { ...limits, unreceiptedThisMonth: 0n }).decision, "auto_approve");
+  assert.equal(evaluateExpense(small, { ...limits, unreceiptedThisMonth: 150_000_000n }).decision, "auto_approve", "25.00 exactly");
+  const over = evaluateExpense(small, { ...limits, unreceiptedThisMonth: 150_000_001n });
+  assert.equal(over.decision, "needs_approval");
+  assert.ok(over.checks.some((k) => k.rule === "unreceipted_month" && !k.pass));
+  assert.equal(evaluateExpense({ ...small, hasReceipt: true }, { ...limits, unreceiptedThisMonth: 150_000_001n }).decision, "auto_approve", "a receipt settles it");
+});
+
+test("one person's automatic approvals stop at a monthly total, whatever looks right about the claim", () => {
+  const auto = (approved: string, max = DEFAULT_AUTO_MONTH) => evaluateExpense(base, { ...ctx, auto: { approvedThisMonth: A(approved), monthMax: max } }); // 42.50
+  assert.equal(auto("257.50").decision, "auto_approve", "300.00 exactly");
+  const over = auto("257.51");
+  assert.equal(over.decision, "needs_approval");
+  assert.ok(over.checks.some((k) => k.rule === "auto_approve_month" && !k.pass));
+  assert.equal(auto("0", 0n).decision, "needs_approval", "0 turns it off");
+  // A claim that waits anyway isn't also told about the total.
+  assert.ok(!evaluateExpense({ ...base, amount: A("80") }, { ...ctx, auto: { approvedThisMonth: A("300"), monthMax: DEFAULT_AUTO_MONTH } }).checks.some((k) => k.rule === "auto_approve_month"));
+  assert.equal(defaultAutoApprove(A("1500")), A("100"));
+  assert.equal(defaultAutoApprove(A("60")), A("60"), "never above what a claim may be");
+});
+
+test("a bill from the claimant's own firm goes to a person", () => {
+  assert.ok(isOwnVendor("Jordan Vale Consulting", "Jordan Vale"));
+  assert.ok(isOwnVendor("VALE, Jordan", "Jordan Vale"));
+  assert.ok(!isOwnVendor("Vale Street Cafe", "Jordan Vale"));
+  assert.ok(!isOwnVendor("Ana's Kitchen", "Ana"), "a first name alone says nothing");
+  assert.equal(evaluateExpense({ ...base, ownVendor: true }, ctx).decision, "needs_approval");
+  assert.equal(evaluateExpense({ ...base, ownVendor: false }, ctx).decision, "auto_approve");
 });

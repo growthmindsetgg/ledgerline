@@ -1,0 +1,15 @@
+Jordan Vale Consulting
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+8 Vale Cottage, Specimen City
+INVOICE
+Invoice ID: LL-X-S02-SELF
+Invoice date: 2026-12-14
+Bill to: Ledgerline Demo Co.
+
+Item                                                  Amount
+Software setup, 2 hours                                55.00
+
+Total                                                  55.00
+
+[Code 128 barcode: LL-X-S02-SELF]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

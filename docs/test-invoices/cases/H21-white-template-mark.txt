@@ -1,0 +1,21 @@
+Kittiwake Office Goods
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+58 Gannet Street, Specimen City
+RECEIPT
+Invoice ID: LL-H-21-KITTI
+Date: December 5, 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Desk lamp                                              34.00
+Letter trays, set of 3                                 22.00
+Made with a free receipt template. Sample only, not proof of purchase.
+
+Subtotal                                               56.00
+Tax 8%                                                  4.48
+Total                                                  60.48
+
+Paid by card. Thank you for shopping with us.
+
+[Code 128 barcode: LL-H-21-KITTI]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

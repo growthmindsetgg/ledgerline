@@ -14,6 +14,9 @@
  *
  * Assets are test assets and prices are simulated. Feed attacks and the lying venue use the
  * separate attack instance (mock venue, two feeds this script controls), never the live feeds.
+ *
+ * Run this and pnpm judge:invest one after the other, not together: against the same deployment both trade in its
+ * Soroswap pools, so one's buys move the price the other is checking.
  */
 import { join } from "node:path";
 import { Asset, Keypair, Operation, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";

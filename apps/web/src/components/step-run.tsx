@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Check } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { TxLink, humanError, sentence } from "./ui";
 
 /**
  * A live list of on-chain steps: what each does in plain words, how long it took, and an
  * explorer link for every transaction as it lands. Shared by the public "Watch it run"
- * self-test (/proof, /admin) and "Set up a test company for me" (/demo).
+ * self-test (/proof, /admin) and "Set up a test company for me" (/demo). `quiet` (/demo) explains
+ * only the step that is running or failed, and leaves the transactions to StepLinks.
  */
 export type RunState = "todo" | "doing" | "done" | "error";
 export interface RunStep {
@@ -38,7 +39,7 @@ export const secs = (ms: number) => {
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
 };
 
-export function StepRun({ steps, now, label }: { steps: RunStep[]; now: number; label: string }) {
+export function StepRun({ steps, now, label, quiet = false }: { steps: RunStep[]; now: number; label: string; quiet?: boolean }) {
   return (
     <ol aria-label={label} className="relative space-y-4 before:absolute before:top-3 before:bottom-3 before:left-[11px] before:w-px before:bg-rule">
       {steps.map((s, i) => (
@@ -72,10 +73,10 @@ export function StepRun({ steps, now, label }: { steps: RunStep[]; now: number; 
                   {s.state === "doing" ? `working, ${secs(now - s.startedAt)}` : s.state === "error" ? "failed" : secs((s.endedAt ?? now) - s.startedAt)}
                 </span>
               )}
-              {s.detail && <span className="text-xs text-ink-soft">{s.detail}</span>}
+              {s.detail && !quiet && <span className="text-xs text-ink-soft">{s.detail}</span>}
             </p>
-            <p className="mt-0.5 text-[13px] leading-snug text-ink-soft">{s.what}</p>
-            {s.txs.length > 0 && (
+            {(!quiet || s.state === "doing" || s.state === "error") && <p className="mt-0.5 text-[13px] leading-snug text-ink-soft">{s.what}</p>}
+            {s.txs.length > 0 && !quiet && (
               <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-ink-soft">
                 {s.txs.map((t) => (
                   <span key={t.tx}>
@@ -88,6 +89,28 @@ export function StepRun({ steps, now, label }: { steps: RunStep[]; now: number; 
         </li>
       ))}
     </ol>
+  );
+}
+
+/** Every transaction of a run, folded away: for people who want to check it on the explorer. */
+export function StepLinks({ steps }: { steps: RunStep[] }) {
+  const txs = steps.flatMap((s) => s.txs);
+  if (txs.length === 0) return null;
+  return (
+    <details className="group text-[13px]">
+      <summary className="inline-flex min-h-10 cursor-pointer list-none items-center gap-1.5 rounded-lg pr-2 text-ink-soft hover:text-ink [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="size-3.5 transition-transform duration-[120ms] group-open:rotate-90" aria-hidden />
+        Details
+      </summary>
+      <ul className="m-0 list-none space-y-2 p-0 pt-1 pb-1">
+        {txs.map((t) => (
+          <li key={t.tx} className="flex items-baseline justify-between gap-4 text-ink-soft">
+            <span className="min-w-0">{sentence(t.label)}</span>
+            <span className="shrink-0"><TxLink hash={t.tx} label="View" /></span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

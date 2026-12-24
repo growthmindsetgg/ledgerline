@@ -1,0 +1,37 @@
+Marram Point Guest House
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+2 Dune Walk, Specimen City
+Guest invoice LL-H-11-MARRAM          Page 1 of 2
+Invoice date: 2 Dec 2026
+Guest: Jordan Vale, Ledgerline Demo Co.
+Arrived 29 Nov 2026     Left 2 Dec 2026     3 nights
+
+Date       Description                    Charge     Running total
+29 Nov     Room 7, bed and breakfast      124.00     124.00
+29 Nov     Room tax 10%                    12.40     136.40
+30 Nov     Room 7, bed and breakfast      124.00     260.40
+30 Nov     Room tax 10%                    12.40     272.80
+30 Nov     Evening meal, set menu          26.00     298.80
+
+Running total at the end of page 1: 298.80
+Please turn over
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Marram Point Guest House
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Guest invoice LL-H-11-MARRAM          Page 2 of 2
+Running total from page 1: 298.80
+
+Date       Description                    Charge     Running total
+1 Dec      Room 7, bed and breakfast      124.00     422.80
+1 Dec      Room tax 10%                    12.40     435.20
+1 Dec      Laundry, 2 shirts                9.00     444.20
+2 Dec      Packed lunch                     8.50     452.70
+
+Invoice total     $452.70
+Paid by card      $452.70
+Balance due       $0.00
+
+Thank you for staying with us. Safe journey home.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

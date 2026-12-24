@@ -70,14 +70,12 @@ export function StackedBars({
   series,
   values,
   empty,
-  rangeLabel,
 }: {
   months: string[];
   series: Series[];
   /** values[seriesIndex][monthIndex], in base units. */
   values: bigint[][];
   empty: ReactNode;
-  rangeLabel?: string;
 }) {
   const [box, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
@@ -100,117 +98,121 @@ export function StackedBars({
   const y = (v: number) => padTop + plotH - (v / top) * plotH;
 
   return (
-    <div className="flex flex-col gap-6 md:flex-row md:gap-8">
-      {/* With nothing paid yet the legend would be a column of zeros, so the empty chart takes the full width. */}
-      <div className={isEmpty ? "hidden" : "md:w-56 md:shrink-0"}>
-        {rangeLabel ? <div className="mb-3 text-xs text-ink-faint">{rangeLabel}</div> : null}
-        <ul className="m-0 list-none space-y-2.5 p-0">
-          {series.map((s, i) => (
-            <li key={s.key} className="flex items-center gap-2.5 text-sm">
-              <span className={`size-2 shrink-0 rounded-[2px] ${BG[s.color]}`} aria-hidden />
-              <span className="flex-1 text-ink-soft">{s.label}</span>
-              <span className="font-medium text-ink tabular-nums">{formatAmount(totals[i]!)}</span>
-            </li>
-          ))}
-          <li className="flex items-center gap-2.5 border-t border-rule pt-2.5 text-sm">
-            <span className="size-2 shrink-0" aria-hidden />
-            <span className="flex-1 text-ink-soft">Total</span>
-            <span className="font-medium text-ink tabular-nums">{formatAmount(grand)}</span>
-          </li>
-        </ul>
-      </div>
-      <div ref={box} className="relative min-w-0 flex-1" onMouseLeave={() => setHover(null)}>
-        {width > 0 && (
-          <svg
-            width={width}
-            height={H}
-            role="img"
-            aria-label={
-              isEmpty
-                ? "No payments in the last six months"
-                : `Paid out per month: ${months.map((m, i) => `${monthShort(m)} ${colTotals[i]!.toFixed(2)}`).join(", ")}`
-            }
-            className="block overflow-visible"
-          >
-            {[0, 1, 2, 3, 4].map((t) => (
-              <g key={t}>
-                <line x1={0} x2={plotW} y1={y(t * step)} y2={y(t * step)} className="stroke-rule" strokeDasharray={t === 0 ? undefined : "2 4"} />
-                {!isEmpty ? (
-                  <text x={plotW + 10} y={y(t * step)} dy="0.32em" className="fill-ink-faint text-[12px] tabular-nums">
-                    {compact(t * step)}
-                  </text>
-                ) : null}
-              </g>
-            ))}
-            {months.map((m, i) => {
-              const cx = i * colW + colW / 2;
-              let acc = 0;
-              const segs = series.map((s, si) => {
-                const v = Number(values[si]![i]!) / UNIT;
-                const seg = { s, v, y0: acc };
-                acc += v;
-                return seg;
-              });
-              const topIdx = segs.reduce((last, sg, si) => (sg.v > 0 ? si : last), -1);
-              return (
-                <g
-                  key={m}
-                  onMouseEnter={() => setHover(i)}
-                  onFocus={() => setHover(i)}
-                  onBlur={() => setHover(null)}
-                  tabIndex={isEmpty ? undefined : 0}
-                  aria-label={isEmpty ? undefined : `${monthShort(m, true)}: ${segs.map((sg) => `${sg.s.label} ${sg.v.toFixed(2)}`).join(", ")}`}
-                  className="chart-col outline-none"
-                >
-                  <rect x={i * colW + 2} y={padTop} width={colW - 4} height={plotH} rx={8} className={`col-bg ${hover === i && !isEmpty ? "fill-veil" : "fill-transparent"}`} />
-                  {segs.map((sg, si) => {
-                    if (sg.v <= 0) return null;
-                    const yTop = y(sg.y0 + sg.v);
-                    const h = Math.max(1, y(sg.y0) - yTop);
-                    const x = cx - barW / 2;
-                    return si === topIdx ? (
-                      <path key={sg.s.key} d={topRounded(x, yTop, barW, h, 4)} className={`bar-grow ${FILL[sg.s.color]}`} style={{ animationDelay: `${i * 30}ms` }} />
-                    ) : (
-                      // A 2px gap above each lower segment keeps the two series apart.
-                      <rect key={sg.s.key} x={x} y={h > 3 ? yTop + 2 : yTop} width={barW} height={h > 3 ? h - 2 : h} className={`bar-grow ${FILL[sg.s.color]}`} style={{ animationDelay: `${i * 30}ms` }} />
-                    );
-                  })}
-                  <text x={cx} y={H - 6} textAnchor="middle" className={`text-[12px] ${hover === i && !isEmpty ? "fill-ink" : "fill-ink-faint"}`}>
-                    {monthShort(m)}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-        )}
-        {isEmpty ? (
-          <div className="absolute inset-x-0 top-0 flex h-[182px] flex-col items-center justify-center gap-3 px-6 text-center">
-            {empty}
-          </div>
-        ) : null}
-        {hover !== null && !isEmpty && width > 0 ? (
-          <div
-            role="presentation"
-            className="chart-tip pointer-events-none absolute z-10 w-48 rounded-lg border border-edge bg-lift-2 px-3 py-2.5 text-xs"
-            style={{
-              left: Math.min(Math.max(0, hover * colW + colW / 2 - 96), Math.max(0, width - 192)),
-              top: Math.max(0, y(colTotals[hover]!) - 96),
-            }}
-          >
-            <div className="mb-1.5 font-medium text-ink">{monthShort(months[hover]!, true)}</div>
-            {series.map((s, si) => (
-              <div key={s.key} className="flex items-center gap-2 py-0.5">
-                <span className={`size-2 rounded-[2px] ${BG[s.color]}`} aria-hidden />
+    <div className="@container">
+      <div className="flex flex-col gap-6 @lg:flex-row @lg:gap-8">
+        {/* With nothing paid yet the legend would be a column of zeros, so the empty chart takes the full width. */}
+        <div className={isEmpty ? "hidden" : "@lg:w-56 @lg:shrink-0"}>
+          <ul className="m-0 list-none space-y-2.5 p-0">
+            {series.map((s, i) => (
+              <li key={s.key} className="flex items-center gap-2.5 text-sm">
+                <span className={`size-2 shrink-0 rounded-[2px] ${BG[s.color]}`} aria-hidden />
                 <span className="flex-1 text-ink-soft">{s.label}</span>
-                <span className="text-ink tabular-nums">{formatAmount(values[si]![hover]!)}</span>
-              </div>
+                <span className="font-medium text-ink tabular-nums">{formatAmount(totals[i]!)}</span>
+              </li>
             ))}
-            <div className="mt-1 flex items-center gap-2 border-t border-rule pt-1.5">
-              <span className="flex-1 text-ink-soft">Total</span>
-              <span className="font-medium text-ink tabular-nums">{formatAmount(series.reduce((a, _s, si) => a + values[si]![hover]!, 0n))}</span>
+            {/* With one series the total is the same number again. */}
+            {series.length > 1 && (
+              <li className="flex items-center gap-2.5 border-t border-rule pt-2.5 text-sm">
+                <span className="size-2 shrink-0" aria-hidden />
+                <span className="flex-1 text-ink-soft">Total</span>
+                <span className="font-medium text-ink tabular-nums">{formatAmount(grand)}</span>
+              </li>
+            )}
+          </ul>
+        </div>
+        <div ref={box} className="relative min-w-0 flex-1" onMouseLeave={() => setHover(null)}>
+          {width > 0 && (
+            <svg
+              width={width}
+              height={H}
+              role="img"
+              aria-label={
+                isEmpty
+                  ? "No payments in the last six months"
+                  : `Paid out per month: ${months.map((m, i) => `${monthShort(m)} ${colTotals[i]!.toFixed(2)}`).join(", ")}`
+              }
+              className="block overflow-visible"
+            >
+              {[0, 1, 2, 3, 4].map((t) => (
+                <g key={t}>
+                  <line x1={0} x2={plotW} y1={y(t * step)} y2={y(t * step)} className="stroke-rule" strokeDasharray={t === 0 ? undefined : "2 4"} />
+                  {!isEmpty ? (
+                    <text x={plotW + 10} y={y(t * step)} dy="0.32em" className="fill-ink-faint text-[12px] tabular-nums">
+                      {compact(t * step)}
+                    </text>
+                  ) : null}
+                </g>
+              ))}
+              {months.map((m, i) => {
+                const cx = i * colW + colW / 2;
+                let acc = 0;
+                const segs = series.map((s, si) => {
+                  const v = Number(values[si]![i]!) / UNIT;
+                  const seg = { s, v, y0: acc };
+                  acc += v;
+                  return seg;
+                });
+                const topIdx = segs.reduce((last, sg, si) => (sg.v > 0 ? si : last), -1);
+                return (
+                  <g
+                    key={m}
+                    onMouseEnter={() => setHover(i)}
+                    onFocus={() => setHover(i)}
+                    onBlur={() => setHover(null)}
+                    tabIndex={isEmpty ? undefined : 0}
+                    aria-label={isEmpty ? undefined : `${monthShort(m, true)}: ${segs.map((sg) => `${sg.s.label} ${sg.v.toFixed(2)}`).join(", ")}`}
+                    className="chart-col outline-none"
+                  >
+                    <rect x={i * colW + 2} y={padTop} width={colW - 4} height={plotH} rx={8} className={`col-bg ${hover === i && !isEmpty ? "fill-veil" : "fill-transparent"}`} />
+                    {segs.map((sg, si) => {
+                      if (sg.v <= 0) return null;
+                      const yTop = y(sg.y0 + sg.v);
+                      const h = Math.max(1, y(sg.y0) - yTop);
+                      const x = cx - barW / 2;
+                      return si === topIdx ? (
+                        <path key={sg.s.key} d={topRounded(x, yTop, barW, h, 4)} className={`bar-grow ${FILL[sg.s.color]}`} style={{ animationDelay: `${i * 30}ms` }} />
+                      ) : (
+                        // A 2px gap above each lower segment keeps the two series apart.
+                        <rect key={sg.s.key} x={x} y={h > 3 ? yTop + 2 : yTop} width={barW} height={h > 3 ? h - 2 : h} className={`bar-grow ${FILL[sg.s.color]}`} style={{ animationDelay: `${i * 30}ms` }} />
+                      );
+                    })}
+                    <text x={cx} y={H - 6} textAnchor="middle" className={`text-[12px] ${hover === i && !isEmpty ? "fill-ink" : "fill-ink-faint"}`}>
+                      {monthShort(m)}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+          )}
+          {isEmpty ? (
+            <div className="absolute inset-x-0 top-0 flex h-[182px] flex-col items-center justify-center gap-3 px-6 text-center">
+              {empty}
             </div>
-          </div>
-        ) : null}
+          ) : null}
+          {hover !== null && !isEmpty && width > 0 ? (
+            <div
+              role="presentation"
+              className="chart-tip pointer-events-none absolute z-10 w-48 rounded-lg border border-edge bg-lift-2 px-3 py-2.5 text-xs"
+              style={{
+                left: Math.min(Math.max(0, hover * colW + colW / 2 - 96), Math.max(0, width - 192)),
+                top: Math.max(0, y(colTotals[hover]!) - 96),
+              }}
+            >
+              <div className="mb-1.5 font-medium text-ink">{monthShort(months[hover]!, true)}</div>
+              {series.map((s, si) => (
+                <div key={s.key} className="flex items-center gap-2 py-0.5">
+                  <span className={`size-2 rounded-[2px] ${BG[s.color]}`} aria-hidden />
+                  <span className="flex-1 text-ink-soft">{s.label}</span>
+                  <span className="text-ink tabular-nums">{formatAmount(values[si]![hover]!)}</span>
+                </div>
+              ))}
+              <div className="mt-1 flex items-center gap-2 border-t border-rule pt-1.5">
+                <span className="flex-1 text-ink-soft">Total</span>
+                <span className="font-medium text-ink tabular-nums">{formatAmount(series.reduce((a, _s, si) => a + values[si]![hover]!, 0n))}</span>
+              </div>
+            </div>
+          ) : null}
+        </div>
       </div>
     </div>
   );
@@ -242,13 +244,13 @@ export function CategoryBar({ data, empty, compact = false }: { data: Record<str
           <span key={r.k} className={`bar-grow-x h-full ${CATEGORY_BG[i % CATEGORY_BG.length]}`} style={{ width: `${share(r.v)}%`, animationDelay: `${i * 30}ms` }} />
         ))}
       </div>
-      <ul className={`m-0 mt-5 grid list-none gap-x-10 gap-y-0 p-0 ${compact ? "" : "sm:grid-cols-2 xl:grid-cols-3"}`}>
+      <ul className={`m-0 mt-5 grid list-none grid-cols-1 gap-x-10 gap-y-0 p-0 ${compact ? "" : "sm:grid-cols-2 xl:grid-cols-3"}`}>
         {rows.map((r, i) => (
           <li key={r.k} className="flex min-h-10 items-center gap-2.5 border-t border-rule text-sm">
             <span className={`size-2 shrink-0 rounded-[2px] ${CATEGORY_BG[i % CATEGORY_BG.length]}`} aria-hidden />
             <span className="min-w-0 flex-1 truncate text-ink">{sentence(r.k)}</span>
-            <span className="w-12 text-right text-xs text-ink-faint tabular-nums">{share(r.v).toFixed(0)}%</span>
-            <span className="w-24 text-right font-medium text-ink tabular-nums">{formatAmount(r.v)}</span>
+            <span className="text-right text-xs text-ink-faint tabular-nums">{share(r.v).toFixed(0)}%</span>
+            <span className="min-w-20 text-right font-medium text-ink tabular-nums">{formatAmount(r.v)}</span>
           </li>
         ))}
       </ul>

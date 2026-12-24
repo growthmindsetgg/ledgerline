@@ -1,0 +1,19 @@
+Harrowdale Rail
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+1 Station Approach, Specimen City
+E-TICKET RECEIPT
+Invoice ID: LL-X-R03-TRAIN
+Date: 2026-12-11
+Travel date: 2026-12-15
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Off-peak return, Harrowdale to Specimen City           58.00
+Seat reservation                                        3.50
+
+Total                                                  61.50
+
+Non-refundable. You must carry photo ID with this ticket.
+
+[Code 128 barcode: LL-X-R03-TRAIN]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

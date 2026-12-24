@@ -1,0 +1,16 @@
+Brackenfell Grill
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+58 Brackenfell, Specimen City
+TAX INVOICE
+Invoice ID: LL-X-F15-TAXINV
+Date: 2026-12-17
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Burger                                                  9.00
+Fries                                                   6.00
+
+Total                                                  45.00
+
+[Code 128 barcode: LL-X-F15-TAXINV]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

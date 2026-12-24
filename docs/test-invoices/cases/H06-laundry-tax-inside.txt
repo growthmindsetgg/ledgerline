@@ -1,0 +1,18 @@
+Tumblewick Laundry
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+12 Starling Parade, Specimen City
+Collection ticket LL-H-06-SHIRTS
+2026/12/11 09:31
+Name: Vale
+
+5 x Shirt, wash and press @ 3.80      19.00
+1 x Suit, dry clean                   16.50
+
+Amount paid                          $35.50
+
+All our prices include sales tax at 8%.
+Net 32.87     Tax 2.63     Gross 35.50
+
+Ready after 5 pm. Bring this ticket.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

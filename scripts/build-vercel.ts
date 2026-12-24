@@ -15,6 +15,7 @@ import { execSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { pageHeaders } from "../apps/web/headers.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, ".vercel", "output");
@@ -126,17 +127,14 @@ writeFileSync(
 );
 
 // 4. Routing.
-const isolation = [
-  { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
-  { key: "Cross-Origin-Embedder-Policy", value: "require-corp" },
-];
+const headers = pageHeaders(readFileSync(join(OUT, "static", "index.html"), "utf8"));
 writeFileSync(
   join(OUT, "config.json"),
   JSON.stringify(
     {
       version: 3,
       routes: [
-        { src: "/(.*)", headers: Object.fromEntries(isolation.map((h) => [h.key, h.value])), continue: true },
+        { src: "/(.*)", headers, continue: true },
         { src: "/api/(.*)", dest: "/api" },
         { handle: "filesystem" },
         // App routes (no file extension) get the SPA; a missing asset stays a 404 instead of HTML.
@@ -146,8 +144,12 @@ writeFileSync(
       crons: [
         { path: "/api/cron/payroll", schedule: "* * * * *" },
         { path: "/api/cron/anchor", schedule: "*/5 * * * *" },
+        // Keeps the contracts from being archived.
+        { path: "/api/cron/keepalive", schedule: "17 * * * *" },
         // SIP keeper: feeds are stale after 10 minutes, so update every 2.
         { path: "/api/cron/sip", schedule: "*/2 * * * *" },
+        // Closes unsafe loans, in the minutes between, on the prices just written.
+        { path: "/api/cron/loans", schedule: "1-59/2 * * * *" },
       ],
     },
     null,

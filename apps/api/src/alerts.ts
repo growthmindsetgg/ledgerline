@@ -18,6 +18,7 @@
 import { randomBytes } from "node:crypto";
 import { waitUntil } from "@vercel/functions";
 import { leaseStore, now, type DB } from "./db.ts";
+import { approvedName } from "./util.ts";
 
 export const DEFAULT_APP_URL = "https://ledgerline-stellar.vercel.app";
 const MAX_ATTEMPTS = 5;
@@ -125,8 +126,16 @@ const RULE_WORDS: Record<string, string> = {
   per_claim_max: "over the per-claim limit",
   monthly_max: "over the monthly budget",
   receipt_present: "receipt missing",
+  receipt_read: "receipt could not be read",
+  second_person: "an owner's own claim",
+  vendor_matches_receipt: "vendor differs from the receipt",
+  unreceipted_month: "several claims without a receipt this month",
+  auto_approve_month: "past the monthly total that is approved automatically",
   date_reasonable: "date outside the policy window",
   extraction_confidence: "low extraction confidence",
+  budget_moved: "moved to another category or month",
+  reading_doubt: "the receipt needs a second look",
+  amount_matches_receipt: "claimed more than the receipt's total",
   monthly_max_incl_pending: "over the monthly budget with claims waiting for review",
   currency_usd: "receipt not in USD",
   billed_to_matches: "receipt billed to someone else",
@@ -148,7 +157,7 @@ function userNameByAddress(db: DB, address: string): string {
 
 function expenseInfo(db: DB, id: string): { who: string; category: string; vendor: string } {
   const r = db
-    .prepare("SELECT e.category, e.vendor, u.display_name FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.id = ?")
+    .prepare(`SELECT e.category, e.vendor, ${approvedName("e.workspace_id")} AS display_name FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.id = ?`)
     .get(id) as { category: string; vendor: string | null; display_name: string } | undefined;
   return { who: clip(r?.display_name ?? "A team member", 40), category: clip(r?.category ?? "expense", 30), vendor: clip(r?.vendor ?? "", 40) };
 }
@@ -166,9 +175,9 @@ function runInfo(db: DB, runId: unknown): { period: string; total: number; paid:
 /** Why a payment failed, in words that cannot leak an amount (the raw error may quote the allowance). */
 function failureReason(error: unknown): string {
   const e = String(error ?? "");
-  if (/allowance/i.test(e) && /expired/i.test(e)) return "the operator allowance has expired";
-  if (/allowance/i.test(e) && /no allowance|grant one/i.test(e)) return "the operator has no allowance";
-  if (/allowance/i.test(e)) return "the operator allowance is too low";
+  if (/allowance/i.test(e) && /expired/i.test(e)) return "the money set aside for automatic payments has expired";
+  if (/allowance/i.test(e) && /no allowance|grant one/i.test(e)) return "no money is set aside for automatic payments";
+  if (/allowance/i.test(e)) return "not enough money is set aside for automatic payments";
   if (/browser/i.test(e) || !e) return "the browser-signed payment did not complete";
   return "a payment error (details on the page)";
 }
@@ -249,7 +258,7 @@ export function messageFor(
       const reasons = failed.map((r) => RULE_WORDS[r] ?? r.replace(/_/g, " ")).join(", ");
       const claim = `${x.who} uploaded an expense claim (${x.category}${x.vendor ? `, ${x.vendor}` : ""})`;
       if (d.decision === "auto_approve")
-        return { subject: "Expense claim uploaded", body: `${claim}. It passed every policy check and was approved automatically.`, path: "/expenses" };
+        return { subject: "Expense claim uploaded", body: `${claim}. It is within budget and was approved automatically.`, path: "/expenses" };
       if (d.decision === "reject")
         return {
           subject: over ? "Over-budget expense claim rejected" : "Expense claim rejected by policy",
@@ -274,6 +283,10 @@ export function messageFor(
       const x = expenseInfo(db, ev.subject);
       return { subject: "Expense claim reimbursed", body: `${x.who}'s expense claim (${x.category}) was reimbursed. The amount is sealed on chain.`, path: "/expenses" };
     }
+    case "expense.approval_cancelled": {
+      const x = expenseInfo(db, ev.subject);
+      return { subject: "Expense claim needs approval again", body: `The approver of ${x.who}'s expense claim (${x.category}) was removed before it was paid.`, path: "/expenses" };
+    }
     case "expense.payment_failed": {
       const x = expenseInfo(db, ev.subject);
       return { subject: "Reimbursement waiting", body: `Reimbursing ${x.who}'s expense claim (${x.category}) failed: ${failureReason(d.error)}.`, path: "/expenses" };
@@ -291,6 +304,8 @@ export function messageFor(
       return { subject: "Member offboarded", body: `${who} offboarded ${userNameByAddress(db, ev.subject)} (${clip(d.role, 12)}).`, path: "/people" };
     case "member.closed":
       return { subject: "Member account closed", body: `${who} closed ${userNameByAddress(db, ev.subject)}'s account and removed it from the token allowlist.`, path: "/people" };
+    case "member.reopened":
+      return { subject: "Member account reopened", body: `${who} reopened ${userNameByAddress(db, ev.subject)}'s closed account so they can cash out.`, path: "/people" };
     case "report.exported":
       return { subject: "Ledger exported", body: `${who} exported the ledger report.`, path: "/reports" };
   }

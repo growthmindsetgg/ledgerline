@@ -1,0 +1,16 @@
+Juniper Row Kitchen
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+19 Juniper Row, Specimen City
+RECEIPT
+Invoice ID: LL-X-T01-4999
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Working lunch, 3 people                                46.29
+
+Tax 8%                                                  3.70
+Total                                                  49.99
+
+[Code 128 barcode: LL-X-T01-4999]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -168,7 +168,12 @@
   --slab-blur: none;
 
   --atmo-glow: #fdda2414;
-  --atmo-dot: #ffffff10;
+  /* Line engraving (landing, sign-in): print, print in the light, strong outline, sealed band. */
+  --engrave: #ffffff4d;
+  --engrave-light: #fdda24f2;
+  --engrave-line: #ffffff85;
+  --engrave-strong: #ffffffd9;
+  --engrave-glare: #fdda241a;
 }
 
 /*
@@ -318,7 +323,11 @@
   --slab-blur: blur(14px) saturate(1.15);
 
   --atmo-glow: #fdda243d;
-  --atmo-dot: #0f172a17;
+  --engrave: #0f172a57;
+  --engrave-light: #9a6700ff;
+  --engrave-line: #0f172a94;
+  --engrave-strong: #0f172ae0;
+  --engrave-glare: #fdda2459;
 }
 
 html {
@@ -665,7 +674,7 @@ textarea::placeholder {
  * The hero slab. The light is drawn in the 1px border box (rim) and, in dark at most 2% white,
  * in the fill, so ink-faint inside stays >= 4.6:1. In light the fill is frosted white glass
  * (>= 80% white over the paper), so every text colour keeps its paper ratio or better.
- * --sx/--sy are the light's position: top-left at rest, the pointer while it hovers (useSheen).
+ * --sx/--sy are the light's position: top-left at rest, the pointer while it hovers (usePointerLight).
  */
 @property --sx {
   syntax: "<length-percentage>";
@@ -898,17 +907,173 @@ input[inputmode="decimal"] {
   }
 }
 
-/* ---------- Landing atmosphere ---------- */
+/* ---------- Line engraving (components/landing/engraving.tsx) ---------- */
 
-.atmosphere {
-  background-image:
-    radial-gradient(ellipse 60% 50% at 70% 30%, var(--atmo-glow), transparent 70%),
-    radial-gradient(circle at center, var(--atmo-dot) 1px, transparent 1.2px);
-  background-size:
-    100% 100%,
-    24px 24px;
-  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
-  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+/* Where the light falls on the engraving, and where the auditor's lens sits. Inherited, unlike --sx/--sy. */
+@property --lx {
+  syntax: "<length-percentage>";
+  inherits: true;
+  initial-value: 70%;
+}
+@property --ly {
+  syntax: "<length-percentage>";
+  inherits: true;
+  initial-value: 46%;
+}
+.auditor-lens {
+  transition:
+    --lx 900ms cubic-bezier(0.65, 0, 0.2, 1),
+    --ly 900ms cubic-bezier(0.65, 0, 0.2, 1);
+}
+.auditor-lens[data-lit] {
+  transition-duration: 60ms;
+}
+
+.engraved-ground {
+  overflow: hidden;
+  pointer-events: none;
+  background-image: radial-gradient(ellipse 50% 60% at 74% 55%, var(--atmo-glow), transparent 70%);
+}
+/* A canvas has no colours of its own: each one reads its ink from `color` here (see engraving-motion.tsx). */
+.engraved-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.engraved-print {
+  color: var(--engrave);
+}
+.engraved-strands {
+  color: var(--engrave-line);
+}
+.engraved-band {
+  color: var(--color-seal);
+}
+/* Paper tooth: one static noise tile, faint enough to leave every text ratio alone. */
+.engraved-ground::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.05;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+/* Stacked layout: the sentence sits over the print, so the print only starts below it. */
+@media (max-width: 63.99rem) {
+  .engraved-hero .engraved-ground {
+    -webkit-mask-image: linear-gradient(transparent 46%, #000 66%);
+    mask-image: linear-gradient(transparent 46%, #000 66%);
+  }
+}
+
+.engraved-panel {
+  border: 1px solid var(--color-rule);
+  border-radius: 28px;
+  background: var(--color-sheet);
+}
+.engrave-line {
+  stroke: var(--engrave-line);
+  stroke-width: 0.8;
+}
+.engrave-line-strong {
+  stroke: var(--engrave-strong);
+  stroke-width: 1.3;
+}
+.engrave-plate {
+  fill: var(--color-card);
+  stroke: var(--engrave-strong);
+  stroke-width: 1.2;
+}
+.engrave-blank {
+  fill: var(--color-sheet);
+}
+.engrave-seal {
+  fill: var(--color-sheet);
+  stroke: var(--color-seal);
+  stroke-width: 1.2;
+}
+.engrave-seal-dot {
+  fill: var(--color-seal);
+}
+/* Fills the seal for a moment when a payment arrives (engraving.tsx plays it). */
+.engrave-seal-glow {
+  fill: var(--color-seal);
+  fill-opacity: 0.45;
+  opacity: 0;
+}
+/* Paper feeds: the two paid receipts stay under the limit, the third runs over it and comes back. */
+@keyframes engrave-feed {
+  from { transform: translateY(0.5rem); }
+  to { transform: translateY(-0.75rem); }
+}
+@keyframes engrave-feed-over {
+  from { transform: translateY(3.1rem); }
+  to { transform: translateY(-0.5rem); }
+}
+@keyframes engrave-slide {
+  to { transform: translateX(var(--wavelength)); }
+}
+@keyframes engrave-waiting {
+  to { stroke-dashoffset: -36; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .engrave-feed { animation: engrave-feed 3.6s ease-in-out infinite alternate; }
+  .engrave-feed-1 { animation-duration: 4.7s; animation-delay: -2s; }
+  .engrave-feed-over { animation: engrave-feed-over 4.2s cubic-bezier(0.6, 0, 0.2, 1) infinite alternate; }
+  .engrave-slide { --wavelength: -48px; animation: engrave-slide 4s linear infinite; }
+  .engrave-slide-long { --wavelength: -72px; animation-duration: 6s; }
+  .engrave-waiting { animation: engrave-waiting 2.4s linear infinite; }
+  [data-motion-paused] :is(.engrave-feed, .engrave-slide, .engrave-waiting) { animation-play-state: paused; }
+}
+.engrave-limit {
+  stroke: var(--color-intaglio);
+  stroke-width: 2;
+}
+.engrave-label {
+  fill: var(--color-ink);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+/* The lens cuts through the sealed rows to the auditor's rows, which lie underneath in the same places. */
+.auditor-lens {
+  --lx: calc(100% - 5rem);
+  --ly: 50%;
+}
+@media (min-width: 40rem) {
+  .auditor-lens {
+    --lx: calc(100% - 5.25rem);
+  }
+}
+.auditor-lens-open {
+  background: var(--color-card);
+  -webkit-mask-image: radial-gradient(circle at var(--lx) var(--ly), #000 4.75rem, transparent calc(4.75rem + 1px));
+  mask-image: radial-gradient(circle at var(--lx) var(--ly), #000 4.75rem, transparent calc(4.75rem + 1px));
+}
+.auditor-lens-ring {
+  position: absolute;
+  top: var(--ly);
+  left: var(--lx);
+  width: 9.6rem;
+  height: 9.6rem;
+  translate: -50% -50%;
+  border: 1.5px solid var(--color-seal);
+  border-radius: 50%;
+  box-shadow: 0 18px 40px -18px #00000080;
+  pointer-events: none;
+}
+
+/* A letter still in cipher: the real one keeps its room, the glyph stands in front of it. */
+.cipher {
+  position: relative;
+  color: transparent;
+}
+.cipher::before {
+  content: attr(data-cipher);
+  position: absolute;
+  inset-inline: -0.2em;
+  text-align: center;
+  color: var(--color-seal);
 }
 
 /* ---------- Light-only chips ---------- */
@@ -951,6 +1116,10 @@ input[inputmode="decimal"] {
       stroke 200ms ease,
       box-shadow 200ms ease !important;
   }
+  /* A canvas reads its ink once, as the theme flips: easing would hand it the old theme's colour. */
+  html.theme-switching .engraved-canvas {
+    transition: none !important;
+  }
 }
 
 
@@ -989,6 +1158,29 @@ input[inputmode="decimal"] {
   .text-lit {
     -webkit-text-fill-color: currentColor;
   }
+  /* The print is decoration; the drawings keep their lines in the reader's own colour. */
+  .engraved-ground {
+    display: none;
+  }
+  .engrave-line,
+  .engrave-line-strong,
+  .engrave-plate,
+  .engrave-seal,
+  .engrave-limit {
+    stroke: CanvasText;
+  }
+  .engrave-plate,
+  .engrave-seal,
+  .engrave-blank {
+    fill: Canvas;
+  }
+  .engrave-seal-glow {
+    display: none;
+  }
+  .engrave-label,
+  .engrave-seal-dot {
+    fill: CanvasText;
+  }
 }
 
 /* Everything above is gated on reduced motion. */
@@ -1015,8 +1207,12 @@ input[inputmode="decimal"] {
     animation: none;
   }
   /* The hero light rests at the key-light position; keys still press, without travel time. */
-  .slab {
+  .slab,
+  .auditor-lens {
     transition: none;
+  }
+  .motion-toggle {
+    display: none;
   }
   .btn::after {
     display: none;
@@ -1069,20 +1265,6 @@ input[inputmode="decimal"] {
     box-shadow: var(--well-shadow);
     background-image: repeating-linear-gradient(180deg, #ffffff00 0 17px, var(--color-rule) 17px 18px);
     background-position: 0 16px;
-  }
-
-  /* Sign-up steps: numbered keys on a recessed tray. */
-  .next-steps {
-    background-color: var(--color-well);
-    box-shadow: var(--well-shadow);
-  }
-  .step-num {
-    background-image: var(--tile-bg);
-    border: 1px solid var(--tile-border);
-    border-top-color: var(--tile-border-top);
-    border-bottom-color: var(--tile-border-bottom);
-    box-shadow: var(--lift-key);
-    color: var(--color-ink);
   }
 
   /* The result strip on Admin: a plate lit along its top edge. */

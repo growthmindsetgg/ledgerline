@@ -1,0 +1,12 @@
+Quillfeather Coffee
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+12 Quill Lane, Specimen City
+RECEIPT
+Invoice ID: LL-X-R22-LONE
+Date: 2026-12-15
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+2x Latte 11.00
+TOTAL $18.40
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

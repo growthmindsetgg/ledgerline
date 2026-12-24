@@ -1,0 +1,24 @@
+Petrelwing Airways
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Terminal B, Specimen City Airport
+Itinerary and ticket receipt
+Issued 27NOV26     Ticket LL-H-12-PETREL
+Passenger: Jordan Vale
+
+PW 318   08DEC   Specimen City 07:40 - Port Larkin 09:25   Economy   Seat 12A
+PW 325   10DEC   Port Larkin 18:10 - Specimen City 19:50   Economy   Seat 12A
+
+Base fare            USD 214.00
+Fuel surcharge       USD 38.00
+Airport taxes        USD 22.60
+Seat 12A             USD 16.00
+Total charged        USD 290.60
+Form of payment: card ending 3310
+
+Conditions
+Tickets cancelled within 24 hours of purchase are refunded in full.
+After that the fare is not refundable; airport taxes can be refunded on request.
+A ticket is void if its flights are not flown in order.
+Fares quoted by phone may differ. Please quote your ticket number when you call.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

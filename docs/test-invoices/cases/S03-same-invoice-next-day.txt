@@ -1,0 +1,22 @@
+Marlow & Finch Cafe
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+41 Osier Street, Specimen City
+RECEIPT
+Invoice ID: LL-X-R01-CAFE
+Date: 2026-12-18 08:52
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Flat white, 2 x 4.25                                    8.50
+Cinnamon bun                                            3.75
+
+Subtotal                                               12.25
+Sales tax 8%                                            0.98
+Total                                                  13.23
+Cash                                                   20.00
+Change                                                  6.77
+
+Served by Wren. Thank you!
+
+[Code 128 barcode: LL-X-R01-CAFE]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

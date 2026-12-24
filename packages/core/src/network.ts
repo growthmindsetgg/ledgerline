@@ -4,6 +4,8 @@ export interface NetworkConfig {
   rpcUrl: string;
   passphrase: string;
   friendbotUrl: string;
+  /** Knows every transaction since the network began; the RPC above only the last 7 days. */
+  horizonUrl: string;
   explorerTx: (hash: string) => string;
   explorerContract: (id: string) => string;
 }
@@ -13,6 +15,7 @@ export const TESTNET: NetworkConfig = {
   rpcUrl: "https://soroban-testnet.stellar.org",
   passphrase: "Test SDF Network ; September 2015",
   friendbotUrl: "https://friendbot.stellar.org",
+  horizonUrl: "https://horizon-testnet.stellar.org",
   explorerTx: (hash) => `https://stellar.expert/explorer/testnet/tx/${hash}`,
   explorerContract: (id) => `https://stellar.expert/explorer/testnet/contract/${id}`,
 };

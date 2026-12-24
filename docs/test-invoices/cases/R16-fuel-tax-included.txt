@@ -1,0 +1,17 @@
+Kestrel Gas Station
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+400 Ring Road, Specimen City
+RECEIPT
+Invoice ID: LL-X-R16-FUEL
+Date: 2026-12-13
+Pump 4
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Unleaded 11.200 gal @ 3.499                            39.19
+
+State tax included                                      2.10
+Total                                                  39.19
+
+[Code 128 barcode: LL-X-R16-FUEL]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

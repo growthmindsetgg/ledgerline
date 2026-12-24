@@ -1,0 +1,16 @@
+Whitmoor Restaurant
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+30 Whitmoor Lane, Specimen City
+RECEIPT
+Invoice ID: LL-X-S06-CAPPED-2
+Date: 2026-12-15
+Private room, part 2 of 2
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Client dinner, part 2                                 146.50
+
+Total                                                 146.50
+
+[Code 128 barcode: LL-X-S06-CAPPED-2]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

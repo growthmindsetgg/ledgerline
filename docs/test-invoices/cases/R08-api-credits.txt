@@ -1,0 +1,15 @@
+Brindle Cloud
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+brindle.example
+RECEIPT
+Invoice ID: LL-X-R08-PREPAID
+Date: 2026-12-09
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Prepaid API credits, 2,500 calls                       25.00
+
+Total                                                  25.00
+
+[Code 128 barcode: LL-X-R08-PREPAID]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

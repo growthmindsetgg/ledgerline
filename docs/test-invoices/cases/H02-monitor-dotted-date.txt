@@ -1,0 +1,23 @@
+Brantwell Displays
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+203 Millwright Road, Specimen City
+SALES INVOICE
+Invoice ID: LL-H-02-MONITOR
+Date of sale: 28.11.2026
+Collected in store
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+27-inch monitor                                       289.00
+Monitor arm, single                                    74.50
+Display cable, 2 m                                     12.00
+
+Net                                                   375.50
+Sales tax 8%                                           30.04
+Total                                                 405.54
+Paid by debit card                                    405.54
+
+Two-year guarantee from the date of sale. Keep this invoice.
+
+[Code 128 barcode: LL-H-02-MONITOR]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

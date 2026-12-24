@@ -1,0 +1,19 @@
+Maple Quay Bistro
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+60 Maple Quay, Specimen City, ON
+RECEIPT
+Invoice ID: LL-X-C02-CAD
+Date: 2026-12-15
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Fish cakes                                             28.00
+Ginger beer                                             9.17
+
+HST 13%                                                 4.83
+Total                                                  42.00
+
+All prices in Canadian dollars.
+
+[Code 128 barcode: LL-X-C02-CAD]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

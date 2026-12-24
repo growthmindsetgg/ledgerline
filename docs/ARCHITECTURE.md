@@ -30,8 +30,9 @@ Packages:
 | `apps/api` | Hono API, scheduler, operator payments, audit anchoring. |
 | `apps/web` | React app: onboarding, treasury, payroll, expenses, people, reports, audit. `/admin` (owner only) holds the testing tools: the specimen invoice checks and the browser self-test. |
 | `contracts/audit-anchor` | Soroban contract, 8 tests. |
-| `contracts/sip` | Adjustable SIP contract (no admin, no upgrade), 29 tests. `contracts/sip-mock-feed` and `contracts/sip-mock-venue` are test-only mocks: a SEP-40 feed with simulated prices and a venue that can lie. See section 10. |
-| `contracts/wasm` | Prebuilt wasm for all nine contracts, with SHA-256 sums, so nobody needs Rust to run the project. |
+| `contracts/sip` | Adjustable SIP contract (no admin, no upgrade), 38 tests. `contracts/sip-mock-feed` and `contracts/sip-mock-venue` are test-only mocks: a SEP-40 feed with simulated prices and a venue that can lie. See section 10. |
+| `contracts/lend` | Lending pool behind Lend and Borrow on Invest (no admin, no upgrade), 42 tests. Spec: [LEND-SPEC.md](LEND-SPEC.md). |
+| `contracts/wasm` | Prebuilt wasm for every contract, with SHA-256 sums, so nobody needs Rust to run the project. |
 | `scripts/judge.ts` | Headless end-to-end run on testnet. |
 | `scripts/deploy-testnet.ts` | Deploys the shared contracts (into `.local/` by default). |
 | `scripts/sip-setup.ts`, `scripts/judge-sip.ts` | `pnpm sip:setup` sets up the SIP on testnet; `pnpm judge:sip` runs one honest buy and every refusal on chain. |
@@ -45,23 +46,36 @@ Packages:
 | Workspace auditor key | Created in the owner's browser; given to the auditor inside the invite link fragment (`#k=…`, never sent to the server) | Decrypts every amount on that company's token. Fixed when each account registers. |
 | Agent (per workspace) | API, encrypted at rest | Allowlist manager (adds and removes members), audit anchor writer. Cannot move funds. |
 | Payroll operator, expense operator (per workspace) | API, encrypted at rest | Spend only from the confidential allowance the owner grants, until it runs out or expires. The token contract enforces both. |
+| Fee account (per workspace) | API, encrypted at rest. Holds only XLM and no role on any contract. | Pays the network fees and account reserves of the company's managers and employees. Cannot move funds or change the allowlist. |
 | Deployer, issuer | Whoever deployed the shared contracts (`.local/secrets.json` on a fresh clone) | Auditor registry manager; testnet faucet for tUSDC. |
 | SIP keeper | API (env `LEDGERLINE_SIP_KEEPER_SECRET`, or `.local/sip-<name>-secrets.json` locally). Holds only XLM. | Calls `execute` on due plans. Can only run a due buy on the employee's own signed terms, or not run it. |
+| Liquidity account | API (env `LEDGERLINE_SIP_LIQUIDITY_SECRET`, or the same local file). Holds test tUSDC and test assets. | Trades the test pools back to the simulated prices, and closes unsafe loans in the lending pool. |
 | SIP feed updaters A and B | API (env `LEDGERLINE_SIP_FEED_A_SECRET`, `LEDGERLINE_SIP_FEED_B_SECRET`) | Write the simulated prices of the two mock feeds. Separate keys, so one stolen key cannot move both feeds; the contract refuses a buy when they differ by more than 1%. |
 
 The server never holds a key that can spend the treasury directly.
+
+### Network fees paid by the company
+
+Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what may be signed, shared by both sides) and `apps/api/src/sponsor.ts`.
+
+- **Joining.** Once the owner approves their wallet, the API returns a transaction that opens the person's account with 0 XLM and lets it hold tUSDC, with the reserves in the fee account's name. The person's device checks that it does nothing else, then signs and sends it. People joining at once take turns, because two such transactions can't share a sequence number.
+- **Everything after.** The person signs as usual, and the API wraps the signed transaction in a fee bump. That signature covers that one transaction and can't change it. `ConfidentialWallet` does this in its signer, so no other code knows about it.
+- **When the company won't pay** (a limit, an empty account, the API down), someone who holds XLM pays their own fee as before. Someone who doesn't is told why.
+- **Owners pay their own fees.** Their account has to exist before the company does.
 
 ## 3. Key decisions
 
 **D1. Payroll is scheduled off chain and paid by a human or a capped operator.** A confidential transfer needs a proof made with the sender's keys, so no contract can pay salaries on a timer. Two paths exist:
 - The owner pays from the treasury, with one proof per payslip made in their browser.
 - The payroll operator pays from an allowance the owner granted with `set_spender`. The chain caps the total and stops at expiry.
+- With sealed claims and pay on, the owner approves a run instead (`routes/pay-approval.ts`): one `approve_payroll` call holds every payee and hidden amount, and the SealedPay contract pays each payslip once. Its id is worked out from the owner, the person and the month (`payslipId`), so the contract refuses a second regular payslip for the same month. A payslip that is approved, or may be being signed, is never paid another way.
 
 **D2. The AI cannot bypass limits.** Three layers enforce this:
 1. Claude only proposes fields. The deterministic policy engine (`packages/core/src/policy.ts`) decides:
    - Hard rules reject: per-claim limit, monthly limit, duplicate receipt, non-positive amount.
-   - Soft rules send the claim to a human: no receipt file, date outside the policy window, extraction confidence below 0.8, at or above the auto-approve threshold, no category policy.
-   - Edited or hand-entered claims get confidence 0.5, so they always go to a human.
+   - Soft rules send the claim to a human: no receipt file where required, a likely duplicate, an amount above the printed total, totals that don't add up, another currency, a date outside the policy window, no category policy.
+   - A claim above the automatic amount for its category (100 by default), or past the person's monthly automatic total (300 by default), goes to a human.
+   - Anything else is approved. Edited or hand-entered details are recorded on the claim as a note.
    - Nobody approves their own claim.
 2. An auto-approved claim is paid by the expense operator, which can only spend its on-chain allowance.
 3. A shortfall leaves the claim approved and unpaid, with the reason shown. It is never partly paid.
@@ -81,17 +95,19 @@ The server never holds a key that can spend the treasury directly.
 
 - **Hidden:** confidential balances and transfer amounts (payroll, reimbursements, operator payments).
 - **Public:** sender and receiver addresses, timing, and the amounts of wraps (deposits) and unwraps (withdrawals).
-- **Readable by the auditor:** every amount on the company token. The public RPC keeps events for about 7 days, so the auditor view covers that window.
+- **Readable by the auditor:** every amount on the company token. The public RPC keeps events for about 7 days, so the server copies each company's events to its own database every 5 minutes. They hold what is already public on chain, and each browser still checks the balance it rebuilds against the chain. Events the network had already dropped before a company's copy began can't be recovered.
 
 ## 5. Data model
 
 SQLite tables (see `apps/api/src/db.ts`):
 
-- users, sessions, sign_in_challenges (several pending per address)
+- users, user_sessions (a keyed hash of each token, never the token), sign_in_challenges (several pending per address)
 - workspaces (encrypted agent and operator keys, schedule), memberships (role, status, on-chain status), invites
 - employees (salary encrypted), payroll_runs, payroll_items (tx hash per payslip)
-- expense_policies (limits encrypted), uploads (SHA-256 per receipt), expenses (policy checks, decision, payment error, tx hash)
+- expense_policies (limits encrypted), uploads (SHA-256 per receipt), receipt_files (the receipt itself, encrypted; deleted after a day if never claimed), expenses (policy checks, decision, payment error, tx hash)
+- Every encrypted amount is sealed to its own row (`of` in `apps/api/src/crypto.ts`): a salary to its person and wallet, a payslip to its payee. Copied elsewhere, it doesn't open. Databases from before this are sealed once when opened (`seal-amounts.ts`), and older code can't read them afterwards.
 - subscriptions, audit_events (hash chain, anchor tx), notifications
+- lend_borrowers, lend_scans: who has borrowed from the lending pool (addresses only) and how far its events were read. What they owe is read from the chain every time.
 - sip_plans, sip_runs: caches for the Invest screen (plan ids the keeper has seen, the last skip reason, buy transaction hashes). The SIP contract is the record of every plan.
 
 ## 6. Failure handling
@@ -100,7 +116,7 @@ SQLite tables (see `apps/api/src/db.ts`):
 | --- | --- |
 | Operator allowance missing, short or expired | Refused before anything is sent. Expense stays approved; payroll stops and notifies the owner. Message says what to do. |
 | Contract refusal (replay, revoked allowance, not allowlisted) | Simulation fails, nothing lands, the item is marked failed with the reason. |
-| API restart mid-payment | Local server: on start, items left "paying" are marked for review ("check the chain before retrying"). Vercel: the payroll cron marks only items claimed more than 20 minutes ago, longer than any function can run. |
+| API restart mid-payment | Local server: on start, items left "paying" are marked for review; a retry looks up the transaction noted before it was sent, and pays again only if that one can no longer land. Vercel: the payroll cron marks only items claimed more than 20 minutes ago, longer than any function can run. |
 | Two server instances acting for one account (Vercel) | A lease row per Stellar account in `locks`; the second waits up to 2 minutes, then reports the account busy. Audit appends retry on a sequence conflict; transactions start with `BEGIN IMMEDIATE`. |
 | Duplicate receipt | SHA-256 per workspace; hard reject. |
 | Background task failure | Logged and recorded in the database. A process-level handler keeps one failed payment from taking the server down. |
@@ -118,7 +134,8 @@ SQLite tables (see `apps/api/src/db.ts`):
 | Audit log with on-chain anchor; auditor decryption | Built, on chain |
 | Reports, CSV export, subscriptions tracker | Built (off chain) |
 | Adjustable SIP (recurring buys) | Built, on testnet, with test assets and simulated prices. Section 10. |
-| Lending, yield | **Not integrated.** `GET /api/modules` returns each interface; no partner protocol is called. |
+| Buy, sell, lend, borrow (Invest) | Built, on testnet, with test assets and simulated prices. Lend and Borrow need the pool from `pnpm sip:setup`; the live site has none yet. |
+| Partner lending or yield | **Not integrated.** `GET /api/modules` returns each interface; no partner protocol is called. |
 
 ## 8. Hosting on Vercel
 
@@ -130,7 +147,7 @@ The live site (https://ledgerline-stellar.vercel.app) runs the same API code as 
 | Deploys its own contracts on first start | Reads the deployment and admin keys from environment variables; refuses to deploy on a cold start |
 | `withLock` queue per account, in process | The same queue plus a lease per account in the database |
 | Fire-and-forget payments | `waitUntil`, so the function stays alive until the payment settles (max 800 s) |
-| `setInterval` scheduler, anchor job and SIP keeper | Vercel crons: payroll every minute, anchor every 5 minutes, SIP keeper every 2 minutes, guarded by `CRON_SECRET` |
+| `setInterval` scheduler, anchor job, SIP keeper, unsafe loans and contract upkeep | Vercel crons: payroll every minute, anchor every 5 minutes, SIP keeper and unsafe loans every 2 minutes, contract upkeep every hour, guarded by `CRON_SECRET` |
 | bb.js parameters in `~/.bb-crs` | Shipped with the function and copied to `/tmp` on a cold start |
 
 Measured on the live site (17 Dec 2026): a server-side register proof takes about 2.5 s cold and 1.2 s warm on one vCPU (231 MB). The browser self-test (then at `/lab`, now on `/admin`) completed in 106 s. A full company setup, an operator-paid expense, an operator-paid payroll run and cron anchoring were run in a browser against it.

@@ -5,7 +5,7 @@
  * browser reports.
  */
 import { HTTPException } from "hono/http-exception";
-import { Address, FeeBumpTransaction, Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Address, FeeBumpTransaction, Keypair, TransactionBuilder, type xdr } from "@stellar/stellar-sdk";
 import {
   ConfidentialWallet,
   MANAGER_ROLE,
@@ -23,6 +23,7 @@ import {
 import { chainContext, nodeProvers, withLock } from "./chain.ts";
 import { decrypt } from "./crypto.ts";
 import type { DB } from "./db.ts";
+import { archiveOf } from "./event-archive.ts";
 
 export interface WorkspaceRow {
   id: string;
@@ -38,6 +39,7 @@ export interface WorkspaceRow {
   anchor_writer_secret_enc: string | null;
   operators_status: string;
   next_payroll_at: string | null;
+  payday_day: number | null;
   payroll_auto: number;
   created_at: string;
 }
@@ -62,7 +64,7 @@ export const publicKeyOf = (secretEnc: string) => Keypair.fromSecret(decrypt(sec
 
 export type OperatorKind = "payroll" | "expense";
 
-export async function operatorWallet(ws: WorkspaceRow, kind: OperatorKind): Promise<ConfidentialWallet> {
+export async function operatorWallet(ws: WorkspaceRow, kind: OperatorKind, db?: DB): Promise<ConfidentialWallet> {
   const ctx = await chainContext();
   return new ConfidentialWallet({
     secret: decrypt(kind === "payroll" ? ws.payroll_operator_secret_enc : ws.expense_operator_secret_enc),
@@ -70,6 +72,7 @@ export async function operatorWallet(ws: WorkspaceRow, kind: OperatorKind): Prom
     deployments: ctx.d,
     provers: nodeProvers,
     fromLedger: ws.from_ledger,
+    archive: db && archiveOf(db),
   });
 }
 
@@ -94,12 +97,11 @@ export async function verifyRegistered(ws: WorkspaceRow, address: string): Promi
   }
 }
 
-/** A tx hash the browser reports, checked: it exists, succeeded, and was sent by `source`. */
 /**
  * Check a payment the owner's browser reports: it succeeded, was sent by `source`, and called the
- * workspace token `contract`. Recipient and amount are encrypted, so the auditor view cross-checks those.
+ * workspace token `contract` to pay `payee`. The amount is encrypted, so the auditor view cross-checks that.
  */
-export async function verifyTx(hash: string, source: string, contract: string): Promise<void> {
+export async function verifyTx(hash: string, source: string, contract: string, payee: string): Promise<void> {
   if (!/^[0-9a-f]{64}$/.test(hash)) throw new HTTPException(400, { message: "invalid tx hash" });
   const server = rpcServer(TESTNET);
   for (let i = 0; i < 10; i++) {
@@ -109,18 +111,25 @@ export async function verifyTx(hash: string, source: string, contract: string): 
       const src = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction.source : parsed.source;
       if (src !== source) throw new HTTPException(400, { message: "transaction was not sent by the expected account" });
       const inner = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : parsed;
-      const called = inner.operations.flatMap((op) =>
-        op.type === "invokeHostFunction" && op.func.switch().name === "hostFunctionTypeInvokeContract"
-          ? [Address.fromScAddress(op.func.invokeContract().contractAddress()).toString()]
-          : [],
+      const calls = inner.operations.flatMap((op) =>
+        op.type === "invokeHostFunction" && op.func.switch().name === "hostFunctionTypeInvokeContract" ? [op.func.invokeContract()] : [],
       );
-      if (!called.includes(contract)) throw new HTTPException(400, { message: "transaction did not call this workspace's token" });
+      const onToken = calls.filter((c) => Address.fromScAddress(c.contractAddress()).toString() === contract);
+      if (!onToken.length) throw new HTTPException(400, { message: "transaction did not call this workspace's token" });
+      if (!onToken.some((c) => transferPayee(c) === payee)) throw new HTTPException(400, { message: "that transaction paid someone else" });
       return;
     }
     if (r.status === "FAILED") throw new HTTPException(400, { message: "transaction failed on chain" });
     await new Promise((res) => setTimeout(res, 1500));
   }
   throw new HTTPException(400, { message: "transaction not found on chain" });
+}
+
+/** Who a `confidential_transfer(from, to, data)` call pays; null for any other call. */
+export function transferPayee(call: xdr.InvokeContractArgs): string | null {
+  if (call.functionName().toString() !== "confidential_transfer") return null;
+  const to = call.args()[1];
+  return to?.switch().name === "scvAddress" ? Address.fromScVal(to).toString() : null;
 }
 
 /** The on-chain part of operator setup. Tests swap it out through `setOperatorSetupSteps`. */

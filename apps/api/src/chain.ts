@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { HTTPException } from "hono/http-exception";
 import { CircuitProver, TESTNET, secretSigner, type CircuitName, type ProverFactory, type Signer } from "@ledgerline/core";
 import { ensureLocalDeployment, loadCircuit, type LocalDeployment } from "@ledgerline/core/node";
 
@@ -68,7 +69,7 @@ async function underLease<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const holder = randomUUID();
   const deadline = Date.now() + LEASE_WAIT_MS;
   while (!leases.acquire(key, holder, LEASE_TTL_MS)) {
-    if (Date.now() > deadline) throw new Error("this account is busy with another payment; try again in a minute");
+    if (Date.now() > deadline) throw new HTTPException(503, { message: "this account is busy with another payment; try again in a minute" });
     await new Promise((r) => setTimeout(r, 400));
   }
   try {

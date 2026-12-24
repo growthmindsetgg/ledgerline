@@ -1,0 +1,27 @@
+Payment receipt
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Cobblewren Analytics, Inc.
+500 Ropewalk Avenue, Specimen City
+billing@cobblewren.example
+
+Billed to
+Jordan Vale, Ledgerline Demo Co.
+
+Receipt number   LL-H-08-WREN
+Date paid   December 2, 2026
+Payment method   Card ending in 7719
+
+$81.00 paid on December 2, 2026
+
+Description                 Qty     Unit price     Amount
+Growth workspace            3       $25.00         $75.00
+Dec 2, 2026 – Jan 1, 2027
+
+Subtotal          $75.00
+Sales tax (8%)    $6.00
+Total             $81.00
+Amount paid       $81.00
+
+Your plan renews on January 2, 2027. You can cancel at any time under Settings > Plan.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

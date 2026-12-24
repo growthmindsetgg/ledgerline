@@ -4,8 +4,9 @@
  *   pnpm judge:sealed
  *
  * Ana files a claim with a hidden amount, a manager approves it, and the
- * expense operator pays it. Then every way a hacked operator server could
- * cheat is attempted, and each must be refused by the chain. Exits non-zero if
+ * expense operator pays it. Then the owner approves a pay run and it is paid.
+ * Along the way every way a hacked operator server could cheat is attempted,
+ * and each must be refused by the chain. Exits non-zero if
  * a step fails or an attack gets through.
  */
 import { createHash, randomBytes, randomInt } from "node:crypto";
@@ -19,14 +20,17 @@ import {
   SpenderWallet,
   TESTNET,
   allowMember,
+  approvePayroll,
   auditWorkspace,
   buildRegisterWitness,
   buildSpenderTransferWitness,
+  cancelSealed,
   commit,
   createWorkspaceToken,
   deriveKeys,
   encodeRegisterData,
   encodeSpenderTransferData,
+  newClaimId,
   addressToField,
   faucetPay,
   formatAmount,
@@ -34,6 +38,7 @@ import {
   generateAuditorKey,
   parseAmount,
   parseContractErrorCode,
+  payslipId,
   pointFromBytes,
   pointToBytes,
   randomScalar,
@@ -165,11 +170,12 @@ async function main() {
   const amount = parseAmount("42.50");
   const r = randomScalar();
   const sealed = commit(amount, r);
-  const id = createHash("sha256").update(randomBytes(32)).digest(); // stands in for a keyed hash of the receipt
+  const id = Buffer.from(newClaimId(W.ana.address), "hex");
   const honest = await prove(W.ana.address, amount);
+  await mustRefuse("Mallory files under Ana's id first", 4010, () => call("mallory", "request", bytes(id), addr(W.mallory.address), bytes(pointToBytes(sealed))));
   record("Ana files the claim", "amount sealed", (await call("ana", "request", bytes(id), addr(W.ana.address), bytes(pointToBytes(sealed)))).hash);
 
-  const pay = (x: { data: xdr.ScVal; blinding: bigint }) => call("operator", "pay", bytes(id), delta(x.blinding, r), x.data);
+  const pay = (x: { data: xdr.ScVal; blinding: bigint }, claim: Uint8Array = id, blinding = r) => call("operator", "pay", bytes(claim), delta(x.blinding, blinding), x.data);
   await mustRefuse("operator pays before anyone approved", 4006, () => pay(honest));
   await mustRefuse("Ana approves her own claim", 4003, () => call("ana", "approve", addr(W.ana.address), bytes(id), bytes(pointToBytes(sealed))));
 
@@ -178,6 +184,14 @@ async function main() {
   const stored = onChain.map()!.find((e) => e.key().sym().toString() === "commitment")!.val().bytes();
   if (!pointFromBytes(new Uint8Array(stored)).equals(commit(amount, r))) throw new Error("the claim on chain does not open to 42.50");
   record("manager opens it (42.50) and approves", "approved", (await call("manager", "approve", addr(kp.manager.publicKey()), bytes(id), bytes(stored))).hash);
+
+  // The owner removes that manager, then adds them back: the approval they had given is gone for good.
+  const setManager = (on: boolean) => call("owner", "set_approver", addr(kp.manager.publicKey()), xdr.ScVal.scvBool(on));
+  await setManager(false);
+  await mustRefuse("operator pays on the approval of someone removed since", 4006, () => pay(honest));
+  await setManager(true);
+  await mustRefuse("operator pays on it once they are back", 4006, () => pay(honest));
+  record("manager approves again", "approved", (await call("manager", "approve", addr(kp.manager.publicKey()), bytes(id), bytes(stored))).hash);
 
   console.log("\n4. A hacked operator server, holding every key it has, tries to cheat");
   const over = await prove(W.ana.address, amount + 1n);
@@ -197,14 +211,35 @@ async function main() {
   await mustRefuse("pays the same claim twice", 4006, () => pay(again));
   await mustRefuse("files the same receipt again", 4001, () => call("ana", "request", bytes(id), addr(W.ana.address), bytes(pointToBytes(sealed))));
 
-  console.log("\n6. Check the money and the cost");
+  console.log("\n6. The owner approves a pay run: one signature, and only those people are paid those amounts");
+  const salary = parseAmount("100");
+  const rSalary = randomScalar();
+  const slip = (month: string) => ({ claimId: payslipId(W.owner.address, W.ana.address, month, 0), payee: W.ana.address, commitment: Buffer.from(pointToBytes(commit(salary, rSalary))).toString("hex") });
+  const [january, february] = [slip("2027-01"), slip("2027-02")];
+  const [jan, feb] = [january, february].map((s) => Buffer.from(s.claimId, "hex")) as [Buffer, Buffer];
+  await mustRefuse("the operator approves a pay run itself", "auth", () => approvePayroll(client, signer.operator, sealedPay, [january]));
+  await mustRefuse("Ana takes her payslip's id to block the run", 4010, () => call("ana", "request", bytes(jan), addr(W.ana.address), bytes(pointToBytes(sealed))));
+  record("owner approves pay for January and February", "approved", await approvePayroll(client, signer.owner, sealedPay, [january, february]));
+  await mustRefuse("the manager stops someone's pay", 4003, () => call("manager", "reject", addr(kp.manager.publicKey()), bytes(jan)));
+  const raise = await prove(W.ana.address, salary + 1n);
+  await mustRefuse("pays one unit more than the payslip", 4007, () => pay(raise, jan, rSalary));
+  const stolen = await prove(W.mallory.address, salary);
+  await mustRefuse("sends the pay to Mallory", 3506, () => pay(stolen, jan, rSalary));
+  record("operator pays January", "paid, amount hidden", (await pay(await prove(W.ana.address, salary), jan, rSalary)).hash);
+  const twice = await prove(W.ana.address, salary);
+  await mustRefuse("pays January twice", 4006, () => pay(twice, jan, rSalary));
+  await mustRefuse("has the owner approve January again", 4001, () => approvePayroll(client, signer.owner, sealedPay, [january]));
+  record("owner cancels February", "cancelled", await cancelSealed(client, signer.owner, sealedPay, [february.claimId]));
+  await mustRefuse("pays February all the same", 4006, () => pay(twice, feb, rSalary));
+
+  console.log("\n7. Check the money and the cost");
   const ana = await W.ana.balances();
   const mallory = await W.mallory.balances();
   const left = (await operator.allowance(W.owner.address))!;
   const audited = (await auditWorkspace(d, ws.token, auditor.secret, ws.fromLedger, net)).filter((e) => e.type === "spender_transfer");
-  const ok = ana.receiving === amount && mallory.receiving + mallory.spendable === 0n && left.v === parseAmount("457.50") && audited.length === 1 && audited[0]!.amount === amount && audited[0]!.to === W.ana.address;
+  const ok = ana.receiving === amount + salary && mallory.receiving + mallory.spendable === 0n && left.v === parseAmount("357.50") && audited.map((e) => e.amount).sort().join() === [amount, salary].sort().join() && audited.every((e) => e.to === W.ana.address);
   if (!ok) throw new Error(`money check failed: ana ${ana.receiving}, mallory ${mallory.receiving}, allowance ${left.v}, audited ${audited.length}`);
-  record("money check", `Ana got ${formatAmount(ana.receiving)}, Mallory 0, allowance left ${formatAmount(left.v)}, auditor reads ${formatAmount(audited[0]!.amount)}`);
+  record("money check", `Ana got ${formatAmount(ana.receiving)}, Mallory 0, allowance left ${formatAmount(left.v)}, auditor reads ${audited.map((e) => formatAmount(e.amount)).join(" and ")}`);
 
   const tx = (await server.getTransaction(paid.hash)) as rpc.Api.GetSuccessfulTransactionResponse;
   const res = tx.envelopeXdr.v1().tx().ext().sorobanData().resources();
@@ -216,6 +251,7 @@ async function main() {
   const out = { ranAt: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), sealedPay, token: ws.token, wasmSha256: createHash("sha256").update(wasm).digest("hex"), cost, steps };
   writeFileSync(join(LOCAL_DIR, "sealed-pay-run.json"), JSON.stringify(out, null, 2) + "\n");
   console.log(`\nAll steps passed and every attack was refused, in ${out.seconds}s.`);
+  process.exit(0); // the provers can keep Node open
 }
 
 main().catch((e) => {

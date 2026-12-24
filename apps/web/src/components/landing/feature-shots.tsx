@@ -53,8 +53,8 @@ export function ExpenseShot() {
       <Row label={<span className="font-medium text-ink">Blue Bottle Coffee · meals</span>} />
       <Row label="Within the per-claim and monthly limits" value={<Check>pass</Check>} />
       <Row label="Receipt file attached, not a duplicate" value={<Check>pass</Check>} />
-      <Row label="Confidence at least 0.8, no field edited" value={<Check>pass</Check>} />
-      <Row label="Auto-approved, paid from the expense operator's allowance" value={<Pill tone="ok">paid</Pill>} />
+      <Row label="Receipt read, and it matches the claim" value={<Check>pass</Check>} />
+      <Row label="Approved and paid automatically" value={<Pill tone="ok">paid</Pill>} />
     </Shot>
   );
 }

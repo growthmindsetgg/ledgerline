@@ -18,56 +18,57 @@ import {
   parseAmount,
   type Deployments,
 } from "@ledgerline/core";
-import { ApiError } from "./api";
+import { ApiError, eventArchive } from "./api";
 import { createIdentity, identitySigner, listIdentities, loadToken, saveAuditorSecret, saveToken, signMessage, type DemoIdentity } from "./identity";
 import { browserProvers } from "./prover";
 import type { WorkspaceInfo } from "./session";
+import { companySponsor } from "./sponsor";
 
 export const QUICK_STEPS = [
   {
     id: "people",
     label: "Create three demo people",
-    what: "Olivia (owner), Ana (employee) and Avery (auditor): fresh Stellar testnet keys kept in this browser, each signed in to Ledgerline. Olivia and Ana get free test XLM for fees.",
+    what: "Olivia is the owner, Ana the employee and Avery the auditor.",
   },
   {
     id: "company",
     label: "Create the test company",
-    what: "Olivia registers the company's auditor key and deploys the company's own private dollar token and allowlist on Stellar testnet.",
+    what: "Sets up the company and its own private test dollars.",
   },
   {
     id: "owner-wallet",
     label: "Set up Olivia's private account",
-    what: "Her wallet can now hold test dollars, she is on the company allowlist, and her private account is registered with a proof made in this tab.",
+    what: "From here on, her balance is hidden from everyone but her and the auditor.",
   },
   {
     id: "treasury",
     label: "Add 1,000 test dollars to the treasury",
-    what: "The faucet sends 1,000 tUSDC to Olivia, then she moves them into her private balance. This one amount is public on chain.",
+    what: "Money going in is public. What the company pays out is private.",
   },
   {
     id: "invite",
     label: "Invite Ana and approve her wallet",
-    what: "Ana accepts an invite, Olivia approves Ana's exact wallet address so nobody else can be paid in her name, and adds her to payroll at 250 a month.",
+    what: "Olivia approves Ana's exact wallet, so nobody else can be paid in her name.",
   },
   {
     id: "ana-wallet",
     label: "Set up Ana's private account",
-    what: "The same setup for Ana: test dollars allowed, on the allowlist, registered with a proof made in this tab.",
+    what: "The same private setup, for Ana.",
   },
   {
     id: "pay",
     label: "Pay Ana privately",
-    what: "A payroll run with one payslip of 250, signed by Olivia with a proof made in this tab. The chain shows that Olivia paid Ana, not how much.",
+    what: "250 test dollars. Anyone can see that Ana was paid, but not how much.",
   },
   {
     id: "allowance",
     label: "Let approved expenses pay themselves",
-    what: "Olivia sets aside 100 test dollars for the expense operator for 30 days, so approved claims are paid without her signing each one. The token contract enforces the cap and the end date.",
+    what: "Olivia sets aside 100 test dollars, so approved claims are paid without her.",
   },
   {
     id: "auditor",
     label: "Add Avery as the auditor",
-    what: "Avery joins with the company's auditor key, so she can decrypt every amount and match it to the books.",
+    what: "Avery gets the key that can read every amount.",
   },
 ] as const;
 
@@ -154,8 +155,8 @@ async function signIn(id: DemoIdentity): Promise<string> {
     if (!res.ok) throw new ApiError(data?.error ?? `${res.status} ${res.statusText}`, res.status);
     return data as T;
   };
-  const ch = await post<{ message: string }>("/api/auth/challenge", { address: id.publicKey });
-  const r = await post<{ token: string }>("/api/auth/verify", { address: id.publicKey, signature: await signMessage(id, ch.message), displayName: id.name });
+  const ch = await post<{ message: string; nonce: string }>("/api/auth/challenge", { address: id.publicKey });
+  const r = await post<{ token: string }>("/api/auth/verify", { address: id.publicKey, signature: await signMessage(id, ch.message), displayName: id.name, nonce: ch.nonce });
   saveToken(id.publicKey, r.token);
   return r.token;
 }
@@ -170,14 +171,16 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
 /** The person's confidential wallet, built exactly as session.tsx builds it, so the app later reads the same local state. */
-function walletOf(id: DemoIdentity, ws: WorkspaceInfo): ConfidentialWallet {
+function walletOf(id: DemoIdentity, ws: WorkspaceInfo, covered = false): ConfidentialWallet {
   return new ConfidentialWallet({
     workspace: ws.contracts,
     deployments: ws.deployments,
     provers: browserProvers,
     fromLedger: ws.fromLedger,
+    archive: eventArchive,
     store: new LocalStorageStore(`ledgerline:state:${ws.contracts.token}:`),
     secret: id.secret,
+    sponsor: covered ? companySponsor(ws.id, (path, body) => as(id, path, body)) : undefined,
   });
 }
 
@@ -209,7 +212,7 @@ export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ own
   if (!globalThis.crossOriginIsolated)
     throw new QuickDemoError("people", new Error("This tab can't make proofs because it isn't cross-origin isolated. Reload the page; if that doesn't help, use a recent Chrome, Edge, Firefox or Safari."));
 
-  // 1. People: three demo identities in this browser, signed in; the two who hold funds get test XLM.
+  // 1. People: three demo identities in this browser, signed in. Only the owner needs XLM: the company pays Ana's fees.
   await step("people", async () => {
     st.ownerPk ??= createIdentity("Olivia (demo owner)").publicKey;
     st.employeePk ??= createIdentity("Ana (demo employee)").publicKey;
@@ -221,7 +224,7 @@ export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ own
       save();
     }
     if (!st.funded) {
-      await Promise.all([friendbotFund(st.ownerPk, TESTNET), friendbotFund(st.employeePk, TESTNET)]);
+      await friendbotFund(st.ownerPk, TESTNET);
       st.funded = true;
     }
   });
@@ -268,7 +271,7 @@ export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ own
   const wsId = st.wsId!;
   const ws = await as<WorkspaceInfo>(owner, `/api/workspaces/${wsId}`);
   const ownerWallet = walletOf(owner, ws);
-  const anaWallet = walletOf(ana, ws);
+  const anaWallet = walletOf(ana, ws, true);
 
   /** As on Set up your wallet (WalletSetup): trustline, allowlist (the server's agent), registration proof here, confirm. */
   const setUp = async (who: DemoIdentity, w: ConfidentialWallet, tx: (label: string, hash: string | null | undefined) => void) => {
@@ -343,19 +346,23 @@ export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ own
     }
     const base = `/api/workspaces/${wsId}/payroll/runs/${st.run.runId}/items/${st.run.itemId}`;
     if (!st.payTx) {
-      try {
-        await as(owner, `${base}/start`, undefined, "POST");
-      } catch (e) {
-        if (!(e instanceof ApiError && e.status === 409)) throw e;
-        const run = await as<{ items: { id: string; status: string }[] }>(owner, `/api/workspaces/${wsId}/payroll/runs/${st.run.runId}`);
-        const status = run.items.find((i) => i.id === st.run!.itemId)?.status;
-        if (status === "paid") return "already paid";
-        // 'paying' from an attempt that never sent anything (no hash was kept): set it aside, then claim it again.
-        await as(owner, `${base}/result`, { error: "interrupted before sending; retried" });
-        await as(owner, `${base}/start`, undefined, "POST");
+      // The server looks an earlier attempt up on chain before it lets this one start (sent-payments.ts).
+      for (let again = false; ; again = true) {
+        try {
+          await as(owner, `${base}/start`, undefined, "POST");
+          break;
+        } catch (e) {
+          if (!(e instanceof ApiError && e.status === 409)) throw e;
+          const run = await as<{ items: { id: string; status: string }[] }>(owner, `/api/workspaces/${wsId}/payroll/runs/${st.run.runId}`);
+          const status = run.items.find((i) => i.id === st.run!.itemId)?.status;
+          if (status === "paid") return "already paid";
+          if (status !== "paying" || again) throw e;
+          // Left "paying" by an attempt this page didn't finish: set it aside, then claim it again.
+          await as(owner, `${base}/result`, { error: "interrupted; retried" });
+        }
       }
       try {
-        st.payTx = await ownerWallet.pay(ana.publicKey, parseAmount(SALARY));
+        st.payTx = await ownerWallet.pay(ana.publicKey, parseAmount(SALARY), (sent) => as(owner, `${base}/sent`, sent).then(() => {}));
       } catch (e) {
         // Sent, outcome unknown: keep the hash and let the server check it on chain, as Payroll does. Never pay twice.
         const sent = /\b[0-9a-f]{64}\b/.exec(e instanceof Error ? e.message : String(e))?.[0];
@@ -384,20 +391,20 @@ export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ own
     throw last;
   });
 
-  // 8. The expense allowance, as on Treasury > Operator allowances. The operators are set up in the
+  // 8. The expense allowance, as on Treasury > Automatic payments. The operators are set up in the
   // background after Create company, so wait for them; a finished earlier run without this step gets it on resume.
   await step("allowance", async (tx) => {
     let info = ws;
     for (let i = 0; i < 30 && info.operatorsStatus !== "ready"; i++) {
       if (info.operatorsStatus.startsWith("failed"))
-        throw new Error("The company's operators couldn't be set up, so the expense allowance can't be granted. Open the company's Overview to try the operator setup again.");
+        throw new Error("Automatic payments couldn't be set up. Open the company's Overview to try again.");
       await sleep(3000);
       info = await as<WorkspaceInfo>(owner, `/api/workspaces/${wsId}`);
     }
-    if (info.operatorsStatus !== "ready") throw new Error("The expense operator is still being set up. Wait a few seconds and choose Retry.");
+    if (info.operatorsStatus !== "ready") throw new Error("Automatic payments are still being set up. Wait a few seconds and choose Retry.");
     if (await ownerWallet.delegation(info.expenseOperator)) return "already granted";
     const latest = await ownerWallet.client.latestLedger();
-    tx("Expense allowance", await ownerWallet.setSpender(info.expenseOperator, parseAmount(EXPENSE_ALLOWANCE), latest + 30 * LEDGERS_PER_DAY));
+    tx("Money set aside", await ownerWallet.setSpender(info.expenseOperator, parseAmount(EXPENSE_ALLOWANCE), latest + 30 * LEDGERS_PER_DAY));
   });
 
   // 9. The auditor: an auditor invite; the key travels as on the invite link (#k=), straight into Avery's storage here.

@@ -612,3 +612,6 @@ fn strict_mode_really_enforces_auth() {
     assert!(t.sip.try_pause(&id).is_err());
     assert!(t.sip.try_execute(&id).is_ok());
 }
+
+#[path = "attack.rs"]
+mod attack;

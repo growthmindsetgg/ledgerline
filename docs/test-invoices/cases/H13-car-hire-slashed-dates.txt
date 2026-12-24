@@ -1,0 +1,22 @@
+Pennywhistle Car Hire
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+1 Aerodrome Loop, Specimen City
+Rental invoice LL-H-13-HIRE
+Hirer: Jordan Vale, Ledgerline Demo Co.
+
+Collected 30/11/2026 09:15     Odometer 20,114
+Returned 02/12/2026 08:50     Odometer 20,297
+Invoice date 02/12/2026
+
+Compact car, 2 days @ 46.00      92.00
+Refuelling                       18.40
+Damage waiver                    14.00
+Online booking discount         -10.00
+Subtotal                        114.40
+Tax 8%                            9.15
+Total                          $123.55
+Charged to card ending 9036    $123.55
+
+The $200.00 security hold taken at pick-up was released when the car came back.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

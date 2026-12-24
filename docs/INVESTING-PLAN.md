@@ -1,6 +1,13 @@
 # Investing plan: stocks, commodities, SIPs, lending and borrowing
 
-**Status: a design. None of this is built.** It says what Ledgerline would build, what it would refuse to build, and why. Researched on 21 December 2026.
+**Status: a design, partly built on testnet with test assets and simulated prices.** It says what Ledgerline would build, what it would refuse to build, and why. Researched on 21 December 2026.
+
+| Part | State on 22 December 2026 |
+| --- | --- |
+| Recurring buys | Built: [SIP-SPEC.md](SIP-SPEC.md) |
+| Buy and sell at the market | Built, through Soroswap testnet: [LEND-SPEC.md](LEND-SPEC.md) |
+| Lending and borrowing | Built with our own contract, because our assets cannot be used in a Blend testnet pool: [LEND-SPEC.md](LEND-SPEC.md#why-not-blend) |
+| Limit orders | Not built |
 
 ## The short version
 
@@ -55,7 +62,7 @@ Existing work to compare or reuse: [Parallax](https://github.com/parallaxtoken/p
 
 - **Lending:** deposit into approved Blend pools only. Before each deposit read the pool's status, its insurance fund, how much is already borrowed and which collateral and price feed it uses. Refuse if any check fails. A [November 2026 list of Blend pools](https://whalehub.io/blog/blend-pools-stellar) shows several frozen or paused, so these checks matter.
 - **Borrowing:** only by the account owner, never automatic. Require a wide safety margin and show the price at which they would be liquidated.
-- **No stocks as collateral.** Stock markets close at night and at weekends while the chain keeps running, so the price can jump past the liquidation point with nobody able to act.
+- **No stocks as collateral.** Stock markets close at night and at weekends while the chain keeps running, so the price can jump past the liquidation point with nobody able to act. *Overridden on testnet by the product owner: a test stock can back a loan, with the strictest limits. The risk is unchanged and testnet does not show it; see [LEND-SPEC.md](LEND-SPEC.md#risks). This advice still holds for real money.*
 - A company's payroll money should not be lent by default.
 
 ## What can really be bought on Stellar today

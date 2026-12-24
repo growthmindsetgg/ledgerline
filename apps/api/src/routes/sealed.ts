@@ -16,12 +16,12 @@ import { opensTo, sealWith } from "@ledgerline/core";
 import { appendAudit } from "../audit.ts";
 import { payeeFor } from "../approvals.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
-import { decAmount, decrypt, encrypt } from "../crypto.ts";
+import { decAmount, decrypt, encrypt, of } from "../crypto.ts";
 import type { DB } from "../db.ts";
 import { createSealedAccount, sealedAccount, sealedChain, sealedClaim, verifySealedAccount } from "../sealed-service.ts";
 import { body, errMsg, membersWithRole, notify } from "../util.ts";
 import { getWorkspace, ownerAddress } from "../workspace-service.ts";
-import { checkLimits, loadExpense } from "./expenses.ts";
+import { checkLimits, loadExpense, refuseForeignSealed } from "./expenses.ts";
 
 export const sealedRoutes = new Hono<AppEnv>();
 
@@ -70,7 +70,7 @@ export function approverOffers(db: DB, wsId: string): ApproverOffer[] {
   const ws = getWorkspace(db, wsId);
   const rows = db
     .prepare(
-      `SELECT u.id AS user_id, u.display_name, u.stellar_address, m.role, m.status, a.address AS approved_address
+      `SELECT u.id AS user_id, COALESCE(m.joined_name, u.display_name) AS display_name, u.stellar_address, m.role, m.status, a.address AS approved_address
        FROM memberships m JOIN users u ON u.id = m.user_id LEFT JOIN member_approvals a ON a.workspace_id = m.workspace_id AND a.user_id = m.user_id
        WHERE m.workspace_id = ? ORDER BY m.created_at`,
     )
@@ -109,9 +109,10 @@ sealedRoutes.post("/workspaces/:ws/expenses/:id/seal", requireUser, requireMembe
   if (e.status !== "flagged") throw new HTTPException(409, { message: `expense is ${e.status}` });
   if (payee !== c.get("user").stellar_address) throw new HTTPException(409, { message: "your wallet changed since you submitted this claim; submit it again" });
   const b = await body(c, z.object({ blinding: z.string().regex(/^[0-9a-f]{64}$/) }));
+  const amount = decAmount(e.amount_enc, of.claim(e));
   let commitment: string;
   try {
-    commitment = sealWith(decAmount(e.amount_enc), b.blinding);
+    commitment = sealWith(amount, b.blinding);
   } catch {
     throw new HTTPException(400, { message: "invalid blinding factor" });
   }
@@ -145,7 +146,10 @@ sealedRoutes.get("/workspaces/:ws/expenses/:id/sealed", requireUser, requireMemb
   const { e, s, account, payee } = sealedExpense(db, c.req.param("ws"), c.req.param("id"));
   if (e.employee_user_id === c.get("user").id) throw new HTTPException(403, { message: "you cannot approve your own expense" });
   if (s.status !== "filed") throw new HTTPException(409, { message: "the employee has not signed this claim yet" });
-  if (e.status === "flagged" && c.req.query("for") === "approve") checkLimits(db, c.req.param("ws"), e);
+  if (e.status === "flagged" && c.req.query("for") === "approve") {
+    refuseForeignSealed(e);
+    checkLimits(db, c.req.param("ws"), e);
+  }
   return c.json({ contract: account.contract, claimId: s.claim_id, payee, blinding: decrypt(s.blinding_enc!) });
 });
 
@@ -155,7 +159,7 @@ export async function requireChainApproval(db: DB, wsId: string, expenseId: stri
   if (!s) return;
   const { account, payee, e } = sealedExpense(db, wsId, expenseId);
   const onChain = await sealedChain().readClaim(getWorkspace(db, wsId), account.contract, s.claim_id);
-  const matches = onChain && onChain.payee === payee && opensTo(onChain.commitment, decAmount(e.amount_enc), decrypt(s.blinding_enc!));
+  const matches = onChain && onChain.payee === payee && opensTo(onChain.commitment, decAmount(e.amount_enc, of.claim(e)), decrypt(s.blinding_enc!));
   if (!matches || onChain.status !== "approved") throw new HTTPException(409, { message: "this claim needs your signature on chain before it can be paid" });
 }
 

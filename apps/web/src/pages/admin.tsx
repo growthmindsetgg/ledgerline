@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { Button, Card, Notice, PageHeader, PanelTitle, Section, rowHover, sentence, tableCls, tableWrap, td, th, useAction } from "../components/ui";
+import { Button, Card, LoadError, Notice, PageHeader, Section, SkeletonRows, fmtDateTime, rowHover, sentence, tableCls, tableWrap, td, th, useAction, useLoad } from "../components/ui";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 import { resetTour } from "../components/welcome-tour";
@@ -56,22 +56,101 @@ export function Admin() {
   return (
     <>
       <PageHeader
-        title="Admin"
-        lede={`Testing tools for the owner of ${workspace.name}. Nothing here changes your payroll, claims or balances.`}
-        help={<>Only the company owner sees this page. The invoice checks run on the server as a dry run; the self-test makes its own throwaway company on testnet.</>}
+        title="Testing tools"
+        lede="Nothing here changes your payroll, claims or balances."
       />
       <InvoiceChecks wsId={workspace.id} />
+      <BackgroundJobs wsId={workspace.id} />
       <SelfTest />
       <Walkthroughs />
     </>
   );
 }
 
+interface Job {
+  name: "payroll" | "archive" | "anchor" | "keepalive" | "sip" | "loans";
+  everySecs: number;
+  lastRunAt: string | null;
+  lastOkAt: string | null;
+  ok: boolean;
+  problems: number;
+  late: boolean;
+}
+const JOB: Record<Job["name"], { title: string; what: string }> = {
+  payroll: { title: "Scheduled payroll", what: "Pays approved runs when they fall due" },
+  archive: { title: "Payment history", what: "Saves wallet history before the network drops it" },
+  anchor: { title: "Audit log", what: "Records each company's log on the blockchain" },
+  keepalive: { title: "Contracts", what: "Keeps the blockchain contracts from expiring" },
+  sip: { title: "Recurring buys", what: "Makes investment buys that are due" },
+  loans: { title: "Unsafe loans", what: "Closes loans that no longer have enough locked" },
+};
+const every = (secs: number) => (secs === 60 ? "every minute" : secs === 3600 ? "every hour" : `every ${secs / 60} minutes`);
+
+function jobState(j: Job): { text: string; cls: string } {
+  if (!j.lastRunAt) return { text: "Not run yet", cls: "text-ink-soft" };
+  if (j.late) return { text: "Late", cls: "text-alert" };
+  if (!j.ok) return { text: "Failed", cls: "text-alert" };
+  if (j.problems) return { text: j.problems === 1 ? "1 problem" : `${j.problems} problems`, cls: "text-warn" };
+  return { text: "OK", cls: "text-ok" };
+}
+
+/** When the server last did its regular work. If one stops, nothing else on screen says so. */
+function BackgroundJobs({ wsId }: { wsId: string }) {
+  const { data, error, reload } = useLoad(() => api<{ jobs: Job[] }>(`/api/workspaces/${wsId}/admin/jobs`), [wsId]);
+  const late = data?.jobs.filter((j) => j.late) ?? [];
+  return (
+    <Section title="Background jobs" help="The work the server does by itself, for every company on it.">
+      {error && !data && <LoadError what="the background jobs" error={error} onRetry={() => void reload()} />}
+      {!data && !error && <SkeletonRows rows={6} label="Loading background jobs" />}
+      {late.length > 0 && (
+        <div className="mb-3">
+          <Notice tone="error">
+            {late.map((j) => JOB[j.name].title).join(", ")} {late.length === 1 ? "hasn't" : "haven't"} run on time. Check the server's logs.
+          </Notice>
+        </div>
+      )}
+      {data && (
+        <div className={`${tableWrap} overflow-x-auto`}>
+          <table className={tableCls}>
+            <thead>
+              <tr>
+                <th className={th}>Job</th>
+                <th className={`${th} hidden sm:table-cell`}>Runs</th>
+                <th className={th}>Last run</th>
+                <th className={`${th} text-right`}>Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.jobs.map((j) => {
+                const state = jobState(j);
+                return (
+                  <tr key={j.name}>
+                    <td className={td}>
+                      <span className="block text-ink">{JOB[j.name].title}</span>
+                      <span className="block text-[13px] text-ink-soft">{JOB[j.name].what}</span>
+                    </td>
+                    <td className={`${td} hidden text-ink-soft sm:table-cell`}>{sentence(every(j.everySecs))}</td>
+                    <td className={`${td} text-ink-soft tabular-nums`}>
+                      {j.lastRunAt ? fmtDateTime(j.lastRunAt) : "None"}
+                      {j.lastRunAt && state.text !== "OK" && j.lastOkAt && <span className="block text-[13px]">Last OK {fmtDateTime(j.lastOkAt)}</span>}
+                    </td>
+                    <td className={`${td} text-right font-medium ${state.cls}`}>{state.text}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Section>
+  );
+}
+
 function InvoiceChecks({ wsId }: { wsId: string }) {
-  const [data, setData] = useState<{ ms: number; cases: CheckCase[] } | null>(null);
+  const [data, setData] = useState<{ cases: CheckCase[] } | null>(null);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("all");
   const [open, setOpen] = useState<string | null>(null);
-  const run = useAction(async () => setData(await api<{ ms: number; cases: CheckCase[] }>(`/api/workspaces/${wsId}/admin/invoice-check`, { method: "POST" })));
+  const run = useAction(async () => setData(await api<{ cases: CheckCase[] }>(`/api/workspaces/${wsId}/admin/invoice-check`, { method: "POST" })));
   const cases = data?.cases ?? [];
   const pass = cases.filter((k) => k.verdict === "PASS").length;
   const shown = cases.filter((k) => (filter === "all" ? true : filter === "gaps" ? k.verdict !== "PASS" : k.group === filter));
@@ -79,21 +158,14 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
   return (
     <Section
       title="Invoice checks"
-      help={
-        <>
-          28 specimen invoices, each marked SPECIMEN, go through the same receipt reader and expense rules as a real claim, with the default company limits. Every case
-          has the outcome a careful finance team would want. A gap means Ledgerline decided differently. This check runs with the AI off: PDFs are read from their own
-          text layer, photos read nothing and the employee types the fields.
-        </>
-      }
+      help="Made-up invoices go through the same checks as a real claim."
       aside={<Button variant={data ? "quiet" : "primary"} onClick={() => void run.run()} busy={run.busy}>{data ? "Run again" : "Run invoice checks"}</Button>}
     >
       {run.error && <div className="mb-3"><Notice tone="error">{run.error}</Notice></div>}
       {!data ? (
         <Card>
           <p className="max-w-2xl text-sm text-ink-soft">
-            Runs valid receipts, fakes, over-budget claims and edge cases (a duplicate, a hidden instruction, a refund, a blurred scan) through your expense checks. It is a
-            dry run: no claim is created and nobody is paid. Takes about a second.
+            See how real, fake and over-budget receipts would be decided if any allowed amount could be approved automatically.
           </p>
         </Card>
       ) : (
@@ -112,7 +184,6 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
                 </>
               )}
             </p>
-            <p className="text-sm text-ink-soft">Took {data.ms < 1000 ? `${data.ms} ms` : `${(data.ms / 1000).toFixed(1)} s`}</p>
           </div>
           <div role="group" aria-label="Show cases" className="mb-3 flex flex-wrap gap-1.5">
             {FILTERS.map((f) => (
@@ -161,10 +232,7 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
                             }}
                           >
                             <ChevronRight className={`mt-0.5 size-4 shrink-0 text-ink-faint transition-transform duration-150 ${isOpen ? "rotate-90" : ""}`} aria-hidden />
-                            <span>
-                              <span className="block font-medium text-ink">{k.title}</span>
-                              <span className="block text-xs text-ink-faint">{k.id}</span>
-                            </span>
+                            <span className="font-medium text-ink">{k.title}</span>
                           </button>
                         </td>
                         <td className={`${td} hidden text-ink-soft md:table-cell`}>{GROUP[k.group]}</td>
@@ -192,6 +260,7 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
                                 {k.misses.length > 0 && (
                                   <Notice tone="error">{k.misses.map(plainMiss).join(". ")}.</Notice>
                                 )}
+                                <p className="text-xs text-ink-faint">Case {k.id}</p>
                               </div>
                               {k.text && (
                                 <pre className="specimen w-fit max-w-full min-w-0 overflow-x-auto rounded-xl border border-rule bg-card p-4 font-mono text-[11px] leading-[18px] text-ink-soft">
@@ -216,10 +285,7 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
 
 function SelfTest() {
   return (
-    <Section
-      title="Testnet self-test"
-      help={<>Makes a throwaway company with fresh keys, so it never touches yours. The faucet and the auditor-key registration are the only server calls. Anyone can run the same test from the public On-chain proof page.</>}
-    >
+    <Section title="Testnet self-test">
       <LiveTest cta="Run self-test" />
     </Section>
   );
@@ -230,11 +296,7 @@ function Walkthroughs() {
   return (
     <Section title="Walkthroughs">
       <Card>
-        <PanelTitle title="Show the guides again" />
-        <p className="mt-1 max-w-2xl text-sm text-ink-soft">
-          The welcome tour explains what each view does and how privacy works. The guided demo walks through a full payroll and expense run, playing owner and employee.
-        </p>
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button
             variant="quiet"
             onClick={() => {
@@ -242,7 +304,7 @@ function Walkthroughs() {
               location.assign("/");
             }}
           >
-            Show welcome tour
+            Show quick tour
           </Button>
           <Button
             variant="quiet"

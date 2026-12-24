@@ -39,7 +39,7 @@
               "function_name": "request",
               "args": [
                 {
-                  "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                  "bytes": "ecb834aa2cf280ff49bec7c0e8c4038307070707070707070707070707070707"
                 },
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
@@ -67,7 +67,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
                 },
                 {
-                  "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                  "bytes": "ecb834aa2cf280ff49bec7c0e8c4038307070707070707070707070707070707"
                 },
                 {
                   "bytes": "0511246c41af6c3be647fb45d1245001d420f6d4e1dcf2bde0040782df76555c05b907042ea3bb5a183cc40cafcd840d9d1f8373c69041804ca7050b9814e784"
@@ -92,7 +92,7 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
                 },
                 {
-                  "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                  "bytes": "ecb834aa2cf280ff49bec7c0e8c4038307070707070707070707070707070707"
                 }
               ]
             }
@@ -236,7 +236,7 @@
               },
               "durability": "persistent",
               "val": {
-                "bool": true
+                "u32": 1
               }
             }
           },
@@ -257,7 +257,7 @@
                     "symbol": "Claim"
                   },
                   {
-                    "bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                    "bytes": "ecb834aa2cf280ff49bec7c0e8c4038307070707070707070707070707070707"
                   }
                 ]
               },
@@ -266,10 +266,24 @@
                 "map": [
                   {
                     "key": {
+                      "symbol": "approved_by"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "commitment"
                     },
                     "val": {
                       "bytes": "0511246c41af6c3be647fb45d1245001d420f6d4e1dcf2bde0040782df76555c05b907042ea3bb5a183cc40cafcd840d9d1f8373c69041804ca7050b9814e784"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "grant"
+                    },
+                    "val": {
+                      "u32": 0
                     }
                   },
                   {
@@ -311,6 +325,18 @@
                     "wasm": "2a328055ea55cfba1e2fb7bd557ac5c7dc07d6bde588834cb02fc953a00ee8c2"
                   },
                   "storage": [
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "Grants"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "u32": 1
+                      }
+                    },
                     {
                       "key": {
                         "vec": [

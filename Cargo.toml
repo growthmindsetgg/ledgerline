@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["contracts/audit-anchor", "contracts/sealed-pay", "contracts/sip", "contracts/sip-mock-feed", "contracts/sip-mock-venue"]
+members = ["contracts/audit-anchor", "contracts/lend", "contracts/sealed-pay", "contracts/sip", "contracts/sip-mock-feed", "contracts/sip-mock-venue"]
 
 [profile.release]
 opt-level = "z"

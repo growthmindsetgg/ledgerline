@@ -3,16 +3,16 @@
  * page can show the list before the test starts without loading the provers.
  */
 export const LAB_STEPS = [
-  { id: "accounts", label: "Create two throwaway test accounts", what: "A company owner and an employee, Ana, each a fresh Stellar testnet key in this tab, funded with free test XLM." },
-  { id: "auditor", label: "Register the company auditor's key", what: "The server records the public half of a new auditor key on chain. The secret half stays in this tab." },
-  { id: "company", label: "Deploy the test company's private dollar", what: "The owner signs a deployment of the company's own confidential tUSDC token and its allowlist." },
-  { id: "owner-setup", label: "Set up the owner's private account", what: "A tUSDC trustline, a place on the allowlist, and a registration proof made in this tab." },
-  { id: "ana-setup", label: "Set up Ana's private account", what: "The same three steps for Ana: trustline, allowlist, registration proof." },
-  { id: "faucet", label: "Get 1,000 test dollars", what: "The test-dollar faucet sends 1,000 tUSDC to the owner's public balance." },
-  { id: "deposit", label: "Move them into the owner's private balance", what: "The amount moved in is public; from here on, balances are encrypted." },
-  { id: "pay", label: "Pay Ana 120 privately", what: "A transfer proof made in this tab. The chain records that the owner paid Ana, not how much." },
-  { id: "withdraw", label: "Ana cashes out 20", what: "Ana folds the payment into her balance, then withdraws 20 with a proof made in this tab." },
-  { id: "audit", label: "Read it back as the auditor", what: "The auditor key decrypts every amount from the chain's own records." },
+  { id: "accounts", label: "Create two throwaway test accounts", what: "A company owner and an employee, Ana. Both exist only in this tab." },
+  { id: "auditor", label: "Register the company auditor's key", what: "The public half goes on the network. The secret half stays in this tab." },
+  { id: "company", label: "Deploy the test company's private dollar", what: "The company gets its own private test dollars." },
+  { id: "owner-setup", label: "Set up the owner's private account", what: "Lets the owner hold test dollars in a balance others can't read." },
+  { id: "ana-setup", label: "Set up Ana's private account", what: "The same setup for Ana." },
+  { id: "faucet", label: "Get 1,000 test dollars", what: "They arrive in the owner's public balance." },
+  { id: "deposit", label: "Move them into the owner's private balance", what: "The amount moved in is public. After this, balances are hidden." },
+  { id: "pay", label: "Pay Ana 120 privately", what: "Anyone can see that the owner paid Ana, not how much." },
+  { id: "withdraw", label: "Ana cashes out 20", what: "The amount she cashes out is public." },
+  { id: "audit", label: "Read it back as the auditor", what: "The auditor's key opens every amount." },
 ] as const;
 
 export type LabStepId = (typeof LAB_STEPS)[number]["id"];

@@ -1,0 +1,16 @@
+Hoshikawa Ramen Kitchen
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+3 Hoshi Lane, Specimen City
+RECEIPT
+Invoice ID: LL-X-C03-JPY
+Date: 2026-12-12
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Shoyu ramen                                           ¥1,180
+Gyoza                                                   ¥520
+
+Total                                                 ¥1,700
+
+[Code 128 barcode: LL-X-C03-JPY]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

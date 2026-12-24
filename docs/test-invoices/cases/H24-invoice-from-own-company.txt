@@ -1,0 +1,16 @@
+INVOICE
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Ledgerline Demo Co.
+1 Ledger Plaza, Specimen City
+
+Invoice no. LL-H-24-OFFSITE
+Invoice date: 14 December 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Offsite facilitation, half day     $100.00
+Printed handouts                    $20.00
+Total                              $120.00
+
+Paid in full, 14 December 2026.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -176,10 +176,40 @@ export async function detectWallets(): Promise<Record<string, boolean>> {
   return out;
 }
 
+const messageOf = (e: unknown) =>
+  typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e);
+
+/**
+ * The kit asks the extension whether it is there before every request ("X is not connected" /
+ * "X is not installed"), and freighter-api gives up on that question after 2 s. An extension
+ * whose background worker is asleep, or that was just updated, can miss it although it was
+ * detected a moment earlier. The check throws before anything is sent to the wallet, so a retry
+ * can never ask the person twice.
+ */
+const NOT_REACHED = /is not (connected|installed)/i;
+const WAKE_ATTEMPTS = 3;
+
+async function withWallet<T>(m: KitModule, request: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await request();
+    } catch (e) {
+      if (attempt >= WAKE_ATTEMPTS || !NOT_REACHED.test(messageOf(e))) throw e;
+      await m.isAvailable().catch(() => false); // a second knock usually wakes the extension
+      await new Promise((r) => setTimeout(r, 400 * attempt));
+    }
+  }
+}
+
 /** Kit modules reject with objects like { code, message }; turn them into readable errors. */
 function walletError(e: unknown, walletName: string): Error {
-  const msg = typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e);
+  const msg = messageOf(e);
   if (/reject|denied|declin|cancel/i.test(msg)) return new Error(`You declined the request in ${walletName}.`);
+  // The kit's words when the wallet's window was closed, or never unlocked, before an address was shared.
+  if (/request access first/i.test(msg))
+    return new Error(`${walletName} didn't share your address. Choose Connect again, then unlock the wallet and approve the request in its window.`);
+  if (NOT_REACHED.test(msg))
+    return new Error(`${walletName} isn't answering. Open the extension and unlock it, check it has an account set to Testnet, then reload this page and try again.`);
   return new Error(`${walletName}: ${msg}`);
 }
 
@@ -188,7 +218,7 @@ const nameOf = (id: string) => walletOptions().find((w) => w.id === id)?.name ??
 export async function connectWallet(id: string): Promise<string> {
   const m = await moduleFor(id);
   try {
-    const { address } = await m.getAddress();
+    const { address } = await withWallet(m, () => m.getAddress());
     if (!address || !/^G[A-Z2-7]{55}$/.test(address)) throw new Error("the wallet returned no Stellar address");
     await checkTestnet(m, nameOf(id));
     return address;
@@ -222,7 +252,7 @@ export async function walletSignMessage(id: string, address: string, message: st
   const m = await moduleFor(id);
   let encoded: string;
   try {
-    encoded = (await m.signMessage(message, { address, networkPassphrase: Networks.TESTNET })).signedMessage;
+    encoded = (await withWallet(m, () => m.signMessage(message, { address, networkPassphrase: Networks.TESTNET }))).signedMessage;
   } catch (e) {
     throw walletError(e, nameOf(id));
   }
@@ -239,11 +269,15 @@ export function walletSigner(id: string, address: string): Signer {
     publicKey: address,
     async sign(txXdr: string) {
       const m = await moduleFor(id);
+      let signed: string | undefined;
       try {
-        return (await m.signTransaction(txXdr, { address, networkPassphrase: Networks.TESTNET })).signedTxXdr;
+        signed = (await withWallet(m, () => m.signTransaction(txXdr, { address, networkPassphrase: Networks.TESTNET }))).signedTxXdr;
       } catch (e) {
         throw walletError(e, nameOf(id));
       }
+      // Freighter answers with neither a signature nor an error when its window goes away before anyone approved.
+      if (!signed) throw new Error(`${nameOf(id)} closed without signing, so nothing was sent. Try again, then unlock the wallet and approve the request in its window.`);
+      return signed;
     },
   };
 }

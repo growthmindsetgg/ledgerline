@@ -17,20 +17,32 @@ An employee who unwraps a whole salary in one go reveals it. The wallet page say
 ## Keys
 
 - **Demo accounts** keep their Stellar key in the browser's `localStorage`. This is acceptable for a testnet demo where several people share one browser.
-- **Wallet accounts** keep no key in the browser: only the address and wallet id are stored. The confidential keys are derived from a SEP-53 signature over a fixed message, held in memory for the tab, never stored or sent. Before registration the wallet must give the same signature twice (a wallet that signs non-deterministically would bind keys it can never rebuild); after it, the derived key must equal the one registered on chain.
+- **Wallet accounts** keep no key in the browser: only the address and wallet id are stored. The confidential keys are derived from a SEP-53 signature over a fixed message, never sent, and kept for the open tab only: in memory, and encrypted in `sessionStorage` so a page refresh does not ask the wallet to sign again. The AES-GCM key that encrypts them is non-extractable and lives in IndexedDB; entries expire after 12 hours and are dropped on sign-out (`apps/web/src/lib/key-vault.ts`). These keys read amounts and build proofs; every transaction still needs the wallet's own signature. Script running in the page could use them while the tab is unlocked. Before registration the wallet must give the same signature twice (a wallet that signs non-deterministically would bind keys it can never rebuild); after it, the derived key must equal the one registered on chain.
 - **Confidential keys** are derived in the browser from the Stellar key through a SEP-53 signature. They are never sent anywhere.
 - **The auditor key** is generated in the owner's browser. It is delivered only in the invite link's fragment (`#k=…`), which browsers do not send to servers. The join page removes it from the address bar after saving it.
 - **Server keys:** the agent and two operators per workspace, encrypted at rest with `LEDGERLINE_DATA_KEY` (or a generated `.secrets/data-key`).
   - The agent can add and remove allowlist members and write audit anchors. It cannot move funds.
   - The operators can spend only what the owner grants with `set_spender`, until expiry. Revoking ends that at once. The contract refuses replays (3506), revoked allowances (3504) and expired ones (3505); `pnpm judge` shows the first two on chain.
+  - The fee account pays network fees for managers and employees. It holds only XLM, has no role on any contract, and is separate from the agent, so emptying it can't stop approvals or the audit log.
 - **SIP keys:** the keeper (holds only XLM; can call `execute`, which does nothing unless a plan is due and every check passes) and two feed updaters with separate keys, so one stolen key cannot move both feeds. They come from `LEDGERLINE_SIP_*` environment variables on Vercel, or `.local/sip-<name>-secrets.json` locally (gitignored). The test-asset issuer and the pool funder are kept in the same file and are not used by the server.
 - **No secret is committed.** Shared-contract admin keys, the data key and the local database live in `.secrets/`, `.local/` and `data/`, all gitignored.
 - **The live site** keeps its admin keys, data key and cron secret as sensitive Vercel environment variables (not readable back from the dashboard), with a local copy in `.hosted/` (gitignored). Its database is Turso; amounts and server keys in it are encrypted with that data key, as locally.
 
 ## Enforced limits
 
-- **Expense policy** is deterministic code (`packages/core/src/policy.ts`, 17 tests). Claude's output only fills form fields. Receipt text is treated as untrusted data, and the system prompt tells the model to ignore instructions written on receipts. Even a manipulated extraction cannot approve anything: hard limits reject, low confidence or edited fields need a human, and auto-approval needs every check to pass.
-- **Separation of duties:** nobody can approve their own claim. Managers can invite employees only. Only the owner changes policy, pays from the treasury, grants allowances or offboards.
+- **Covered network fees** (`packages/core/src/sponsor.ts`, checked on the signed transaction, not on what the caller says). It must come from the caller's own approved account, be signed by it alone, expire within 10 minutes and hold one action: a call to the company's token, its sealed claims contract, tUSDC or the app's investing contracts, or sending or accepting one of their assets. Everything else is refused, XLM included. At most 2 XLM a transaction, 20 a day per person and 500 a day per company, counted on what each transaction offers, which is more than it costs. `pnpm judge:sponsor` shows the refusals on testnet.
+- **Expense policy** is deterministic code (`packages/core/src/policy.ts`, 28 tests). Claude's output only fills form fields. Receipt text is treated as untrusted data, and the system prompt tells the model to ignore instructions written on receipts. Even a manipulated extraction cannot approve anything: hard limits reject, a required receipt whose amount couldn't be read needs a human, and auto-approval needs every hard and soft check to pass.
+- **Separation of duties:** nobody can approve their own claim. Managers can invite employees only, and can set pay for employees only: the owner sets a manager's pay. The owner is told when a manager changes someone's pay, starts a pay run or closes one. Only the owner changes policy, pays from the treasury, grants allowances or offboards.
+- **One receipt, one payment:** a claim is compared with earlier ones by the file, by what was typed and by what the server read on the receipt, so another vendor or amount typed over the same receipt sends it to a person. So does a receipt a reviewer already turned down. A "Bill to" name is compared with the name the person had when they joined, not one they changed later.
+- **Receipt files** are kept encrypted (AES-256-GCM, server key), so the server can read them. Only the person who claimed, the company's owner and managers, and its auditor can open one. A file that is never claimed is deleted after a day. Its type is decided from its bytes, and it is served so that it can't run as a page of this site.
+- **Sign-in message.** It names the website people should be on, and the wallet shows it before they sign. The name comes from `APP_URL`, never from the request, so a fake site that passes our message on shows our name, not its own.
+- **Names and addresses.** Employees see their teammates' names, not their wallets. To send someone money, the app asks for that one person's address (20 an hour). When a new person's name looks like someone else's on Team, lookalike letters included, the owner is told on joining and again before approving the wallet.
+- **Automatic approval** covers small claims only: by default under 100 each and 300 a month for one person, in every category together, counted by when the claim was sent. A convincing fake receipt gets no further than that without a person looking. The owner can change both.
+- **Payroll limits:** at most 10,000,000 a person a month, and one regular payslip per person per month (a bonus run is separate). A manager can prepare only this month's regular pay, because their own is in it; extra runs and other months are the owner's. When someone pays from the treasury, the server checks on chain that the payment went to that person.
+- **Browser headers:** a content security policy limits what the site can load and connect to, and other sites can't frame it.
+- **One payday, one run:** each payday is claimed by one scheduler round, must lie in the future when it is saved, and skips anyone no longer on payroll. A payment whose answer was lost is looked up on Stellar before anything is sent again.
+- **Invites** work once, for 14 days, and can be cancelled. Someone who was offboarded can return only on an invite made after that, and the owner approves their wallet again. Offboarding cancels the unused invites that person made, and for a manager every unused employee invite. The audit log records a fingerprint of the code, never the code. Managers see only invites for employees.
+- **A leaked or edited database.** Sign-in tokens are kept only as keyed hashes, so reading them signs nobody in. Each encrypted amount opens only for its own row, person and payee: a salary copied to someone else, or a payslip pointed at another wallet, is refused instead of paid, and payslips are checked against the wallet the owner approved. Someone who can write to the database can still change roles and statuses; what they could move is bounded by the allowances and the company allowlist on chain.
 - **On-chain caps:** operator payments cannot exceed the allowance. A compromised API can at most spend the remaining allowances, and only to accounts on the company allowlist.
 - **Sealed claims (optional).** When the owner turns them on, a claim that needs a person's approval is paid by the SealedPay contract, from its own allowance. The contract pays a claim only after an approver's own signature on chain; once a claim is filed and signed, the server cannot change its amount or payee. The SealedPay contract is ours and is **not audited**; see below.
 
@@ -40,11 +52,13 @@ The employee signs a claim holding a sealed amount (`amount*G + blinding*H`) and
 
 Once a claim is filed and signed, the server cannot change its amount or payee. A hacked server could still try to substitute a different claim, or a different approver address, before anyone signs. The full-address checks are there to catch that: the approver sees the full payee address and their browser refuses a payee that is not the claimant's owner-approved wallet, and the owner sees every approver's full address before signing an approver change. Those checks compare against the team list the same server sends, so they are only as good as the owner's own check of each address when approving a wallet. Before every SealedPay signature the browser also checks on chain that the contract runs the published code (`SEALED_PAY_WASM_SHA256`) for this company's owner and token.
 
-The SealedPay contract is ours and has **not been audited**. It has 8 Rust tests and the 8-attack testnet run (`pnpm judge:sealed`).
+The SealedPay contract is ours and has **not been audited**. It has 23 Rust tests, 6 of them random attacks (thousands of right and wrong calls checked against a separate record of what must be allowed), and a 19-attack testnet run (`pnpm judge:sealed`).
 
 | A hacked API, holding all its keys, tries to | Result |
 | --- | --- |
 | Pay a claim nobody approved, or pay one twice | Refused by the contract (4006) |
+| Pay on the approval of someone the owner has removed since | Refused by the contract (4006), also if that person is made an approver again: another approval is needed |
+| File under an employee's claim id first, so the real claim is blocked | Refused by the contract (4010): the id starts with a hash of the payee's address, and only that payee can sign for it |
 | Change the amount of a filed, approved claim | Refused by the contract (4007) |
 | Send the approved amount to someone else | Refused by the token: the proof is bound to the payee (3506) |
 | Use the contract's allowance without the contract | Refused: the token asks the contract, which never agreed |
@@ -54,18 +68,32 @@ The SealedPay contract is ours and has **not been audited**. It has 8 Rust tests
 
 What it does **not** cover:
 
+- Companies whose SealedPay contract runs an earlier build (`SEALED_PAY_EARLIER_SHA256`). It cannot be upgraded, so the rows on removed approvers and claim ids do not hold for them. After removing an approver there, reject the claims that person approved and that are not paid yet. New companies get the current contract.
 - Claims the policy auto-approves still use the expense operator. A hacked server can spend what is left of that allowance, so keep it small and give SealedPay the larger one.
-- Payroll still uses the payroll operator.
+- Payroll, unless the owner approves each run on chain (below). Money set aside for the payroll operator can be spent by a hacked server on any allowlisted account, whether or not sealed pay is on, so a company that approves its runs should set none aside there.
 - The checks run in the web app. Someone who can replace the web app's own code can change what it checks; a separate wallet still shows each transaction before it is signed.
 - A fake receipt, or an approver who agrees to one.
 - The server knows claim amounts and blinding factors (encrypted at rest).
 - Approver rights live on chain. After a manager leaves or changes role, the owner must choose **Update approvers** on Treasury; offboarding someone who is an approver shows a reminder but signs nothing.
 
-Known limits of the contract (it cannot be upgraded, so these stay until a new version):
+Known limit of the contract (it cannot be upgraded, so this stays until a new version):
 
-- Removing an approver does not cancel approvals they already gave: an approved claim stays payable until an approver rejects it.
 - Approver entries expire after about 30 days without a `set_approver` call for them: the entry's storage rent is extended to ~30 days only when it is written. After that the approver cannot approve until the entry is restored or set again. The app does not renew approvers automatically yet.
-- Claim ids can be squatted. Whoever learns an id before the employee files it (the server that picks it, or someone watching pending transactions) can file a claim under it first, and the real claim then can't be filed, so it stays stuck. The employee's browser refuses to sign over a claim that isn't theirs; the way out is to reject it and submit the expense again.
+
+### Pay runs
+
+With sealed claims and pay on, the owner approves a pay run with one signature over every payee and hidden amount (runs above 50 people take one per 50). The contract then pays each payslip once, to that person, for that amount.
+
+| A hacked server tries to | What stops it |
+|---|---|
+| Pay someone else, another amount, or a payslip twice | The contract refuses |
+| Approve a run itself, or have a manager do it | Only the owner's signature counts |
+| Show the owner one amount and have them sign another | The owner's browser opens every hidden amount |
+| Swap someone's wallet | The owner's browser compares it with the wallet the owner approved. If the server lies about that too, **only the full address on the owner's screen** gives it away |
+| Have the owner approve a month again | The browser works out each payslip's id from the person and the month, and the contract takes an id once |
+| Add someone, change a salary, or call a run extra pay before the owner signs | **Only the owner's own look at the list**: names, full addresses, amounts and total are shown, and extra pay is marked |
+
+An approved payslip stays payable until it is paid or the owner cancels it, which takes their signature. The server won't pay someone who has left since; a hacked one could, so cancel first.
 
 ## Privileged roles in the shared contracts
 
@@ -88,15 +116,23 @@ On the canonical testnet deployment the deployer key has not been burned, becaus
 
 The SIP contract pulls an employee's public tUSDC under a standing allowance they sign (capped, at most about 180 days). It can only buy the asset named in the employee's signed terms, through the router fixed at deploy, and only send it to the same employee; it fails unless the employee received at least `min_out`, worked out from two feeds that must be fresh (10 minutes) and agree within 1%. Nothing may stay in the contract after a run. The employer has no function in it. `pnpm judge:sip` shows each refusal on chain. Remaining risks: if both feed keys are stolen, a buy can happen at whatever price the two feeds agree on (still capped by the plan's maximum price, if the employee set one), losing at most one period's amount per plan each period until the feeds are fixed or the employee pauses; the buys and their amounts are public on Stellar.
 
+## Buying, selling, lending and borrowing
+
+Each action is one transaction signed by the person's own wallet, with no standing approval. The server has no part in it beyond saying which contracts to use, and neither does the employer. A trade's minimum is worked out in the browser from the pool and two feeds; the 3% ceiling on the accepted price change is in our client, not in a contract.
+
+The lending pool (`contracts/lend`) has no admin and cannot be upgraded. It lends against the lower of two feeds, which must be at most 10 minutes old and agree within 1%, and never against a price above five times the asset's starting price. Lending, repaying in full and leaving never need a price. Remaining risks: it is ours and **not audited**; someone holding both feed keys can set prices inside those bounds; if a loan can't be covered, everyone lending shares the loss; and one job of ours closes unhealthy loans, so if it stops they wait for someone else to act. That job pays from the test liquidity account, whose key is on the server: stolen, it could spend that account's test money and assets, but touch nobody else's. Limits and reasoning: [LEND-SPEC.md](LEND-SPEC.md).
+
 ## Known gaps
 
 - **Proofs are not yet zero-knowledge.** OpenZeppelin's confidential token v0.8.0 verifier accepts only the non-zk UltraHonk flavour, so OpenZeppelin does not guarantee that proofs keep balances and amounts private ([package README, "Zero-knowledge setting"](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md)). The v0.8.0 audit (finding CR-03) showed how much this can matter: before a fix, public proofs alone could reveal balances and, after about 700 proofs, an account's viewing secret. We use the fixed circuits, but the fix closes that one leak and does not make proofs zero-knowledge. Nethermind's verifier now supports zero-knowledge proofs; OpenZeppelin's token does not use it yet. Details and sources: [FINDINGS.md](FINDINGS.md#2-the-privacy-gap-to-know-about). Treat amount privacy as unproven and use test assets only.
 
 - The SDK does not check on chain that a registered public key matches the derived keys. This is the SDK's documented gap.
-- The public RPC keeps events for about 7 days. Balance state is cached per browser, and the auditor view covers the retained window.
+- The public RPC keeps events for about 7 days, so the server copies each company's events to its own database every 5 minutes. They hold what is already public on chain, and each browser still checks the balance it rebuilds against the chain. Events the network had already dropped before a company's copy began can't be recovered. A server that withheld events could make a balance or the auditor view incomplete, never wrong without the check failing.
 - The server can read salaries and claim amounts (D5 in ARCHITECTURE.md). Client-side encryption with a workspace key would remove that.
 - Owner-signed payments are checked on chain for success, sender and contract. The recipient and amount are encrypted, so they are verified through the auditor view, not by the server.
-- Sessions are bearer tokens valid for 7 days, stored in `localStorage`.
+- The company's fee account is visible as the payer of its people's transactions, investments included. Their addresses are already public on the company's token, so this links nothing new, but it makes the link easier to see.
+- When the owner closes someone's account, the company stops paying their fees. Public tUSDC still in that wallet then needs a little XLM to move, so they should send it on first. The reserves locked for them (1.5 XLM, plus 0.5 for each investment asset) are not reclaimed.
+- Sessions are bearer tokens valid for 7 days, stored in `localStorage`. Signing out ends the session on the server too.
 - The live site is an open testnet demo: anyone can create a company, and its faucet mints test dollars for anyone. Rate limits, counted in the database and keyed by a keyed hash of the IP or user id: the faucet allows 30 calls an hour per IP; sign-in 60 challenges and 60 verifications per 10 minutes per IP; reading receipts and submitting claims 30 each per 10 minutes per user; workspace creation 10 an hour per user (drafts, which fund an account from Friendbot, also 30 an hour per IP). Other routes have no limit of their own; production should add one at the edge too. Claude receipt reading has a per-company daily token budget (`AI_DAILY_TOKEN_CAP`, default 200,000). Details: [AI-AGENTS.md](AI-AGENTS.md).
 
 ## Reporting

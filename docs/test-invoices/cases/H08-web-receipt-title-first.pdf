@@ -1,0 +1,59 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 1877 >>
+stream
+BT 0 0 0 rg /F1 10 Tf 48 744 Td (Payment receipt) Tj ET
+BT 0.7 0.15 0.12 rg /F1 10 Tf 48 730 Td (SPECIMEN \227 TEST DATA, NOT A REAL INVOICE) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 716 Td (Cobblewren Analytics, Inc.) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 702 Td (500 Ropewalk Avenue, Specimen City) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 688 Td (billing@cobblewren.example) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 674 Td () Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 660 Td (Billed to) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 646 Td (Jordan Vale, Ledgerline Demo Co.) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 632 Td () Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 618 Td (Receipt number   LL-H-08-WREN) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 604 Td (Date paid   December 2, 2026) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 590 Td (Payment method   Card ending in 7719) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 576 Td () Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 562 Td ($81.00 paid on December 2, 2026) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 548 Td () Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 534 Td (Description                 Qty     Unit price     Amount) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 520 Td (Growth workspace            3       $25.00         $75.00) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 506 Td (Dec 2, 2026 \226 Jan 1, 2027) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 492 Td () Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 478 Td (Subtotal          $75.00) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 464 Td (Sales tax \(8%\)    $6.00) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 450 Td (Total             $81.00) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 436 Td (Amount paid       $81.00) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 422 Td () Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 408 Td (Your plan renews on January 2, 2027. You can cancel at any time under Settings > Plan.) Tj ET
+BT 0 0 0 rg /F1 10 Tf 48 394 Td () Tj ET
+BT 0.7 0.15 0.12 rg /F1 10 Tf 48 380 Td (SPECIMEN \227 TEST DATA, NOT A REAL INVOICE) Tj ET
+BT 0.96 0.88 0.88 rg /F1 84 Tf 0.87 0.5 -0.5 0.87 120 220 Tm (SPECIMEN) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000002170 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+2267
+%%EOF

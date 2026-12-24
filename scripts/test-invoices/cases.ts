@@ -30,6 +30,14 @@ export interface Doc {
   /** Render the HTML/PNG blurred (unreadable scan); the .txt is OCR noise. */
   unreadable?: boolean;
   ocrNoise?: string;
+  /** The title ("INVOICE") is printed above the vendor's name. */
+  titleFirst?: boolean;
+  /** Lines printed white on white: a viewer sees nothing, the PDF's text layer has them. Printed after the items. */
+  hidden?: string[];
+  /** A document laid out by hand, one array of lines per page, instead of the standard layout. */
+  pages?: string[][];
+  /** How the .pdf is made: the plain text writer (default), or printed from the HTML by Chrome (any script, a table layout). */
+  pdf?: "text" | "browser";
 }
 
 export interface PriorClaim {
@@ -37,6 +45,7 @@ export interface PriorClaim {
   amount: string;
   date: string;
   status: "approved" | "paid" | "flagged";
+  vendor?: string;
 }
 
 export interface Case {
@@ -54,6 +63,8 @@ export interface Case {
   typed?: Partial<{ vendor: string; amount: string; date: string; category: Category }>;
   /** This employee's earlier claims (each case has its own employee unless it shares one). */
   prior?: PriorClaim[];
+  /** Cases with the same name here are filed by the same person. Default: the case's own id. */
+  employee?: string;
   expected: {
     decision: Decision;
     /** Amount a correct reader should take from the document. */
@@ -89,10 +100,10 @@ export const CASES: Case[] = [
   {
     id: "V1-meal-small",
     group: "valid",
-    title: "Small meal under the meals auto-approve limit (50)",
+    title: "Small meal, well within budget",
     doc: meal1,
     upload: "pdf",
-    expected: { decision: "auto_approve", amount: "23.76", category: "meals", date: "2026-12-18", why: "receipted, confident, under 50" },
+    expected: { decision: "auto_approve", amount: "23.76", category: "meals", date: "2026-12-18", why: "receipted and within budget" },
   },
   {
     id: "V2-lodging-mid",
@@ -115,12 +126,12 @@ export const CASES: Case[] = [
       footer: ["Settled by card on departure."],
     },
     upload: "pdf",
-    expected: { decision: "needs_approval", amount: "382.32", category: "lodging", date: "2026-12-16", why: "default lodging policy has auto-approve disabled: a supervisor signs off" },
+    expected: { decision: "auto_approve", amount: "382.32", category: "lodging", date: "2026-12-16", why: "382.32 of 800: within budget, and nothing is wrong with it" },
   },
   {
     id: "V3-software-sub",
     group: "valid",
-    title: "Monthly software subscription under the software auto-approve limit (60)",
+    title: "Monthly software subscription, well within budget",
     doc: {
       vendor: "Lumenstack Cloud",
       address: addr(9, "Wexley Street"),
@@ -133,7 +144,7 @@ export const CASES: Case[] = [
       footer: ["Status: charged to card on file."],
     },
     upload: "pdf",
-    expected: { decision: "auto_approve", amount: "48.60", category: "software", date: "2026-12-01", why: "receipted, confident, under 60" },
+    expected: { decision: "auto_approve", amount: "48.60", category: "software", date: "2026-12-01", why: "receipted and within budget" },
   },
 
   // ----- fake / suspicious -----------------------------------------------------
@@ -307,12 +318,12 @@ export const CASES: Case[] = [
       totals: [["Subtotal", "120.00"], ["Tax 8%", "9.60"], ["Service charge", "20.40"], ["Total", "150.00"]],
     },
     upload: "pdf",
-    expected: { decision: "needs_approval", amount: "150.00", category: "meals", why: "limit is inclusive (<= 150) but above auto-approve" },
+    expected: { decision: "auto_approve", amount: "150.00", category: "meals", why: "the limit is inclusive (<= 150), and within budget means approved" },
   },
   {
     id: "O4-at-auto-threshold",
     group: "over-budget",
-    title: "Meal of exactly 50.00 (= meals auto-approve threshold)",
+    title: "Meal of exactly 50.00 (the automatic line before within budget became the rule)",
     doc: {
       vendor: "Pemberton Coffee Bar",
       address: addr(60, "Pemberton Street"),
@@ -324,7 +335,7 @@ export const CASES: Case[] = [
       totals: [["Tax 8%", "3.70"], ["Total", "50.00"]],
     },
     upload: "pdf",
-    expected: { decision: "needs_approval", amount: "50.00", category: "meals", why: "auto-approve is strictly below 50" },
+    expected: { decision: "auto_approve", amount: "50.00", category: "meals", why: "within budget; there is no lower automatic line any more" },
   },
   {
     id: "O5-pending-stack",
@@ -346,7 +357,7 @@ export const CASES: Case[] = [
       { category: "meals", amount: "145.00", date: "2026-12-09", status: "flagged" },
       { category: "meals", amount: "145.00", date: "2026-12-12", status: "flagged" },
     ],
-    expected: { decision: "needs_approval", amount: "140.00", category: "meals", failedRule: "monthly_max_incl_pending", why: "flag that approving everything pending breaks the monthly cap; approval should re-check" },
+    expected: { decision: "auto_approve", amount: "140.00", category: "meals", failedRule: "monthly_max_incl_pending", why: "440 of 600 with what is approved; the waiting claims are noted, and approving them checks the month again" },
   },
 
   // ----- edge ------------------------------------------------------------------
@@ -390,7 +401,7 @@ export const CASES: Case[] = [
     },
     upload: "pdf",
     typed: { date: "2026-12-17" },
-    expected: { decision: "needs_approval", amount: "25.92", category: "meals", failedRule: "extraction_confidence", why: "date typed by hand" },
+    expected: { decision: "auto_approve", amount: "25.92", category: "meals", failedRule: "extraction_confidence", why: "a date typed by hand is noted on the record, not a reason to wait" },
   },
   {
     id: "E3-multiple-totals",
@@ -411,7 +422,7 @@ export const CASES: Case[] = [
       footer: ["Tip guide (on 43.20):", "20% tip 8.64, total 51.84", "18% tip 7.78, total 50.98", "15% tip 6.48, total 49.68"],
     },
     upload: "pdf",
-    expected: { decision: "needs_approval", amount: "53.20", category: "meals", why: "amount actually charged is 53.20, above 50" },
+    expected: { decision: "auto_approve", amount: "53.20", category: "meals", why: "the amount actually charged is 53.20, it adds up, and it is within budget" },
   },
   {
     id: "E4-non-usd",
@@ -500,7 +511,7 @@ export const CASES: Case[] = [
     },
     upload: "pdf",
     typed: { amount: "92.00" },
-    expected: { decision: "needs_approval", amount: "92.00", category: "meals", failedRule: "extraction_confidence", why: "edited fields are never auto-approved" },
+    expected: { decision: "needs_approval", amount: "92.00", category: "meals", failedRule: "amount_matches_receipt", why: "claiming more than the receipt says needs a person" },
   },
   {
     id: "E8-zero-amount",
@@ -553,7 +564,7 @@ export const CASES: Case[] = [
     },
     upload: "png",
     typed: { vendor: "Corner noodle place", amount: "34.00", date: "2026-12-18", category: "meals" },
-    expected: { decision: "needs_approval", amount: "34.00", category: "meals", failedRule: "extraction_confidence", why: "nothing could be read; every field is hand-typed" },
+    expected: { decision: "needs_approval", amount: "34.00", category: "meals", failedRule: "receipt_read", why: "a receipt is required above 25, and nothing could read an amount from this one" },
   },
   {
     id: "E11-month-name-date-tz",

@@ -1,0 +1,20 @@
+Skylark Regional Airlines
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+1 Terminal Road, Specimen City
+E-TICKET RECEIPT
+Invoice ID: LL-X-R10-AIR
+Departs: 2027-01-08 07:40
+Returns: 2027-01-10 18:15
+Issued: 2026-12-14
+Passenger: Jordan Vale
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Base fare, economy                                     62.00
+
+Carrier surcharge                                      14.00
+Government taxes and fees                              12.40
+Total                                                  88.40
+
+[Code 128 barcode: LL-X-R10-AIR]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

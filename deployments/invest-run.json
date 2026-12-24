@@ -1,0 +1,242 @@
+{
+  "ranAt": "2026-12-24T14:43:34.973Z",
+  "seconds": 294,
+  "deployment": "hosted",
+  "router": "CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD",
+  "lend": "CCB6FJRWNG7MQYHWZUTCMR2QZTRSDRUAEBWGNTP7IJZH73GXIJFYUBDF",
+  "attackLend": "CDCZPM5URGYHSUWTRLIU7HAJYA5F3ZUYHUWMPWURPGZ6DXGVSXLUDGO6",
+  "note": "Test assets and simulated prices on Stellar testnet. Throwaway accounts.",
+  "accounts": {
+    "ana": "GD7NZNGOBYGISGIKCDDHTTY5XGEEHB4XHMABZJDB42ZIGWOCCU6FZED7",
+    "ravi": "GCBUQLLT7PNUWVR6UMH6IW5B34SYZ7FI6MXISNUASQCFN7Y5SE7RCCNQ"
+  },
+  "passed": true,
+  "steps": [
+    {
+      "step": "Ana buys tGOLDTEST with 1600 tUSDC",
+      "expected": "At least the minimum received",
+      "result": "received 19.8593 (estimate 19.8593, minimum 19.8103, 0.75% below the feeds)",
+      "pass": true,
+      "tx": "e08373acda7c36e09f55fd8e6c51c254174be3cee0e9bf6e3104d3718daccf14",
+      "link": "https://stellar.expert/explorer/testnet/tx/e08373acda7c36e09f55fd8e6c51c254174be3cee0e9bf6e3104d3718daccf14"
+    },
+    {
+      "step": "Ana buys tSTOCKTEST with 1000 tUSDC",
+      "expected": "At least the minimum received",
+      "result": "received 39.783 (estimate 39.783, minimum 39.6314, 0.62% below the feeds)",
+      "pass": true,
+      "tx": "51922b928078a516144cb8512378df553dd8391e305946adb3863904a1922293",
+      "link": "https://stellar.expert/explorer/testnet/tx/51922b928078a516144cb8512378df553dd8391e305946adb3863904a1922293"
+    },
+    {
+      "step": "Ana sells 9.9457 tSTOCKTEST",
+      "expected": "At least the minimum received",
+      "result": "received 248.96 tUSDC (minimum 246.47)",
+      "pass": true,
+      "tx": "34780d81cf232df88a12fdf08887eca8ee198d56bcfd6b48c35cb1b005533a54",
+      "link": "https://stellar.expert/explorer/testnet/tx/34780d81cf232df88a12fdf08887eca8ee198d56bcfd6b48c35cb1b005533a54"
+    },
+    {
+      "step": "Allowances to the router after the swaps",
+      "expected": "None",
+      "result": "0, 0, 0",
+      "pass": true
+    },
+    {
+      "step": "A minimum above what the pool pays",
+      "expected": "Refused (#507)",
+      "result": "refused before sending: The price moved past your minimum. Nothing was sent. (#507)",
+      "pass": true
+    },
+    {
+      "step": "Someone buys first, so the pool pays less than Ana's minimum",
+      "expected": "Refused (#507)",
+      "result": "refused on chain; the contract's reason is #507",
+      "pass": true,
+      "tx": "c7735b5e5c9f936815bf380e4db5b0cd51a64999d0d5692475b40b2122f348ca",
+      "link": "https://stellar.expert/explorer/testnet/tx/c7735b5e5c9f936815bf380e4db5b0cd51a64999d0d5692475b40b2122f348ca"
+    },
+    {
+      "step": "Ana's tUSDC after the refused buy",
+      "expected": "Unchanged",
+      "result": "2,648.96 before, 2,648.96 after",
+      "pass": true
+    },
+    {
+      "step": "Slippage of 3.01%",
+      "expected": "Refused in the app",
+      "result": "The price change you accept must be between 0% and 3%.",
+      "pass": true
+    },
+    {
+      "step": "Ravi supplies 2,000 tUSDC",
+      "expected": "Shown as supplied",
+      "result": "1,999.99 tUSDC supplied; pool pays 1.37% a year",
+      "pass": true,
+      "tx": "2cfb0b771634c1dcb58296da8e6f6e3c239132581f1b4fffcf975b4d614d766d",
+      "link": "https://stellar.expert/explorer/testnet/tx/2cfb0b771634c1dcb58296da8e6f6e3c239132581f1b4fffcf975b4d614d766d"
+    },
+    {
+      "step": "Ravi withdraws 500 tUSDC",
+      "expected": "Paid out",
+      "result": "-1,500.00 net change",
+      "pass": true,
+      "tx": "a261c00f3bd34fd3af29dfe55defc81f1f55936ee06a5972ddcc278508c2aec5",
+      "link": "https://stellar.expert/explorer/testnet/tx/a261c00f3bd34fd3af29dfe55defc81f1f55936ee06a5972ddcc278508c2aec5"
+    },
+    {
+      "step": "Ravi withdraws more than he supplied",
+      "expected": "Refused (#811)",
+      "result": "refused before sending: That is more than you have lent. Nothing was sent. (#811)",
+      "pass": true
+    },
+    {
+      "step": "Ana locks 9.9296 tGOLDTEST and borrows 300 tUSDC",
+      "expected": "One transaction",
+      "result": "borrowed",
+      "pass": true,
+      "tx": "323bf4b54cf5eabd05bbb521d5bd2511d8d46cb8e9e88b4484c7c53f6e6678ac",
+      "link": "https://stellar.expert/explorer/testnet/tx/323bf4b54cf5eabd05bbb521d5bd2511d8d46cb8e9e88b4484c7c53f6e6678ac"
+    },
+    {
+      "step": "Ana locks 29.8372 tSTOCKTEST and borrows 200 tUSDC",
+      "expected": "One transaction",
+      "result": "borrowed",
+      "pass": true,
+      "tx": "7158bf6ee9e5a200174f9474b91cb925cbb8a511d7a5bc1fdd61c047fb6b1979",
+      "link": "https://stellar.expert/explorer/testnet/tx/7158bf6ee9e5a200174f9474b91cb925cbb8a511d7a5bc1fdd61c047fb6b1979"
+    },
+    {
+      "step": "Ana's position across both loans",
+      "expected": "Borrowed is the sum of the loans; the weakest loan sets the health",
+      "result": "held 794.00, collateral 1,540.30, borrowed 500.00, net 1,834.30, health 1.87; gold liquidates below 40.28, stock below 13.40",
+      "pass": true
+    },
+    {
+      "step": "Ana borrows past the stock's 35% limit",
+      "expected": "Refused (#809)",
+      "result": "refused before sending: That is more than you can borrow with this much locked. Nothing was sent. (#809)",
+      "pass": true
+    },
+    {
+      "step": "Ana takes back collateral that backs her loan",
+      "expected": "Refused (#809)",
+      "result": "refused before sending: That is more than you can borrow with this much locked. Nothing was sent. (#809)",
+      "pass": true
+    },
+    {
+      "step": "Ravi liquidates Ana's healthy loan",
+      "expected": "Refused (#815)",
+      "result": "refused before sending: This loan is safe, so its locked asset can't be sold. Nothing was sent. (#815)",
+      "pass": true
+    },
+    {
+      "step": "Ana repays 100 tUSDC of the gold loan",
+      "expected": "The debt falls by 100",
+      "result": "200.00 tUSDC left",
+      "pass": true,
+      "tx": "8765b669ba4c7c72f1b66365b21ec8f481adde7092f282a4c57293d99cc58abb",
+      "link": "https://stellar.expert/explorer/testnet/tx/8765b669ba4c7c72f1b66365b21ec8f481adde7092f282a4c57293d99cc58abb"
+    },
+    {
+      "step": "Ana closes the tGOLDTEST loan and takes her collateral back",
+      "expected": "Nothing owed, all collateral returned, the unused part of the payment returned",
+      "result": "paid 200.0000062 tUSDC of 200.0120061 signed; 9.9296 tGOLDTEST back",
+      "pass": true,
+      "tx": "1e7d2dd490140e910db40ea41d5c35535c75a619881b69fa527a55a5946bce08",
+      "link": "https://stellar.expert/explorer/testnet/tx/1e7d2dd490140e910db40ea41d5c35535c75a619881b69fa527a55a5946bce08"
+    },
+    {
+      "step": "Ana closes the tSTOCKTEST loan and takes her collateral back",
+      "expected": "Nothing owed, all collateral returned, the unused part of the payment returned",
+      "result": "paid 200.0000046 tUSDC of 200.0120046 signed; 29.8372 tSTOCKTEST back",
+      "pass": true,
+      "tx": "d94452436f1efb38e2706373319250fad71bd2284bae23b2922a58dd18c78989",
+      "link": "https://stellar.expert/explorer/testnet/tx/d94452436f1efb38e2706373319250fad71bd2284bae23b2922a58dd18c78989"
+    },
+    {
+      "step": "Ravi withdraws everything",
+      "expected": "His 1,500 tUSDC and any interest",
+      "result": "0.0000275 tUSDC more than he put in",
+      "pass": true,
+      "tx": "339765740c0f1193c50d2743a1783b6e718d0b969f7510f1a3e8f2105485cd50",
+      "link": "https://stellar.expert/explorer/testnet/tx/339765740c0f1193c50d2743a1783b6e718d0b969f7510f1a3e8f2105485cd50"
+    },
+    {
+      "step": "Ana locks 5 tGOLDTEST and borrows 200 tUSDC",
+      "expected": "Borrowed",
+      "result": "health 1.50",
+      "pass": true,
+      "tx": "bba65a8a7228e3cb20a9007aecd44ce002f844744b2932595bb59594ee64d187",
+      "link": "https://stellar.expert/explorer/testnet/tx/bba65a8a7228e3cb20a9007aecd44ce002f844744b2932595bb59594ee64d187"
+    },
+    {
+      "step": "Feed A moves 100 times up, then Ana borrows more",
+      "expected": "Refused (#806)",
+      "result": "refused on chain; the contract's reason is #806",
+      "pass": true,
+      "tx": "e1e2650cb58cee2ad79d4d6202c6c8819781cca6b050a91bb04a51ac814cedd3",
+      "link": "https://stellar.expert/explorer/testnet/tx/e1e2650cb58cee2ad79d4d6202c6c8819781cca6b050a91bb04a51ac814cedd3"
+    },
+    {
+      "step": "Feed B moves 100 times down, then Ana borrows more",
+      "expected": "Refused (#806)",
+      "result": "refused on chain; the contract's reason is #806",
+      "pass": true,
+      "tx": "72472ce207e13bddfa32e9307fe5821cc820243ea25ed02b3b2f07e3a437015d",
+      "link": "https://stellar.expert/explorer/testnet/tx/72472ce207e13bddfa32e9307fe5821cc820243ea25ed02b3b2f07e3a437015d"
+    },
+    {
+      "step": "Feed B stopped 11 minutes ago, then Ana borrows more",
+      "expected": "Refused (#805)",
+      "result": "refused on chain; the contract's reason is #805",
+      "pass": true,
+      "tx": "f5b52f84b280c6a90d25a3609d38a11cecd3d14d809d48994d69dab7adc56afc",
+      "link": "https://stellar.expert/explorer/testnet/tx/f5b52f84b280c6a90d25a3609d38a11cecd3d14d809d48994d69dab7adc56afc"
+    },
+    {
+      "step": "Both feeds move 100 times up, then Ana borrows more",
+      "expected": "Refused (#808)",
+      "result": "refused on chain; the contract's reason is #808",
+      "pass": true,
+      "tx": "5d6ce555a864ca1d40b2d6ac48917c3647064dbc2cfaf3336de1407b333098bf",
+      "link": "https://stellar.expert/explorer/testnet/tx/5d6ce555a864ca1d40b2d6ac48917c3647064dbc2cfaf3336de1407b333098bf"
+    },
+    {
+      "step": "Ravi liquidates Ana while the loan is healthy",
+      "expected": "Refused (#815)",
+      "result": "refused before sending: This loan is safe, so its locked asset can't be sold. Nothing was sent. (#815)",
+      "pass": true
+    },
+    {
+      "step": "Gold falls 35%: Ravi repays part of the unhealthy loan",
+      "expected": "Liquidated",
+      "result": "paid 100.00 tUSDC for 2.0192 tGOLDTEST; Ana owes 100.00 with 2.9807 left, health 1.16",
+      "pass": true,
+      "tx": "68ccb7562f9aa6c7b242877dc8dc2f43a79efb31900a891b7aca01aa238c6ba3",
+      "link": "https://stellar.expert/explorer/testnet/tx/68ccb7562f9aa6c7b242877dc8dc2f43a79efb31900a891b7aca01aa238c6ba3"
+    },
+    {
+      "step": "Gold falls 100 times: the rest is seized and the shortfall written off",
+      "expected": "Liquidated",
+      "result": "paid 2.27 tUSDC for 2.9807 tGOLDTEST; Ana owes 0.00 with 0 left, health 0.00",
+      "pass": true,
+      "tx": "36dc7e049992bd6688d8fff03358109a9675ed00176dfaf8de4d0eba342c00fe",
+      "link": "https://stellar.expert/explorer/testnet/tx/36dc7e049992bd6688d8fff03358109a9675ed00176dfaf8de4d0eba342c00fe"
+    },
+    {
+      "step": "The supplier bears the shortfall",
+      "expected": "Ravi's supply falls at once",
+      "result": "1,000.00 before, 902.27 after",
+      "pass": true
+    },
+    {
+      "step": "Ravi leaves with what remains",
+      "expected": "The pool can pay it",
+      "result": "pool keeps 0 tUSDC and is owed 0",
+      "pass": true,
+      "tx": "105c6bbf18050aef109f5bdefd1af6fe8e3f364b8e287c985df0da75e9f2fe08",
+      "link": "https://stellar.expert/explorer/testnet/tx/105c6bbf18050aef109f5bdefd1af6fe8e3f364b8e287c985df0da75e9f2fe08"
+    }
+  ]
+}

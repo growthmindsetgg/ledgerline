@@ -9,20 +9,22 @@
  *   3. POST /workspaces: the server checks those facts on chain, then records
  *      the workspace and registers the operator accounts in the background.
  */
+import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { Keypair } from "@stellar/stellar-sdk";
 import { z } from "zod";
-import { TESTNET, allowMember, friendbotFund, removeMember } from "@ledgerline/core";
+import { TESTNET, allowMember, defaultAutoApprove, friendbotFund, parseAmount, removeMember } from "@ledgerline/core";
 import { appendAudit } from "../audit.ts";
-import { allowlistGate, recordApproval, walletApproved } from "../approvals.ts";
+import { allowlistGate, checkApprovedWallet, recordApproval, walletApproved } from "../approvals.ts";
 import { actorOf, issueChallenge, requireMember, requireUser, verifyChallenge, type AppEnv, type Role } from "../auth.ts";
 import { chainContext, withLock } from "../chain.ts";
-import { decrypt, encrypt } from "../crypto.ts";
+import { decrypt, encAmount, encrypt, of, sessionKey } from "../crypto.ts";
 import { now, tx } from "../db.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
-import { sealedAccount } from "../sealed-service.ts";
-import { background, body, membersWithRole, newId, notify } from "../util.ts";
+import { ensureSponsor } from "../sponsor.ts";
+import { payrollAccount, sealedAccount } from "../sealed-service.ts";
+import { background, body, membersWithRole, nameKey, newId, notify } from "../util.ts";
 import {
   agentSigner,
   claimOperatorRetry,
@@ -48,8 +50,14 @@ workspaceRoutes.post("/auth/challenge", rateLimit(LIMITS.challenge, "ip"), async
 });
 
 workspaceRoutes.post("/auth/verify", rateLimit(LIMITS.verify, "ip"), async (c) => {
-  const b = await body(c, z.object({ address, signature: z.string().min(80), displayName: z.string().max(60).optional() }));
-  return c.json(verifyChallenge(c.get("db"), b.address, b.signature, b.displayName));
+  const b = await body(c, z.object({ address, signature: z.string().min(80), displayName: z.string().max(60).optional(), nonce: z.string().max(64).optional() }));
+  return c.json(verifyChallenge(c.get("db"), b.address, b.signature, b.displayName, b.nonce));
+});
+
+/** Ends this session everywhere the token was copied to. */
+workspaceRoutes.post("/auth/sign-out", requireUser, (c) => {
+  c.get("db").prepare("DELETE FROM user_sessions WHERE token_hash = ?").run(sessionKey(c.req.header("authorization")!.replace(/^Bearer /, "")));
+  return c.json({ ok: true });
 });
 
 workspaceRoutes.get("/me", requireUser, (c) => {
@@ -124,7 +132,7 @@ workspaceRoutes.post("/workspaces", requireUser, rateLimit(LIMITS.createUser, "u
       draft.agent_secret_enc, // the agent key also writes audit anchors
       now(),
     );
-    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").run(id, user.id, now());
+    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, joined_name, created_at) VALUES (?, ?, 'owner', ?, ?)").run(id, user.id, user.display_name, now());
     db.prepare("DELETE FROM workspace_drafts WHERE id = ?").run(b.draftId);
     seedDefaultPolicies(db, id);
     appendAudit(db, id, `${user.display_name} <${user.stellar_address}>`, "workspace.created", id, {
@@ -135,6 +143,7 @@ workspaceRoutes.post("/workspaces", requireUser, rateLimit(LIMITS.createUser, "u
     });
   });
   background(setupOperators(db, id));
+  background(ensureSponsor(db, id)); // ready before the first person joins; if this fails, the first to need it makes it
   return c.json({ id });
 });
 
@@ -157,21 +166,24 @@ workspaceRoutes.post("/workspaces/:ws/operators/retry", requireUser, requireMemb
 });
 
 function seedDefaultPolicies(db: import("../db.ts").DB, wsId: string) {
-  // Conservative defaults the owner can edit: [category, per-claim max, monthly max, receipt over, auto-approve under] in tUSDC.
-  const defaults: [string, string, string, string, string][] = [
-    ["meals", "150", "600", "25", "50"],
-    ["travel", "1500", "4000", "25", "100"],
-    ["lodging", "800", "3000", "0", "0"],
-    ["software", "500", "1500", "0", "60"],
-    ["office", "300", "800", "25", "40"],
-    ["equipment", "2000", "3000", "0", "0"],
-    ["other", "200", "400", "0", "0"],
+  // Defaults the owner can edit: [category, per-claim max, monthly max, receipt over] in tUSDC. Small claims are approved
+  // automatically, up to a monthly total per person (policy.ts, defaultAutoApprove and DEFAULT_AUTO_MONTH).
+  const defaults: [string, string, string, string][] = [
+    ["meals", "150", "600", "25"],
+    ["travel", "1500", "4000", "25"],
+    ["lodging", "800", "3000", "0"],
+    ["software", "500", "1500", "0"],
+    ["office", "300", "800", "25"],
+    ["equipment", "2000", "3000", "0"],
+    ["other", "200", "400", "0"],
   ];
-  const enc = (v: string) => encrypt((BigInt(v) * 10_000_000n).toString());
   const stmt = db.prepare(
-    "INSERT INTO expense_policies (workspace_id, category, per_claim_max_enc, monthly_max_enc, receipt_required_over_enc, auto_approve_under_enc) VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT INTO expense_policies (workspace_id, category, per_claim_max_enc, monthly_max_enc, receipt_required_over_enc, auto_approve_under_enc, auto_default) VALUES (?, ?, ?, ?, ?, ?, 1)",
   );
-  for (const [cat, per, month, receipt, auto] of defaults) stmt.run(wsId, cat, enc(per), enc(month), enc(receipt), enc(auto));
+  for (const [category, per, month, receipt] of defaults) {
+    const enc = (v: bigint, which: Parameters<typeof of.limit>[1]) => encAmount(v, of.limit({ workspace_id: wsId, category }, which));
+    stmt.run(wsId, category, enc(parseAmount(per), "claim"), enc(parseAmount(month), "month"), enc(parseAmount(receipt), "receipt"), enc(defaultAutoApprove(parseAmount(per)), "auto"));
+  }
 }
 
 // ----- workspace info & membership -------------------------------------------
@@ -191,7 +203,7 @@ workspaceRoutes.get("/workspaces/:ws", requireUser, requireMember(), async (c) =
     payrollOperator: publicKeyOf(ws.payroll_operator_secret_enc),
     expenseOperator: publicKeyOf(ws.expense_operator_secret_enc),
     operatorsStatus: operatorStatusOf(db, ws),
-    sealed: sealed ? { contract: sealed.contract, status: sealed.status } : null,
+    sealed: sealed ? { contract: sealed.contract, status: sealed.status, payroll: !!payrollAccount(db, ws.id) } : null,
     nextPayrollAt: ws.next_payroll_at,
     payrollAuto: !!ws.payroll_auto,
     me: { ...c.get("member"), wallet_approved: walletApproved(db, ws.id, c.get("member"), c.get("user").stellar_address) },
@@ -199,16 +211,78 @@ workspaceRoutes.get("/workspaces/:ws", requireUser, requireMember(), async (c) =
   });
 });
 
+/**
+ * A fingerprint of everything the app shows about this workspace, for background refresh: open tabs
+ * ask for it every few seconds and reload their data only when it changes. One query, no amounts and
+ * no detail: the caller learns that something changed, then reads what their role allows.
+ */
+workspaceRoutes.get("/workspaces/:ws/pulse", requireUser, requireMember(), (c) => {
+  const ws = c.req.param("ws");
+  const user = c.get("user").id;
+  // How many rows are in each state, as one string ("flagged1:2,paid0:5").
+  const tally = (key: string, from: string) => `(SELECT group_concat(k || ':' || n) FROM (SELECT ${key} AS k, count(*) AS n FROM ${from} GROUP BY 1 ORDER BY 1))`;
+  const row = c
+    .get("db")
+    .prepare(
+      `SELECT
+         (SELECT max(seq) FROM audit_events WHERE workspace_id = ?1) AS audit,
+         (SELECT count(*) || ':' || count(read_at) FROM notifications WHERE workspace_id = ?1 AND user_id = ?2) AS notes,
+         ${tally("status || (payment_error IS NULL)", "expenses WHERE workspace_id = ?1")} AS claims,
+         ${tally("i.status", "payroll_items i JOIN payroll_runs r ON r.id = i.run_id WHERE r.workspace_id = ?1")} AS pay,
+         ${tally("status", "payroll_runs WHERE workspace_id = ?1")} AS runs,
+         ${tally("role || status || onchain_status", "memberships WHERE workspace_id = ?1")} AS people,
+         (SELECT count(*) || ':' || count(accepted_by) FROM invites WHERE workspace_id = ?1) AS invites,
+         (SELECT operators_status || ':' || coalesce(next_payroll_at, '') || ':' || payroll_auto FROM workspaces WHERE id = ?1) AS company,
+         (SELECT status FROM sealed_accounts WHERE workspace_id = ?1) AS sealed`,
+    )
+    .get(ws, user);
+  return c.json({ v: createHash("sha256").update(JSON.stringify([ws, user, row])).digest("base64url").slice(0, 22) });
+});
+
+interface MemberRow {
+  user_id: string;
+  display_name: string;
+  stellar_address: string;
+  role: Role;
+  status: string;
+  onchain_status: string;
+  created_at: string;
+  approved_address: string | null;
+}
+
+/**
+ * The team. The chain shows which wallets a company has, but not whose they are, so an employee gets the names without
+ * the addresses (their own aside). Owners and managers are told when two people have the same name.
+ */
 workspaceRoutes.get("/workspaces/:ws/members", requireUser, requireMember(), (c) => {
   const rows = c
     .get("db")
     .prepare(
-      `SELECT u.id AS user_id, u.display_name, u.stellar_address, m.role, m.status, m.onchain_status, m.created_at,
+      `SELECT u.id AS user_id, COALESCE(m.joined_name, u.display_name) AS display_name, u.stellar_address, m.role, m.status, m.onchain_status, m.created_at,
          (SELECT a.address FROM member_approvals a WHERE a.workspace_id = m.workspace_id AND a.user_id = m.user_id) AS approved_address
        FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY m.created_at`,
     )
-    .all(c.req.param("ws"));
-  return c.json(rows);
+    .all(c.req.param("ws")) as unknown as MemberRow[];
+  const { role, user_id: me } = c.get("member");
+  if (role === "employee") return c.json(rows.map((r) => (r.user_id === me ? r : { ...r, stellar_address: null, approved_address: null })));
+  if (role === "auditor") return c.json(rows);
+  const keys = rows.map((r) => nameKey(r.display_name));
+  return c.json(rows.map((r, i) => ({ ...r, same_name: !!keys[i] && keys.some((k, j) => j !== i && k === keys[i]) })));
+});
+
+/** One teammate's wallet, for sending them money. Only someone who can receive it has one to give. */
+workspaceRoutes.get("/workspaces/:ws/members/:userId/address", requireUser, requireMember(), rateLimit(LIMITS.memberAddress, "user"), (c) => {
+  const db = c.get("db");
+  const [ws, userId] = [c.req.param("ws"), c.req.param("userId")];
+  const m = db
+    .prepare(
+      `SELECT u.stellar_address FROM memberships m JOIN users u ON u.id = m.user_id
+       WHERE m.workspace_id = ? AND m.user_id = ? AND m.status = 'active' AND m.role != 'auditor' AND m.onchain_status = 'registered'`,
+    )
+    .get(ws, userId) as { stellar_address: string } | undefined;
+  if (!m) throw new HTTPException(404, { message: "this person can't receive money here yet" });
+  checkApprovedWallet(db, ws, userId, m.stellar_address);
+  return c.json({ address: m.stellar_address });
 });
 
 /** The workspace agent allowlists the caller so they can register on the token, once the owner has approved their wallet. */
@@ -253,6 +327,9 @@ workspaceRoutes.post("/workspaces/:ws/members/me/registered", requireUser, requi
   const db = c.get("db");
   const ws = getWorkspace(db, c.req.param("ws"));
   const { tx: txHash } = await body(c, z.object({ tx: z.string().nullable().optional() }));
+  // Someone who came back may still be registered on chain from last time. They too wait for the owner's approval.
+  const gate = allowlistGate(db, ws.id, c.get("member"), c.get("user").stellar_address, actorOf(c));
+  if (!gate.ok) throw new HTTPException(403, { message: gate.reason });
   await verifyRegistered(ws, c.get("user").stellar_address);
   db.prepare("UPDATE memberships SET onchain_status = 'registered' WHERE workspace_id = ? AND user_id = ?").run(ws.id, c.get("user").id);
   appendAudit(db, ws.id, actorOf(c), "member.registered", c.get("user").stellar_address, { tx: txHash ?? null, auditorId: ws.auditor_id });
@@ -261,6 +338,14 @@ workspaceRoutes.post("/workspaces/:ws/members/me/registered", requireUser, requi
 
 // ----- invites ----------------------------------------------------------------
 
+const INVITE_DAYS = 14;
+/** The code is the invitation: the log, which auditors and managers read, gets a fingerprint of it. */
+const inviteRef = (code: string) => `invite ${createHash("sha256").update(code).digest("hex").slice(0, 12)}`;
+/** Older invites have no date. Their codes were written to the log, so those for managers and auditors no longer work. */
+const inviteExpired = (i: { role: string; expires_at: string | null }) => (i.expires_at ? i.expires_at <= now() : i.role !== "employee");
+const INVITE_GONE = "This invite has expired or was cancelled. Ask for a new link.";
+const INVITE_USED = "This invite was already used. Ask for a new link.";
+
 workspaceRoutes.post("/workspaces/:ws/invites", requireUser, requireMember("owner", "manager"), async (c) => {
   const db = c.get("db");
   const b = await body(c, z.object({ role: z.enum(["manager", "employee", "auditor"]), label: z.string().max(60).optional() }));
@@ -268,61 +353,98 @@ workspaceRoutes.post("/workspaces/:ws/invites", requireUser, requireMember("owne
     throw new HTTPException(403, { message: "managers can only invite employees" });
   }
   const code = newId("inv").slice(4);
-  db.prepare("INSERT INTO invites (code, workspace_id, role, label, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+  db.prepare("INSERT INTO invites (code, workspace_id, role, label, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
     code,
     c.req.param("ws"),
     b.role,
     b.label ?? null,
     c.get("user").id,
     now(),
+    new Date(Date.now() + INVITE_DAYS * 86_400_000).toISOString(),
   );
-  appendAudit(db, c.req.param("ws"), actorOf(c), "invite.created", code, { role: b.role, label: b.label ?? null });
+  appendAudit(db, c.req.param("ws"), actorOf(c), "invite.created", inviteRef(code), { role: b.role, label: b.label ?? null });
   return c.json({ code });
 });
 
 workspaceRoutes.get("/workspaces/:ws/invites", requireUser, requireMember("owner", "manager"), (c) => {
-  return c.json(
-    c
-      .get("db")
-      .prepare("SELECT code, role, label, accepted_by, created_at FROM invites WHERE workspace_id = ? ORDER BY created_at DESC")
-      .all(c.req.param("ws")),
-  );
+  const rows = c
+    .get("db")
+    .prepare("SELECT code, role, label, accepted_by, created_at, expires_at FROM invites WHERE workspace_id = ? ORDER BY created_at DESC")
+    .all(c.req.param("ws")) as { role: string; accepted_by: string | null; expires_at: string | null }[];
+  // Managers invite employees only, so they don't see the links that make someone a manager or an auditor.
+  const own = c.get("member").role === "manager" ? rows.filter((i) => i.role === "employee") : rows;
+  return c.json(own.filter((i) => i.accepted_by || !inviteExpired(i)));
+});
+
+/** Cancel an invite nobody has used yet. */
+workspaceRoutes.delete("/workspaces/:ws/invites/:code", requireUser, requireMember("owner", "manager"), (c) => {
+  const db = c.get("db");
+  const code = c.req.param("code");
+  const r = db
+    .prepare(`DELETE FROM invites WHERE code = ? AND workspace_id = ? AND accepted_by IS NULL${c.get("member").role === "manager" ? " AND role = 'employee'" : ""}`)
+    .run(code, c.req.param("ws"));
+  if (!r.changes) throw new HTTPException(404, { message: "invite not found, or already used" });
+  appendAudit(db, c.req.param("ws"), actorOf(c), "invite.cancelled", inviteRef(code), {});
+  return c.json({ ok: true });
 });
 
 workspaceRoutes.get("/invites/:code", (c) => {
   const inv = c
     .get("db")
-    .prepare("SELECT i.role, i.label, i.accepted_by, w.name AS workspace_name FROM invites i JOIN workspaces w ON w.id = i.workspace_id WHERE i.code = ?")
-    .get(c.req.param("code"));
+    .prepare("SELECT i.role, i.label, i.accepted_by, i.expires_at, w.name AS workspace_name FROM invites i JOIN workspaces w ON w.id = i.workspace_id WHERE i.code = ?")
+    .get(c.req.param("code")) as { role: string; accepted_by: string | null; expires_at: string | null } | undefined;
   if (!inv) throw new HTTPException(404, { message: "invite not found" });
+  if (!inv.accepted_by && inviteExpired(inv)) throw new HTTPException(410, { message: INVITE_GONE });
   return c.json(inv);
 });
 
 workspaceRoutes.post("/invites/:code/accept", requireUser, (c) => {
   const db = c.get("db");
   const user = c.get("user");
-  const inv = db.prepare("SELECT * FROM invites WHERE code = ?").get(c.req.param("code")) as
-    | { workspace_id: string; role: Role; label: string | null; accepted_by: string | null; created_by: string }
-    | undefined;
-  if (!inv) throw new HTTPException(404, { message: "invite not found" });
-  if (inv.accepted_by && inv.accepted_by !== user.id) throw new HTTPException(409, { message: "invite already used" });
-  const existing = db.prepare("SELECT role, status FROM memberships WHERE workspace_id = ? AND user_id = ?").get(inv.workspace_id, user.id) as
-    | { role: string; status: string }
-    | undefined;
-  if (existing?.status === "active") return c.json({ workspaceId: inv.workspace_id, role: existing.role });
-  if (existing) throw new HTTPException(409, { message: "this account was offboarded from the workspace" });
-  tx(db, () => {
-    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)").run(inv.workspace_id, user.id, inv.role, now());
+  // Read and used in one write transaction: of two people opening the link at once, only the first gets in.
+  const joined = tx(db, () => {
+    const inv = db.prepare("SELECT * FROM invites WHERE code = ?").get(c.req.param("code")) as
+      | { workspace_id: string; role: Role; label: string | null; accepted_by: string | null; created_by: string; created_at: string; expires_at: string | null }
+      | undefined;
+    if (!inv) throw new HTTPException(404, { message: "invite not found" });
+    if (!inv.accepted_by && inviteExpired(inv)) throw new HTTPException(410, { message: INVITE_GONE });
+    if (inv.accepted_by && inv.accepted_by !== user.id) throw new HTTPException(409, { message: INVITE_USED });
+    const existing = db.prepare("SELECT role, status, left_at FROM memberships WHERE workspace_id = ? AND user_id = ?").get(inv.workspace_id, user.id) as
+      | { role: string; status: string; left_at: string | null }
+      | undefined;
+    if (existing?.status === "active") return { workspaceId: inv.workspace_id, role: existing.role };
+    // An invite works once, for its first person too. Someone who was offboarded needs one made after they left:
+    // any older link was meant for them before that, or for someone else.
+    if (inv.accepted_by) throw new HTTPException(409, { message: INVITE_USED });
+    if (existing?.left_at && inv.created_at < existing.left_at) throw new HTTPException(409, { message: "This invite was made before you left. Ask the company for a new link." });
     db.prepare("UPDATE invites SET accepted_by = ? WHERE code = ?").run(user.id, c.req.param("code"));
-    appendAudit(db, inv.workspace_id, `${user.display_name} <${user.stellar_address}>`, "invite.accepted", c.req.param("code"), { role: inv.role });
-    if (inv.role === "auditor") notify(db, inv.workspace_id, [inv.created_by], "member", `${user.display_name} joined as auditor`, "/people");
+    if (existing) {
+      // Someone who left is back on a new invite. They start over: the owner approves their wallet again
+      // before it can be paid, and their old pay stays off until someone sets it. Their wallet may still be on the
+      // token's allowlist, so closing the account again has to look (maybe_listed).
+      db.prepare(
+        `UPDATE memberships SET role = ?, status = 'active', joined_name = ?, maybe_listed = CASE WHEN onchain_status IN ('allowlisted','registered') THEN 1 ELSE maybe_listed END, onchain_status = 'pending'
+         WHERE workspace_id = ? AND user_id = ?`,
+      ).run(inv.role, user.display_name, inv.workspace_id, user.id);
+      db.prepare("DELETE FROM member_approvals WHERE workspace_id = ? AND user_id = ?").run(inv.workspace_id, user.id);
+    } else {
+      db.prepare("INSERT INTO memberships (workspace_id, user_id, role, joined_name, created_at) VALUES (?, ?, ?, ?, ?)").run(inv.workspace_id, user.id, inv.role, user.display_name, now());
+    }
+    appendAudit(db, inv.workspace_id, `${user.display_name} <${user.stellar_address}>`, "invite.accepted", inviteRef(c.req.param("code")), { role: inv.role, ...(existing ? { rejoined: true } : {}) });
+    const others = db
+      .prepare("SELECT COALESCE(m.joined_name, u.display_name) AS name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id != ?")
+      .all(inv.workspace_id, user.id) as { name: string }[];
+    const key = nameKey(user.display_name);
+    const twin = !!key && others.some((o) => nameKey(o.name) === key) ? " Someone else on Team has that name, so make sure it's really them." : "";
+    if (inv.role === "auditor") notify(db, inv.workspace_id, [inv.created_by], "member", twin ? `${user.display_name} joined as auditor.${twin}` : `${user.display_name} joined as auditor`, "/people");
     else {
       // Their wallet waits for the owner's approval before it can go on the token allowlist.
       const to = [...new Set([inv.created_by, ...membersWithRole(db, inv.workspace_id, "owner")])];
-      notify(db, inv.workspace_id, to, "member", `${user.display_name} joined as ${inv.role}. Approve their wallet on Team so they can be paid.`, "/people");
+      notify(db, inv.workspace_id, to, "member", `${user.display_name} joined as ${inv.role}. Approve their wallet on Team so they can be paid.${twin}`, "/people");
     }
+    return { workspaceId: inv.workspace_id, role: inv.role };
   });
-  return c.json({ workspaceId: inv.workspace_id, role: inv.role });
+  return c.json(joined);
 });
 
 // ----- offboarding --------------------------------------------------------------
@@ -331,7 +453,8 @@ workspaceRoutes.post("/invites/:code/accept", requireUser, (c) => {
  * Offboarding has two steps, because the token's compliance hooks check the allowlist on withdrawals too:
  * an account removed from the allowlist can no longer cash out.
  *   1. offboard: off payroll, no new claims or app actions; still allowlisted so they can unwrap what they hold.
- *   2. close: removed from the allowlist on chain. Anything not cashed out stays locked until re-allowed.
+ *   2. close: removed from the allowlist on chain. Anything not cashed out stays locked until re-allowed,
+ *      which the owner does with reopen: back to step 1, so the person can cash out what is left.
  */
 workspaceRoutes.post("/workspaces/:ws/members/:userId/offboard", requireUser, requireMember("owner"), async (c) => {
   const db = c.get("db");
@@ -341,31 +464,59 @@ workspaceRoutes.post("/workspaces/:ws/members/:userId/offboard", requireUser, re
     .get(ws.id, c.req.param("userId")) as { role: string; stellar_address: string; display_name: string } | undefined;
   if (!target) throw new HTTPException(404, { message: "active member not found" });
   if (target.role === "owner") throw new HTTPException(400, { message: "the owner cannot be offboarded" });
-  tx(db, () => {
-    db.prepare("UPDATE memberships SET status = 'offboarding' WHERE workspace_id = ? AND user_id = ?").run(ws.id, c.req.param("userId"));
+  const cancelledInvites = tx(db, () => {
+    db.prepare("UPDATE memberships SET status = 'offboarding', left_at = ? WHERE workspace_id = ? AND user_id = ?").run(now(), ws.id, c.req.param("userId"));
+    // Links they made, or could read as a manager, would let them back in as someone else.
+    const cancelled = Number(
+      db
+        .prepare("DELETE FROM invites WHERE workspace_id = ? AND accepted_by IS NULL AND (created_by = ? OR (? = 'manager' AND role = 'employee'))")
+        .run(ws.id, c.req.param("userId"), target.role).changes,
+    );
     db.prepare("UPDATE employees SET active = 0 WHERE workspace_id = ? AND user_id = ?").run(ws.id, c.req.param("userId"));
-    appendAudit(db, ws.id, actorOf(c), "member.offboarded", target.stellar_address, { role: target.role });
+    appendAudit(db, ws.id, actorOf(c), "member.offboarded", target.stellar_address, { role: target.role, ...(cancelled ? { cancelledInvites: cancelled } : {}) });
     notify(db, ws.id, [c.req.param("userId")], "member", `You were offboarded from ${ws.name}. Cash out your balance from My wallet before your account is closed.`, "/wallet");
+    return cancelled;
   });
-  return c.json({ status: "offboarding" });
+  return c.json({ status: "offboarding", cancelledInvites });
 });
 
 workspaceRoutes.post("/workspaces/:ws/members/:userId/close", requireUser, requireMember("owner"), async (c) => {
   const db = c.get("db");
   const ws = getWorkspace(db, c.req.param("ws"));
   const target = db
-    .prepare("SELECT m.role, m.onchain_status, u.stellar_address FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ? AND m.status = 'offboarding'")
-    .get(ws.id, c.req.param("userId")) as { role: string; onchain_status: string; stellar_address: string } | undefined;
+    .prepare("SELECT m.role, m.onchain_status, m.maybe_listed, u.stellar_address FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ? AND m.status = 'offboarding'")
+    .get(ws.id, c.req.param("userId")) as { role: string; onchain_status: string; maybe_listed: number; stellar_address: string } | undefined;
   if (!target) throw new HTTPException(404, { message: "offboard this member before closing their account" });
   let txHash: string | null = null;
-  if (target.onchain_status !== "pending") {
+  if (target.onchain_status !== "pending" || target.maybe_listed) {
     const ctx = await chainContext();
     const agent = agentSigner(ws);
     txHash = await withLock(agent.publicKey, () => removeMember(ctx.d, contractsOf(ws), agent, target.stellar_address));
   }
   tx(db, () => {
-    db.prepare("UPDATE memberships SET status = 'offboarded', onchain_status = 'removed' WHERE workspace_id = ? AND user_id = ?").run(ws.id, c.req.param("userId"));
+    db.prepare("UPDATE memberships SET status = 'offboarded', onchain_status = 'removed', maybe_listed = 0 WHERE workspace_id = ? AND user_id = ?").run(ws.id, c.req.param("userId"));
     appendAudit(db, ws.id, actorOf(c), "member.closed", target.stellar_address, { role: target.role, tx: txHash });
+  });
+  return c.json({ tx: txHash });
+});
+
+workspaceRoutes.post("/workspaces/:ws/members/:userId/reopen", requireUser, requireMember("owner"), async (c) => {
+  const db = c.get("db");
+  const ws = getWorkspace(db, c.req.param("ws"));
+  const userId = c.req.param("userId");
+  const target = db
+    .prepare("SELECT m.role, u.stellar_address FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ? AND m.status = 'offboarded'")
+    .get(ws.id, userId) as { role: string; stellar_address: string } | undefined;
+  if (!target) throw new HTTPException(404, { message: "only a closed account can be reopened" });
+  // Only a wallet that was set up here can hold anything, and it was approved by the owner back then.
+  await verifyRegistered(ws, target.stellar_address);
+  const ctx = await chainContext();
+  const agent = agentSigner(ws);
+  const txHash = await withLock(agent.publicKey, () => allowMember(ctx.d, contractsOf(ws), agent, target.stellar_address));
+  tx(db, () => {
+    db.prepare("UPDATE memberships SET status = 'offboarding', onchain_status = 'registered' WHERE workspace_id = ? AND user_id = ? AND status = 'offboarded'").run(ws.id, userId);
+    appendAudit(db, ws.id, actorOf(c), "member.reopened", target.stellar_address, { role: target.role, tx: txHash });
+    notify(db, ws.id, [userId], "member", `${ws.name} reopened your account so you can cash out what is left. Do it from My wallet.`, "/wallet");
   });
   return c.json({ tx: txHash });
 });

@@ -1,0 +1,16 @@
+Fernleigh Bistro
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+11 Fernleigh, Specimen City
+RECEIPT
+Invoice ID: LL-X-R18-DAYFIRST
+Date: 14/12/2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Soup and sandwich                                      19.50
+
+Tax 8%                                                  1.56
+Total                                                  21.06
+
+[Code 128 barcode: LL-X-R18-DAYFIRST]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

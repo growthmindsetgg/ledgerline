@@ -1,0 +1,20 @@
+Bellweather Coffee
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+6 Bellweather Parade, Specimen City
+RECEIPT
+Invoice ID: LL-X-R15-REWARDS
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Cappuccino                                              4.75
+Blueberry scone                                         3.95
+
+Subtotal                                                8.70
+Tax 8%                                                  0.70
+Total                                                   9.40
+
+Rewards balance: 12.50
+
+[Code 128 barcode: LL-X-R15-REWARDS]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

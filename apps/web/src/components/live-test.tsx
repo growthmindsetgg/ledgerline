@@ -57,8 +57,7 @@ export function LiveTest({ cta = "Run a live test on Stellar testnet" }: { cta?:
     <div className="surface rounded-[14px] p-5 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <p className="max-w-[60ch] text-sm text-ink-soft">
-          Makes a throwaway test company with two fresh accounts, then registers them, adds test dollars, pays one person privately, cashes some out and reads it all
-          back as the auditor. About two minutes. No sign-in, nothing to install, and nothing touches your own accounts.
+          Pays one person privately, cashes some of it out, then reads it back as the auditor. Uses throwaway test accounts, never yours. Takes about 2 minutes.
         </p>
         <Button onClick={() => void start()} busy={phase === "running"} variant={phase === "idle" ? "primary" : "quiet"}>
           {phase === "running" ? "Running…" : phase === "idle" ? cta : "Run it again"}
@@ -67,20 +66,15 @@ export function LiveTest({ cta = "Run a live test on Stellar testnet" }: { cta?:
       {phase !== "idle" && (
         <div className="mt-5 border-t border-rule pt-5" aria-live="polite">
           <p className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-rule px-2.5 text-xs text-ink-soft">
-              <span className="size-1.5 rounded-full bg-ok" aria-hidden />
-              Stellar testnet
-            </span>
             <span className="text-ink-soft tabular-nums">
-              {phase === "running" ? `Running for ${total}. Keep this tab open: the proofs are made here.` : phase === "done" ? `Finished in ${total}.` : `Stopped after ${total}.`}
+              {phase === "running" ? `Running for ${total}. Keep this tab open.` : phase === "done" ? `Finished in ${total}.` : `Stopped after ${total}.`}
             </span>
           </p>
           <StepRun steps={steps} now={now} label="Live test steps" />
           {error && (
             <div className="mt-5">
               <Notice tone="error">
-                “{error.step}” failed: {error.message} Run it again: it starts over with new throwaway accounts, so there is nothing to clean up. If it keeps failing,
-                Stellar testnet may be busy; wait a minute and retry.
+                “{error.step}” failed: {error.message} Run it again. If it keeps failing, the test network may be busy: wait a minute first.
               </Notice>
             </div>
           )}
@@ -93,7 +87,7 @@ export function LiveTest({ cta = "Run a live test on Stellar testnet" }: { cta?:
                 ))}
               </ul>
               <p className="mt-3 text-[13px] text-ink-soft">
-                Open the private payment's link above: the explorer shows who paid whom, but the amount is ciphertext. Only Ana, the owner and the auditor key can read it.
+                Open the private payment's link above: anyone can see who paid whom, but not how much. Only Ana, the owner and the auditor can read the amount.
               </p>
             </div>
           )}

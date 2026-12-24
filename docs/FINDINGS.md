@@ -1,6 +1,6 @@
 # Technical findings and roadmap
 
-Researched and measured between 17 and 21 December 2026. **Built** and **planned** are kept apart below. The trading, SIP and lending plan is a separate document in its own pull request.
+Researched and measured between 17 and 21 December 2026. **Built** and **planned** are kept apart below. The trading, SIP and lending plan is a separate document, [INVESTING-PLAN.md](INVESTING-PLAN.md).
 
 ## 1. What we stand on, and who made it
 
@@ -33,7 +33,7 @@ Until then: test assets only, and never say that privacy is proven.
 | Can a contract check that a hidden payment equals a hidden approved claim without a new circuit? | Yes. Both are commitments, so it checks that they differ only in blinding |
 | Compute per sealed payment | About 150M of the 400M instruction limit |
 | Fee per sealed payment | About 0.29 XLM. About 97% is storage rent, because the token extends its own entries by 30 days. We expect that part to recur about monthly rather than on every payment |
-| Attacks refused | 8 of 8: early payment, self-approval, wrong amount (twice), wrong payee, bypassing the contract, paying twice, reusing a receipt |
+| Attacks refused | 11 of 11: taking someone's claim id, paying on the approval of someone removed since (twice), early payment, self-approval, wrong amount (twice), wrong payee, bypassing the contract, paying twice, reusing a receipt |
 
 The contract, the test script and the app changes are in the SealedPay pull request ([#1](https://github.com/growthmindsetgg/ledgerline/pull/1)).
 
@@ -56,10 +56,10 @@ Prior work to read: [ACAN](https://github.com/phoenix-2203/acan) (confidential v
 | # | Work | Why | State |
 | --- | --- | --- | --- |
 | 1 | Reviewed expenses through SealedPay | Once filed and signed, a hacked server cannot change a claim's amount or payee (substituting a claim or approver is left to the full-address checks; contract not audited) | Built, in [#1](https://github.com/growthmindsetgg/ledgerline/pull/1) |
-| 2 | Adjustable SIP on test assets | Employees invest from their pay | Planned. Owner: growth |
-| 3 | Payroll through SealedPay | A hacked server can still spend the payroll allowance on any allowlisted account | Planned |
-| 4 | CI on every pull request | Nothing runs the tests automatically today | Planned |
-| 5 | Event archive | Public RPC keeps about 7 days, which limits the auditor view | Planned |
+| 2 | Adjustable SIP on test assets | Employees invest from their pay | Built: contract, Soroswap testnet buys, keeper and Invest screen; live on the hosted site. Spec: [SIP-SPEC.md](SIP-SPEC.md) |
+| 3 | Payroll through SealedPay | A hacked server could spend the payroll allowance on any allowlisted account. Now the owner can approve each run on chain and grant no payroll allowance | Built. Optional; companies on an earlier SealedPay contract don't have it |
+| 4 | CI on every pull request | Typecheck, unit tests and contract tests run on each pull request and push to main | Built: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). Testnet runs (`pnpm judge*`) stay manual |
+| 5 | Event archive | Public RPC keeps about 7 days, which limited the auditor view and balances on a new device | Built: `apps/api/src/event-archive.ts` copies each company's events every 5 minutes |
 | 6 | Encrypt salaries and claims in the browser | The server can read them today (ARCHITECTURE, D5) | Planned |
 | 7 | Confidential x402 vendor channel | Section 4 | Design only |
 | 8 | Zero-knowledge proofs | Section 2 | Waiting on OpenZeppelin |
@@ -67,4 +67,4 @@ Prior work to read: [ACAN](https://github.com/phoenix-2203/acan) (confidential v
 
 ### Payroll through SealedPay: the shape of it
 
-The owner approves a run once: a list of payees and hidden amounts. Each payslip can then be paid once, only to that payee and only for that amount. The existing contract cannot do this as it stands, because the payee must sign each request and the approver must be someone else. It needs a second entry point where the owner files and approves for the payee, with its own attack tests. Deployed SealedPay contracts cannot be upgraded, so companies would move to a new one.
+The owner approves a run once (`approve_payroll`): a list of payees and hidden amounts. Each payslip can then be paid once, only to that payee and only for that amount. Payees sign nothing, and no manager can approve or stop pay. The owner takes back what is unpaid with `cancel`. Payslip ids carry the owner's tag, so nobody can take one first and block a run, and follow from the person and the month, so a month is approved once. Deployed SealedPay contracts cannot be upgraded, so companies on an earlier one keep the payroll operator or pay from the treasury.

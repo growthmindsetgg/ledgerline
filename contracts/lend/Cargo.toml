@@ -1,0 +1,19 @@
+[package]
+name = "lend"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Testnet lending pool: people supply tUSDC and earn interest; borrowers lock listed test assets and borrow tUSDC against them. No admin, no upgrade."
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+# soroban-sdk 27: the newest line whose contracts build with plain cargo. From 28 the SDK refuses to
+# build wasm without a matching stellar-cli. `stellar contract build` also builds this crate.
+[dependencies]
+soroban-sdk = "27.0.6"
+
+[dev-dependencies]
+soroban-sdk = { version = "27.0.6", features = ["testutils"] }

@@ -43,22 +43,21 @@ const STEPS: {
           <>{nm(c.company, "")} is created.</>
         ) : (
           <>
-            Name your company (for example <b>Northwind Studio</b>) and choose <b>Create company</b>.
+            Enter a name and choose <b>Create company</b>. The rest runs by itself. Keep this tab open.
           </>
-        )}{" "}
-        Your wallet is then set up in the same run, with no extra click: keep this tab open while the proof is made.
+        )}
       </>
     ),
   },
   {
     key: "fund",
-    title: "Fund the treasury",
+    title: "Add funds",
     who: "owner",
     link: () => ({ to: "/treasury", go: "Open Treasury" }),
     body: () => (
       <>
-        Choose <b>Add funds</b>: request <b>5,000</b> tUSDC from the faucet (public), then move <b>4,500</b> into your private balance in the same window. Under{" "}
-        <b>Operator allowances</b>, grant the <b>expense operator</b> <b>400</b> for 30 days; your private balance drops by 400 because the token sets it aside.
+        Choose <b>Add funds</b>: get <b>5,000</b>, then move <b>4,500</b> into your private balance. Under <b>Automatic payments</b>, turn on <b>Expenses</b> with{" "}
+        <b>400</b>.
       </>
     ),
   },
@@ -69,8 +68,8 @@ const STEPS: {
     link: () => ({ to: "/people", go: "Open Team" }),
     body: () => (
       <>
-        On Team, choose <b>Add team member</b> and create an invite for an employee (for example <b>Ana Ruiz</b>). Then choose <b>Add another</b> and create
-        one for an auditor (for example <b>Priya</b>).
+        Choose <b>Add team member</b> and invite an employee, for example <b>Ana Ruiz</b>. Then choose <b>Add another</b> and invite an auditor, for example{" "}
+        <b>Priya</b>.
       </>
     ),
   },
@@ -81,8 +80,7 @@ const STEPS: {
     link: () => ({ to: "/people", go: "Open Team" }),
     body: () => (
       <>
-        Under <b>Pending invites</b> on Team, open the employee's link. You're already in the company, so it asks for the new person's name: enter it and choose{" "}
-        <b>Accept invite</b>. You're now acting as them, and their wallet waits for the owner's approval.
+        Under <b>Pending invites</b>, open the employee's link and choose <b>Accept invite</b>. You're now acting as them.
       </>
     ),
   },
@@ -93,8 +91,7 @@ const STEPS: {
     link: () => ({ to: "/people", go: "Open Team" }),
     body: (c) => (
       <>
-        As the owner, on Team, choose <b>Approve wallet</b> on {poss(c.employee, "the employee's")} row, check the address and confirm with <b>Approve wallet</b>.
-        Only an approved address can be paid.
+        Choose <b>Approve wallet</b> on {poss(c.employee, "the employee's")} row and confirm. Leave the pay empty for now.
       </>
     ),
   },
@@ -105,54 +102,50 @@ const STEPS: {
     link: () => ({ to: "/setup", go: "Open wallet setup" }),
     body: (c) => (
       <>
-        As {nm(c.employee, "the employee")}, choose <b>Set up wallet</b> and keep this tab open while the proof is made. When it finishes you land on their
-        employee Overview.
+        As {nm(c.employee, "the employee")}, wait for setup to finish (with a connected wallet, choose <b>Set up wallet</b>), then choose <b>Skip to Overview</b>.
       </>
     ),
   },
   {
     key: "claims",
-    title: "Claims that pay themselves, and claims that don't",
+    title: "Submit two claims",
     who: "employee",
     link: (c) => (c.here && !c.registered ? { to: "/setup", go: "Open wallet setup" } : { to: "/", go: "Open your Overview" }),
     receipts: true,
-    body: (c) => (
+    body: () => (
       <>
-        As {nm(c.employee, "the employee")}, copy the coffee receipt below. On the Overview, choose <b>Upload invoice</b> (or <b>New claim</b> on Expenses),{" "}
-        <b>Paste receipt text instead</b>, paste it, choose <b>Read receipt</b> and <b>Submit claim</b>: the expense operator pays it from its allowance. Copy the
-        hotel folio and do the same, change any field and submit: it goes to review. A claim of 5,000 in equipment is rejected outright.
+        Choose <b>New claim</b>, then <b>Paste receipt text instead</b>, and submit the coffee receipt below: it's paid automatically. Do the same with the hotel
+        folio: it waits for a person.
       </>
     ),
   },
   {
     key: "review",
-    title: "Review, and watch the on-chain cap hold",
+    title: "Review a claim",
     who: "owner",
     link: () => ({ to: "/expenses", go: "Open Expenses" }),
     body: (c) => (
       <>
-        Under <b>Needs review</b>, open {poss(c.employee, "the employee's")} hotel claim and choose <b>Approve and pay</b>: with the 400 allowance from step{" "}
-        {stepNo("fund")} the operator has only 381.60 left, so it is refused before anything is sent. Then choose <b>Pay from treasury now</b>.
+        Open {poss(c.employee, "the employee's")} hotel claim and choose <b>Approve and pay</b>. It's more than the money set aside, so nothing is sent. Then choose{" "}
+        <b>Pay from treasury now</b>.
       </>
     ),
   },
   {
     key: "payroll",
-    title: "Payroll, two ways",
+    title: "Pay a salary",
     who: "owner",
     link: () => ({ to: "/people", go: "Open Team" }),
     body: (c) => (
       <>
-        On Team, choose <b>Set pay</b> on {poss(c.employee, "the employee's")} row: 1,200 a month. On Payroll, choose <b>Prepare pay run</b> for{" "}
-        <b>December 2026</b>. The payroll operator has no allowance yet, so its review shows it can't cover the run: cancel, choose <b>Pay 1 now from
-        treasury</b>, check the review and confirm with <b>Pay 1,200.00 tUSDC</b>. Then grant the payroll operator 1,500 on Treasury, prepare{" "}
-        <b>January 2027</b> and pay it with <b>Pay with payroll operator</b>.
+        On Team, choose <b>Set pay</b> on {poss(c.employee, "the employee's")} row: 1,200 a month. On Payroll, choose <b>Prepare pay run</b>, then{" "}
+        <b>Pay 1 person</b>, and confirm.
       </>
     ),
   },
   {
     key: "audit",
-    title: "Check the books against the chain",
+    title: "Check every payment",
     who: "auditor",
     link: (c) => (c.here || c.found ? { to: "/audit", go: "Open Audit" } : { to: "/people", go: "Open Team" }),
     body: (c) => (
@@ -160,24 +153,22 @@ const STEPS: {
         {c.auditor ? (
           <>As {nm(c.auditor, "")}, on</>
         ) : (
-          <>Open the auditor's invite link from Team (under <b>Pending invites</b>) and join as a new person. On</>
+          <>On Team, open the auditor's invite link and join. On</>
         )}{" "}
-        Audit, choose <b>Decrypt with auditor key</b>: each payment is decrypted here and matched to its payroll or expense record. The line under the title shows
-        whether the log's hash chain is intact.
+        Audit, choose <b>Show amounts</b> to match each payment to the records.
       </>
     ),
   },
   {
     key: "offboard",
-    title: "Cash out, and offboarding",
+    title: "Withdraw, then offboard",
     who: "employee",
     then: { who: "owner", to: "/people" },
     link: () => ({ to: "/", go: "Open your Overview" }),
     body: (c) => (
       <>
-        As {nm(c.employee, "the employee")}, on the Overview, choose <b>Withdraw</b> and move 100 to the public balance; that amount becomes public. Then, as{" "}
-        {nm(c.owner, "the owner")}, on Team, <b>Offboard</b> {nm(c.employee, "the employee")}, then <b>Close account</b> to remove them from the allowlist on
-        chain. After that the token refuses any payment involving their account.
+        As {nm(c.employee, "the employee")}, choose <b>Withdraw</b> and take out 100. That amount becomes public. Then, as {nm(c.owner, "the owner")}, on Team,
+        choose <b>Offboard</b>, then <b>Close account</b>.
       </>
     ),
   },
@@ -192,7 +183,7 @@ const RECEIPTS = [
   { label: "coffee receipt", text: "Blue Bottle Coffee\nDate: 2026-12-15\n2x Latte 11.00\nTOTAL $18.40" },
   {
     label: "hotel folio",
-    text: "Hilton Garden Inn Austin Downtown\nArrival 2026-12-09  Departure 2026-12-11\nRoom 2 nights @ 179.00\nDate: 2026-12-11\nTOTAL DUE $400.96",
+    text: "Hilton Garden Inn Austin Downtown\nArrival 2026-12-09  Departure 2026-12-11\nRoom 2 nights @ 179.00\nTaxes and fees 42.96\nDate: 2026-12-11\nTOTAL DUE $400.96",
   },
 ];
 
@@ -265,10 +256,11 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
 
   /** The member of a role the demo means: the person acting now, else one saved on this device, else the first. */
   const pick = (rows: MemberRow[]) =>
-    rows.find((x) => x.stellar_address === identity?.publicKey) ?? rows.find((x) => onDevice.has(x.stellar_address)) ?? rows[0];
+    rows.find((x) => x.stellar_address === identity?.publicKey) ?? rows.find((x) => onDevice.has(x.stellar_address ?? "")) ?? rows[0];
   const personFor = (who: Who) => {
     const m = pick((members ?? []).filter((x) => x.role === who && (x.status === "active" || x.status === "offboarding")));
-    return m ? { name: onDevice.get(m.stellar_address)?.name ?? m.display_name, pk: onDevice.has(m.stellar_address) ? m.stellar_address : null } : null;
+    const saved = onDevice.get(m?.stellar_address ?? "");
+    return m ? { name: saved?.name ?? m.display_name, pk: saved?.publicKey ?? null } : null;
   };
   // For progress, any employee counts, offboarded ones too (the last step ends with one).
   const emp = pick((members ?? []).filter((x) => x.role === "employee"));
@@ -462,7 +454,8 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
 
         <div id="demo-guide-step" aria-live="polite">
           <h3 className="mt-4 text-[1.05rem] leading-snug font-semibold text-ink">{s.title}</h3>
-          <div className="mt-2 rounded-[10px] border border-rule bg-card px-3 py-2.5 text-[13px] text-ink-soft [&_b]:font-semibold [&_b]:text-ink">
+          {/* Shown only when there is something to say: the step is done, or it needs someone else. */}
+          <div className="mt-2 rounded-[10px] border border-rule bg-card px-3 py-2.5 text-[13px] text-ink-soft empty:hidden [&_b]:font-semibold [&_b]:text-ink">
             {isDone ? (
               <p className="flex items-start gap-1.5 text-ink">
                 <Check className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -471,14 +464,10 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
                 </span>
               </p>
             ) : null}
-            <p className={isDone ? "mt-1" : undefined}>
-              You're acting as <b>{identity?.name ?? "nobody yet"}</b>.
-              {here && !isDone ? <> This step is for the {ROLE_LABEL[s.who]}{s.then ? <>, then the {ROLE_LABEL[s.then.who]}</> : null}.</> : null}
-            </p>
             {/* Once a step is done, the next one says who to switch to; asking here would send people backwards. */}
             {isDone || members === null ? null : other?.p?.pk && other.p.pk !== identity?.publicKey ? (
               <>
-                <p className="mt-1">
+                <p>
                   {hereMain ? "For the second part" : "For the first part"}, switch to <b>{other.p.name}</b>, the {ROLE_LABEL[other.who]}.
                 </p>
                 <button type="button" className={`${secondary} mt-2`} disabled={switching} onClick={() => void switchTo(other.p!.pk!, other.to)}>
@@ -488,7 +477,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
             ) : null}
             {isDone || (wsId && members === null) ? null : !here && target?.pk ? (
               <>
-                <p className="mt-1">
+                <p>
                   This step is for <b>{target.name}</b>, the {ROLE_LABEL[s.who]}.
                 </p>
                 <button type="button" className={`${secondary} mt-2`} disabled={switching} onClick={() => void switchTo(target.pk!, s.link({ hasCompany: true, registered: true, here: true, found: true }).to)}>
@@ -496,14 +485,13 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
                 </button>
               </>
             ) : !here && target ? (
-              <p className="mt-1">
-                This step is for <b>{target.name}</b>, the {ROLE_LABEL[s.who]}, who isn't saved in this browser. Open their invite link again, or sign in as them on
-                their own device.
+              <p>
+                This step is for <b>{target.name}</b>, the {ROLE_LABEL[s.who]}, who isn't saved in this browser. Sign in as them on their own device.
               </p>
             ) : !here && !switching && (!wsId || members !== null) ? (
-              <p className="mt-1">{missing[s.who]}</p>
+              <p>{missing[s.who]}</p>
             ) : null}
-            {switchError ? <p role="alert" className="mt-2 text-alert">{switchError}</p> : null}
+            {switchError ? <p role="alert" className="mt-2 text-alert first:mt-0">{switchError}</p> : null}
           </div>
           <p className="mt-3 text-sm leading-relaxed text-ink-soft [&_b]:font-semibold [&_b]:text-ink">{s.body(cast)}</p>
         </div>

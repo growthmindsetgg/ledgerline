@@ -1,5 +1,7 @@
-import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { ArrowUpRight } from "lucide-react";
 import { InsufficientBalanceError, TESTNET, formatAmount } from "@ledgerline/core";
+import { onLive, sameData } from "../lib/live";
 
 /**
  * Pill button classes, shared with links styled as buttons. The 3D finish (bevel, depth,
@@ -87,7 +89,7 @@ export function FigureText({ text, className = "", suffix }: { text: string; cla
   );
 }
 
-const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+export const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 /**
  * Plays a short digit scramble into `text` when mounted (the decrypt reveal),
@@ -146,7 +148,7 @@ export function Sealed({ units, label, className = "" }: { units?: bigint | null
     return (
       <span
         className={`seal-capsule inline-flex items-center gap-1.5 rounded-full bg-seal-soft px-2.5 py-0.5 align-middle text-xs font-medium tracking-normal whitespace-nowrap text-seal ${className}`}
-        title="Encrypted on chain. Only the holder and the workspace auditor can read it."
+        title="Private. Only the person it belongs to and the company's auditor can see this amount."
       >
         <LockIcon className="size-3 shrink-0" />
         {label ?? (
@@ -160,7 +162,7 @@ export function Sealed({ units, label, className = "" }: { units?: bigint | null
   }
   const text = formatAmount(units);
   return (
-    <span className="inline-flex items-baseline gap-1.5 tabular-nums" title="Encrypted on chain, decrypted in this browser">
+    <span className="inline-flex items-baseline gap-1.5 tabular-nums" title="Private. Other people on the network can't see this amount.">
       {reveal.current ? <Scramble text={text} /> : text}
       <LockIcon className="size-[max(0.5em,12px)] shrink-0 self-center text-seal" />
     </span>
@@ -171,12 +173,28 @@ export function TxLink({ hash, label }: { hash?: string | null; label?: string }
   if (!hash) return null;
   return (
     <a
-      className={`${label ? "" : "font-mono text-[0.92em]"} tabular-nums text-ink underline decoration-ink/25 underline-offset-[3px] hover:decoration-ink`}
+      className={`${label ? "" : "font-mono text-[0.92em]"} relative inline-block before:absolute before:-inset-x-1 before:-inset-y-2.5 tabular-nums text-ink underline decoration-ink/25 underline-offset-[3px] hover:decoration-ink`}
       href={TESTNET.explorerTx(hash)}
       target="_blank"
       rel="noreferrer"
     >
       {label ?? `${hash.slice(0, 8)}…`}
+    </a>
+  );
+}
+
+/** The same link as a small arrow, for lists where the words would only add noise. */
+export function TxIcon({ hash, what }: { hash: string; what: string }) {
+  return (
+    <a
+      className="relative ml-1 inline-flex align-[-2px] text-ink-faint before:absolute before:-inset-2.5 hover:text-ink"
+      href={TESTNET.explorerTx(hash)}
+      target="_blank"
+      rel="noreferrer"
+      title="See this payment on Stellar"
+      aria-label={`See ${what} on Stellar`}
+    >
+      <ArrowUpRight className="size-3.5" aria-hidden />
     </a>
   );
 }
@@ -211,11 +229,13 @@ export function StatusPill({ status }: { status: string }) {
     flagged: WARN,
     pending: WARN,
     needs_approval: WARN,
+    not_paid: WARN,
+    setting_up: WARN,
     failed: BAD,
     rejected: BAD,
     partial: BAD,
   };
-  const label: Record<string, string> = { needs_approval: "wallet to approve", flagged: "needs review", in_progress: "in progress", allowlisted: "allowlisted" };
+  const label: Record<string, string> = { needs_approval: "wallet to approve", not_paid: "not paid yet", flagged: "needs review", in_progress: "in progress", allowlisted: "allowlisted" };
   return (
     <span
       className={`inline-flex h-5 items-center gap-1.5 rounded-full px-2 text-xs font-medium whitespace-nowrap shadow-[inset_0_1px_0_var(--pill-hi)] before:size-1.5 before:rounded-full before:content-[''] ${tone[status] ?? "bg-veil text-ink-soft before:bg-ink-faint"}`}
@@ -224,6 +244,12 @@ export function StatusPill({ status }: { status: string }) {
     </span>
   );
 }
+
+/** A claim's status for its pill: approved but not paid is unfinished business, so it doesn't read as a plain "Approved". */
+export const claimStatus = (c: { status: string; payment_error?: string | null }) => (c.status === "approved" && c.payment_error ? "not_paid" : c.status);
+
+/** The server's reason for a decision, without the prefix the status pill already says, starting with a capital. */
+export const plainReason = (reason: string) => sentence(reason.replace(/^(Needs approval|Rejected): /i, ""));
 
 /** An initials avatar on lift-2 (a grey chip in light, see .initials), its letter tinted by a hue derived from the name; the lightness flips per theme. */
 export function Initials({ name, size = 28, square = false }: { name: string; size?: number; square?: boolean }) {
@@ -246,10 +272,10 @@ export function Section({ title, help, aside, children }: { title: string; help?
   return (
     <section className="mt-10 first:mt-0">
       <div className="mb-3 flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <h2 className="flex items-center gap-1.5 text-[15px] font-medium text-ink">
-          {title}
+        <div className="flex items-center gap-1">
+          <h2 className="text-[15px] font-medium text-ink">{title}</h2>
           {help ? <Info label={`About ${title}`}>{help}</Info> : null}
-        </h2>
+        </div>
         {aside}
       </div>
       {children}
@@ -258,17 +284,30 @@ export function Section({ title, help, aside, children }: { title: string; help?
 }
 
 /**
- * Page title, an optional "?" explanation, and the page's actions. `primary` is the one yellow action:
+ * Page title, an optional "i" explanation, and the page's actions. `primary` is the one yellow action:
  * on a phone it sits full width under the title, with the secondary `actions` as a row of smaller pills.
  */
+/** The browser tab's title while a page is open. */
+export function usePageTitle(title: string) {
+  useEffect(() => {
+    document.title = `${title} · Ledgerline`;
+    return () => {
+      document.title = "Ledgerline";
+    };
+  }, [title]);
+}
+
 export function PageHeader({ title, lede, help, actions, primary }: { title: string; lede?: ReactNode; help?: ReactNode; actions?: ReactNode; primary?: ReactNode }) {
+  usePageTitle(title);
   return (
     <header className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 lg:mb-8">
       <div className="min-w-0 max-w-2xl">
-        <h1 className="flex items-center gap-1.5">
-          <span className="text-lit">{title}</span>
+        <div className="flex items-center gap-1">
+          <h1>
+            <span className="text-lit">{title}</span>
+          </h1>
           {help ? <Info label={`About ${title}`}>{help}</Info> : null}
-        </h1>
+        </div>
         {lede ? <div className="mt-0.5 text-sm text-ink-soft">{lede}</div> : null}
       </div>
       {actions || primary ? (
@@ -281,14 +320,14 @@ export function PageHeader({ title, lede, help, actions, primary }: { title: str
   );
 }
 
-/** A card's title row: 14/500 title, optional "?" and something on the right. */
+/** A card's title row: 14/500 title, optional "i" and something on the right. */
 export function PanelTitle({ id, title, help, aside }: { id?: string; title: ReactNode; help?: ReactNode; aside?: ReactNode }) {
   return (
     <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <h2 id={id} className="flex items-center gap-1.5 text-sm font-medium text-ink">
-        {title}
+      <div className="flex items-center gap-1">
+        <h2 id={id} className="flex items-center gap-1.5 text-sm font-medium text-ink">{title}</h2>
         {help ? <Info label={`About ${typeof title === "string" ? title : "this"}`}>{help}</Info> : null}
-      </h2>
+      </div>
       {aside}
     </div>
   );
@@ -341,66 +380,86 @@ export function LockIcon({ className = "" }: { className?: string }) {
   );
 }
 
-/** A small "?" button that reveals an explanation. Closes on Escape, outside click or a second press. */
+/**
+ * The small "i" beside a title: one or two plain sentences, shown on press. It closes on Escape (before any
+ * sheet around it), on a press outside, on scroll, on a second press, and when focus moves on. The drawn circle is 16px; the target is 40px.
+ */
 export function Info({ label, children, align = "start" }: { label: string; children: ReactNode; align?: "start" | "end" }) {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
   const ref = useRef<HTMLSpanElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
+  const tip = useRef<HTMLSpanElement>(null);
   const id = useId();
-  // Fixed positioning, clamped to the viewport, so scrolling containers and dialogs never clip it.
-  const place = () => {
-    const r = btn.current?.getBoundingClientRect();
-    if (!r) return;
-    const width = Math.min(352, window.innerWidth - 24);
-    const preferred = align === "end" ? r.right - width : r.left - 8;
-    setPos({ top: r.bottom + 8, left: Math.max(12, Math.min(preferred, window.innerWidth - width - 12)), width });
-  };
+  // In the browser's top layer, so no card, table or sheet can clip it; kept inside the viewport, above the button when there is no room below.
+  useLayoutEffect(() => {
+    const el = tip.current;
+    if (!open || !el || !btn.current) return;
+    el.showPopover?.();
+    const r = btn.current.getBoundingClientRect();
+    const left = align === "end" ? r.right - el.offsetWidth : r.left - 8;
+    const below = r.bottom + 6;
+    el.style.left = `${Math.max(12, Math.min(left, window.innerWidth - el.offsetWidth - 12))}px`;
+    el.style.top = `${below + el.offsetHeight + 12 > window.innerHeight ? Math.max(12, r.top - 6 - el.offsetHeight) : below}px`;
+  }, [open, align]);
   useEffect(() => {
     if (!open) return;
-    place();
-    const onMove = () => setOpen(false);
-    window.addEventListener("resize", onMove);
-    window.addEventListener("scroll", onMove, true);
-    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("resize", onMove);
-      window.removeEventListener("scroll", onMove, true);
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
+    const close = () => setOpen(false);
+    const onDown = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    document.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+      document.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+    };
   }, [open]);
   return (
-    <span ref={ref} className="relative inline-flex align-middle text-base font-normal tracking-normal">
+    <span
+      ref={ref}
+      onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
+      className="relative inline-flex align-middle text-base font-normal tracking-normal"
+    >
       <button
         ref={btn}
         type="button"
         aria-label={label}
         aria-expanded={open}
         aria-controls={id}
-        onClick={() => setOpen((o) => !o)}
-        className="grid size-6 place-items-center rounded-full text-ink-faint transition-colors duration-[120ms] hover:bg-veil hover:text-ink"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((o) => !o);
+        }}
+        className="relative grid size-6 place-items-center rounded-full text-ink-faint transition-colors duration-[120ms] before:absolute before:-inset-2 before:rounded-full before:content-[''] hover:bg-veil hover:text-ink aria-expanded:bg-veil aria-expanded:text-ink"
       >
-        <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+        <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
           <circle cx="8" cy="8" r="6.25" />
-          <path d="M6.4 6.3a1.7 1.7 0 0 1 3.2.6c0 1.1-1.6 1.4-1.6 2.4" strokeLinecap="round" />
-          <circle cx="8" cy="11.4" r=".55" fill="currentColor" stroke="none" />
+          <path d="M8 7.4v3.7" strokeLinecap="round" />
+          <circle cx="8" cy="5" r=".8" fill="currentColor" stroke="none" />
         </svg>
       </button>
-      {open && pos ? (
-        <span
-          id={id}
-          role="note"
-          style={{ top: pos.top, left: pos.left, width: pos.width }}
-          className="pop fixed z-[60] block rounded-xl border border-edge bg-lift-2 p-4 text-left text-[13px] leading-relaxed text-ink-soft"
-        >
-          {children}
-        </span>
-      ) : null}
+      {/* The live region is always there, so a screen reader reads the text out when it appears. */}
+      <span role="status" className="contents">
+        {open ? (
+          <span
+            ref={tip}
+            id={id}
+            popover="manual"
+            onClick={(e) => e.stopPropagation()}
+            className="pop fixed inset-auto z-[60] m-0 block w-[min(18rem,calc(100vw-1.5rem))] rounded-xl border border-edge bg-lift-2 px-3.5 py-3 text-left text-[13px] leading-relaxed font-normal whitespace-normal text-ink-soft"
+          >
+            {children}
+          </span>
+        ) : null}
+      </span>
     </span>
   );
 }
@@ -409,10 +468,50 @@ export function Info({ label, children, align = "start" }: { label: string; chil
  * A modal sheet built on <dialog>: focus is trapped, Escape closes, the page
  * behind is inert. `side` slides it in from the right as a drawer.
  */
+export interface Question {
+  title: string;
+  body: ReactNode;
+  /** The button that goes ahead, e.g. "Stop plan". */
+  yes: string;
+  onYes: () => void;
+}
+
+/** Ask before something that can't be undone, in the app's own dialog: `const [ask, dialog] = useConfirm()`. */
+export function useConfirm(): [(q: Question) => void, ReactNode] {
+  const [q, setQ] = useState<Question | null>(null);
+  const close = () => setQ(null);
+  const dialog = (
+    <Sheet
+      open={!!q}
+      onClose={close}
+      title={q?.title ?? ""}
+      footer={
+        <>
+          <Button variant="quiet" onClick={close}>Go back</Button>
+          <Button
+            variant="danger"
+            onClick={() => {
+              const go = q?.onYes;
+              close();
+              go?.();
+            }}
+          >
+            {q?.yes ?? ""}
+          </Button>
+        </>
+      }
+    >
+      <p className="text-sm text-ink-soft">{q?.body}</p>
+    </Sheet>
+  );
+  return [setQ, dialog];
+}
+
 export function Sheet({
   open,
   onClose,
   title,
+  help,
   description,
   side = false,
   children,
@@ -421,6 +520,8 @@ export function Sheet({
   open: boolean;
   onClose: () => void;
   title: string;
+  /** Shown behind a small "i" beside the title. */
+  help?: ReactNode;
   description?: ReactNode;
   side?: boolean;
   children: ReactNode;
@@ -441,7 +542,8 @@ export function Sheet({
   return (
     <dialog
       ref={ref}
-      onClose={onClose}
+      // The browser's close event can arrive after the sheet was opened again; then it isn't about this opening.
+      onClose={() => !ref.current?.open && onClose()}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -456,7 +558,10 @@ export function Sheet({
         <div className={`flex flex-col border border-edge bg-sheet ${side ? "h-full border-y-0 border-r-0 border-l-rule" : "max-h-[76vh] rounded-2xl"}`}>
           <div className={`flex min-h-14 items-start justify-between gap-4 px-6 pt-4 ${side ? "border-b border-rule pb-3.5" : "pb-3"}`}>
             <div className="pt-1">
-              <h2 id={titleId} className="text-base font-semibold tracking-[-0.01em] text-ink">{title}</h2>
+              <div className="flex items-center gap-1">
+                <h2 id={titleId} className="text-base font-semibold tracking-[-0.01em] text-ink">{title}</h2>
+                {help ? <Info label={`About ${title}`}>{help}</Info> : null}
+              </div>
               {description ? <div className="mt-1 text-sm text-ink-soft">{description}</div> : null}
             </div>
             <button type="button" onClick={onClose} aria-label="Close" className="-mr-2 grid size-9 shrink-0 place-items-center rounded-full text-ink-soft transition-colors duration-[120ms] hover:bg-veil hover:text-ink">
@@ -543,6 +648,7 @@ export function useAction<A extends unknown[], R>(fn: (...a: A) => Promise<R>) {
 /** Turn chain and API errors into a sentence that says what to do. */
 /** SealedPay contract errors (contracts/sealed-pay/src/lib.rs). */
 const SEALED_ERRORS: Record<string, string> = {
+  4001: "This was already signed on chain. Reload the page to see where it stands.",
   4003: "Your wallet isn't an approver on the sealed-claims contract yet. The owner can add it on the Treasury page (Update approvers), once your wallet is approved on the Team page.",
   4004: "You can't approve your own claim. The contract refused it.",
   4005: "The sealed amount changed since you opened this claim. Nothing was approved.",
@@ -550,45 +656,81 @@ const SEALED_ERRORS: Record<string, string> = {
   4007: "The payment didn't match the approved amount, so the contract refused it. Nothing was paid.",
 };
 
+/** What an error says. Wallet extensions and the network libraries often throw plain objects, not Errors. */
+function errorText(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === "string") return e;
+  const o = (e ?? {}) as { message?: unknown; error?: unknown };
+  if (typeof o.message === "string") return o.message;
+  if (typeof o.error === "string") return o.error;
+  if (o.error && typeof o.error === "object") return errorText(o.error);
+  return "";
+}
+
+const NO_REASON = "Something went wrong and no reason was given. Try again.";
+
 export function humanError(e: unknown): string {
-  const m = e instanceof Error ? e.message : String(e);
-  if (/Error\(Contract, #3504\)|DelegationNotFound/.test(m)) return "No live allowance for this operator. The owner needs to grant one on the Treasury page.";
-  if (/Error\(Contract, #3505\)|DelegationExpired/.test(m)) return "The operator's allowance has expired. The owner needs to grant a new one.";
+  const m = errorText(e);
+  if (/StateDiverged|StateUnverified/.test(e instanceof Error ? e.name : "")) return "Your balance here doesn't match the network yet. Wait a minute and refresh; your money is safe on chain.";
+  if (/Error\(Contract, #3504\)|DelegationNotFound/.test(m)) return "No money is set aside for automatic payments. The owner can set some aside on Treasury.";
+  if (/Error\(Contract, #3505\)|DelegationExpired/.test(m)) return "The money set aside for automatic payments has run past its end date. The owner can set it aside again on Treasury.";
+  if (/operator has no allowance/i.test(m)) return "No money is set aside for automatic payments. Set some aside on Treasury.";
+  if (/operator's allowance has expired/i.test(m)) return "The money set aside for automatic payments has run past its end date. Set it aside again on Treasury.";
+  const left = /operator's allowance has ([\d,.]+) left/i.exec(m)?.[1];
+  if (left) return `Only ${left} tUSDC is set aside for automatic payments. Set more aside on Treasury.`;
+  if (/operators? (are )?(still being set up|not ready)/i.test(m)) return "Automatic payments are still being set up. Try again in a minute.";
   if (e instanceof InsufficientBalanceError)
     return `Not enough in the private balance: this needs ${formatAmount(e.needed)} tUSDC and ${formatAmount(e.available)} is available. Add funds on Treasury first.`;
   const sealed = /Error\(Contract, #(400\d)\)/.exec(m)?.[1];
   if (sealed && SEALED_ERRORS[sealed]) return SEALED_ERRORS[sealed];
   if (/op_underfunded|underfunded/i.test(m)) return "Not enough public tUSDC in this account. Request test funds first.";
-  if (/op_no_trust|trustline/i.test(m)) return "This account needs a tUSDC trustline first.";
+  if (/op_no_trust|NoTrust|trustline/i.test(m)) return "This account isn't set up to hold tUSDC yet. Set up the wallet first.";
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return "Could not reach Ledgerline or the Stellar network. Check your connection and try again.";
+  if (/^5\d\d (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)/i.test(m)) return "The Ledgerline server didn't answer. Wait a moment and try again.";
   if (/requires role/i.test(m)) {
     const need = /requires role: ([a-z ,]+?)(?: \(|$)/i.exec(m)?.[1]?.replace(/,? or /g, " or ").replace(/, /g, ", ");
     return need ? `Only the ${need} can do this.` : "Your role can't do this.";
   }
   if (/no active employees registered/i.test(m)) return "Nobody can be paid yet. Set pay on Team for someone who has set up their wallet.";
   if (/txTooLate|tx_too_late/i.test(m)) return "The approval took too long, so the transaction expired. Nothing was sent. Try again.";
-  if (/NOT_FOUND/.test(m) && /\btx\b|transaction/i.test(m))
+  if (/ expired: the network was too busy/.test(m)) return "The network was too busy to include this in time. Nothing was sent. Try again.";
+  if (/confirmation timed out/.test(m) || (/NOT_FOUND/.test(m) && /\btx\b|transaction/i.test(m)))
     return "The network hasn't confirmed this transaction yet. It may still go through: check the explorer link before trying again.";
   if (/faucet amount must be/i.test(m)) return "Request between 1 and 10,000 tUSDC at a time.";
   if (/user (declined|rejected)|rejected by (the )?user|request (was )?declined/i.test(m)) return "You declined the request in your wallet. Nothing was sent.";
-  return m.split("\n")[0]!.slice(0, 240);
+  const first = m.trim().split("\n")[0]!;
+  // Raw JSON or an unprintable object tells a person nothing.
+  if (!first || /^[[{]/.test(first)) return NO_REASON;
+  return first.slice(0, 240);
 }
 
 /** The tx hash an error message carries, if any, so a failure can still link to the explorer. */
-export const txHashIn = (e: unknown) => /\b[0-9a-f]{64}\b/.exec(e instanceof Error ? e.message : String(e))?.[0] ?? null;
+export const txHashIn = (e: unknown) => /\b[0-9a-f]{64}\b/.exec(errorText(e))?.[0] ?? null;
 
 /**
  * Load data for a page. `data` stays undefined until the first load finishes, so pages can show a
  * skeleton instead of a false empty state; `error` is a readable sentence; `reload` refetches without
- * blanking what is already on screen (safe for polling).
+ * blanking what is already on screen (safe for polling). It also refetches by itself when something in
+ * the company changes (lib/live.ts); such a refresh never shows a loading or error state over data that
+ * is already there. Pass `live: false` for loads that are slow or must hold still.
  */
-export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]) {
+export function useLoad<T>(fn: () => Promise<T>, deps: unknown[], { live = true }: { live?: boolean } = {}) {
   const [data, setData] = useState<T | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
+  const loading = useRef(0);
+  // A change that arrived during a load may be newer than what that load read, so it is fetched right after.
+  const missed = useRef(false);
+  const quiet = useRef<(() => void) | null>(null);
+  const finished = () => {
+    if (--loading.current > 0 || !missed.current) return;
+    missed.current = false;
+    quiet.current?.();
+  };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const reload = useCallback(async () => {
     const n = ++seq.current;
+    loading.current++;
     try {
       const d = await fn();
       if (n === seq.current) {
@@ -600,11 +742,38 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]) {
       console.error(e);
       if (n === seq.current) setError(humanError(e));
       return undefined;
+    } finally {
+      finished();
     }
   }, deps);
   useEffect(() => {
     void reload();
   }, [reload]);
+  useEffect(() => {
+    if (!live) return;
+    quiet.current = () => {
+      if (loading.current > 0) {
+        missed.current = true;
+        return;
+      }
+      const n = ++seq.current;
+      loading.current++;
+      fn()
+        .then((d) => {
+          if (n !== seq.current) return;
+          setData((old) => (sameData(old, d) ? old : d));
+          setError(null);
+        })
+        .catch(() => {})
+        .finally(finished);
+    };
+    const stop = onLive(() => quiet.current?.());
+    return () => {
+      stop();
+      quiet.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reload, live]);
   return { data, error, loading: data === undefined && !error, reload, setData };
 }
 
@@ -689,9 +858,14 @@ const toDate = (d: string | number | Date) => (d instanceof Date ? d : new Date(
 const DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const DATETIME = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const DAYMONTH = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
-export const fmtDate = (d: string | number | Date) => DATE.format(toDate(d));
-export const fmtDateTime = (d: string | number | Date) => DATETIME.format(toDate(d));
-export const fmtDayMonth = (d: string | number | Date) => DAYMONTH.format(toDate(d));
+/** Intl throws on a date that doesn't exist, which would take the whole page down over one bad record. */
+const safely = (f: Intl.DateTimeFormat) => (d: string | number | Date) => {
+  const t = toDate(d);
+  return Number.isNaN(t.getTime()) ? "Invalid date" : f.format(t);
+};
+export const fmtDate = safely(DATE);
+export const fmtDateTime = safely(DATETIME);
+export const fmtDayMonth = safely(DAYMONTH);
 
 /**
  * Keep what someone types in an amount field honest: digits and one decimal point, at most 7 decimals

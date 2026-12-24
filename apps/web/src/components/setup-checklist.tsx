@@ -26,6 +26,8 @@ export interface SetupState {
   next: Task | undefined;
   /** True once some step is known to be undone: setup is incomplete and the progress shows. */
   incomplete: boolean;
+  /** Whether automatic expense payments are on; undefined while that is being read. Optional, so not a step. */
+  autoPay: boolean | undefined;
 }
 
 /**
@@ -116,12 +118,10 @@ export function useSetupTasks(props: { balances?: Balances | null } = {}): Setup
   else if (confidential !== undefined) funded = confidential > 0n;
 
   const tasks: Task[] = [
-    { key: "company", title: "Create the company", done: true },
     { key: "wallet", title: "Set up your private wallet", done: registered, to: "/setup", cta: "Set up wallet" },
-    { key: "fund", title: "Fund the treasury", done: funded, to: "/treasury", cta: "Fund treasury" },
-    { key: "allowance", title: "Give the expense operator an allowance", done: allowanceLive, to: "/treasury", cta: "Grant allowance" },
-    { key: "team", title: "Invite your team and your auditor", done: teamJoined, to: "/people", cta: "Invite people" },
-    { key: "pay", title: "Set pay for your team", done: payable === true || paidRun === true ? true : payable, to: "/people", cta: "Set pay on Team" },
+    { key: "fund", title: "Add funds", done: funded, to: "/treasury", cta: "Add funds" },
+    { key: "team", title: "Invite your team", done: teamJoined, to: "/people", cta: "Invite people" },
+    { key: "pay", title: "Set pay for your team", done: payable === true || paidRun === true ? true : payable, to: "/people", cta: "Set pay" },
     { key: "payroll", title: "Run your first payroll", done: paidRun, to: "/payroll", cta: "Prepare pay run" },
   ];
 
@@ -133,14 +133,13 @@ export function useSetupTasks(props: { balances?: Balances | null } = {}): Setup
     next: firstOpen?.done === false ? firstOpen : undefined,
     // Shown only once some step is known to be undone, so a set-up owner never sees it flash; nothing once all are done.
     incomplete: tasks.some((t) => t.done === false),
+    autoPay: allowanceLive,
   };
 }
 
 const SHORT: Record<string, string> = {
-  company: "Company created",
   wallet: "Private wallet",
-  fund: "Fund treasury",
-  allowance: "Expense allowance",
+  fund: "Add funds",
   team: "Invite team",
   pay: "Set pay",
   payroll: "First payroll",
@@ -148,7 +147,7 @@ const SHORT: Record<string, string> = {
 
 /**
  * The setup progress, the hero of a new company's Overview: one segment per step
- * (done in ink, the next step in yellow, upcoming faint), "N of 7 done", and
+ * (done in ink, the next step in yellow, upcoming faint), "N of 5 done", and
  * one button for the next step. Every open step's name links to its page.
  */
 export function SetupProgress({ setup }: { setup: SetupState }) {
@@ -163,8 +162,7 @@ export function SetupProgress({ setup }: { setup: SetupState }) {
             Set up {workspace.name}
           </h2>
           <p className="mt-1 text-sm text-ink-soft">
-            <span className="font-medium text-ink tabular-nums">{doneCount} of {tasks.length} done.</span>{" "}
-            {next ? <>Next: {next.title.charAt(0).toLowerCase() + next.title.slice(1)}.</> : "Checking your progress…"}
+            <span className="tabular-nums">{doneCount} of {tasks.length} done</span>
           </p>
         </div>
         {next?.to ? (
@@ -181,7 +179,7 @@ export function SetupProgress({ setup }: { setup: SetupState }) {
         aria-valuemax={tasks.length}
         aria-valuenow={doneCount}
         aria-valuetext={`${doneCount} of ${tasks.length} done`}
-        className="mt-6 grid grid-cols-7 gap-2"
+        className="mt-6 grid grid-cols-5 gap-2"
       >
         {tasks.map((t) => {
           const isNext = t.key === next?.key;
@@ -193,7 +191,7 @@ export function SetupProgress({ setup }: { setup: SetupState }) {
           );
         })}
       </div>
-      <ol className="m-0 mt-3 hidden list-none grid-cols-7 gap-2 p-0 md:grid">
+      <ol className="m-0 mt-3 hidden list-none grid-cols-5 gap-2 p-0 md:grid">
         {tasks.map((t) => {
           const isNext = t.key === next?.key;
           const state = t.done === true ? "Done" : isNext ? "Next" : t.done === undefined ? "Checking" : "To do";
@@ -201,18 +199,16 @@ export function SetupProgress({ setup }: { setup: SetupState }) {
           return (
             <li key={t.key} className="min-w-0">
               {t.done === false && t.to ? (
-                <Link to={t.to} className="block truncate text-[13px] font-medium text-ink hover:underline" title={t.title}>
+                <Link to={t.to} className={`block truncate text-[13px] hover:underline ${isNext ? "font-medium text-ink" : "text-ink-soft"}`} title={t.title}>
                   {label}
                 </Link>
               ) : (
-                <span className={`block truncate text-[13px] font-medium ${t.done ? "text-ink-soft" : "text-ink"}`} title={t.title}>
-                  {label}
+                <span className="flex items-center gap-1 text-[13px] text-ink-faint" title={t.title}>
+                  <span className="truncate">{label}</span>
+                  {t.done === true ? <Check className="size-3 shrink-0" aria-hidden /> : null}
                 </span>
               )}
-              <span className={`mt-0.5 flex items-center gap-1 text-xs ${isNext ? "text-ink" : "text-ink-faint"}`}>
-                {t.done === true ? <Check className="size-3" aria-hidden /> : null}
-                {state}
-              </span>
+              <span className="sr-only">{state}</span>
             </li>
           );
         })}

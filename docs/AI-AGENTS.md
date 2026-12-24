@@ -7,7 +7,7 @@ Ledgerline has one AI component and four automated actors. None of them can move
 | Actor | What it is | What it can do | What it cannot do |
 |---|---|---|---|
 | **Receipt reader** (AI) | Claude (`claude-opus-5-5`, effort low, structured output) when credentials are set; otherwise a rule-based text parser. Code: `apps/api/src/extract.ts` | Propose vendor, amount, date, category and description for a receipt | Approve, reject or pay anything. Its output only pre-fills a form the employee confirms |
-| **Expense policy** | Deterministic code, no model calls. Code: `packages/core/src/policy.ts` (17 tests) | Decide reject, needs approval, or auto-approve, from the owner's numbers | Be influenced by receipt text: it only sees amounts, dates, flags and confidence |
+| **Expense policy** | Deterministic code, no model calls. Code: `packages/core/src/policy.ts` (28 tests) | Decide reject, needs approval, or auto-approve, from the owner's numbers | Be influenced by receipt text: it only sees amounts, dates, flags and confidence |
 | **Expense operator** | A server-held Stellar key per company | Pay approved claims from the confidential allowance the owner granted it on chain | Spend past the allowance, after it expires or is revoked, or to anyone off the company allowlist. The token contract enforces all of this |
 | **Payroll operator** | A second server-held key per company | Pay payroll runs (manually triggered, or on the schedule when the owner turns auto-pay on) from its own allowance | Same on-chain limits as the expense operator |
 | **Workspace agent** | A third server-held key per company | Add and remove people on the company allowlist; write audit-log anchors | Move funds of any kind |
@@ -18,13 +18,13 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 
 **AI scope**
 - The model returns only the fields in a fixed schema. Receipt content is treated as untrusted data; the system prompt tells it to ignore instructions written on receipts.
-- Confidence below 0.8, a missing field, a non-USD currency or any field the employee edited sends the claim to a person.
+- A non-USD currency, a total the reader couldn't confirm, a refund hint, or a claim above the printed total goes to a person. A field the employee typed or corrected is noted on the claim and doesn't hold it.
 - Turn the AI off entirely with `LEDGERLINE_AI=off`; the rule parser takes over. The live demo runs without Claude.
-- Uploads are capped at 8 MB.
+- Uploads are capped at 4 MB, because Vercel refuses requests over 4.5 MB. The web app shrinks larger photos before sending them.
 
 **AI spend cap**
 - Each company gets a daily budget of Claude tokens (input + output, counted from `response.usage`, per UTC day): `AI_DAILY_TOKEN_CAP`, default 200,000, roughly 40 to 100 receipts depending on image size. Code: `apps/api/src/ai-usage.ts`.
-- Past the budget, Claude is not called. The rule parser reads the receipt (typed text and digital PDFs; a photo comes back empty for the employee to fill in), the extraction carries `fallback: "daily_cap"` and a note saying why, and the claim records `rules` as its source. Low confidence or edited fields still send it to a person.
+- Past the budget, Claude is not called. The rule parser reads the receipt (typed text and digital PDFs; a photo comes back empty for the employee to fill in), the extraction carries `fallback: "daily_cap"` and a note saying why, and the claim records `rules` as its source. Where a receipt is required, a photo nothing could read goes to a person.
 - The budget is checked before each call, so it is a soft cap: calls already running when it is reached finish, and can pass it by their own size. `AI_DAILY_TOKEN_CAP=0` stops every Claude call.
 
 **Rate limits**
@@ -37,22 +37,24 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 | Submit a claim (`POST /expenses`) | user | 30 per 10 minutes |
 | Workspace draft (funds a fresh account from Friendbot) | IP and user | 30 per hour per IP, 10 per hour per user |
 | Create a workspace | user | 10 per hour |
+| Cover a network fee (`POST /sponsor/cover`) | user | 60 per 10 minutes, and the daily XLM limits in SECURITY.md |
+| Open an account (`POST /sponsor/setup`) | user | 20 per hour |
 | Test-dollar faucet | IP | 30 per hour |
 
 - Why these numbers: the one-click "Set up a test company for me" flow signs in 3 people and makes 1 draft and 1 workspace, so a room of judges on one network can run it ten times in 10 minutes. The public live test on `/proof` signs nobody in and only uses the faucet, and `pnpm judge` does not call the API. The API test suite, which runs from one address, uses about 35 sign-ins.
 
 **Approval requirements**
 - Hard limits reject outright and cannot be approved in the app: over the per-claim maximum, over the monthly maximum, duplicate receipt, non-positive amount.
-- Soft failures need an owner or manager: no receipt file where required, date older than 90 days or in the future, low confidence, no policy for the category, or at or above the auto-approve amount.
-- Nobody can approve their own claim. Auto-approve can be disabled per category by setting its threshold to 0, and the threshold can never exceed the per-claim maximum.
+- Soft failures need an owner or manager: no receipt file where required, a required receipt whose amount couldn't be read, a likely duplicate, an amount above the receipt's total, totals that don't add up, a vendor that isn't the one on the receipt, small claims without a receipt that add up over the month, an owner's own claim, another currency (the approver enters the amount in USD), someone else's bill, text aimed at the reviewer, date older than 90 days or in the future, no policy for the category, or at or above the automatic limit if the owner set one below the per-claim maximum.
+- Nobody can approve their own claim. By default only claims under 100 are approved automatically, up to 300 a month per person across all categories, counted by when the claim was sent. The owner sets the amount per category (never above the per-claim maximum), or "Never", and the monthly total.
 
 **Spending caps**
 - Each operator can spend only from a confidential allowance the owner grants with an expiry (default 30 days). Revoking returns the unspent balance at once.
-- A compromised server can at most spend what remains of the two allowances, and only to allowlisted accounts. With sealed claims on, claims that a person approves use a third allowance it cannot spend by itself: once a claim is filed and signed, the server cannot change its amount or payee. It could still try to substitute a different claim or approver, which the approver's and owner's full-address checks are there to catch. The SealedPay contract is not audited ([SECURITY.md](SECURITY.md#sealed-claims-what-a-hacked-server-can-and-cannot-do)).
+- A compromised server can at most spend what remains of the two allowances, and only to allowlisted accounts. A company that approves its pay runs on chain (sealed claims and pay) needs no payroll allowance at all. With sealed claims on, claims that a person approves use a third allowance it cannot spend by itself: once a claim is filed and signed, the server cannot change its amount or payee. It could still try to substitute a different claim or approver, which the approver's and owner's full-address checks are there to catch. The SealedPay contract is not audited ([SECURITY.md](SECURITY.md#sealed-claims-what-a-hacked-server-can-and-cannot-do)).
 - If an allowance is short or expired, nothing is sent: the claim stays approved and the owner can pay it from the treasury.
 
 **What can still happen without a person**
-- An employee can submit claims under the auto-approve amount that pass every check and get paid automatically, up to the monthly category maximum (with the seeded travel policy: up to 99.99 per claim, 4,000 a month). The only other bound is the expense operator's remaining allowance. A receipt file is required above 25 in most categories, and duplicates are refused, but a plausible fabricated receipt under the threshold would be paid. This is why the owner should size the allowance small and review auto-approved claims.
+- An employee's small claims are paid automatically: by default under 100 each, 300 a month in all. The other bound is the expense operator's remaining allowance. A receipt file is required above 25 (always, for lodging, software, equipment and other) and duplicates are refused. A receipt whose amount couldn't be read, which is every photo when there is no AI key, goes to a person where a receipt is required. A plausible fabricated receipt would be paid, up to that monthly total. This is why the owner should set amounts they are content to pay unseen, size the allowance small, and look over what was approved automatically.
 
 **Logging**
 - Every approval, payment, policy change, invite, schedule change and offboarding goes into a hash-chained audit log; the log head is anchored on Stellar. Each payment records which actor paid and the transaction hash.
@@ -74,7 +76,7 @@ Not built yet:
 ## Recommended operating model
 
 **Default posture: everything off until the owner turns it on.**
-- New companies start with no operator allowances, so nothing can be paid automatically until the owner grants one (the one-click test company on /demo grants a 100 tUSDC expense allowance for 30 days, as a demo). Today each company is seeded with small auto-approve thresholds (meals 50, travel 100, software 60, office 40; lodging, equipment and other at 0) in `apps/api/src/routes/workspaces.ts`. A production build should seed every threshold at 0 and let the owner opt in.
+- New companies start with no operator allowances, so nothing can be paid automatically until the owner grants one (the one-click test company on /demo grants a 100 tUSDC expense allowance for 30 days, as a demo). Each company starts with an automatic amount of 100 per claim and 300 a month per person (`packages/core/src/policy.ts`). A production build should seed every threshold at 0 and let the owner opt in.
 - Allowances: size each to one cycle (one month of payroll, about two weeks of expected small claims), with an expiry no longer than the cycle. Re-grant each cycle rather than granting large, long allowances.
 - Auto-approve only low-value, high-volume categories (meals, office), with a threshold well under the per-claim maximum.
 

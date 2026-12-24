@@ -68,6 +68,8 @@ sipRoutes.get("/sip/config", async (c) => {
     feeds: dep.feeds,
     assets: dep.assets.map((a) => ({ ...a, feeds: prices.find((p) => p.asset === a.contractId) ?? null })),
     pools: dep.pools,
+    // The lending pool's id. Positions are read from it by the browser; the API keeps none.
+    lend: dep.lend ?? null,
     priceError,
     limits,
   });

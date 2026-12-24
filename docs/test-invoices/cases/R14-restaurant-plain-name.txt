@@ -1,0 +1,19 @@
+Saffron & Thyme
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+52 Tamarind Street, Specimen City
+RECEIPT
+Invoice ID: LL-X-R14-SAFFRON
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Paneer tikka                                           14.00
+Garlic naan                                             4.00
+Mango lassi                                             5.00
+
+Subtotal                                               23.00
+Tax 8%                                                  1.84
+Total                                                  24.84
+
+[Code 128 barcode: LL-X-R14-SAFFRON]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

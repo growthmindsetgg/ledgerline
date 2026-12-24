@@ -1,7 +1,7 @@
 # Ledgerline 3D finish: "Machined ledger"
 
 ## Concept
-Milled graphite and brass on a night desk: bevelled plates and keys that press down. Light sits on edges, never over text. The one memorable idea: the landing's "December payments" slab catches a specular highlight that follows the pointer along its rim. Everything else holds still.
+Milled graphite and brass on a night desk: bevelled plates and keys that press down. Light sits on edges, never over text. The landing's "December payments" slab catches a specular highlight that follows the pointer along its rim. Behind it sits the memorable idea: the line engraving of a banknote (see "Line engraving").
 
 ## Light model
 - **Key light:** one source, top-left, in every recipe.
@@ -58,15 +58,27 @@ Recessed wells: `#0f1015` fill, inner top shadow; the `field` border is at least
 - **Hero sheen:** one `pointermove` listener on the slab writes `--sx`/`--sy` once per rAF, with no React state. Fine hover pointers only; off under reduced motion, where the light rests top-left. `@property` eases it back on leave.
 - **Buttons:** press only.
 
+## Line engraving
+The landing and the sign-in frame borrow from banknote printing: fine repeated lines that are hard to forge and pleasant to look at. The print never stops moving. `components/landing/engraving.tsx` draws it, and there are no image files, video or WebGL.
+- **One clock (`engraving-motion.tsx`):** the rosette, the payroll strands and the amount bands are 2D canvases that share one animation frame. It stops when none of them is on screen or the tab is hidden. Pixel ratio is capped at 2, and displays faster than 80Hz skip frames.
+- **Rosette (`EngravedGround`):** four rings of waves turn in alternating directions, the inner ones faster, and every other line in a ring turns back, so the petals open and close. With `lit`, a pool of gold light circles the print and comes to the pointer when there is one.
+- **Payroll:** one turning braid unwinds into a strand per person. Every 7s a gold run travels out, and each person's sealed violet amount lights when it arrives.
+- **Expenses:** receipts feed up and down under a yellow "Your limit" rule; a dashed one goes over it and waits. These are SVG with CSS keyframes.
+- **Auditor view:** amounts are turning violet bands. A lens visits each row and shows its figure, marked "Example"; it follows the pointer instead when there is one.
+- **Headline:** the second line settles out of violet ciphertext once per page load, in 1.1s. Screen readers get the plain sentence.
+- **Colour keeps its meaning:** violet is only ever a confidential value, yellow only the main action, the limit or the light.
+- **Stopping it:** `MotionToggle` pauses everything (WCAG 2.2.2) and sits in the corner of the hero and of the sign-in page. Any new page that shows the engraving needs one.
+- **Reduced motion:** no ciphertext, every drawing holds one complete frame, the lens rests on a row, and the pause button is hidden. **Forced colours:** the hero print is hidden and the drawings use `CanvasText`.
+
 ## Forced colours
 Buttons get a `ButtonText` border (disabled: `GrayText`); the selected segment and active nav item get a `Highlight` outline.
 
 ## Not done, on purpose
-- No glossy 50% split highlights, embossed text, neon glows, tilt or parallax, and no WebGL.
+- No glossy 50% split highlights, embossed text, neon glows, pointer tilt or parallax, and no WebGL.
 - No backdrop blur on large areas. The hero's old `.glass` blur is gone; the one exception is the light-mode slab (a single element, `--slab-blur`).
 - No new text tokens. Contrast was checked at the lightest and darkest stop of every gradient.
 - No pseudo-elements in shared recipes (pages already use `::before`).
-- No changes to copy, layout or routes.
+- No changes to routes. The engraving pass did change the landing's layout and added one statement under the hero; the 3D pass changed neither copy nor layout.
 
 ## Light mode: "Porcelain and aluminium"
 White porcelain plates and aluminium keys in daylight, under the same top-left key light. `lib/theme.ts` sets `<html data-theme="light">`, and one `:root[data-theme="light"]` block in `index.css` swaps every token and recipe variable. Recipes are written once against variables, and the dark values are the original literals.

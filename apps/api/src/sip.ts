@@ -4,28 +4,39 @@
  * Each tick (Vercel cron /api/cron/sip, or an interval in the local server):
  *  1. moves the two mock price feeds a little, independently, around each test asset's base
  *     price. These prices are SIMULATED: there is no real market behind the test assets;
- *  2. finds plans on chain, asks `quote` for each due one and submits `execute` when it passes.
+ *  2. if it holds the liquidity key, trades each Soroswap pool back to the simulated price. People's
+ *     buys and sells move a pool and nobody else trades these made-up assets, so without this a few
+ *     buys would push the pool past every plan's slippage limit;
+ *  3. finds plans on chain, asks `quote` for each due one and submits `execute` when it passes.
  * The keeper key holds only XLM. Stolen, it can run a due buy on the employee's own terms, or not.
  *
  * `sip_plans` and `sip_runs` are caches for the screens (plan ids, the last skip reason, buy
  * transaction hashes). The chain is the record: plan terms, status and totals are read from it.
- * Nothing here writes to the audit log or notifies anyone: the employer sees nothing of a plan.
+ * Nothing here writes to the audit log: the employer sees nothing of a plan. Only the plan's owner is told, in
+ * their own notifications and without amounts, when it can't buy, is about to end or has ended (tellPlanOwner).
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Keypair, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import {
   SIP_FEED_DECIMALS,
+  SIP_MAX_SLIPPAGE_BPS,
   TESTNET,
   feedAssetScVal,
+  ledgerTime,
   planCount,
   prepareInvoke,
+  quoteSwap,
+  readFeeds,
   readPlan,
   readQuote,
+  readReserves,
+  rebalanceTrade,
   secretSigner,
   sipArgs,
   sipErrorCode,
   sipRead,
+  swap,
   type SipDeployment,
   type SipQuote,
 } from "@ledgerline/core";
@@ -33,7 +44,8 @@ import { LOCAL_DIR } from "@ledgerline/core/node";
 import bundled from "../../../deployments/sip-testnet.json" with { type: "json" };
 import { withLock } from "./chain.ts";
 import { now, type DB } from "./db.ts";
-import { errMsg } from "./util.ts";
+import { recordJob } from "./jobs.ts";
+import { errMsg, notify } from "./util.ts";
 
 const net = TESTNET;
 
@@ -56,6 +68,8 @@ export interface KeeperKeys {
   keeper: string;
   feedA: string;
   feedB: string;
+  /** Optional: the liquidity account, which trades the test pools back to the simulated price. */
+  liquidity?: string;
 }
 
 /** Keeper and feed-updater secrets: environment variables, or .local/ for local development. Null if absent or not matching. */
@@ -64,12 +78,13 @@ export function keeperKeys(dep: SipDeployment): KeeperKeys | null {
     keeper: process.env.LEDGERLINE_SIP_KEEPER_SECRET,
     feedA: process.env.LEDGERLINE_SIP_FEED_A_SECRET,
     feedB: process.env.LEDGERLINE_SIP_FEED_B_SECRET,
+    liquidity: process.env.LEDGERLINE_SIP_LIQUIDITY_SECRET,
   };
   if (!k.keeper && !process.env.VERCEL) {
     const p = join(LOCAL_DIR, `sip-${dep.appDeployment}-secrets.json`);
     if (existsSync(p)) {
-      const s = JSON.parse(readFileSync(p, "utf8")) as { keeper: string; feedA: string; feedB: string };
-      k = { keeper: s.keeper, feedA: s.feedA, feedB: s.feedB };
+      const s = JSON.parse(readFileSync(p, "utf8")) as KeeperKeys;
+      k = { keeper: s.keeper, feedA: s.feedA, feedB: s.feedB, liquidity: s.liquidity };
     }
   }
   if (!k.keeper || !k.feedA || !k.feedB) return null;
@@ -83,6 +98,10 @@ export function keeperKeys(dep: SipDeployment): KeeperKeys | null {
   if (pk(k.keeper) !== dep.keeper || pk(k.feedA) !== dep.feeds.a.updater || pk(k.feedB) !== dep.feeds.b.updater) {
     console.warn("[sip] keeper or feed secrets do not match the SIP deployment; keeper disabled");
     return null;
+  }
+  if (k.liquidity && pk(k.liquidity) !== dep.liquidityProvider) {
+    console.warn("[sip] the liquidity secret does not match the SIP deployment; the pools are left alone");
+    k.liquidity = undefined;
   }
   return k as KeeperKeys;
 }
@@ -135,7 +154,8 @@ async function updateFeed(dep: SipDeployment, feed: string, secret: string): Pro
   const signer = secretSigner(secret, net);
   return withLock(signer.publicKey, async () => {
     const lasts = await Promise.all(dep.assets.map((a) => lastPrice(feed, a.contractId)));
-    const ts = Math.floor(Date.now() / 1000) - 10;
+    // The ledger's clock: a price this machine's clock puts in the ledger's future is refused.
+    const ts = await ledgerTime(net);
     if (lasts.every((l) => l && ts - l.timestamp < MIN_UPDATE_GAP_SECS)) return null;
     const prices = dep.assets.map((a, i) => nextSimulatedPrice(lasts[i]?.price ?? null, basePriceUnits(a.basePrice)));
     const p = await prepareInvoke(
@@ -149,6 +169,38 @@ async function updateFeed(dep: SipDeployment, feed: string, secret: string): Pro
     if (!r.ok) throw new Error(`feed update failed on chain (tx ${r.hash})`);
     return r.hash;
   });
+}
+
+// ----- pool upkeep ------------------------------------------------------------------------
+
+/** Trade every pool that has drifted from the feeds back to them, with the liquidity account's own stock. */
+async function rebalancePools(dep: SipDeployment, secret: string): Promise<{ done: { asset: string; tx: string }[]; errors: string[] }> {
+  const signer = secretSigner(secret, net);
+  const venue = { router: dep.venue.router, tusdc: dep.underlying.contractId, feeds: dep.feeds };
+  const done: { asset: string; tx: string }[] = [];
+  const errors: string[] = [];
+  for (const a of dep.assets) {
+    const pair = dep.pools.find((p) => p.asset === a.code)?.pair;
+    if (!pair) continue;
+    try {
+      const [reserves, feeds] = await Promise.all([readReserves(pair, dep.underlying.contractId, net), readFeeds(dep.feeds, a.contractId, net)]);
+      if (feeds.problem) continue;
+      const trade = rebalanceTrade(reserves.tusdc, reserves.asset, (feeds.low + feeds.high) / 2n);
+      if (!trade) continue;
+      const tx = await withLock(signer.publicKey, async () => {
+        const stock = BigInt(scValToNative(await sipRead(trade.side === "buy" ? dep.underlying.contractId : a.contractId, "balance", [sipArgs.addr(signer.publicKey)], net)) as bigint);
+        const amountIn = trade.amountIn < stock ? trade.amountIn : stock;
+        if (amountIn <= 0n) throw new Error(`off the simulated price, and the liquidity account has nothing left to ${trade.side} with`);
+        const q = await quoteSwap(venue, a.contractId, trade.side, amountIn, SIP_MAX_SLIPPAGE_BPS, net);
+        if (q.problem) throw new Error(q.problem);
+        return (await swap(venue, a.contractId, q, signer, net)).hash;
+      });
+      done.push({ asset: a.code, tx });
+    } catch (e) {
+      errors.push(`pool ${a.code}: ${errMsg(e)}`);
+    }
+  }
+  return { done, errors };
 }
 
 // ----- plans ---------------------------------------------------------------------------
@@ -190,15 +242,75 @@ export function cacheRun(db: DB, sip: string, r: { planId: number; owner: string
   ).run(sip, r.planId, r.owner, r.period, r.tx, r.amountIn.toString(), r.amountOut.toString(), r.at);
 }
 
+const PLAN_NEWS = {
+  limit: "A recurring buy is waiting: your plans' spending limit is too low or has ended. Renew it to keep buying.",
+  funds: "A recurring buy is waiting: there isn't enough public tUSDC in your account. Add some to keep buying.",
+  asset: "A recurring buy is waiting: your account can't hold that asset yet. Open the plan and save it to add the asset.",
+  lastBuy: "One of your recurring buy plans just made its last buy before it ends. Extend it to keep buying.",
+  ended: "One of your recurring buy plans has ended. Extend it to keep buying.",
+} as const;
+export type PlanNews = keyof typeof PLAN_NEWS;
+
+/** What a skipped buy means for its owner. Only what they can fix: prices and feeds sort themselves out. */
+export const newsFor = (reason: number): PlanNews | null => (reason === 14 ? "limit" : reason === 15 ? "funds" : reason === 16 ? "asset" : null);
+
+const NEWS_AGAIN_DAYS = 7;
+
+/** Tell a plan's owner, and nobody else. The same news at most once a week. */
+export const tellPlanOwner = (db: DB, owner: string, news: PlanNews): void => tellInvestor(db, owner, PLAN_NEWS[news], NEWS_AGAIN_DAYS * 86_400_000);
+
+/** Tell the person with this wallet, and nobody else, in each company they're active in. The same words again only after `againMs`. */
+export function tellInvestor(db: DB, owner: string, message: string, againMs: number): void {
+  const since = new Date(Date.now() - againMs).toISOString();
+  const rows = db
+    .prepare(
+      `SELECT m.workspace_id, m.user_id FROM memberships m JOIN users u ON u.id = m.user_id
+       WHERE u.stellar_address = ? AND m.status = 'active' AND NOT EXISTS (
+         SELECT 1 FROM notifications n WHERE n.user_id = m.user_id AND n.workspace_id = m.workspace_id AND n.message = ? AND n.created_at > ?)`,
+    )
+    .all(owner, message, since) as { workspace_id: string; user_id: string }[];
+  for (const m of rows) notify(db, m.workspace_id, [m.user_id], "invest", message, "/invest");
+}
+
 export interface TickResult {
   skipped?: string;
   feeds?: (string | null)[];
+  /** Trades that brought a pool back to the simulated price. */
+  pools?: { asset: string; tx: string }[];
   checked: number;
   bought: { planId: number; tx: string }[];
   errors: string[];
 }
 
 const MAX_PLANS_PER_TICK = 40;
+/** Counted as a problem, so Testing tools and the alerts show it: without the key, pools drift until buys are refused. */
+export const NO_LIQUIDITY_KEY = "pools: no usable liquidity key, so drifted pools are not traded back";
+
+/**
+ * Look at each plan that is due, the longest-waiting first. One that can't be looked at goes to the back of the line:
+ * anyone can create plans, so a few broken ones must never keep the others from their buys. When it is the contract
+ * that can't work the plan out, rather than the network, trying again soon won't help: look again in an hour.
+ */
+export async function eachDuePlan(db: DB, sip: string, look: (p: CachedPlan) => Promise<void>): Promise<{ checked: number; errors: string[] }> {
+  const nowSecs = Math.floor(Date.now() / 1000);
+  const due = db
+    // Also any plan not looked at for an hour, in case its owner changed it outside the Invest screen.
+    .prepare(
+      "SELECT plan_id, owner, status, next_run_at FROM sip_plans WHERE sip = ? AND status != 'cancelled' AND (next_run_at IS NULL OR next_run_at <= ? OR checked_at IS NULL OR checked_at < ?) ORDER BY checked_at LIMIT ?",
+    )
+    .all(sip, nowSecs, new Date(Date.now() - 3_600_000).toISOString(), MAX_PLANS_PER_TICK) as unknown as CachedPlan[];
+  const errors: string[] = [];
+  for (const p of due) {
+    try {
+      await look(p);
+    } catch (e) {
+      errors.push(`plan ${p.plan_id}: ${errMsg(e)}`);
+      const next = /simulate quote failed/.test(errMsg(e)) ? nowSecs + 3_600 : p.next_run_at;
+      db.prepare("UPDATE sip_plans SET next_run_at = ?, checked_at = ? WHERE sip = ? AND plan_id = ?").run(next, now(), sip, p.plan_id);
+    }
+  }
+  return { checked: due.length, errors };
+}
 
 export async function sipTick(db: DB, tusdc: string): Promise<TickResult> {
   const out: TickResult = { checked: 0, bought: [], errors: [] };
@@ -220,70 +332,90 @@ export async function sipTick(db: DB, tusdc: string): Promise<TickResult> {
     ),
   );
 
-  // 2. Due plans: quote, then execute.
+  // 2. Pools people have pushed away from the simulated price.
+  if (keys.liquidity) {
+    const r = await rebalancePools(dep, keys.liquidity);
+    out.pools = r.done;
+    out.errors.push(...r.errors);
+  } else {
+    out.errors.push(NO_LIQUIDITY_KEY);
+  }
+
+  // 3. Due plans: quote, then execute.
   try {
     await syncPlans(db, dep);
   } catch (e) {
     out.errors.push(`sync: ${errMsg(e)}`);
   }
   const nowSecs = Math.floor(Date.now() / 1000);
-  const due = db
-    // Also any plan not looked at for an hour, in case its owner changed it outside the Invest screen.
-    .prepare(
-      "SELECT plan_id, owner, status, next_run_at FROM sip_plans WHERE sip = ? AND status != 'cancelled' AND (next_run_at IS NULL OR next_run_at <= ? OR checked_at IS NULL OR checked_at < ?) ORDER BY checked_at LIMIT ?",
-    )
-    .all(dep.sip, nowSecs, new Date(Date.now() - 3_600_000).toISOString(), MAX_PLANS_PER_TICK) as unknown as CachedPlan[];
   const keeper = secretSigner(keys.keeper, net);
-  for (const p of due) {
-    out.checked++;
-    try {
-      const q = await readQuote(dep.sip, p.plan_id, net);
-      let reason = q.reason;
-      const status = q.reason === 3 ? "cancelled" : q.reason === 2 ? "paused" : q.reason === 5 ? "ended" : "active";
-      if (q.ok) {
-        const r = await withLock(keeper.publicKey, async () => {
-          try {
-            const prepared = await prepareInvoke(dep.sip, "execute", [sipArgs.u64(p.plan_id)], keeper, net);
-            return await prepared.submit();
-          } catch (e) {
-            reason = sipErrorCode(e) ?? reason;
-            return null;
-          }
-        });
-        if (r?.ok) {
-          const [spent, got] = scValToNative(r.returnValue!) as [bigint, bigint];
-          cacheRun(db, dep.sip, { planId: p.plan_id, owner: p.owner, period: q.period, tx: r.hash, amountIn: BigInt(spent), amountOut: BigInt(got), at: now() });
-          out.bought.push({ planId: p.plan_id, tx: r.hash });
-          reason = 0;
-        } else if (r && !r.ok) {
-          out.errors.push(`plan ${p.plan_id}: execute failed on chain (tx ${r.hash})`);
+  const plans = await eachDuePlan(db, dep.sip, async (p) => {
+    const q = await readQuote(dep.sip, p.plan_id, net);
+    let reason = q.reason;
+    const status = q.reason === 3 ? "cancelled" : q.reason === 2 ? "paused" : q.reason === 5 ? "ended" : "active";
+    if (q.ok) {
+      const r = await withLock(keeper.publicKey, async () => {
+        try {
+          const prepared = await prepareInvoke(dep.sip, "execute", [sipArgs.u64(p.plan_id)], keeper, net);
+          return await prepared.submit();
+        } catch (e) {
+          reason = sipErrorCode(e) ?? reason;
+          return null;
         }
+      });
+      if (r?.ok) {
+        const [spent, got] = scValToNative(r.returnValue!) as [bigint, bigint];
+        cacheRun(db, dep.sip, { planId: p.plan_id, owner: p.owner, period: q.period, tx: r.hash, amountIn: BigInt(spent), amountOut: BigInt(got), at: now() });
+        out.bought.push({ planId: p.plan_id, tx: r.hash });
+        reason = 0;
+      } else if (r && !r.ok) {
+        out.errors.push(`plan ${p.plan_id}: execute failed on chain (tx ${r.hash})`);
       }
-      // After a buy, or when waiting for a later period: look again at the next period. Paused or ended (it can
-      // be resumed or extended): hourly. Any other refusal (feeds, allowance, balance): at the next tick.
-      let after: number | null = null;
-      if (reason === 0 && q.ok) after = await readQuote(dep.sip, p.plan_id, net).then((x) => x.nextRunAt, () => null);
-      else if (status === "paused" || status === "ended") after = nowSecs + 3_600;
-      else if (q.reason === 4 || q.reason === 6 || q.reason === 7) after = q.nextRunAt;
-      db.prepare("UPDATE sip_plans SET status = ?, last_reason = ?, next_run_at = ?, checked_at = ? WHERE sip = ? AND plan_id = ?").run(
-        status,
-        reason,
-        after,
-        now(),
-        dep.sip,
-        p.plan_id,
-      );
-    } catch (e) {
-      out.errors.push(`plan ${p.plan_id}: ${errMsg(e)}`);
     }
-  }
+    // After a buy, or when waiting for a later period: look again at the next period. Paused or ended (it can
+    // be resumed or extended): hourly. Any other refusal (feeds, allowance, balance): at the next tick.
+    let after: number | null = null;
+    let news = newsFor(reason);
+    if (status === "ended" && p.status !== "ended") news = "ended";
+    if (reason === 0 && q.ok) {
+      after = await readQuote(dep.sip, p.plan_id, net).then((x) => x.nextRunAt, () => null);
+      const endAt = after === null ? null : await readPlan(dep.sip, p.plan_id, net).then((x) => x.terms.endAt, () => null);
+      if (after !== null && endAt !== null && after >= endAt) news = "lastBuy";
+    }
+    else if (status === "paused" || status === "ended") after = nowSecs + 3_600;
+    else if (q.reason === 4 || q.reason === 6 || q.reason === 7) after = q.nextRunAt;
+    db.prepare("UPDATE sip_plans SET status = ?, last_reason = ?, next_run_at = ?, checked_at = ? WHERE sip = ? AND plan_id = ?").run(
+      status,
+      reason,
+      after,
+      now(),
+      dep.sip,
+      p.plan_id,
+    );
+    if (news) tellPlanOwner(db, p.owner, news);
+  });
+  out.checked = plans.checked;
+  out.errors.push(...plans.errors);
   if (out.errors.length) console.warn("[sip] tick:", out.errors.join("; "));
   return out;
 }
 
 export function startSipKeeper(db: DB, tusdc: string, everyMs: number): () => void {
-  const h = setInterval(() => void sipTick(db, tusdc).catch((e) => console.error("[sip]", e)), everyMs);
-  return () => clearInterval(h);
+  // One at a time: on a busy network a round can wait longer than `everyMs`.
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    await recordJob(db, "sip", () => sipTick(db, tusdc), (r) => r.errors.length).catch((e) => console.error("[sip]", e));
+    running = false;
+  };
+  // The first round comes soon after a start: otherwise restarts closer together than `everyMs` would let prices go stale.
+  const first = setTimeout(tick, Math.min(5_000, everyMs));
+  const h = setInterval(tick, everyMs);
+  return () => {
+    clearTimeout(first);
+    clearInterval(h);
+  };
 }
 
 // ----- history from chain events ----------------------------------------------------------

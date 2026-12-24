@@ -1,0 +1,32 @@
+Marchbank Office Supply
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+73 Marchbank, Specimen City
+INVOICE                                                Page 1 of 2
+Invoice ID: LL-X-R19-TWOPAGE
+Invoice date: 2026-12-10
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Copier paper, 2 reams                                   12.40
+Printer labels                                          18.90
+Binder clips                                             7.25
+Whiteboard markers                                      22.10
+Envelopes                                                9.95
+Desk organiser                                          14.30
+Extension lead                                          31.00
+Notebooks                                                6.20
+Carried forward                                        122.10
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Marchbank Office Supply                                Page 2 of 2
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Invoice ID: LL-X-R19-TWOPAGE
+
+Brought forward                                        122.10
+Desk lamp                                               24.90
+Batteries                                               11.00
+
+Subtotal                                               158.00
+Sales tax 8%                                            12.64
+Total                                                  170.64
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

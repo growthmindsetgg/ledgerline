@@ -7,6 +7,7 @@
  */
 import { Keypair } from "@stellar/stellar-sdk";
 import { TESTNET, secretSigner, sep53Payload, type Signer } from "@ledgerline/core";
+import { forgetKeys } from "./key-vault";
 import { walletSignMessage, walletSigner } from "./wallets";
 
 export interface DemoIdentity {
@@ -55,8 +56,10 @@ export function identitySigner(id: Identity): Signer {
 }
 
 export function removeIdentity(publicKey: string): void {
+  endSession(publicKey);
   localStorage.setItem(KEY, JSON.stringify(listIdentities().filter((i) => i.publicKey !== publicKey)));
   if (activeKey() === publicKey) localStorage.removeItem(ACTIVE);
+  forgetKeys(publicKey);
 }
 
 export const activeKey = () => localStorage.getItem(ACTIVE);
@@ -77,6 +80,13 @@ export async function signMessage(id: Identity, message: string): Promise<string
 const tokenKey = (pk: string) => `ledgerline:token:${pk}`;
 export const loadToken = (pk: string) => localStorage.getItem(tokenKey(pk));
 export const saveToken = (pk: string, t: string | null) => (t ? localStorage.setItem(tokenKey(pk), t) : localStorage.removeItem(tokenKey(pk)));
+
+/** Sign out: the token is gone from this device and stops working on the server. */
+export function endSession(pk: string): void {
+  const token = loadToken(pk);
+  saveToken(pk, null);
+  if (token) void fetch("/api/auth/sign-out", { method: "POST", headers: { authorization: `Bearer ${token}` }, keepalive: true }).catch(() => {});
+}
 
 // Auditor keys: generated in the owner's browser; handed to the auditor only via the invite link fragment.
 // Stored per identity, so other people on this device cannot read it through the app.

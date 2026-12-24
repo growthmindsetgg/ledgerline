@@ -1,0 +1,15 @@
+Dockside Parking Garage
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+1 Dockside, Specimen City
+PARKING RECEIPT
+Invoice ID: LL-X-R17-PARKING
+Date: 2026-12-15
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Daily parking                                            $18
+
+Total paid                                               $18
+
+[Code 128 barcode: LL-X-R17-PARKING]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -3,17 +3,21 @@
  * database or the chain: the invoice check is a dry run of the specimen suite
  * (scripts/test-invoices) against the real extractor and policy engine, with
  * the AI switched off: PDFs are read from their text layer, photos read nothing.
- * The AI usage route reads today's Claude token count and call log (counts only).
+ * The AI usage route reads today's Claude token count and call log (counts only), and the jobs route when each
+ * background job last ran (times and counts only: the jobs serve every company on this server).
  */
 import { Hono } from "hono";
 import type { AppEnv } from "../auth.ts";
 import { requireMember, requireUser } from "../auth.ts";
 import { usageToday } from "../ai-usage.ts";
+import { jobStatuses } from "../jobs.ts";
 import { extractReceipt } from "../extract.ts";
 import { textPdf } from "../pdf.ts";
 import { runSuite, specimenText } from "../../../../scripts/test-invoices/evaluate.ts";
 
 export const adminRoutes = new Hono<AppEnv>();
+
+adminRoutes.get("/workspaces/:ws/admin/jobs", requireUser, requireMember("owner"), (c) => c.json({ jobs: jobStatuses(c.get("db")) }));
 
 // The PNG signature: the photo cases carry no real pixels here, only bytes that are recognisably an image.
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);

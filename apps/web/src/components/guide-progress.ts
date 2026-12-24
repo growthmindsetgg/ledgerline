@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ConfidentialWallet } from "@ledgerline/core";
 import { api } from "../lib/api";
+import { listIdentities } from "../lib/identity";
 import type { Role } from "../lib/session";
 
 /**
@@ -14,7 +15,8 @@ import type { Role } from "../lib/session";
 export interface MemberRow {
   user_id: string;
   display_name: string;
-  stellar_address: string;
+  /** Null for a teammate when an employee is acting, unless this browser has seen it (see `fillIn`). */
+  stellar_address: string | null;
   role: Role;
   status: string;
   onchain_status: string;
@@ -23,6 +25,28 @@ export interface MemberRow {
 interface InviteRow { role: string }
 interface ExpenseRow { employee_user_id: string; status: string }
 interface RunRow { items: { status: string }[] }
+
+/**
+ * The guide offers "Switch to Olivia" to whoever is acting, employees too, but employees aren't given their
+ * teammates' addresses. So the ones of people saved in this browser are remembered when someone who gets them acts.
+ */
+function fillIn(wsId: string, rows: MemberRow[]): MemberRow[] {
+  const key = `ledgerline:here:${wsId}`;
+  let seen: Record<string, string> = {};
+  try {
+    seen = JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, string>;
+  } catch {
+    // unreadable: start again
+  }
+  const here = new Set(listIdentities().map((i) => i.publicKey));
+  const now = { ...seen, ...Object.fromEntries(rows.flatMap((m) => (m.stellar_address && here.has(m.stellar_address) ? [[m.user_id, m.stellar_address]] : []))) };
+  try {
+    if (JSON.stringify(now) !== JSON.stringify(seen)) localStorage.setItem(key, JSON.stringify(now));
+  } catch {
+    // storage full or blocked: the guide only loses its Switch button
+  }
+  return rows.map((m) => ({ ...m, stellar_address: m.stellar_address ?? now[m.user_id] ?? null }));
+}
 
 export interface Signals {
   members: MemberRow[] | null;
@@ -78,7 +102,7 @@ export function useGuideSignals(o: {
       (v: Signals[K]) =>
         live && setSig((s) => ({ ...s, [k]: v }));
     const base = `/api/workspaces/${wsId}`;
-    api<MemberRow[]>(`${base}/members`).then(set("members"), () => {});
+    api<MemberRow[]>(`${base}/members`).then((rows) => set("members")(fillIn(wsId, rows)), () => {});
     // Employees see only their own claims, which are the ones the demo is about.
     api<ExpenseRow[]>(`${base}/expenses`).then(set("expenses"), () => {});
     if (role === "owner" || role === "manager") api<InviteRow[]>(`${base}/invites`).then(set("invites"), () => {});
@@ -116,7 +140,7 @@ export function stepProgress(key: StepKey, sig: Signals, emp: MemberRow | undefi
       return owner?.onchain_status === "registered" ? { done: true, note: "The company exists and the owner's wallet is set up." } : { done: false };
     }
     case "fund":
-      return sig.allowance === undefined ? {} : sig.allowance ? { done: true, note: "The expense operator has its allowance." } : { done: false };
+      return sig.allowance === undefined ? {} : sig.allowance ? { done: true, note: "Automatic expense payments are on." } : { done: false };
     case "invite": {
       const has = (role: Role) => !!members?.some((m) => m.role === role) || !!invites?.some((i) => i.role === role);
       if (has("employee") && has("auditor")) return { done: true, note: "There's an invite for the employee and one for the auditor." };
@@ -127,7 +151,7 @@ export function stepProgress(key: StepKey, sig: Signals, emp: MemberRow | undefi
       return emp ? { done: true, note: `${name} has joined.` } : { done: false };
     case "approve":
       if (!members) return {};
-      return emp && (emp.approved_address === emp.stellar_address || emp.onchain_status !== "pending")
+      return emp && ((!!emp.approved_address && emp.approved_address === emp.stellar_address) || emp.onchain_status !== "pending")
         ? { done: true, note: `${name}'s wallet is approved.` }
         : { done: false };
     case "employeeWallet":

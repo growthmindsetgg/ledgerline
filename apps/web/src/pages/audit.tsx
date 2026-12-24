@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { auditWorkspace, formatAmount, type AuditedEntry } from "@ledgerline/core";
+import { TESTNET, auditWorkspace, formatAmount, paidTwice, type AuditedEntry, type PaidRun } from "@ledgerline/core";
 import {
   Amount,
   Button,
@@ -13,7 +13,6 @@ import {
   Scramble,
   Sealed,
   SkeletonRows,
-  StatusPill,
   TxLink,
   fmtDateTime,
   humanError,
@@ -28,13 +27,13 @@ import {
   useLoad,
   useToast,
 } from "../components/ui";
-import { api } from "../lib/api";
+import { api, eventArchive } from "../lib/api";
 import { loadAuditorSecret } from "../lib/identity";
 import { can, useSession } from "../lib/session";
 
 interface AuditRow { seq: number; hash: string; anchoredTx: string | null; body: { actor: string; action: string; subject: string; data: Record<string, unknown>; at: string } }
 interface AuditResp { verify: { ok: boolean; brokenAt: number | null; head: string }; lastAnchored: { seq: number; tx: string; hash: string } | null; rows: AuditRow[] }
-type BookRecord = { what: string; amount: string };
+type BookRecord = { what: string; name: string; amount: string };
 
 const LATEST = 20;
 
@@ -53,7 +52,7 @@ function verdictOf(e: AuditedEntry, books: Map<string, BookRecord> | null): Verd
 /** A confidential amount the auditor key just opened: scrambles into place in seal violet's lock (a fade under reduced motion). */
 function Revealed({ units }: { units: bigint }) {
   return (
-    <span className="inline-flex items-baseline justify-end gap-1.5 tabular-nums" title="Encrypted on chain, decrypted in this browser with the auditor key">
+    <span className="inline-flex items-baseline justify-end gap-1.5 tabular-nums" title="Private amount, opened with the auditor key">
       <Scramble text={formatAmount(units)} />
       <LockIcon className="size-3 shrink-0 self-center text-seal" />
     </span>
@@ -74,26 +73,27 @@ export function Audit() {
     const [log, members, runs, expenses] = await Promise.all([
       api<AuditResp>(`/api/workspaces/${ws}/audit`),
       api<{ display_name: string; stellar_address: string }[]>(`/api/workspaces/${ws}/members`),
-      api<{ period_label: string; items: { tx_hash: string | null; amount: string; display_name: string }[] }[]>(`/api/workspaces/${ws}/payroll/runs`),
+      api<(PaidRun & { items: { amount: string }[] })[]>(`/api/workspaces/${ws}/payroll/runs`),
       api<{ tx_hash: string | null; amount: string; vendor: string; employee_name: string }[]>(`/api/workspaces/${ws}/expenses`),
     ]);
     const names: Record<string, string> = Object.fromEntries(members.map((m) => [m.stellar_address, m.display_name]));
-    names[workspace.payrollOperator] = "Payroll operator";
-    names[workspace.expenseOperator] = "Expense operator";
-    if (workspace.sealed) names[workspace.sealed.contract] = "Sealed claims contract";
+    names[workspace.payrollOperator] = "Automatic payroll";
+    names[workspace.expenseOperator] = "Automatic expenses";
+    if (workspace.sealed) names[workspace.sealed.contract] = workspace.sealed.payroll ? "Sealed claims and pay" : "Sealed claims";
     const appTx = new Map<string, BookRecord>();
-    for (const r of runs) for (const i of r.items) if (i.tx_hash) appTx.set(i.tx_hash, { what: `Payroll ${r.period_label}, ${i.display_name}`, amount: i.amount });
-    for (const e of expenses) if (e.tx_hash) appTx.set(e.tx_hash, { what: `Expense ${e.vendor}, ${e.employee_name}`, amount: e.amount });
-    return { log, names, appTx };
+    for (const r of runs) for (const i of r.items) if (i.tx_hash) appTx.set(i.tx_hash, { what: `Payroll ${r.period_label}`, name: i.display_name, amount: i.amount });
+    for (const e of expenses) if (e.tx_hash) appTx.set(e.tx_hash, { what: `Expense ${e.vendor}`, name: e.employee_name, amount: e.amount });
+    return { log, names, appTx, twice: paidTwice(runs) };
   }, [ws, workspace]);
   const log = data?.log ?? null;
   const names = data?.names ?? {};
   const appTx = data?.appTx ?? null;
+  const twice = data?.twice ?? [];
 
   const secret = identity && ws ? loadAuditorSecret(identity.publicKey, ws) : null;
   const decrypt = useAction(async () => {
     if (!workspace || !secret) return;
-    const entries = await auditWorkspace(workspace.deployments, workspace.contracts.token, BigInt(`0x${secret}`), workspace.fromLedger);
+    const entries = await auditWorkspace(workspace.deployments, workspace.contracts.token, BigInt(`0x${secret}`), workspace.fromLedger, TESTNET, eventArchive);
     setChain(entries);
     setRunNo((n) => n + 1);
     const v = entries.map((e) => verdictOf(e, appTx));
@@ -101,20 +101,19 @@ export function Audit() {
     const attention = v.filter((x) => x === "differs" || x === "unbooked").length;
     toast(
       entries.length === 0
-        ? { tone: "info", text: "Decrypted with the auditor key: no payments in the last 7 days of events." }
+        ? { tone: "info", text: "No payments yet." }
         : !appTx
-          ? { tone: "info", text: `Decrypted ${entries.length} ${entries.length === 1 ? "payment" : "payments"} with the auditor key. The books didn't load, so they aren't matched yet.` }
+          ? { tone: "info", text: `Opened ${entries.length} ${entries.length === 1 ? "payment" : "payments"}. Your records didn't load, so they aren't compared yet.` }
           : {
             tone: attention ? "info" : "ok",
-            text: `Decrypted ${entries.length} ${entries.length === 1 ? "payment" : "payments"} with the auditor key: ${matched} ${matched === 1 ? "matches" : "match"} the books${attention ? `, ${attention} ${attention === 1 ? "needs" : "need"} a look` : ""}.`,
+            text: `Opened ${entries.length} ${entries.length === 1 ? "payment" : "payments"}: ${matched} ${matched === 1 ? "matches" : "match"} your records${attention ? `, ${attention} ${attention === 1 ? "needs" : "need"} a look` : ""}.`,
           },
     );
   });
   const anchor = useAction(async () => {
     const r = await api<{ tx: string | null }>(`/api/workspaces/${ws}/audit/anchor`, { method: "POST" });
-    const fresh = await reload();
-    const seq = fresh?.log.lastAnchored?.seq;
-    toast({ text: seq ? `Anchored the log on Stellar, up to event ${seq}.` : "Anchored the log on Stellar.", tx: r?.tx ?? null });
+    await reload();
+    toast({ text: "Stamped the log on Stellar.", tx: r?.tx ?? null });
   });
   if (!workspace) return null;
   const who = (a: string) => names[a] ?? shortAddr(a);
@@ -131,84 +130,97 @@ export function Audit() {
   const unbooked = count("unbooked");
   const publicMoves = count("public");
   const typeLabel = (e: AuditedEntry) =>
-    e.type === "spender_transfer" ? `Operator payment (${who(e.spender!)})` : e.type === "withdraw" ? "Withdrawal" : sentence(e.type);
+    e.type === "spender_transfer"
+      ? `From ${who(e.from)}, paid automatically`
+      : e.type === "withdraw"
+        ? "Cashed out"
+        : e.type === "deposit"
+          ? "Money added"
+          : `From ${who(e.from)}`;
 
   return (
     <div>
       <PageHeader
         title="Audit"
-        help="Every amount on the company token is encrypted to the workspace auditor key, so it can be checked against this app's books without trusting the server."
-        primary={secret ? <Button onClick={() => decrypt.run()} busy={decrypt.busy}>{chain ? "Decrypt again" : "Decrypt with auditor key"}</Button> : undefined}
+        primary={secret ? <Button onClick={() => decrypt.run()} busy={decrypt.busy}>{chain ? "Refresh" : "Show amounts"}</Button> : undefined}
       />
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-6">
-        <div className="min-w-0 lg:col-span-8">
+      <div className="grid grid-cols-1 gap-8 xl:grid-cols-12 xl:gap-6">
+        <div className="min-w-0 xl:col-span-8">
           <section aria-labelledby="onchain-title">
             <PanelTitle
               id="onchain-title"
-              title="On-chain payments"
-              help={
-                <>
-                  Each payment on the company token is decrypted in this browser with the auditor key and matched to its payroll or expense record. The public RPC
-                  keeps about 7 days of events. The owner creates the auditor key with the workspace and shares it only inside the auditor invite link.
-                </>
-              }
+              title="Payments"
+              help="Opens each private amount with the auditor key and checks it against your records."
             />
             <div className="mt-2">
+              {twice.map((t) => (
+                <div key={t.txs[0]} className="mb-3">
+                  <Notice>
+                    {t.name} was paid {t.txs.length} times for {t.period}. Check that this was meant.{" "}
+                    {t.txs.map((h, i) => <span key={h} className="mr-3"><TxLink hash={h} label={`Payment ${i + 1}`} /></span>)}
+                  </Notice>
+                </div>
+              ))}
+              {results !== null && eventArchive.missingBefore !== null && (
+                <div className="mb-3"><Notice>Some of this company's first payments are missing here: the network had already dropped them when Ledgerline started keeping copies.</Notice></div>
+              )}
               {!secret ? (
-                <Notice>This browser does not hold the auditor key for {workspace.name}.</Notice>
+                <Notice>This browser doesn't have the auditor key, so it can't show private amounts. The key comes with the auditor's invite link.</Notice>
               ) : decrypt.busy ? (
                 <div aria-live="polite">
                   <p role="status" className="flex flex-wrap items-center gap-2 border-t border-rule py-3 text-sm text-ink-soft">
                     <Sealed label="decrypting…" />
-                    Reading the last 7 days of token events and decrypting each amount in this browser with the auditor key…
+                    Reading the payments…
                   </p>
                   <SkeletonRows rows={3} label="Decrypting payments" />
                 </div>
               ) : results === null ? (
-                <p className="border-y border-rule py-4 text-sm text-ink-soft">Decrypt with the auditor key to list the payments from the last 7 days of events and match them to the books.</p>
+                <p className="border-y border-rule py-4 text-sm text-ink-soft">Choose Show amounts to check recent payments against your records.</p>
               ) : results.length === 0 ? (
-                <Empty>No payments in the last 7 days of events.</Empty>
+                <Empty>{eventArchive.missingBefore ? "No payments found in the history Ledgerline has saved." : "No payments yet."}</Empty>
               ) : (
                 <div className={tableWrap}>
                   <table className={tableCls}>
                     <thead>
                       <tr>
                         <th className={th}>To</th>
-                        <th className={`${th} hidden md:table-cell`}>In the app's books</th>
+                        <th className={`${th} hidden md:table-cell`}>Your records</th>
                         <th className={`${th} text-right`}>Amount</th>
-                        <th className={`${th} hidden sm:table-cell`}>Tx</th>
+                        <th className={`${th} hidden sm:table-cell`}><span className="sr-only">Transaction</span></th>
                       </tr>
                     </thead>
                     <tbody>
                       {results.map(({ e, rec, verdict }, i) => {
+                        // The name only when it isn't already in the row's first column.
+                        const booked = rec ? (rec.name === who(e.to) ? rec.what : `${rec.what}, ${rec.name}`) : "";
                         const books =
                           verdict === "match" || verdict === "differs" ? (
-                            <span className={`inline-flex items-baseline gap-1.5 ${verdict === "match" ? "text-ok" : "text-alert"}`}>
+                            <span className={verdict === "match" ? "text-ok" : "text-alert"}>
                               <MatchIcon ok={verdict === "match"} />
-                              {verdict === "match" ? rec!.what : `Amount differs: ${rec!.what} (${formatAmount(BigInt(rec!.amount))} in the books)`}
+                              {verdict === "match" ? booked : `Amount differs: ${booked} (${formatAmount(BigInt(rec!.amount))} in your records)`}
                             </span>
                           ) : verdict === "unchecked" ? (
-                            <span className="text-ink-soft">Not matched yet: the books didn't load</span>
+                            <span className="text-ink-soft">Not compared: your records didn't load</span>
                           ) : verdict === "unbooked" ? (
-                            <span className="inline-flex items-baseline gap-1.5 font-medium text-warn">
+                            <span className="font-medium text-warn">
                               <WarnIcon />
-                              Not in the books: no payroll or expense record
+                              Not in your records
                             </span>
                           ) : (
-                            <span className="text-ink-soft">{e.type === "withdraw" ? `Withdrawal by ${who(e.from)}, public amount` : "Deposit, public amount"}</span>
+                            <span className="text-ink-soft">Public amount</span>
                           );
                         return (
                           <tr key={`${runNo}-${i}`} className={`${rowHover} ${verdict === "unbooked" ? "bg-warn-soft" : ""}`}>
                             <td className={`${td} h-[60px]`}>
-                              <Person name={who(e.to)} meta={`${typeLabel(e)}, from ${who(e.from)}`} />
+                              <Person name={who(e.to)} meta={typeLabel(e)} />
                             </td>
                             <td className={`${td} hidden md:table-cell`}>{books}</td>
                             <td className={`${td} text-right`}>
                               <div className="font-medium">{isPublic(e) ? <Amount units={e.amount} /> : <Revealed units={e.amount} />}</div>
                               <div className="mt-1 text-xs md:hidden">{books}</div>
-                              <div className="mt-1 text-xs sm:hidden"><TxLink hash={e.txHash} label="View transaction" /></div>
+                              <div className="mt-1 text-xs sm:hidden"><TxLink hash={e.txHash} label="View" /></div>
                             </td>
-                            <td className={`${td} hidden sm:table-cell`}><TxLink hash={e.txHash} /></td>
+                            <td className={`${td} hidden text-right sm:table-cell`}><TxLink hash={e.txHash} label="View" /></td>
                           </tr>
                         );
                       })}
@@ -221,7 +233,7 @@ export function Audit() {
           </section>
 
           <section className="mt-10" aria-labelledby="log-title">
-            <PanelTitle id="log-title" title="Activity log" help="Each event is hashed together with the one before it, so any later edit breaks the chain. Anchoring writes the latest hash to Stellar." />
+            <PanelTitle id="log-title" title="Activity log" />
             {anchor.error && <div className="mt-2"><Notice tone="error">{humanError(anchor.error)}</Notice></div>}
             {error && <div className="mt-2"><LoadError what="the activity log" error={error} onRetry={() => void reload()} /></div>}
             {!log ? (
@@ -240,27 +252,18 @@ export function Audit() {
                       const isOpen = openSeq === r.seq;
                       const toggle = () => setOpenSeq(isOpen ? null : r.seq);
                       const when = fmtDateTime(r.body.at);
-                      const actor = r.body.actor.replace(/ <G[A-Z0-9]+>$/, "");
+                      const actor = actorName(r.body.actor);
                       return (
                         <Fragment key={r.seq}>
                           <tr className={`${expandable ? `cursor-pointer ${rowHover}` : ""} ${isOpen ? "bg-lift" : ""}`} onClick={expandable ? toggle : undefined}>
                             <td className={`${td} whitespace-nowrap text-ink-faint tabular-nums`}>
-                              <span className="inline-flex items-center gap-2.5">
-                                <span
-                                  className={`size-2 shrink-0 rounded-full ${r.anchoredTx ? "bg-ok" : "border border-edge"}`}
-                                  title={r.anchoredTx ? "Anchored on chain" : undefined}
-                                  role={r.anchoredTx ? "img" : undefined}
-                                  aria-label={r.anchoredTx ? "Anchored on chain" : undefined}
-                                  aria-hidden={r.anchoredTx ? undefined : true}
-                                />
-                                {r.seq}
-                              </span>
+                              {r.seq}
                             </td>
                             <td className={`${td} hidden sm:table-cell`}>
                               <Person name={actor} meta={<span className="tabular-nums md:hidden">{when}</span>} size={24} />
                             </td>
                             <td className={td}>
-                              {sentence(r.body.action.replace(/[._]/g, " "))}
+                              {actionText(r.body.action)}
                               <div className="text-xs text-ink-faint sm:hidden">{actor}, <span className="tabular-nums">{when}</span></div>
                             </td>
                             <td className={`${td} hidden whitespace-nowrap text-ink-soft tabular-nums md:table-cell`}>{when}</td>
@@ -288,8 +291,8 @@ export function Audit() {
                               <td colSpan={5} className="border-b border-rule px-3 pt-0 pb-4">
                                 <div className="space-y-1.5 border-l border-rule pl-4 text-sm text-ink-soft [overflow-wrap:anywhere]">
                                   {details && <p>{details}</p>}
-                                  {tx && <p>Transaction <TxLink hash={tx} /></p>}
-                                  {r.anchoredTx && <p className="flex items-center gap-2"><StatusPill status="anchored" /><TxLink hash={r.anchoredTx} label="anchor transaction" /></p>}
+                                  {tx && <p><TxLink hash={tx} label="View transaction" /></p>}
+                                  {r.anchoredTx && <p><TxLink hash={r.anchoredTx} label="View stamp on Stellar" /></p>}
                                 </div>
                               </td>
                             </tr>
@@ -309,65 +312,52 @@ export function Audit() {
           </section>
         </div>
 
-        <div className="flex min-w-0 flex-col gap-4 sm:gap-6 lg:col-span-4">
+        {/* On tablets the cards sit above the tables, side by side, so nobody scrolls past the log to find them. */}
+        <div className="flex min-w-0 flex-col gap-4 sm:gap-6 sm:max-xl:order-first sm:max-xl:flex-row sm:max-xl:*:flex-1 xl:col-span-4">
           <section className="surface rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="integrity-title">
-            <PanelTitle id="integrity-title" title="Log integrity" />
+            <PanelTitle id="integrity-title" title="Tamper check" help="The log's fingerprint is saved on Stellar every few minutes, so nobody can quietly change past entries." />
             {log ? (
               <>
                 <div className="mt-3"><VerifyLine log={log} /></div>
-                <dl className="mt-3 text-sm">
-                  <div className="flex min-h-11 items-center justify-between gap-4 border-b border-rule">
-                    <dt className="text-ink-soft">Events</dt>
-                    <dd className="font-medium tabular-nums">{log.rows.length}</dd>
-                  </div>
+                <dl className="mt-2 text-sm">
                   <div className="flex min-h-11 items-center justify-between gap-4">
-                    <dt className="text-ink-soft">Last anchored</dt>
-                    <dd className="text-right">{log.lastAnchored ? <>Event {log.lastAnchored.seq}, <TxLink hash={log.lastAnchored.tx} label="view transaction" /></> : <span className="text-ink-faint">Not yet</span>}</dd>
+                    <dt className="text-ink-soft">Last stamped on Stellar</dt>
+                    <dd className="text-right">{log.lastAnchored ? <TxLink hash={log.lastAnchored.tx} label="View" /> : <span className="text-ink-faint">Not yet</span>}</dd>
                   </div>
                 </dl>
               </>
             ) : error ? (
-              <p className="mt-3 text-sm text-ink-soft">Couldn't check the log. Try again on the left.</p>
+              <p className="mt-3 text-sm text-ink-soft">Couldn't check the log. Try again in the activity log.</p>
             ) : (
               <span className="skeleton mt-3 block h-5 w-48 rounded" aria-hidden />
             )}
             {canAnchor && log && (
-              <div className="mt-4"><Button variant="quiet" onClick={() => anchor.run()} busy={anchor.busy}>Anchor on chain now</Button></div>
+              <div className="mt-3"><Button variant="quiet" onClick={() => anchor.run()} busy={anchor.busy}>Stamp on Stellar now</Button></div>
             )}
           </section>
-          <section className="surface rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="key-title">
-            <PanelTitle id="key-title" title="Auditor key" />
-            <p className="mt-2 text-sm text-ink-soft">
-              {secret ? "Held in this browser. Decrypting happens here; the key never reaches the server." : `Not in this browser. It arrives inside the auditor invite link for ${workspace.name}.`}
-            </p>
-            {results && results.length > 0 && !appTx && (
-              <p className="mt-3 text-sm text-ink-soft">Couldn't load the books, so the {results.length} decrypted {results.length === 1 ? "payment isn't" : "payments aren't"} matched yet.</p>
-            )}
-            {results && results.length > 0 && appTx && (
-              <dl className="mt-3 text-sm">
-                <div className="flex min-h-11 items-center justify-between gap-4 border-b border-rule">
-                  <dt className="text-ink-soft">Payments decrypted</dt>
-                  <dd className="font-medium tabular-nums">{results.length}</dd>
-                </div>
-                <div className="flex min-h-11 items-center justify-between gap-4 border-b border-rule">
-                  <dt className="text-ink-soft">Match the books</dt>
-                  <dd className="font-medium text-ok tabular-nums">{matched}</dd>
-                </div>
-                <div className="flex min-h-11 items-center justify-between gap-4 border-b border-rule">
-                  <dt className="text-ink-soft">Amount differs</dt>
-                  <dd className={`font-medium tabular-nums ${differs ? "text-alert" : ""}`}>{differs}</dd>
-                </div>
-                <div className="flex min-h-11 items-center justify-between gap-4 border-b border-rule">
-                  <dt className={unbooked ? "font-medium text-warn" : "text-ink-soft"}>Not in the books</dt>
-                  <dd className={`font-medium tabular-nums ${unbooked ? "text-warn" : ""}`}>{unbooked}</dd>
-                </div>
-                <div className="flex min-h-11 items-center justify-between gap-4">
-                  <dt className="text-ink-soft">Deposits and withdrawals (public)</dt>
-                  <dd className="font-medium tabular-nums">{publicMoves}</dd>
-                </div>
+          {results && results.length > 0 && appTx && (
+            <section className="surface rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="result-title">
+              <PanelTitle id="result-title" title="Payment check" />
+              <dl className="mt-2 text-sm">
+                {(
+                  [
+                    ["Match your records", matched, "text-ok"],
+                    ["Amount differs", differs, "text-alert"],
+                    ["Not in your records", unbooked, "text-warn"],
+                    ["Added or cashed out, public", publicMoves, ""],
+                  ] as const
+                )
+                  // "Match" always shows; the rest only when there is something to look at.
+                  .filter(([, n], i) => i === 0 || n > 0)
+                  .map(([label, n, tone]) => (
+                    <div key={label} className="flex min-h-11 items-center justify-between gap-4 border-b border-rule last:border-b-0">
+                      <dt className="text-ink-soft">{label}</dt>
+                      <dd className={`font-medium tabular-nums ${tone}`}>{n}</dd>
+                    </div>
+                  ))}
               </dl>
-            )}
-          </section>
+            </section>
+          )}
         </div>
       </div>
     </div>
@@ -381,9 +371,9 @@ function VerifyLine({ log }: { log: AuditResp }) {
       <span className={`size-2 shrink-0 translate-y-[-1px] self-center rounded-full ${log.verify.ok ? "bg-ok" : "bg-alert"}`} aria-hidden />
       <span>
         {log.verify.ok ? (
-          <span className="text-ink">Log intact across {log.rows.length} {log.rows.length === 1 ? "event" : "events"}</span>
+          <span className="text-ink">No past entry has been changed</span>
         ) : (
-          <span className="text-alert">Log broken at event {log.verify.brokenAt}: altered after it was written</span>
+          <span className="text-alert">Entry {log.verify.brokenAt} was changed after it was written</span>
         )}
       </span>
     </span>
@@ -392,7 +382,7 @@ function VerifyLine({ log }: { log: AuditResp }) {
 
 function MatchIcon({ ok }: { ok: boolean }) {
   return (
-    <svg viewBox="0 0 16 16" className="size-3.5 shrink-0 self-center" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+    <svg viewBox="0 0 16 16" className="mr-1.5 inline size-3.5 align-[-2px]" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
       {ok ? <path d="M3.5 8.5l3 3 6-7" strokeLinecap="round" strokeLinejoin="round" /> : <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" strokeLinecap="round" />}
     </svg>
   );
@@ -400,13 +390,42 @@ function MatchIcon({ ok }: { ok: boolean }) {
 
 function WarnIcon() {
   return (
-    <svg viewBox="0 0 16 16" className="size-3.5 shrink-0 self-center" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+    <svg viewBox="0 0 16 16" className="mr-1.5 inline size-3.5 align-[-2px]" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
       <path d="M8 2.5l6 11H2l6-11z" strokeLinejoin="round" />
       <path d="M8 6.5v3" strokeLinecap="round" />
       <circle cx="8" cy="11.6" r=".6" fill="currentColor" stroke="none" />
     </svg>
   );
 }
+
+/** Who did it: the name without the address, and the app's own helpers by a name people know. */
+function actorName(actor: string): string {
+  if (actor === "workspace-agent" || actor === "payment-check") return "Ledgerline";
+  if (actor.startsWith("expense-agent")) return "Automatic approval";
+  return actor.replace(/ <G[A-Z0-9]+>$/, "");
+}
+
+/** The few event names that don't read as plain words on their own. */
+const ACTIONS: Record<string, string> = {
+  "member.allowlisted": "Wallet can now be paid",
+  "member.registered": "Wallet set up",
+  "payroll.item_paid": "Payslip paid",
+  "payroll.item_failed": "Payslip payment failed",
+  "payroll.run_created": "Pay run prepared",
+  "payroll.run_closed": "Pay run closed",
+  "payroll.approved": "Pay run approved on chain",
+  "workspace.operators_retried": "Automatic payments set up again",
+  "expense.submitted": "Claim submitted",
+  "expense.approved": "Claim approved",
+  "expense.rejected": "Claim rejected",
+  "expense.paid": "Claim paid",
+  "expense.payment_failed": "Claim payment failed",
+  "expense.sealed": "Claim sealed",
+  "expense.approval_cancelled": "Claim needs approval again",
+  "sealed.enabled": "Sealed claims turned on",
+  "workspace.created": "Company created",
+};
+const actionText = (action: string) => ACTIONS[action] ?? sentence(action.replace(/[._]/g, " "));
 
 const HIDDEN_KEYS = new Set(["tx", "run", "userId", "uploadId"]);
 const STELLAR_ADDR = /\bG[A-Z2-7]{55}\b/g;

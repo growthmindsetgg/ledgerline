@@ -1,0 +1,18 @@
+Sedgewick Quay Hotel
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+200 Quay Parade, Specimen City
+Your booking LL-H-22-SEDGE
+Date: 8 December 2026
+Guest: Jordan Vale, Ledgerline Demo Co.
+
+Status: Cancelled by guest
+Stay: 16 to 18 December 2026
+
+Harbour room, 2 nights @ 142.00     $284.00
+Room tax 10%                         $28.40
+Total                               $312.40
+
+The hold on your card has been released and nothing was charged.
+We hope to welcome you another time.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

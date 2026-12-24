@@ -17,7 +17,7 @@ never how much. Alerts keep that promise. An alert says
 - Free text is never copied into an alert. That covers reject reasons, approval
   notes and raw payment errors, because an operator error can quote the
   remaining allowance. Failures are reduced to a fixed phrase such as
-  "the operator allowance is too low".
+  "not enough money is set aside for automatic payments".
 - A final scrub replaces anything shaped like a money figure (`$480.00`,
   `1,234.56`, `12 USDC`) with `[amount hidden]`, in case a vendor or workspace
   name carries one.
@@ -81,6 +81,7 @@ after the response -> flushAlerts -> Resend  POST https://api.resend.com/emails
 | `policy.updated` | Expense policy for _category_ changed (limits not included) |
 | `expense.submitted` | Claim uploaded: auto-approved, flagged for review, or rejected by policy; over-budget claims say so in the subject |
 | `expense.approved` / `rejected` / `paid` / `payment_failed` | Claim decision, reimbursement, or reimbursement waiting |
+| `expense.approval_cancelled` | Claim needs approval again: its approver was removed before it was paid |
 | `invite.accepted` | Member joined as _role_ |
 | `member.offboarded` / `member.closed` | Member offboarded / account closed |
 | `report.exported` | Ledger report exported |
@@ -99,7 +100,7 @@ Example messages:
   expense claim (travel, Hotel Lisboa). It needs a reviewer: over the per-claim
   limit, receipt missing. https://ledgerline-stellar.vercel.app/expenses
 - **Acme Studio: Payroll payment failed: January 2027.** A payroll payment for
-  January 2027 failed: the operator allowance is too low. 2 of 5 paid so far.
+  January 2027 failed: not enough money is set aside for automatic payments. 2 of 5 paid so far.
   Retry from the Payroll page. https://ledgerline-stellar.vercel.app/treasury
 
 ## Environment variables
@@ -114,7 +115,7 @@ repository is public.
 | `ALERT_EMAILS` | Comma-separated recipients; each gets its own copy, e.g. the owner's and the contributor's address |
 | `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather. Secret. |
 | `TELEGRAM_CHAT_IDS` | Comma-separated chat ids: people or a group |
-| `APP_URL` | Base URL for links (default `https://ledgerline-stellar.vercel.app`) |
+| `APP_URL` | Base URL for links (default `https://ledgerline-stellar.vercel.app`). People's wallets also show it when they sign in |
 | `ALERT_WORKSPACES` | Optional comma-separated workspace ids that alert; empty means all |
 | `ALERTS_DISABLED` | Optional kill switch (`true`) |
 

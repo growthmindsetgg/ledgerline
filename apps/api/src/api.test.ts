@@ -7,13 +7,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@stellar/stellar-sdk";
+import "./made-up-deployment.ts";
 process.env.LEDGERLINE_DB = ":memory:";
 process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 process.env.LEDGERLINE_AI = "off";
 const { openDb, now, leaseStore } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
 const { sep53Digest } = await import("./auth.ts");
-const { appendAudit, verifyAudit } = await import("./audit.ts");
+const { appendAudit, unanchoredWorkspaces, verifyAudit, verifySinceAnchor } = await import("./audit.ts");
+const { jobStatuses, recordJob } = await import("./jobs.ts");
 const { extractWithRules, extractReceipt, setExtractionClient } = await import("./extract.ts");
 const { textPdf } = await import("./pdf.ts");
 /** A receipt as a digital PDF (text layer = the given text): typed .txt uploads no longer count as receipt files. */
@@ -21,6 +23,7 @@ const pdfFile = (text: string, name = "receipt.pdf") => new File([new Uint8Array
 const { encrypt } = await import("./crypto.ts");
 const { useLeases, withLock } = await import("./chain.ts");
 const { recoverInterruptedPayments } = await import("./routes/payroll.ts");
+const { csvCell } = await import("./routes/misc.ts");
 
 const db = openDb(":memory:");
 const app = buildApp(db);
@@ -50,6 +53,10 @@ function fakeWorkspace(ownerId: string, id = "ws_test"): string {
   return id;
 }
 
+test("tests run offline, so none of them can deploy or pay on testnet", async () => {
+  await assert.rejects(fetch("https://soroban-testnet.stellar.org"), (e: Error) => /tests run offline/.test(String(e.cause)));
+});
+
 test("sign-in with a Stellar key; wrong signature refused; challenge single-use", async () => {
   const kp = Keypair.random();
   const { token } = await signIn(kp, "Olivia");
@@ -60,9 +67,20 @@ test("sign-in with a Stellar key; wrong signature refused; challenge single-use"
   const ch = (await (await call("/api/auth/challenge", { body: { address: kp.publicKey() } })).json()) as { message: string };
   const bad = other.sign(sep53Digest(ch.message)).toString("base64");
   assert.equal((await call("/api/auth/verify", { body: { address: kp.publicKey(), signature: bad } })).status, 401);
-  // challenge consumed by the failed attempt
+  // Addresses are public: a stranger's bad signature must not end the challenge its owner is signing.
   const good = kp.sign(sep53Digest(ch.message)).toString("base64");
-  assert.equal((await call("/api/auth/verify", { body: { address: kp.publicKey(), signature: good } })).status, 401);
+  const nonce = /nonce: (\w+)/.exec(ch.message)![1];
+  for (let i = 0; i < 8; i++) await call("/api/auth/challenge", { body: { address: kp.publicKey() } });
+  assert.equal((await call("/api/auth/verify", { body: { address: kp.publicKey(), signature: good, nonce: "0".repeat(32) } })).status, 401);
+  const again = await call("/api/auth/verify", { body: { address: kp.publicKey(), signature: good, nonce } });
+  assert.equal(again.status, 200);
+  assert.equal((await call("/api/auth/verify", { body: { address: kp.publicKey(), signature: good, nonce } })).status, 401, "one use only");
+
+  // Signing out ends that session on the server, and only that one.
+  const second = ((await again.json()) as { token: string }).token;
+  assert.equal((await call("/api/auth/sign-out", { token: second, method: "POST" })).status, 200);
+  assert.equal((await call("/api/me", { token: second })).status, 401);
+  assert.equal((await call("/api/me", { token })).status, 200);
 });
 
 test("RBAC: invites, role limits, employees cannot read others' pay", async () => {
@@ -104,6 +122,24 @@ test("RBAC: invites, role limits, employees cannot read others' pay", async () =
   assert.ok(!salaryRe.test(JSON.stringify(audit.rows.map((r) => r.body))));
 });
 
+test("the pulse changes when something in the workspace does, and only for members", async () => {
+  const boss = await signIn(Keypair.random(), "Owner");
+  const m = { ws: fakeWorkspace(boss.userId, "ws_pulse"), token: boss.token };
+  const pulse = async () => ((await (await call(`/api/workspaces/${m.ws}/pulse`, { token: m.token })).json()) as { v: string }).v;
+  const first = await pulse();
+  assert.match(first, /^[\w-]{22}$/);
+  assert.equal(await pulse(), first, "nothing changed");
+  const owner = db.prepare("SELECT owner_user_id AS id FROM workspaces WHERE id = ?").get(m.ws) as { id: string };
+  db.prepare("INSERT INTO notifications (id, workspace_id, user_id, kind, message, created_at) VALUES ('ntf_pulse', ?, ?, 'test', 'hi', ?)").run(m.ws, owner.id, now());
+  const second = await pulse();
+  assert.notEqual(second, first, "a new notification");
+  appendAudit(db, m.ws, "tester", "test.event", "pulse", {});
+  assert.notEqual(await pulse(), second, "a new audit event");
+  assert.equal((await call(`/api/workspaces/${m.ws}/pulse`)).status, 401);
+  const stranger = await signIn(Keypair.random(), "Stranger");
+  assert.equal((await call(`/api/workspaces/${m.ws}/pulse`, { token: stranger.token })).status, 403);
+});
+
 test("audit chain detects tampering", () => {
   const owner = db.prepare("SELECT id FROM users LIMIT 1").get() as { id: string };
   const ws = "ws_tamper";
@@ -118,6 +154,69 @@ test("audit chain detects tampering", () => {
   const v = verifyAudit(db, ws);
   assert.equal(v.ok, false);
   assert.equal(v.brokenAt, 3);
+});
+
+test("the anchor job reads only what is new since the last anchor, and still refuses a changed event", () => {
+  const owner = db.prepare("SELECT id FROM users LIMIT 1").get() as { id: string };
+  const ws = fakeWorkspace(owner.id, "ws_anchor_new");
+  const waiting = () => unanchoredWorkspaces(db).includes(ws);
+  db.prepare("UPDATE workspaces SET anchor_writer_secret_enc = ? WHERE id = ?").run(encrypt(Keypair.random().secret()), ws);
+  const had = verifySinceAnchor(db, ws).checked;
+  for (let i = 0; i < 4; i++) appendAudit(db, ws, "tester", "test.event", `s${i}`, { i });
+  assert.deepEqual(verifySinceAnchor(db, ws), { ok: true, brokenAt: null, checked: had + 4 });
+  assert.equal(waiting(), true);
+
+  const head = had + 4;
+  db.prepare("UPDATE audit_events SET anchored_tx = 'tx' WHERE workspace_id = ? AND seq = ?").run(ws, head);
+  assert.equal(waiting(), false, "nothing new to anchor");
+  assert.equal(verifySinceAnchor(db, ws).checked, 0);
+
+  appendAudit(db, ws, "tester", "test.event", "later", { i: 77 });
+  appendAudit(db, ws, "tester", "test.event", "last", { i: 78 });
+  assert.equal(waiting(), true);
+  assert.deepEqual(verifySinceAnchor(db, ws), { ok: true, brokenAt: null, checked: 2 });
+  db.prepare("UPDATE audit_events SET body_json = replace(body_json, '\"i\":77', '\"i\":99') WHERE workspace_id = ? AND seq = ?").run(ws, head + 1);
+  assert.deepEqual(verifySinceAnchor(db, ws), { ok: false, brokenAt: head + 1, checked: 2 });
+
+  // A company without an anchor key is never picked.
+  db.prepare("UPDATE workspaces SET anchor_writer_secret_enc = NULL WHERE id = ?").run(ws);
+  assert.equal(waiting(), false);
+});
+
+test("background jobs: each round is noted, an error is passed on, and only the owner sees when they last ran", async () => {
+  const get = (name: string, at?: number) => jobStatuses(db, at).find((j) => j.name === name)!;
+  assert.equal(get("anchor").lastRunAt, null);
+  assert.equal(get("anchor").late, false, "never run is not late");
+
+  assert.equal(await recordJob(db, "anchor", async () => 7), 7);
+  const first = get("anchor");
+  assert.deepEqual([first.ok, first.problems, first.late], [true, 0, false]);
+  assert.equal(first.lastOkAt, first.lastRunAt);
+
+  await recordJob(db, "anchor", async () => ({ errors: 2 }), (r) => r.errors);
+  assert.deepEqual([get("anchor").ok, get("anchor").problems], [true, 2]);
+  assert.equal(get("anchor").lastOkAt, first.lastOkAt, "the last good round is kept");
+  await assert.rejects(recordJob(db, "anchor", async () => { throw new Error("no network"); }), /no network/);
+  assert.equal(get("anchor").ok, false);
+  assert.equal(get("anchor").lastOkAt, first.lastOkAt);
+  assert.equal(get("anchor", Date.now() + 24 * 60_000).late, false);
+  assert.equal(get("anchor", Date.now() + 26 * 60_000).late, true);
+
+  // A database that can't take the note doesn't stop the job.
+  const broken = { ...db, prepare: () => { throw new Error("read only"); } } as unknown as typeof db;
+  assert.equal(await recordJob(broken, "sip", async () => "bought"), "bought");
+
+  const owner = await signInFrom("203.0.113.77", Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_jobs");
+  const r = await call(`/api/workspaces/${ws}/admin/jobs`, { token: owner.token });
+  assert.equal(r.status, 200);
+  const { jobs } = (await r.json()) as { jobs: { name: string }[] };
+  assert.deepEqual(jobs.map((j) => j.name), ["payroll", "archive", "anchor", "keepalive", "sip", "loans"]);
+  assert.ok(!JSON.stringify(jobs).includes("no network"), "times and counts only");
+  const stranger = await signInFrom("203.0.113.77", Keypair.random(), "Stranger");
+  assert.equal((await call(`/api/workspaces/${ws}/admin/jobs`, { token: stranger.token })).status, 403);
+  db.prepare("INSERT INTO memberships (workspace_id, user_id, role, created_at) VALUES (?, ?, 'manager', ?)").run(ws, stranger.userId, now());
+  assert.equal((await call(`/api/workspaces/${ws}/admin/jobs`, { token: stranger.token })).status, 403);
 });
 
 test("rule-based extraction reads a text receipt", () => {
@@ -193,6 +292,20 @@ test("offboarding: member keeps read access to cash out, loses everything else; 
   const closed = (await (await call(`/api/workspaces/${ws}/members/${emp.userId}/close`, { token: owner.token, method: "POST" })).json()) as { tx: string | null };
   assert.equal(closed.tx, null);
   assert.equal((await call(`/api/workspaces/${ws}/payroll/mine`, { token: emp.token })).status, 403);
+
+  // a new invite brings them back, starting over: wallet approved again, old pay still off
+  const again = (await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "employee" } })).json()) as { code: string };
+  db.prepare("INSERT INTO member_approvals (workspace_id, user_id, address, approved_by, approved_at) VALUES (?, ?, 'G_OLD', ?, '2026-01-01')").run(ws, emp.userId, owner.userId);
+  assert.equal((await call(`/api/invites/${again.code}/accept`, { token: emp.token, method: "POST" })).status, 200);
+  const back = db.prepare("SELECT role, status, onchain_status FROM memberships WHERE workspace_id = ? AND user_id = ?").get(ws, emp.userId);
+  assert.deepEqual({ ...(back as object) }, { role: "employee", status: "active", onchain_status: "pending" });
+  assert.equal(db.prepare("SELECT 1 FROM member_approvals WHERE workspace_id = ? AND user_id = ?").get(ws, emp.userId), undefined, "the owner approves the wallet again");
+  assert.equal((await call(`/api/workspaces/${ws}/members/me/allowlist`, { token: emp.token, method: "POST" })).status, 403);
+  assert.notEqual((await call(`/api/workspaces/${ws}/payroll/runs`, { token: owner.token, body: { periodLabel: "Test" } })).status, 200, "still off payroll");
+  assert.equal((await call(`/api/workspaces/${ws}/employees/${empRow!.id}`, { token: owner.token, method: "PATCH", body: { active: true, salary: "1200" } })).status, 200);
+  // only a closed account can be reopened, and only by the owner
+  assert.equal((await call(`/api/workspaces/${ws}/members/${emp.userId}/reopen`, { token: owner.token, method: "POST" })).status, 404);
+  assert.equal((await call(`/api/workspaces/${ws}/members/${emp.userId}/reopen`, { token: emp.token, method: "POST" })).status, 403);
 
   // an offboarded manager drops to employee-level reads: no salaries, runs or reports
   const minv = (await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "manager" } })).json()) as { code: string };
@@ -288,6 +401,67 @@ test("expense routes: hard limits reject, duplicates reject, nobody approves the
 
   const statuses = db.prepare("SELECT status FROM expenses WHERE workspace_id = ?").all(ws) as { status: string }[];
   assert.ok(statuses.every((s) => s.status !== "paying" && s.status !== "paid"));
+});
+
+test("a claim's receipt opens for its claimant, reviewers and auditor only, and is stored encrypted", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_receipts");
+  const outsider = await signIn(Keypair.random(), "Outsider");
+  const people: Record<string, string> = { owner: owner.token };
+  for (const [name, role] of [["mgr", "manager"], ["ana", "employee"], ["bo", "employee"], ["aud", "auditor"]] as const) {
+    const u = await signIn(Keypair.random(), name);
+    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, joined_name, onchain_status, created_at) VALUES (?, ?, ?, ?, 'registered', ?)").run(ws, u.userId, role, name, now());
+    people[name] = u.token;
+  }
+  const upload = async (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const r = await app.request(`/api/workspaces/${ws}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${people.ana}` }, body: form });
+    return ((await r.json()) as { uploadId: string }).uploadId;
+  };
+  const claim = async (uploadId: string, vendor: string) => {
+    const r = await call(`/api/workspaces/${ws}/expenses`, { token: people.ana, body: { uploadId, vendor, amount: "24.50", date: now().slice(0, 10), category: "meals" } });
+    assert.equal(r.status, 200);
+    return ((await r.json()) as { id: string }).id;
+  };
+  const pdf = pdfFile(`Corner Deli\nDate: ${now().slice(0, 10)}\nTOTAL $24.50`);
+  const bytes = Buffer.from(await pdf.arrayBuffer());
+  const id = await claim(await upload(pdf), "Corner Deli");
+  const open = (who: string, claimId = id) => call(`/api/workspaces/${ws}/expenses/${claimId}/receipt`, { token: people[who] ?? who });
+
+  for (const who of ["ana", "mgr", "owner", "aud"]) {
+    const r = await open(who);
+    assert.equal(r.status, 200, who);
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()), bytes);
+    assert.equal(r.headers.get("content-type"), "application/pdf");
+    assert.match(r.headers.get("content-security-policy") ?? "", /sandbox/);
+    assert.equal(r.headers.get("x-content-type-options"), "nosniff");
+    assert.match(r.headers.get("cache-control") ?? "", /no-store/);
+  }
+  assert.equal((await open("bo")).status, 404, "another employee");
+  assert.equal((await open(outsider.token)).status, 403, "someone outside the company");
+  assert.equal((await call(`/api/workspaces/${ws}/expenses/${id}/receipt`)).status, 401);
+
+  const stored = Buffer.from((db.prepare("SELECT data FROM receipt_files WHERE workspace_id = ?").get(ws) as { data: Uint8Array }).data);
+  assert.ok(!stored.includes("%PDF") && !stored.includes("Corner Deli"), "not readable in the database");
+
+  // A web page uploaded as a "receipt" is never kept, so it can never be served back.
+  const page = await claim(await upload(new File(["<script>alert(1)</script> TOTAL $24.50"], "r.html", { type: "image/png" })), "Page");
+  assert.equal((await open("owner", page)).status, 404);
+  const listed = (await (await call(`/api/workspaces/${ws}/expenses`, { token: people.owner })).json()) as { id: string; receipt_kept: number }[];
+  assert.deepEqual(new Map(listed.map((e) => [e.id, e.receipt_kept])), new Map([[id, 1], [page, 0]]));
+
+  // Files nobody claimed go after a day; a claimed one stays however old.
+  const unused = await upload(pdfFile("Never claimed\nTOTAL $9.00"));
+  db.prepare("UPDATE receipt_files SET created_at = '2020-01-01T00:00:00.000Z' WHERE workspace_id = ?").run(ws);
+  await upload(pdfFile("Another\nTOTAL $8.00"));
+  assert.equal(db.prepare("SELECT 1 FROM receipt_files WHERE upload_id = ?").get(unused), undefined);
+  assert.equal((await open("ana")).status, 200);
+
+  // A company at its storage limit still files claims; the file just isn't kept.
+  const { keepReceipt } = await import("./receipt-files.ts");
+  keepReceipt(db, ws, "upl_over", bytes, 10);
+  assert.equal(db.prepare("SELECT 1 FROM receipt_files WHERE upload_id = 'upl_over'").get(), undefined);
 });
 
 test("two sign-ins for the same key at once both succeed (separate challenges)", async () => {
@@ -435,10 +609,10 @@ test("expense gaps: near-copies, totals that don't add up, embedded instructions
   assert.equal(inj.status, "flagged");
   assert.ok(failed(inj, "no_embedded_instructions"));
   assert.match(inj.summary, /Receipt contains instructions/);
-  //    Claiming the "corrected" 48.00 instead is an edit: still flagged, and the client cannot send its own decision or flags.
+  //    Claiming the "corrected" 48.00 instead is more than the receipt says: still flagged, and the client cannot send its own decision or flags.
   const inj48 = await submit(ana.token, await extract(ana.token, `${injectedText}\n `), { amount: "48.00", decision: "auto_approve", refund: false, receiptInstructions: false });
   assert.equal(inj48.status, "flagged");
-  assert.ok(failed(inj48, "no_embedded_instructions") && failed(inj48, "extraction_confidence"));
+  assert.ok(failed(inj48, "no_embedded_instructions") && failed(inj48, "amount_matches_receipt"));
 
   // 4. A credit note (-45.00) is never paid as +45.00: rejected, and no supervisor can approve it.
   const credit = await extract(ana.token, ["Lumenstack Cloud", "CREDIT NOTE", `Invoice date: ${today}`, "Refund: unused seats, Team plan subscription -45.00", "Total -45.00", "Credited to your card."].join("\n"));
@@ -467,21 +641,124 @@ test("expense gaps: near-copies, totals that don't add up, embedded instructions
   const saas = await extract(ana.token, ["OpenAI, LLC", `Invoice date: ${today}`, "ChatGPT Plus subscription 20.00", "Total 20.00", "Paid by credit card"].join("\n"));
   assert.equal(saas.extraction.vendor, "OpenAI, LLC");
   assert.equal(saas.extraction.amount, "20.00");
-  //    "Store credit" is a weaker refund signal: it caps confidence, so the claim goes to review.
+  //    "Store credit" is a weaker refund signal: the claim goes to review rather than being rejected.
   const storeCredit = await submit(ana.token, await extract(ana.token, ["Pemberton Coffee Bar", `Date: ${today}`, "Store credit 9.00", "Total 9.00"].join("\n")));
   assert.equal(storeCredit.status, "flagged");
+  assert.ok(failed(storeCredit, "reading_doubt"));
 
-  // Server is the authority: editing the extracted amount (down as well as up) sends a clean receipt to review.
-  const clean = await extract(ana.token, ["Hollybrook Kitchen", `Date: ${today}`, "Working lunch 38.89", "Tax 8% 3.11", "Total 42.00"].join("\n"));
-  const edited = await submit(ana.token, clean, { amount: "41.00" });
-  assert.equal(edited.status, "flagged");
-  assert.ok(failed(edited, "extraction_confidence"));
+  // Server is the authority: claiming more than the printed total goes to review. Claiming less, or correcting another
+  // field, is noted on the claim and approved within budget.
+  const lunch = (extra: string[] = []) => ["Hollybrook Kitchen", `Date: ${today}`, "Working lunch 38.89", "Tax 8% 3.11", "Total 42.00", ...extra].join("\n");
+  const raised = await submit(ana.token, await extract(ana.token, lunch()), { amount: "43.00" });
+  assert.equal(raised.status, "flagged");
+  assert.ok(failed(raised, "amount_matches_receipt"));
+  const twice = await submit(ana.token, await extract(ana.token, lunch(["Table 4"])), { amount: "41.00", vendor: "Hollybrook" });
+  assert.equal(twice.status, "flagged", "the same receipt again, with another vendor and amount typed over it");
+  assert.ok(failed(twice, "possible_duplicate"));
+  const supper = ["Larkspur Kitchen", `Date: ${today}`, "Working lunch 41.67", "Tax 8% 3.33", "Total 45.00"].join("\n");
+  const lowered = await submit(ana.token, await extract(ana.token, supper), { amount: "41.00", vendor: "Larkspur" });
+  assert.equal(lowered.status, "approved", lowered.summary);
+  assert.ok(failed(lowered, "fields_edited"));
 
-  // Nothing above reached the payment path except the clean control.
+  // Nothing above reached the payment path except the clean control and the lowered claim.
   const paid = db.prepare("SELECT id FROM expenses WHERE workspace_id = ? AND status IN ('paying','paid')").all(ws) as { id: string }[];
   assert.deepEqual(paid, []);
   const approvedOrFailed = db.prepare("SELECT id FROM expenses WHERE workspace_id = ? AND status IN ('approved','failed')").all(ws) as { id: string }[];
-  assert.deepEqual(approvedOrFailed.map((r) => r.id), [control.id]);
+  assert.deepEqual(approvedOrFailed.map((r) => r.id).sort(), [control.id, lowered.id].sort());
+});
+
+test("where the owner approves everything within budget, a claim doesn't wait unless nothing could read its required receipt; limits never saved follow the default", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_budget");
+  const inv = (await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "employee" } })).json()) as { code: string };
+  const ana = await signIn(Keypair.random(), "Ana");
+  await call(`/api/invites/${inv.code}/accept`, { token: ana.token, method: "POST" });
+  db.prepare("UPDATE memberships SET onchain_status = 'registered' WHERE workspace_id = ?").run(ws);
+  const today = now().slice(0, 10);
+  const put = (cat: string, auto: string) =>
+    call(`/api/workspaces/${ws}/expense-policies/${cat}`, { token: owner.token, method: "PUT", body: { perClaimMax: "800", monthlyMax: "3000", receiptRequiredOver: "0", autoApproveUnder: auto } });
+  const autoOf = async (cat: string) => ((await (await call(`/api/workspaces/${ws}/expense-policies`, { token: owner.token })).json()) as { category: string; autoApproveUnder: string }[]).find((p) => p.category === cat)!.autoApproveUnder;
+  // A photo nobody could read, with the details typed in: what every photo is on a site with no AI key.
+  const photo = async (n: number, pasted?: string) => {
+    const form = new FormData();
+    if (pasted) form.append("text", pasted);
+    form.append("file", new File([Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n])], "hotel.png", { type: "image/png" }));
+    const r = await app.request(`/api/workspaces/${ws}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${ana.token}` }, body: form });
+    return (await r.json()) as { uploadId: string };
+  };
+  const claim = async (body: Record<string, unknown>) =>
+    (await (await call(`/api/workspaces/${ws}/expenses`, { token: ana.token, body: { date: today, category: "lodging", ...body } })).json()) as { status: string; summary: string };
+
+  const readable = async (vendor: string, total: string) => {
+    const form = new FormData();
+    form.append("file", pdfFile([vendor, `Date: ${today}`, `Hotel room, 1 night ${total}`, `Total ${total}`].join("\n")));
+    const r = await app.request(`/api/workspaces/${ws}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${ana.token}` }, body: form });
+    return (await r.json()) as { uploadId: string };
+  };
+
+  await put("lodging", "800");
+  assert.equal((await call(`/api/workspaces/${ws}/auto-approval`, { token: ana.token, method: "PUT", body: { monthMax: "9999" } })).status, 403);
+  assert.equal((await call(`/api/workspaces/${ws}/auto-approval`, { token: owner.token, method: "PUT", body: { monthMax: "2000" } })).status, 200);
+  const paid = await claim({ uploadId: (await readable("Alderbank Hotel", "346.82")).uploadId, vendor: "Alderbank Hotel", amount: "346.82" });
+  assert.equal(paid.status, "approved", paid.summary);
+  const unread = await claim({ uploadId: (await photo(1)).uploadId, vendor: "Tarn Hotel", amount: "346.82" });
+  assert.equal(unread.status, "flagged", "any picture would do: the amount is only what was typed");
+  assert.match(unread.summary, /No amount could be read from the receipt/);
+  // Pasting text next to the picture doesn't mean the picture was read.
+  const pasted = await claim({ uploadId: (await photo(4, `Moor Hotel\nDate: ${today}\nTotal 346.82`)).uploadId, vendor: "Moor Hotel", amount: "346.82" });
+  assert.equal(pasted.status, "flagged");
+  assert.match(pasted.summary, /No amount could be read from the receipt/);
+  assert.equal((await claim({ vendor: "Harbour Hotel", amount: "210" })).status, "flagged", "no receipt still needs a person");
+  assert.equal((await claim({ uploadId: (await photo(2)).uploadId, vendor: "Grand Hotel", amount: "800.01" })).status, "rejected");
+
+  // An owner's "review everything" is kept, even though older untouched limits follow the new default.
+  await put("lodging", "0");
+  assert.equal(await autoOf("lodging"), "0");
+  assert.equal((await claim({ uploadId: (await readable("Quay Hotel", "120.00")).uploadId, vendor: "Quay Hotel", amount: "120" })).status, "flagged");
+  db.prepare("UPDATE expense_policies SET auto_default = 1 WHERE workspace_id = ? AND category = 'lodging'").run(ws);
+  assert.equal(await autoOf("lodging"), "1000000000", "an untouched older row follows the default: small claims only");
+  await put("lodging", "0");
+  assert.equal(await autoOf("lodging"), "0", "saving it turns the default off");
+});
+
+test("a subscription added by mistake can be removed, by its own company only, and the log keeps it", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const other = await signIn(Keypair.random(), "Other");
+  const ws = fakeWorkspace(owner.userId, "ws_subs");
+  const otherWs = fakeWorkspace(other.userId, "ws_subs_other");
+  const base = `/api/workspaces/${ws}/subscriptions`;
+  const { id } = await (await call(base, { token: owner.token, body: { vendor: "Typo Cloud", amount: "20", cycle: "monthly", nextRenewal: "2028-02-29" } })).json();
+  const remove = (path: string, token: string) => call(path, { method: "DELETE", token });
+  assert.equal((await remove(`${base}/${id}`, other.token)).status, 403);
+  assert.equal((await remove(`/api/workspaces/${otherWs}/subscriptions/${id}`, other.token)).status, 404);
+  assert.equal((await remove(`${base}/${id}`, owner.token)).status, 200);
+  assert.deepEqual(await (await call(base, { token: owner.token })).json(), []);
+  assert.equal((await remove(`${base}/${id}`, owner.token)).status, 404);
+  const log = JSON.stringify(await (await call(`/api/workspaces/${ws}/audit`, { token: owner.token })).json());
+  assert.match(log, /subscription\.removed/);
+  assert.match(log, /Typo Cloud/);
+});
+
+test("a renewal date that doesn't exist is refused, and so is a file too large for the host or in a format nobody can open", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_dates");
+  const add = (nextRenewal: string) => call(`/api/workspaces/${ws}/subscriptions`, { token: owner.token, body: { vendor: "Lumenstack Cloud", amount: "20", cycle: "monthly", nextRenewal } });
+  for (const bad of ["2026-99-99", "2026-02-30", "2027-1-5", ""]) assert.equal((await add(bad)).status, 400, bad);
+  assert.equal((await add("2028-02-29")).status, 200);
+
+  const send = (bytes: number, start = "") => {
+    const form = new FormData();
+    const data = new Uint8Array(bytes);
+    data.set(Buffer.from(start, "latin1"));
+    form.append("file", new File([data], "receipt.jpg", { type: "image/jpeg" }));
+    return app.request(`/api/workspaces/${ws}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${owner.token}` }, body: form });
+  };
+  assert.equal((await send(4 * 1024 * 1024)).status, 200);
+  assert.equal((await send(4 * 1024 * 1024 + 1)).status, 413);
+  // An iPhone's HEIC photo, even one named .jpg: refused with what to do, not taken for typed text.
+  const heic = await send(1000, "\0\0\0\x18ftypheic");
+  assert.equal(heic.status, 415);
+  assert.match(((await heic.json()) as { error: string }).error, /save it as a JPEG/);
 });
 
 test("expense gaps: pending claims, foreign currency, billed-to, odd vendors and edits; approval re-checks the limits", async () => {
@@ -513,14 +790,14 @@ test("expense gaps: pending claims, foreign currency, billed-to, odd vendors and
     return (await r.json()) as Sub;
   };
   const failed = (s: Sub, rule: string) => s.checks.some((k) => k.rule === rule && !k.pass);
-  const approve = (id: string) => call(`/api/workspaces/${ws}/expenses/${id}/approve`, { token: owner.token, body: {} });
+  const approve = (id: string, body = {}) => call(`/api/workspaces/${ws}/expenses/${id}/approve`, { token: owner.token, body });
   const lunch = (vendor: string, total: string, extra: string[] = []) => [vendor, `Date: ${today}`, `Team lunch ${total}`, `Total ${total}`, ...extra].join("\n");
 
   // A clean receipt billed to the claimant still auto-approves: none of the new checks fire on it.
   const clean = await submit(await extract(lunch("Fennimore Noodle Kitchen", "20.00", ["Bill to: Ana Ruiz, Acme Inc."])));
   assert.equal(clean.status, "approved", clean.summary);
 
-  // Pending stack: 120 and 120 wait for review (each over the 50 auto line, each fine alone under 250/month).
+  // Pending stack: 120 and 120 wait for review (each over the 50 auto line, each fine alone under 250/month); the total is noted.
   const a = await submit(await extract(lunch("Ravenhill Burger Co", "120.00")));
   const b = await submit(await extract(lunch("Gullwing Oyster Bar", "120.00")));
   assert.equal(a.status, "flagged");
@@ -542,7 +819,16 @@ test("expense gaps: pending claims, foreign currency, billed-to, odd vendors and
   const lic = await submit(license);
   assert.equal(lic.status, "flagged", "a euro figure over the dollar cap goes to a person, not an automatic reject");
   assert.ok(failed(lic, "currency_usd") && failed(lic, "per_claim_max"));
-  assert.equal((await approve(lic.id)).status, 409, "approving would pay 1234.56 over the 500 cap");
+  //    Nobody approves a euro number as dollars: the approver enters the USD amount, and the limits apply to that.
+  const bare = await approve(eur.id);
+  assert.equal(bare.status, 400);
+  assert.match(((await bare.json()) as { error: string }).error, /receipt is in EUR; enter the amount in USD/);
+  assert.equal((await approve(lic.id, { amount: "1340.00" })).status, 409, "1340.00 is over the 500 cap");
+  assert.equal((await approve(eur.id, { amount: "0" })).status, 400);
+  assert.equal((await approve(eur.id, { amount: "45.60" })).status, 200);
+  const converted = (await (await call(`/api/workspaces/${ws}/expenses`, { token: owner.token })).json()) as { id: string; amount: string; foreign_currency: string | null }[];
+  assert.deepEqual(converted.filter((x) => x.id === eur.id).map((x) => [x.amount, x.foreign_currency]), [["456000000", null]]);
+  assert.equal((await approve(b.id, { amount: "1.00" })).status, 400, "a dollar claim's amount can't be changed by the approver");
   //    The employee entering the USD figure instead makes the dollar limits hard again.
   const licUsd = await submit(await extract(["Vossberg Software", `Invoice date: ${today}`, "Annual license, 1 seat EUR 1.234,56", "Total EUR 1.234,56", " "].join("\n")), { amount: "1340.00" });
   assert.equal(licUsd.status, "rejected");
@@ -1087,4 +1373,51 @@ test("AI spend cap: AI_DAILY_TOKEN_CAP defaults to 200,000; 0 stops every Claude
     if (prev === undefined) delete process.env.AI_DAILY_TOKEN_CAP;
     else process.env.AI_DAILY_TOKEN_CAP = prev;
   }
+});
+
+test("exported cells can't run as spreadsheet formulas; amounts stay numbers", () => {
+  for (const s of ["=1+1", "+1+1", "-1+1", "@SUM(A1)", "\t=1", " =1"]) assert.equal(csvCell(s).replace(/^"/, "")[0], "'", s);
+  assert.equal(csvCell("120.50"), "120.50");
+  assert.equal(csvCell("-5.00"), "-5.00");
+  assert.equal(csvCell("Coffee-Shop"), "Coffee-Shop");
+  assert.equal(csvCell('=A,"b"'), '"\'=A,""b"""');
+  assert.equal(csvCell("a\rb"), '"a\rb"');
+});
+
+test("renaming yourself doesn't change the name your company knows you by", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_names");
+  const inv = (await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "employee" } })).json()) as { code: string };
+  const kp = Keypair.random();
+  const emp = await signIn(kp, "Ana Ruiz");
+  await call(`/api/invites/${inv.code}/accept`, { token: emp.token, method: "POST" });
+  await call(`/api/workspaces/${ws}/employees`, { token: owner.token, body: { userId: emp.userId, title: "Engineer", salary: "1000", payFrequency: "monthly" } });
+  await signIn(kp, "Owner Two");
+  for (const path of ["members", "employees"]) {
+    const rows = (await (await call(`/api/workspaces/${ws}/${path}`, { token: owner.token })).json()) as { user_id: string; display_name: string }[];
+    assert.equal(rows.find((r) => r.user_id === emp.userId)!.display_name, "Ana Ruiz", path);
+  }
+});
+
+test("a crash answers with a reference, never the internal message", async () => {
+  const broken = buildApp(db, (a) => {
+    a.get("/api/boom", () => { throw new Error("SQLITE secret table detail"); });
+    a.get("/api/chain-boom", () => { throw new Error("simulate transfer failed: HostError"); });
+  });
+  const log = console.error;
+  console.error = () => {};
+  try {
+    const r = await broken.request("/api/boom");
+    const text = await r.text();
+    assert.equal(r.status, 500);
+    assert.ok(!text.includes("SQLITE"));
+    assert.match(text, /reference [0-9a-f]{8}/);
+    const chain = await broken.request("/api/chain-boom");
+    assert.equal(chain.status, 502);
+    assert.ok(!(await chain.text()).includes("HostError"));
+  } finally {
+    console.error = log;
+  }
+  assert.equal((await call("/api/chain/faucet", { body: { address: "nope", amount: "1" } })).status, 400);
+  assert.equal((await app.request("/api/chain/auditor-keys", { method: "POST", body: "{" })).status, 400);
 });

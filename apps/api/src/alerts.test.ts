@@ -10,7 +10,7 @@ process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 process.env.LEDGERLINE_AI = "off";
 const { openDb, now } = await import("./db.ts");
 const { appendAudit } = await import("./audit.ts");
-const { encrypt } = await import("./crypto.ts");
+const { encrypt, sessionKey } = await import("./crypto.ts");
 const { buildApp } = await import("./app.ts");
 const alerts = await import("./alerts.ts");
 
@@ -147,7 +147,7 @@ test("no amounts in any alert body, even when the event data carries them", asyn
   for (const figure of ["500", "2,000", "1,234", "1234", "480", "4200", "4,200", "USDC left"]) assert.ok(!text.includes(figure), `alert text leaked "${figure}":\n${text}`);
   assert.match(text, /Over-budget expense claim needs review/);
   assert.match(text, /over the per-claim limit, receipt missing/);
-  assert.match(text, /operator allowance is too low/);
+  assert.match(text, /not enough money is set aside for automatic payments/);
   assert.match(text, /changed Eli's payroll details \(pay amount\)/);
 
   await alerts.flushAlerts(db);
@@ -202,14 +202,16 @@ test("ALERT_WORKSPACES limits which workspaces alert", () => {
 
 test("status endpoint: owner only, masked recipients, no secrets", async () => {
   const app = buildApp(db);
-  db.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES ('tok_owner', ?, ?)").run(owner.id, new Date(Date.now() + 3600_000).toISOString());
+  const session = (token: string, userId: string) => db.prepare("INSERT INTO user_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(sessionKey(token), userId, new Date(Date.now() + 3600_000).toISOString());
+  const [tokOwner, tokEmp] = [`${owner.id}.x`, `${emp.id}.y`];
+  session(tokOwner, owner.id);
   db.prepare("INSERT INTO memberships (workspace_id, user_id, role, created_at) VALUES ('ws_a', ?, 'employee', ?)").run(emp.id, now());
-  db.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES ('tok_emp', ?, ?)").run(emp.id, new Date(Date.now() + 3600_000).toISOString());
+  session(tokEmp, emp.id);
   appendAudit(db, "ws_a", actor, "report.exported", "ledger.csv", { rows: 1 });
 
-  const denied = await app.request("/api/workspaces/ws_a/alerts/status", { headers: { authorization: "Bearer tok_emp" } });
+  const denied = await app.request("/api/workspaces/ws_a/alerts/status", { headers: { authorization: `Bearer ${tokEmp}` } });
   assert.equal(denied.status, 403);
-  const res = await app.request("/api/workspaces/ws_a/alerts/status", { headers: { authorization: "Bearer tok_owner" } });
+  const res = await app.request("/api/workspaces/ws_a/alerts/status", { headers: { authorization: `Bearer ${tokOwner}` } });
   assert.equal(res.status, 200);
   const raw = await res.text();
   const j = JSON.parse(raw) as ReturnType<typeof alerts.alertStatus>;

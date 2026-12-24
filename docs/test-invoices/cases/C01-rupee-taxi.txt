@@ -1,0 +1,15 @@
+Kaveri Lane Taxi
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+12 Kaveri Lane, Specimen City
+RECEIPT
+Invoice ID: LL-X-C01-INR
+Date: 2026-12-16
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Fare                                               Rs. 85.00
+
+Total                                              Rs. 85.00
+
+[Code 128 barcode: LL-X-C01-INR]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

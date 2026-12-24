@@ -1,0 +1,16 @@
+INVOICE
+Harbourlight Software
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+harbourlight.example
+Invoice ID: LL-X-R20-TITLE
+Invoice date: 2026-12-02
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Team plan subscription                                 35.00
+
+Tax 8%                                                  2.80
+Total                                                  37.80
+
+[Code 128 barcode: LL-X-R20-TITLE]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

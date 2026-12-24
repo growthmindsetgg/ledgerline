@@ -10,11 +10,12 @@
  */
 import { createHash } from "node:crypto";
 import { Address, Keypair, xdr } from "@stellar/stellar-sdk";
-import { AUDIT_GENESIS, ChainClient, TESTNET, canonicalJson, secretSigner, type AuditEventBody } from "@ledgerline/core";
+import { AUDIT_GENESIS, NetworkClient, TESTNET, canonicalJson, secretSigner, type AuditEventBody } from "@ledgerline/core";
 import { enqueueAlert } from "./alerts.ts";
 import { chainContext, withLock } from "./chain.ts";
 import { decrypt } from "./crypto.ts";
 import { now, type DB } from "./db.ts";
+import { recordJob } from "./jobs.ts";
 
 function hashEvent(prev: string, body: AuditEventBody): string {
   // Same construction as core's chainHash (sha256(prev || canonical(body))), synchronous for SQLite transactions.
@@ -89,6 +90,37 @@ export function verifyAudit(db: DB, workspaceId: string): { ok: boolean; brokenA
   return { ok: true, brokenAt: null, head: prev };
 }
 
+/**
+ * Recompute only what was added since the last anchor. The anchor job runs every few minutes for every company,
+ * and everything up to the last anchored hash is already fixed on chain: verifyAudit (the Audit page) checks that part.
+ */
+export function verifySinceAnchor(db: DB, workspaceId: string): { ok: boolean; brokenAt: number | null; checked: number } {
+  const last = db
+    .prepare("SELECT seq, hash FROM audit_events WHERE workspace_id = ? AND anchored_tx IS NOT NULL ORDER BY seq DESC LIMIT 1")
+    .get(workspaceId) as { seq: number; hash: string } | undefined;
+  const rows = db
+    .prepare("SELECT seq, body_json, hash FROM audit_events WHERE workspace_id = ? AND seq > ? ORDER BY seq")
+    .all(workspaceId, last?.seq ?? 0) as { seq: number; body_json: string; hash: string }[];
+  let prev = last?.hash ?? AUDIT_GENESIS;
+  for (const r of rows) {
+    if (hashEvent(prev, JSON.parse(r.body_json)) !== r.hash) return { ok: false, brokenAt: r.seq, checked: rows.length };
+    prev = r.hash;
+  }
+  return { ok: true, brokenAt: null, checked: rows.length };
+}
+
+/** Workspaces whose newest event isn't anchored yet. */
+export function unanchoredWorkspaces(db: DB): string[] {
+  const rows = db
+    .prepare(
+      `SELECT w.id FROM workspaces w
+       JOIN audit_events e ON e.workspace_id = w.id AND e.seq = (SELECT MAX(seq) FROM audit_events WHERE workspace_id = w.id)
+       WHERE w.anchor_writer_secret_enc IS NOT NULL AND e.anchored_tx IS NULL`,
+    )
+    .all() as { id: string }[];
+  return rows.map((r) => r.id);
+}
+
 /** The 32-byte stream id used on chain: sha256(workspace id). */
 export const anchorStreamId = (workspaceId: string) => createHash("sha256").update(workspaceId).digest();
 
@@ -101,17 +133,17 @@ export async function anchorWorkspace(db: DB, workspaceId: string): Promise<stri
     .prepare("SELECT anchor_writer_secret_enc, anchor_registered FROM workspaces WHERE id = ?")
     .get(workspaceId) as { anchor_writer_secret_enc: string | null; anchor_registered: number } | undefined;
   if (!ws?.anchor_writer_secret_enc) return null;
-  const v = verifyAudit(db, workspaceId);
-  if (!v.ok) throw new Error(`audit chain broken at seq ${v.brokenAt}; refusing to anchor`);
   const head = db
     .prepare("SELECT seq, hash, anchored_tx FROM audit_events WHERE workspace_id = ? ORDER BY seq DESC LIMIT 1")
     .get(workspaceId) as { seq: number; hash: string; anchored_tx: string | null } | undefined;
   if (!head || head.anchored_tx) return null;
+  const v = verifySinceAnchor(db, workspaceId);
+  if (!v.ok) throw new Error(`audit chain broken at seq ${v.brokenAt}; refusing to anchor`);
 
   const ctx = await chainContext();
   const secret = decrypt(ws.anchor_writer_secret_enc);
   const signer = secretSigner(secret, TESTNET);
-  const client = new ChainClient({
+  const client = new NetworkClient({
     rpcUrl: TESTNET.rpcUrl,
     networkPassphrase: TESTNET.passphrase,
     contracts: { token: "", verifier: ctx.d.verifier, auditor: ctx.d.auditorRegistry },
@@ -134,16 +166,20 @@ export async function anchorWorkspace(db: DB, workspaceId: string): Promise<stri
 }
 
 /** Anchor every workspace with unanchored events (a Vercel cron calls this every 5 minutes). */
-export async function anchorTick(db: DB): Promise<void> {
-  const ids = db.prepare("SELECT id FROM workspaces WHERE anchor_writer_secret_enc IS NOT NULL").all() as { id: string }[];
-  for (const { id } of ids) {
+export async function anchorTick(db: DB): Promise<{ anchored: number; errors: number }> {
+  const done = { anchored: 0, errors: 0 };
+  for (const id of unanchoredWorkspaces(db)) {
     try {
       const tx = await anchorWorkspace(db, id);
-      if (tx) console.log(`[anchor] ${id} → ${tx}`);
+      if (!tx) continue;
+      done.anchored++;
+      console.log(`[anchor] ${id} → ${tx}`);
     } catch (e) {
+      done.errors++;
       console.error(`[anchor] ${id}:`, (e as Error).message);
     }
   }
+  return done;
 }
 
 /** Background job for the long-running Node server. */
@@ -153,7 +189,9 @@ export function startAnchorJob(db: DB, everyMs = 5 * 60_000): () => void {
     if (busy) return;
     busy = true;
     try {
-      await anchorTick(db);
+      await recordJob(db, "anchor", () => anchorTick(db), (r) => r.errors);
+    } catch (e) {
+      console.error("[anchor]", (e as Error).message);
     } finally {
       busy = false;
     }

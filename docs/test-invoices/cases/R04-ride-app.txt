@@ -1,0 +1,19 @@
+Zippaway
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+zippaway.example
+RIDE RECEIPT
+Invoice ID: LL-X-R04-RIDE
+Date: 2026-12-17
+Driver: Odalys
+Pick-up 18:04, drop-off 18:21
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Trip fare                                              14.20
+Booking fee                                             2.10
+Promo                                                  -3.00
+
+Total                                                  13.30
+
+[Code 128 barcode: LL-X-R04-RIDE]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

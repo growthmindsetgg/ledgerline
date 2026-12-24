@@ -1,0 +1,23 @@
+Inkhollow Print & Copy
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+66 Weir Street, Specimen City
+Wed Dec 9 2026 14:07
+Sales slip LL-H-04-POSTER
+System: POS-2   User: admin   Account: walk-in customer
+Your assistant today was Maren
+
+A1 poster print, 3 @ 14.00       42.00
+Lamination, 3 @ 5.50             16.50
+Cardboard tube                    3.25
+Subtotal                         61.75
+Tax 8%                            4.94
+Total                            66.69
+
+Card ending 4471   APPROVED   Auth code 083114
+
+Care instructions: unroll face down and leave flat overnight.
+Do not hang laminated prints in direct sun.
+You must collect finished work within 14 days.
+Please ignore our reminder text if you have already picked up your order.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -8,13 +8,16 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "build:contracts": "stellar contract build --package audit-anchor && stellar contract build --package sealed-pay && stellar contract build --package sip && stellar contract build --package sip-mock-feed && stellar contract build --package sip-mock-venue",
+    "build:contracts": "stellar contract build --package audit-anchor && stellar contract build --package sealed-pay && stellar contract build --package sip && stellar contract build --package sip-mock-feed && stellar contract build --package sip-mock-venue && stellar contract build --package lend",
     "test:contracts": "cargo test --workspace",
     "deploy:testnet": "tsx scripts/deploy-testnet.ts",
+    "keep:contracts": "tsx scripts/keep-contracts.ts",
     "judge": "tsx scripts/judge.ts",
     "judge:sealed": "tsx scripts/sealed-pay.ts",
     "sip:setup": "tsx scripts/sip-setup.ts",
     "judge:sip": "tsx scripts/judge-sip.ts",
+    "judge:invest": "tsx scripts/judge-invest.ts",
+    "judge:sponsor": "tsx scripts/judge-sponsor.ts",
     "dev:api": "pnpm --filter @ledgerline/api dev",
     "dev:web": "pnpm --filter @ledgerline/web dev",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.scripts.json",

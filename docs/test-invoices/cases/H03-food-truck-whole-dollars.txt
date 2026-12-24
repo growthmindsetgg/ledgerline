@@ -1,0 +1,17 @@
+TIN SMOKE BARBECUE
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Pitch 6, Foundry Yard, Specimen City
+24-Nov-26 12:48    Order 52
+Slip LL-H-03-SMOKE
+--------------------------------
+1 Brisket plate      $19
+1 Slaw                $5
+1 Iced tea            $4
+--------------------------------
+TOTAL                $28
+Cash                 $40
+Change               $12
+--------------------------------
+We smoke Tuesday to Saturday, 11 till sold out
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

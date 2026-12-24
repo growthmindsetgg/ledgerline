@@ -1,0 +1,17 @@
+Northlight Builders Conference
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+500 Exhibition Way, Specimen City
+ORDER RECEIPT
+Invoice ID: LL-X-R12-CONF
+Date: 2026-12-08
+Badge name: Jordan Vale
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Full conference pass                                  180.00
+Early-bird discount                                   -30.00
+
+Total                                                 150.00
+
+[Code 128 barcode: LL-X-R12-CONF]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -4,7 +4,31 @@
  */
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Field, Input, Notice, humanError } from "./ui";
+import { api } from "../lib/api";
+import { addWalletIdentity, listIdentities, loadToken, saveToken, signMessage } from "../lib/identity";
 import { WrongNetworkError, connectWallet, detectWallets, walletOptions, type WalletOption } from "../lib/wallets";
+
+/**
+ * Sign a connected wallet in and remember it on this device; the caller then switches to it, with no
+ * second signature. Nothing is saved if the person declines. With no `name`, the server keeps the one
+ * this account already has, so a returning person is never renamed.
+ */
+export async function walletSignIn(address: string, walletId: string, name = ""): Promise<void> {
+  const known = listIdentities().find((i) => i.publicKey === address);
+  const as = name.trim() || known?.name || "";
+  if (known && as === known.name && loadToken(address)) {
+    addWalletIdentity(known.name, address, walletId);
+    return;
+  }
+  const { message, nonce } = await api<{ message: string; nonce: string }>("/api/auth/challenge", { body: { address } });
+  const signature = await signMessage({ kind: "wallet", name: as, publicKey: address, walletId }, message);
+  const { token, user } = await api<{ token: string; user: { display_name: string } }>("/api/auth/verify", { body: { address, signature, displayName: as, nonce } });
+  saveToken(address, token);
+  addWalletIdentity(user.display_name, address, walletId);
+}
+
+/** The name the server gives a wallet that signed in without one: the start of its address. */
+export const isUnnamed = (name: string, address: string) => name === address.slice(0, 6);
 
 export function WalletIcon({ wallet }: { wallet: WalletOption }) {
   const [broken, setBroken] = useState(false);
@@ -18,36 +42,50 @@ export function WalletIcon({ wallet }: { wallet: WalletOption }) {
   return <img src={wallet.icon} alt="" crossOrigin="anonymous" onError={() => setBroken(true)} className="size-9 shrink-0 rounded-lg bg-lift object-contain p-1" />;
 }
 
+/** How many wallets to offer for install before the rest fold away. */
+const INSTALL_SHOWN = 3;
+
 /**
- * Lists Stellar wallets with their install state; resolves with the connected address. A wallet on the
- * wrong network is named right under its row, with how to fix it; `noWallet` is shown when none is installed.
+ * The wallets found in this browser, each with Connect; resolves with the connected address. With none
+ * found, it offers the first few to install. A wallet on the wrong network is named right under its row,
+ * with how to fix it. `guard` runs on the click, before the wallet opens; false stops there.
  */
 export function WalletPicker({
   onConnected,
   busyLabel = "Connecting…",
   noWallet,
+  guard,
 }: {
   onConnected: (address: string, walletId: string, walletName: string) => Promise<void>;
   busyLabel?: string;
   noWallet?: ReactNode;
+  guard?: () => boolean;
 }) {
   const [found, setFound] = useState<Record<string, boolean> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [network, setNetwork] = useState<{ walletId: string; message: string } | null>(null);
+  const [showAll, setShowAll] = useState(false);
   useEffect(() => {
     void detectWallets().then(setFound);
   }, []);
-  const [showAll, setShowAll] = useState(false);
-  const options = walletOptions();
-  const sorted = found ? [...options].sort((a, b) => Number(!!found[b.id]) - Number(!!found[a.id])) : options;
-  const detected = found ? sorted.filter((w) => found[w.id]).length : 0;
-  // With a wallet detected, lead with it and fold the rest; with none, show every option to install.
-  const visible = detected > 0 && !showAll ? sorted.slice(0, detected) : sorted;
+
+  if (!found)
+    return (
+      <div role="status" className="surface flex min-h-[62px] items-center gap-3 rounded-[14px] px-4 text-sm text-ink-soft">
+        <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />
+        Looking for your wallet…
+      </div>
+    );
+
+  const sorted = [...walletOptions()].sort((a, b) => Number(!!found[b.id]) - Number(!!found[a.id]));
+  const detected = sorted.filter((w) => found[w.id]).length;
+  const visible = showAll ? sorted : sorted.slice(0, detected || INSTALL_SHOWN);
 
   const connect = async (w: WalletOption) => {
     setError(null);
     setNetwork(null);
+    if (guard && !guard()) return;
     setBusy(w.id);
     try {
       const address = await connectWallet(w.id);
@@ -62,44 +100,42 @@ export function WalletPicker({
 
   return (
     <div>
-      {found && detected === 0 && noWallet ? <div className="mb-3"><Notice>{noWallet}</Notice></div> : null}
+      {detected === 0 && (
+        <div className="mb-3"><Notice>{noWallet ?? "No Stellar wallet found in this browser. Install one, set it to Testnet, then reload this page."}</Notice></div>
+      )}
       <ul className="surface overflow-hidden rounded-[14px]">
-        {visible.map((w, i) => {
-          const installed = found?.[w.id];
-          return (
-            <li key={w.id} className="flex flex-wrap items-center gap-3 px-4 py-3 [&+li]:border-t [&+li]:border-rule">
-              <WalletIcon wallet={w} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 font-medium">
-                  {w.name}
-                  {found && installed && <span className="rounded-full bg-ok-soft px-2 py-0.5 text-[11px] font-medium text-ok">Detected</span>}
-                </div>
-                <div className="text-xs text-ink-faint">{w.note}</div>
-              </div>
-              {found === null ? (
-                <span className="text-xs text-ink-soft">Checking…</span>
-              ) : installed ? (
-                <Button variant={i === 0 ? "primary" : "quiet"} className="min-h-10" busy={busy === w.id} disabled={!!busy} onClick={() => void connect(w)}>
-                  {busy === w.id ? busyLabel : "Connect"}
-                </Button>
-              ) : w.url ? (
-                <a className="min-h-10 content-center rounded-full px-3.5 text-sm text-ink-soft hover:bg-veil hover:text-ink" href={w.url} target="_blank" rel="noreferrer">
-                  Install
-                </a>
-              ) : null}
-              {network?.walletId === w.id && (
-                <p role="alert" className="w-full rounded-[10px] border border-warn/30 bg-warn-soft px-3 py-2 text-sm text-ink">
-                  <span className="font-medium text-warn">Wrong network. </span>
-                  {network.message}
-                </p>
-              )}
-            </li>
-          );
-        })}
+        {visible.map((w, i) => (
+          <li key={w.id} className="flex flex-wrap items-center gap-3 px-4 py-3 [&+li]:border-t [&+li]:border-rule">
+            <WalletIcon wallet={w} />
+            <span className="min-w-0 flex-1 font-medium">{w.name}</span>
+            {found[w.id] ? (
+              <Button type="button" variant={i === 0 ? "primary" : "quiet"} className="min-h-10" busy={busy === w.id} disabled={!!busy} aria-label={busy === w.id ? undefined : `Connect ${w.name}`} onClick={() => void connect(w)}>
+                {busy === w.id ? busyLabel : "Connect"}
+              </Button>
+            ) : w.url ? (
+              <a
+                className="min-h-10 content-center rounded-full px-3.5 text-sm text-ink-soft hover:bg-veil hover:text-ink"
+                href={w.url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Install ${w.name}`}
+              >
+                Install
+              </a>
+            ) : null}
+            {busy === w.id && <p role="status" className="w-full text-[13px] text-ink-soft">Approve the requests in {w.name}.</p>}
+            {network?.walletId === w.id && (
+              <p role="alert" className="w-full rounded-[10px] border border-warn/30 bg-warn-soft px-3 py-2 text-sm text-ink">
+                <span className="font-medium text-warn">Wrong network. </span>
+                {network.message}
+              </p>
+            )}
+          </li>
+        ))}
       </ul>
-      {detected > 0 && sorted.length > detected && (
-        <button type="button" className="mt-2 min-h-10 text-sm text-ink-soft hover:text-ink" onClick={() => setShowAll((s) => !s)}>
-          {showAll ? "Show fewer wallets" : `More wallets (${sorted.length - detected})`}
+      {sorted.length > (detected || INSTALL_SHOWN) && (
+        <button type="button" className="mt-1.5 min-h-10 text-sm text-ink-soft hover:text-ink" aria-expanded={showAll} onClick={() => setShowAll((s) => !s)}>
+          {showAll ? "Fewer wallets" : "More wallets"}
         </button>
       )}
       {error && <div className="mt-3"><Notice tone="error">{error}</Notice></div>}
@@ -127,14 +163,14 @@ export function DemoAccountForm({
         try {
           await onCreate(name.trim());
         } catch (err) {
-          setError(err instanceof Error ? err.message : String(err));
+          setError(humanError(err));
         } finally {
           setBusy(false);
         }
       }}
     >
       <Field label="Your name" hint={hintText || undefined}>
-        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Olivia" maxLength={40} required />
+        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Olivia" autoComplete="name" maxLength={40} required />
       </Field>
       <Button className="mt-4 min-h-11 w-full" busy={busy} disabled={!name.trim()}>{cta}</Button>
       {error && <div className="mt-3"><Notice tone="error">{error}</Notice></div>}

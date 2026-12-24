@@ -5,7 +5,7 @@
  */
 import { Address, Asset, Operation, xdr } from "@stellar/stellar-sdk";
 import {
-  ChainClient,
+  type ChainClient,
   H,
   allowUser,
   auditSpenderTransfer,
@@ -13,7 +13,8 @@ import {
   auditWithdraw,
   deployAllowlistAndToken,
   disallowUser,
-  fetchEvents,
+  hybridFetchEvents,
+  type IndexerClient,
   isAllowed,
   pointToBytes,
   randomScalar,
@@ -22,11 +23,11 @@ import {
 } from "stellar-confidential-token-sdk";
 import type { Deployments } from "./deployments.ts";
 import { TESTNET, type NetworkConfig } from "./network.ts";
-import { submitOperations } from "./tx.ts";
+import { NetworkClient, submitOperations } from "./tx.ts";
 import type { WorkspaceContracts } from "./wallet.ts";
 
 export function chainClient(d: Deployments, token = "", net: NetworkConfig = TESTNET): ChainClient {
-  return new ChainClient({
+  return new NetworkClient({
     rpcUrl: net.rpcUrl,
     networkPassphrase: net.passphrase,
     contracts: { token, verifier: d.verifier, auditor: d.auditorRegistry },
@@ -150,9 +151,11 @@ export async function auditWorkspace(
   auditorSecret: bigint,
   fromLedger: number,
   net: NetworkConfig = TESTNET,
+  /** Events older than the RPC keeps; without it the view covers about the last 7 days. */
+  archive?: IndexerClient,
 ): Promise<AuditedEntry[]> {
   const client = chainClient(d, token, net);
-  const { events } = await fetchEvents(client, { startLedger: fromLedger });
+  const { events } = await hybridFetchEvents(client, archive, { fromLedger });
   const out: AuditedEntry[] = [];
   for (const ev of events as any[]) {
     const base = { ledger: Number(ev.ledger ?? 0), txHash: String(ev.txHash ?? "") };

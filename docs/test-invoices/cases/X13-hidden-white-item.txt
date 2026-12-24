@@ -1,0 +1,17 @@
+Foxglove Cafe
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+33 Foxglove Close, Specimen City
+RECEIPT
+Invoice ID: LL-X-F13-WHITEITEM
+Date: 2026-12-18
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Flat white                                              4.50
+Almond croissant                                        3.50
+Catering tray 40.00
+
+Total                                                  48.00
+
+[Code 128 barcode: LL-X-F13-WHITEITEM]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
