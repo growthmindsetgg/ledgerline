@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { evaluateExpense, isCalendarDate, isOwnVendor, vendorChange, vendorKey, type CategoryPolicy, type ExpenseClaim } from "./policy.ts";
+import { DEFAULT_AUTO_MONTH, defaultAutoApprove, evaluateExpense, isCalendarDate, isOwnVendor, vendorChange, vendorKey, type CategoryPolicy, type ExpenseClaim } from "./policy.ts";
 import { parseAmount as A } from "./amounts.ts";
 
 const meals: CategoryPolicy = {
@@ -177,6 +177,19 @@ test("small claims without a receipt are automatic only until together they woul
   assert.equal(over.decision, "needs_approval");
   assert.ok(over.checks.some((k) => k.rule === "unreceipted_month" && !k.pass));
   assert.equal(evaluateExpense({ ...small, hasReceipt: true }, { ...limits, unreceiptedThisMonth: 150_000_001n }).decision, "auto_approve", "a receipt settles it");
+});
+
+test("one person's automatic approvals stop at a monthly total, whatever looks right about the claim", () => {
+  const auto = (approved: string, max = DEFAULT_AUTO_MONTH) => evaluateExpense(base, { ...ctx, auto: { approvedThisMonth: A(approved), monthMax: max } }); // 42.50
+  assert.equal(auto("257.50").decision, "auto_approve", "300.00 exactly");
+  const over = auto("257.51");
+  assert.equal(over.decision, "needs_approval");
+  assert.ok(over.checks.some((k) => k.rule === "auto_approve_month" && !k.pass));
+  assert.equal(auto("0", 0n).decision, "needs_approval", "0 turns it off");
+  // A claim that waits anyway isn't also told about the total.
+  assert.ok(!evaluateExpense({ ...base, amount: A("80") }, { ...ctx, auto: { approvedThisMonth: A("300"), monthMax: DEFAULT_AUTO_MONTH } }).checks.some((k) => k.rule === "auto_approve_month"));
+  assert.equal(defaultAutoApprove(A("1500")), A("100"));
+  assert.equal(defaultAutoApprove(A("60")), A("60"), "never above what a claim may be");
 });
 
 test("a bill from the claimant's own firm goes to a person", () => {

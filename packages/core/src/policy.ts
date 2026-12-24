@@ -7,8 +7,8 @@
  *
  * Hard limits (per-claim max, monthly max, duplicates) REJECT: no one can
  * approve past them in-app; an owner must change the policy first, which is
- * itself audited. A claim within budget is approved without a person unless a
- * soft check finds a sign of a problem: a likely duplicate, a missing receipt,
+ * itself audited. A small claim is approved without a person, up to a monthly
+ * total for each person, unless a soft check finds a sign of a problem: a likely duplicate, a missing receipt,
  * a required receipt whose amount nothing could read, an amount above the
  * printed total, another vendor or currency, many small claims without receipts,
  * or an owner claiming for themselves. Other fields typed or corrected by hand are
@@ -28,6 +28,15 @@ export interface CategoryPolicy {
    */
   autoApproveUnder: bigint;
 }
+
+/**
+ * What is approved without a person where the owner hasn't said otherwise. A convincing fake receipt passes every check
+ * here, so these numbers are what one person could take that way: small claims only, and only so many a month.
+ */
+export const DEFAULT_AUTO_UNDER = 100n * 10_000_000n;
+/** For each person, across every category, by the month the claim was sent in. */
+export const DEFAULT_AUTO_MONTH = 300n * 10_000_000n;
+export const defaultAutoApprove = (perClaimMax: bigint) => (perClaimMax < DEFAULT_AUTO_UNDER ? perClaimMax : DEFAULT_AUTO_UNDER);
 
 export interface ExpenseClaim {
   amount: bigint;
@@ -90,6 +99,8 @@ export interface PolicyContext {
   pendingThisMonth?: bigint;
   /** This employee's other claims in this category this month that had no receipt anyone could read and that no person approved. */
   unreceiptedThisMonth?: bigint;
+  /** What this employee already had approved without a person this month, in every category, and how much they may. */
+  auto?: { approvedThisMonth: bigint; monthMax: bigint };
   /** Today, ISO date (injected for determinism). */
   today: string;
 }
@@ -382,14 +393,23 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
         : `at or above the ${fmt(p.autoApproveUnder)} automatic limit`,
   );
 
+  // Only worth saying about a claim that would otherwise go through.
+  let overMonth: string | null = null;
+  if (autoEligible && ctx.auto) {
+    const { approvedThisMonth, monthMax } = ctx.auto;
+    const after = approvedThisMonth + claim.amount;
+    if (after > monthMax) overMonth = monthMax === 0n ? "automatic approval is off" : `${fmt(after)} would be approved automatically this month, over the ${fmt(monthMax)} for each person`;
+    add("auto_approve_month", !overMonth, "soft", overMonth ?? `${fmt(after)} approved automatically this month, within the ${fmt(monthMax)} for each person`);
+  }
+
   let decision: Decision;
   let summary: string;
   if (hardFail.length) {
     decision = "reject";
     summary = `Rejected: ${hardFail.map((c) => c.detail).join("; ")}`;
-  } else if (softFail.length || !autoEligible) {
+  } else if (softFail.length || !autoEligible || overMonth) {
     decision = "needs_approval";
-    summary = softFail.length ? `Needs approval: ${softFail.map((c) => c.detail).join("; ")}` : !p || p.autoApproveUnder === 0n ? "Needs approval: every claim in this category is reviewed" : `Needs approval: at or above the ${fmt(p.autoApproveUnder)} automatic limit`;
+    summary = softFail.length ? `Needs approval: ${softFail.map((c) => c.detail).join("; ")}` : !p || p.autoApproveUnder === 0n ? "Needs approval: every claim in this category is reviewed" : overMonth ? `Needs approval: ${overMonth}` : `Needs approval: at or above the ${fmt(p.autoApproveUnder)} automatic limit`;
   } else {
     decision = "auto_approve";
     summary = "Within budget, so it was approved automatically";

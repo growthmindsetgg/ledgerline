@@ -33,7 +33,8 @@ import { listIdentities, loadAuditorSecret } from "../lib/identity";
 import { isOnChainApprover } from "../lib/sealed";
 import { can, useSession } from "../lib/session";
 
-interface Member { user_id: string; display_name: string; stellar_address: string; role: string; status: string; onchain_status: string; approved_address?: string | null }
+/** Employees get no address but their own. `same_name` is for owners and managers. */
+interface Member { user_id: string; display_name: string; stellar_address: string | null; role: string; status: string; onchain_status: string; approved_address?: string | null; same_name?: boolean }
 interface Employee { id: string; user_id: string; title: string; salary: string; pay_frequency: string; active: number; display_name: string; onchain_status: string }
 interface Invite { code: string; role: string; label: string | null; accepted_by: string | null; created_at: string }
 
@@ -78,7 +79,7 @@ export function People() {
     setApproverOnChain(false);
     if (!offboarding || !sealedContract) return;
     if (!wallet) return setApproverOnChain(offboarding.role === "manager");
-    isOnChainApprover(wallet, sealedContract, offboarding.stellar_address)
+    isOnChainApprover(wallet, sealedContract, offboarding.stellar_address!)
       .then(setApproverOnChain)
       .catch(() => setApproverOnChain(offboarding.role === "manager")); // can't tell: say it anyway for a manager
   }, [offboarding, sealedContract, wallet]);
@@ -184,12 +185,12 @@ export function People() {
                 const payAction = canManage && active && (isOwner || m.role === "employee") ? (emp?.active ? "Change pay" : m.role === "auditor" ? null : "Set pay") : null; // someone who came back keeps an inactive pay record
                 // Only the owner sets pay for managers (the server refuses it too).
                 const approve = isOwner && (needsApproval(m) || (!!sealedContract && needsSealedApproval(m)));
-                const switchTo = settingUp(m) && demoHere.has(m.stellar_address);
+                const switchTo = settingUp(m) && !!m.stellar_address && demoHere.has(m.stellar_address);
                 const actions = canManage ? (
                   <>
                     {approve && <Button size="sm" onClick={() => setDialog({ kind: "approve", member: m, unpaid: !emp })}>Approve wallet</Button>}
                     {switchTo && (
-                      <Button size="sm" busy={goSetUp.busy} onClick={() => void goSetUp.run(m.stellar_address)}>Switch to {m.display_name}</Button>
+                      <Button size="sm" busy={goSetUp.busy} onClick={() => void goSetUp.run(m.stellar_address!)}>Switch to {m.display_name}</Button>
                     )}
                     {/* One next step at a time: approving a wallet can set the pay too. */}
                     {payAction && !(approve && !emp) && (
@@ -213,8 +214,9 @@ export function People() {
                     <td className={`${td} h-[60px]`}>
                       <span className="flex min-w-0 items-center gap-1">
                         <Person name={m.display_name} meta={<span className="sm:hidden">{roleName(m.role)}{title ? `, ${title}` : ""}</span>} />
-                        <CopyAddress name={m.display_name} address={m.stellar_address} />
+                        {m.stellar_address && <CopyAddress name={m.display_name} address={m.stellar_address} />}
                       </span>
+                      {m.same_name && needsApproval(m) && <div className="mt-1 pl-10 text-xs text-warn">Same name as someone else here</div>}
                       {/* On a phone the row's actions sit under the name, still visible. */}
                       {actions && <div className="mt-2 flex flex-wrap gap-1.5 pl-10 empty:hidden sm:hidden">{actions}</div>}
                     </td>
@@ -317,6 +319,9 @@ export function People() {
               Approvals already given stay valid until you reject the claim.
             </Notice>
           </div>
+        )}
+        {dialog?.kind === "offboard" && dialog.member.role === "manager" && pending.some((i) => i.role === "employee") && (
+          <p className="mb-4 text-sm text-ink-soft">Unused employee invites stop working too, because {dialog.member.display_name} could have copied them. Send new ones after this.</p>
         )}
         {dialog?.kind === "offboard" && (
           <ConfirmAction
@@ -552,6 +557,9 @@ function ApproveForm({
   });
   return (
     <div className="space-y-5">
+      {member.same_name && (
+        <Notice tone="error">Someone else on Team has the same name. Call the person you invited and check this address with them.</Notice>
+      )}
       <div
         ref={address}
         tabIndex={-1}

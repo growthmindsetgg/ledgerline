@@ -414,13 +414,13 @@ function Roles() {
     },
     {
       role: "Manager",
-      does: "Adds people to payroll, prepares pay runs and runs them through the payroll operator, reviews expense claims, invites employees.",
-      cannot: "Pay from the treasury, change limits or the schedule, invite managers, offboard anyone, approve their own claim.",
+      does: "Adds people to payroll, prepares this month's pay and runs it through the payroll operator, reviews expense claims, invites employees.",
+      cannot: "Prepare extra pay or another month, pay from the treasury, change limits or the schedule, invite managers, offboard anyone, approve their own claim.",
     },
     {
       role: "Employee",
       does: "Gets paid privately, submits receipts, sees their own pay, withdraws to public tUSDC when they choose.",
-      cannot: "See anyone else's pay, or approve claims.",
+      cannot: "See anyone else's pay or the team's wallet addresses, or approve claims.",
     },
     {
       role: "Auditor",
@@ -578,7 +578,7 @@ function Expenses() {
         <ul className="m-0 grid list-none gap-2 p-0 @2xl:grid-cols-3">
           <li>
             <Box title="Paid automatically" tone="ok">
-              auto_approve → expense operator pays from its capped allowance; a shortfall leaves it approved and unpaid, with the reason.
+              Small claims, up to a monthly total per person. auto_approve → expense operator pays from its capped allowance; a shortfall leaves it approved and unpaid, with the reason.
             </Box>
           </li>
           <li>

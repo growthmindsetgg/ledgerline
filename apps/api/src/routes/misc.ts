@@ -8,7 +8,7 @@ import { z } from "zod";
 import { parseAmount, formatAmount, isCalendarDate } from "@ledgerline/core";
 import { anchorWorkspace, appendAudit, listAudit, verifyAudit } from "../audit.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
-import { decAmount, encAmount } from "../crypto.ts";
+import { decAmount, encAmount, of } from "../crypto.ts";
 import { now, type DB } from "../db.ts";
 import { approvedName, body, newId } from "../util.ts";
 
@@ -22,8 +22,8 @@ miscRoutes.get("/workspaces/:ws/subscriptions", requireUser, requireMember("owne
     .prepare(
       `SELECT s.*, ${approvedName("s.workspace_id")} AS owner_name FROM subscriptions s LEFT JOIN users u ON u.id = s.owner_user_id WHERE s.workspace_id = ? ORDER BY s.status, s.next_renewal`,
     )
-    .all(c.req.param("ws")) as ({ amount_enc: string } & Record<string, unknown>)[];
-  return c.json(rows.map(({ amount_enc, ...r }) => ({ ...r, amount: decAmount(amount_enc).toString() })));
+    .all(c.req.param("ws")) as ({ id: string; amount_enc: string } & Record<string, unknown>)[];
+  return c.json(rows.map(({ amount_enc, ...r }) => ({ ...r, amount: decAmount(amount_enc, of.subscription(r)).toString() })));
 });
 
 const subSchema = z.object({
@@ -39,7 +39,7 @@ miscRoutes.post("/workspaces/:ws/subscriptions", requireUser, requireMember("own
   const id = newId("sub");
   c.get("db")
     .prepare("INSERT INTO subscriptions (id, workspace_id, vendor, amount_enc, cycle, next_renewal, owner_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(id, c.req.param("ws"), b.vendor, encAmount(parseAmount(b.amount)), b.cycle, b.nextRenewal, b.ownerUserId ?? null, now());
+    .run(id, c.req.param("ws"), b.vendor, encAmount(parseAmount(b.amount), of.subscription({ id })), b.cycle, b.nextRenewal, b.ownerUserId ?? null, now());
   appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "subscription.added", id, { vendor: b.vendor, cycle: b.cycle });
   return c.json({ id });
 });
@@ -80,16 +80,17 @@ interface LedgerLine {
 function ledger(db: DB, wsId: string): LedgerLine[] {
   const pay = db
     .prepare(
-      `SELECT r.created_at AS date, ${approvedName("r.workspace_id")} AS party, pi.amount_enc, pi.status, pi.tx_hash, r.period_label FROM payroll_items pi
+      `SELECT r.created_at AS date, ${approvedName("r.workspace_id")} AS party, pi.id, pi.employee_id, pi.recipient_address, pi.amount_enc, pi.status, pi.tx_hash, r.period_label FROM payroll_items pi
        JOIN payroll_runs r ON r.id = pi.run_id JOIN employees e ON e.id = pi.employee_id JOIN users u ON u.id = e.user_id WHERE r.workspace_id = ?`,
     )
-    .all(wsId) as { date: string; party: string; amount_enc: string; status: string; tx_hash: string | null; period_label: string }[];
+    .all(wsId) as { date: string; party: string; id: string; employee_id: string; recipient_address: string; amount_enc: string; status: string; tx_hash: string | null; period_label: string }[];
   const exp = db
     .prepare(
-      `SELECT e.expense_date AS date, ${approvedName("e.workspace_id")} AS party, e.category, e.amount_enc, e.status, e.tx_hash FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.workspace_id = ?`,
+      `SELECT e.expense_date AS date, ${approvedName("e.workspace_id")} AS party, e.id, e.employee_user_id, e.category, e.amount_enc, e.status, e.tx_hash FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.workspace_id = ?`,
     )
-    .all(wsId) as { date: string; party: string; category: string; amount_enc: string; status: string; tx_hash: string | null }[];
-  const subs = db.prepare("SELECT vendor, amount_enc, cycle, next_renewal, status FROM subscriptions WHERE workspace_id = ?").all(wsId) as {
+    .all(wsId) as { date: string; party: string; id: string; employee_user_id: string; category: string; amount_enc: string; status: string; tx_hash: string | null }[];
+  const subs = db.prepare("SELECT id, vendor, amount_enc, cycle, next_renewal, status FROM subscriptions WHERE workspace_id = ?").all(wsId) as {
+    id: string;
     vendor: string;
     amount_enc: string;
     cycle: string;
@@ -97,9 +98,9 @@ function ledger(db: DB, wsId: string): LedgerLine[] {
     status: string;
   }[];
   return [
-    ...pay.map((p) => ({ date: p.date.slice(0, 10), kind: "payroll" as const, party: p.party, category: p.period_label, amount: decAmount(p.amount_enc), status: p.status, tx: p.tx_hash })),
-    ...exp.map((e) => ({ date: e.date, kind: "expense" as const, party: e.party, category: e.category, amount: decAmount(e.amount_enc), status: e.status, tx: e.tx_hash })),
-    ...subs.map((s) => ({ date: s.next_renewal, kind: "subscription" as const, party: s.vendor, category: s.cycle, amount: decAmount(s.amount_enc), status: s.status, tx: null })),
+    ...pay.map((p) => ({ date: p.date.slice(0, 10), kind: "payroll" as const, party: p.party, category: p.period_label, amount: decAmount(p.amount_enc, of.payslip(p)), status: p.status, tx: p.tx_hash })),
+    ...exp.map((e) => ({ date: e.date, kind: "expense" as const, party: e.party, category: e.category, amount: decAmount(e.amount_enc, of.claim(e)), status: e.status, tx: e.tx_hash })),
+    ...subs.map((s) => ({ date: s.next_renewal, kind: "subscription" as const, party: s.vendor, category: s.cycle, amount: decAmount(s.amount_enc, of.subscription(s)), status: s.status, tx: null })),
   ].sort((a, b) => b.date.localeCompare(a.date));
 }
 

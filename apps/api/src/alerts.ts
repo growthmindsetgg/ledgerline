@@ -130,6 +130,7 @@ const RULE_WORDS: Record<string, string> = {
   second_person: "an owner's own claim",
   vendor_matches_receipt: "vendor differs from the receipt",
   unreceipted_month: "several claims without a receipt this month",
+  auto_approve_month: "past the monthly total that is approved automatically",
   date_reasonable: "date outside the policy window",
   extraction_confidence: "low extraction confidence",
   budget_moved: "moved to another category or month",

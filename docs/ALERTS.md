@@ -114,7 +114,7 @@ repository is public.
 | `ALERT_EMAILS` | Comma-separated recipients; each gets its own copy, e.g. the owner's and the contributor's address |
 | `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather. Secret. |
 | `TELEGRAM_CHAT_IDS` | Comma-separated chat ids: people or a group |
-| `APP_URL` | Base URL for links (default `https://ledgerline-stellar.vercel.app`) |
+| `APP_URL` | Base URL for links (default `https://ledgerline-stellar.vercel.app`). People's wallets also show it when they sign in |
 | `ALERT_WORKSPACES` | Optional comma-separated workspace ids that alert; empty means all |
 | `ALERTS_DISABLED` | Optional kill switch (`true`) |
 

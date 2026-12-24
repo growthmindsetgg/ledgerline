@@ -24,13 +24,13 @@ import { createHash, randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { billedToMatches, describeEdits, evaluateExpense, formatAmount, isCalendarDate, isHeic, isOwnVendor, parseAmount, vendorKey, vendorChange, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
+import { DEFAULT_AUTO_MONTH, billedToMatches, defaultAutoApprove, describeEdits, evaluateExpense, formatAmount, isCalendarDate, isHeic, isOwnVendor, parseAmount, vendorKey, vendorChange, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
 import { aiMeter } from "../ai-usage.ts";
 import { appendAudit } from "../audit.ts";
 import { payeeFor, pinPayee } from "../approvals.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { withLock } from "../chain.ts";
-import { decAmount, decrypt, encAmount } from "../crypto.ts";
+import { decAmount, decrypt, encAmount, of } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { CATEGORIES, extractReceipt, type Extraction } from "../extract.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
@@ -51,16 +51,49 @@ const amountStr = z.string().regex(/^\d+(\.\d{1,2})?$/, "amount like 42.50");
 function loadPolicy(db: DB, wsId: string, category: string): CategoryPolicy | null {
   const r = db.prepare("SELECT * FROM expense_policies WHERE workspace_id = ? AND category = ?").get(wsId, category) as (Record<string, string> & { auto_default?: number }) | undefined;
   if (!r) return null;
-  const perClaimMax = decAmount(r.per_claim_max_enc!);
+  const at = { workspace_id: wsId, category };
+  const perClaimMax = decAmount(r.per_claim_max_enc!, of.limit(at, "claim"));
   return {
     category,
     perClaimMax,
-    monthlyMax: decAmount(r.monthly_max_enc!),
-    receiptRequiredOver: decAmount(r.receipt_required_over_enc!),
-    // Limits the owner never saved follow today's default: approve anything within budget (db.ts, auto_default).
-    autoApproveUnder: r.auto_default ? perClaimMax : decAmount(r.auto_approve_under_enc!),
+    monthlyMax: decAmount(r.monthly_max_enc!, of.limit(at, "month")),
+    receiptRequiredOver: decAmount(r.receipt_required_over_enc!, of.limit(at, "receipt")),
+    // Limits the owner never saved follow today's default (db.ts, auto_default).
+    autoApproveUnder: r.auto_default ? defaultAutoApprove(perClaimMax) : decAmount(r.auto_approve_under_enc!, of.limit(at, "auto")),
   };
 }
+
+/** How much of one person's claims may be approved without a person in a month, across every category. */
+function autoMonthMax(db: DB, wsId: string): bigint {
+  const { auto_month_max_enc: v } = db.prepare("SELECT auto_month_max_enc FROM workspaces WHERE id = ?").get(wsId) as { auto_month_max_enc: string | null };
+  return v ? decAmount(v, of.autoMonth({ id: wsId })) : DEFAULT_AUTO_MONTH;
+}
+
+/** By the month a claim was sent in: the date on a receipt is the employee's to choose, and three months' worth are accepted. */
+function autoApprovedThisMonth(db: DB, wsId: string, userId: string): bigint {
+  const rows = db
+    .prepare(
+      `SELECT id, employee_user_id, amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND policy_decision = 'auto_approve' AND decided_by IS NULL
+       AND status != 'rejected' AND substr(created_at, 1, 7) = ?`,
+    )
+    .all(wsId, userId, now().slice(0, 7)) as { id: string; employee_user_id: string; amount_enc: string }[];
+  return rows.reduce((s, r) => s + decAmount(r.amount_enc, of.claim(r)), 0n);
+}
+
+/** The monthly total, and how much of it the caller has used: the claim form says when a manager will look. */
+expenseRoutes.get("/workspaces/:ws/auto-approval", requireUser, requireMember(), (c) => {
+  const db = c.get("db");
+  return c.json({ monthMax: autoMonthMax(db, c.req.param("ws")).toString(), used: autoApprovedThisMonth(db, c.req.param("ws"), c.get("user").id).toString() });
+});
+
+expenseRoutes.put("/workspaces/:ws/auto-approval", requireUser, requireMember("owner"), async (c) => {
+  const db = c.get("db");
+  const id = c.req.param("ws");
+  const b = await body(c, z.object({ monthMax: amountStr }));
+  db.prepare("UPDATE workspaces SET auto_month_max_enc = ? WHERE id = ?").run(encAmount(parseAmount(b.monthMax), of.autoMonth({ id })), id);
+  appendAudit(db, id, actorOf(c), "policy.updated", "automatic approvals", { monthlyMaxPerPerson: b.monthMax });
+  return c.json({ ok: true });
+});
 
 expenseRoutes.get("/workspaces/:ws/expense-policies", requireUser, requireMember(), (c) => {
   const db = c.get("db");
@@ -79,11 +112,12 @@ expenseRoutes.put("/workspaces/:ws/expense-policies/:category", requireUser, req
   const v = Object.fromEntries(Object.entries(b).map(([k, s]) => [k, parseAmount(s)])) as Record<keyof typeof b, bigint>;
   if (v.autoApproveUnder > v.perClaimMax) throw new HTTPException(400, { message: "auto-approve threshold cannot exceed the per-claim limit" });
   if (v.perClaimMax > v.monthlyMax) throw new HTTPException(400, { message: "per-claim limit cannot exceed the monthly limit" });
+  const at = { workspace_id: c.req.param("ws"), category: cat };
   db.prepare(
     `INSERT INTO expense_policies (workspace_id, category, per_claim_max_enc, monthly_max_enc, receipt_required_over_enc, auto_approve_under_enc)
      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, category) DO UPDATE SET per_claim_max_enc = excluded.per_claim_max_enc,
      monthly_max_enc = excluded.monthly_max_enc, receipt_required_over_enc = excluded.receipt_required_over_enc, auto_approve_under_enc = excluded.auto_approve_under_enc, auto_default = 0`,
-  ).run(c.req.param("ws"), cat, encAmount(v.perClaimMax), encAmount(v.monthlyMax), encAmount(v.receiptRequiredOver), encAmount(v.autoApproveUnder));
+  ).run(c.req.param("ws"), cat, encAmount(v.perClaimMax, of.limit(at, "claim")), encAmount(v.monthlyMax, of.limit(at, "month")), encAmount(v.receiptRequiredOver, of.limit(at, "receipt")), encAmount(v.autoApproveUnder, of.limit(at, "auto")));
   // Policy limits are configuration, not salaries: logged in full so the auditor can see what rules applied when.
   appendAudit(db, c.req.param("ws"), actorOf(c), "policy.updated", cat, b);
   return c.json({ ok: true });
@@ -146,17 +180,17 @@ function findSimilarClaim(db: DB, wsId: string, userId: string, typed: Facts, re
   const dates = [typed.date, read?.date ?? typed.date];
   const rows = db
     .prepare(
-      `SELECT employee_user_id, vendor, expense_date, amount_enc, read_vendor, read_date, read_amount_enc, file_sha256, status, created_at FROM expenses
+      `SELECT id, employee_user_id, vendor, expense_date, amount_enc, read_vendor, read_date, read_amount_enc, file_sha256, status, created_at FROM expenses
        WHERE workspace_id = ? AND (expense_date IN (?, ?) OR read_date IN (?, ?) OR file_sha256 = ?) AND (status != 'rejected' OR decided_by IS NOT NULL) ORDER BY created_at`,
     )
     .all(wsId, ...dates, ...dates, sha256) as {
-    employee_user_id: string; vendor: string | null; expense_date: string; amount_enc: string; read_vendor: string | null; read_date: string | null; read_amount_enc: string | null;
+    id: string; employee_user_id: string; vendor: string | null; expense_date: string; amount_enc: string; read_vendor: string | null; read_date: string | null; read_amount_enc: string | null;
     file_sha256: string | null; status: string; created_at: string;
   }[];
   const hits = rows.filter((r) => {
     if (r.status === "rejected" && sha256 && r.file_sha256 === sha256) return true;
-    const was: Facts = { vendor: r.vendor ?? "", date: r.expense_date, amount: decAmount(r.amount_enc) };
-    const wasRead: ReadFacts | null = r.read_date && r.read_amount_enc ? { vendor: r.read_vendor, date: r.read_date, amount: decAmount(r.read_amount_enc) } : null;
+    const was: Facts = { vendor: r.vendor ?? "", date: r.expense_date, amount: decAmount(r.amount_enc, of.claim(r)) };
+    const wasRead: ReadFacts | null = r.read_date && r.read_amount_enc ? { vendor: r.read_vendor, date: r.read_date, amount: decAmount(r.read_amount_enc, of.reading(r)) } : null;
     return sameFacts(typed, was) || (!!wasRead && sameFacts(typed, wasRead)) || (!!read && sameFacts(was, read)) || (!!read && !!wasRead && sameReading(read, wasRead));
   });
   const hit = hits.find((r) => r.employee_user_id === userId) ?? hits[0];
@@ -253,7 +287,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         readingDoubt: ex && !risk ? "this receipt was never screened" : (risk?.doubt ?? null),
         edits: read ? describeEdits(read, { vendor: b.vendor, amount: b.amount, date: b.date, category: b.category }) : undefined,
       },
-      { policy: loadPolicy(db, wsId, b.category), spentThisMonth: spent, pendingThisMonth: pending, unreceiptedThisMonth: unreceipted, today: now().slice(0, 10) },
+      { policy: loadPolicy(db, wsId, b.category), spentThisMonth: spent, pendingThisMonth: pending, unreceiptedThisMonth: unreceipted, auto: { approvedThisMonth: autoApprovedThisMonth(db, wsId, user.id), monthMax: autoMonthMax(db, wsId) }, today: now().slice(0, 10) },
       (v) => formatAmount(v),
     );
     const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
@@ -271,7 +305,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
       heldBefore || status === "rejected" ? null : (upload?.sha256 ?? null),
       b.vendor,
       b.date,
-      encAmount(amount),
+      encAmount(amount, of.claim({ id, employee_user_id: user.id })),
       b.category,
       b.description ?? null,
       ex?.source ?? "manual",
@@ -284,7 +318,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
       now(),
       readFacts?.vendor ?? null,
       readFacts?.date ?? null,
-      readFacts ? encAmount(readFacts.amount) : null,
+      readFacts ? encAmount(readFacts.amount, of.reading({ id })) : null,
       hasReceipt && !receiptUnread ? 1 : 0,
       foreign,
       b.uploadId ?? null,
@@ -325,8 +359,8 @@ expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) 
        LEFT JOIN sealed_claims s ON s.expense_id = e.id
        WHERE e.workspace_id = ? ${own ? "AND e.employee_user_id = ?" : ""} ORDER BY e.created_at DESC LIMIT 200`,
     )
-    .all(...[c.req.param("ws"), ...(own ? [m.user_id] : [])]) as ({ amount_enc: string; policy_json: string } & Record<string, unknown>)[];
-  return c.json(rows.map(({ amount_enc, policy_json, ...r }) => ({ ...r, amount: decAmount(amount_enc).toString(), checks: JSON.parse(policy_json) })));
+    .all(...[c.req.param("ws"), ...(own ? [m.user_id] : [])]) as ({ id: string; employee_user_id: string; amount_enc: string; policy_json: string } & Record<string, unknown>)[];
+  return c.json(rows.map(({ amount_enc, policy_json, ...r }) => ({ ...r, amount: decAmount(amount_enc, of.claim(r)).toString(), checks: JSON.parse(policy_json) })));
 });
 
 /** The receipt itself: for the person who claimed it, and everyone who sees every claim (reviewers, the auditor). */
@@ -369,11 +403,11 @@ const UNRECEIPTED = "COALESCE(has_receipt, file_name IS NOT NULL AND file_name !
 function monthTotal(db: DB, wsId: string, userId: string, category: string, date: string, statuses: string[], exceptId?: string, unreceiptedOnly = false): bigint {
   const rows = db
     .prepare(
-      `SELECT amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND category = ? AND substr(expense_date, 1, 7) = ?
+      `SELECT id, employee_user_id, amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND category = ? AND substr(expense_date, 1, 7) = ?
        AND status IN (${statuses.map(() => "?").join(",")}) AND id != ?${unreceiptedOnly ? ` AND ${UNRECEIPTED}` : ""}`,
     )
-    .all(wsId, userId, category, date.slice(0, 7), ...statuses, exceptId ?? "") as { amount_enc: string }[];
-  return rows.reduce((s, r) => s + decAmount(r.amount_enc), 0n);
+    .all(wsId, userId, category, date.slice(0, 7), ...statuses, exceptId ?? "") as { id: string; employee_user_id: string; amount_enc: string }[];
+  return rows.reduce((s, r) => s + decAmount(r.amount_enc, of.claim(r)), 0n);
 }
 
 interface ExpenseRow { id: string; status: string; employee_user_id: string; policy_decision: string; amount_enc: string; category: string; expense_date: string; paid_via: string | null; foreign_currency: string | null }
@@ -393,7 +427,7 @@ export function refuseForeignSealed(e: ExpenseRow): void {
 export function checkLimits(db: DB, wsId: string, e: ExpenseRow): void {
   const p = loadPolicy(db, wsId, e.category);
   if (!p) return;
-  const amount = decAmount(e.amount_enc);
+  const amount = decAmount(e.amount_enc, of.claim(e));
   if (amount > p.perClaimMax)
     throw new HTTPException(409, { message: `approving would pay ${formatAmount(amount)}, over the ${formatAmount(p.perClaimMax)} per-claim limit; reject it, or change the policy first` });
   const after = monthTotal(db, wsId, e.employee_user_id, e.category, e.expense_date, SPENT, e.id) + amount;
@@ -420,7 +454,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireM
   tx(db, () => {
     const cur = loadExpense(db, wsId, e.id);
     if (cur.status !== "flagged") throw new HTTPException(409, { message: `expense is ${cur.status}` });
-    if (amount) cur.amount_enc = encAmount(parseAmount(amount));
+    if (amount) cur.amount_enc = encAmount(parseAmount(amount), of.claim(cur));
     checkLimits(db, wsId, cur);
     if (amount) db.prepare("UPDATE expenses SET amount_enc = ?, foreign_currency = NULL WHERE id = ?").run(cur.amount_enc, e.id);
     db.prepare("UPDATE expenses SET status = 'approved', decided_by = ?, decision_reason = ? WHERE id = ?").run(c.get("user").id, note ?? "approved by supervisor", e.id);
@@ -554,13 +588,13 @@ export async function payExpense(db: DB, wsId: string, id: string, actor: string
   const ws = getWorkspace(db, wsId);
   const claimed = db.prepare("UPDATE expenses SET status = 'paying', paying_since = ?, paid_via = NULL WHERE id = ? AND status IN ('approved','failed')").run(now(), id);
   if (claimed.changes === 0) return;
-  const e = db.prepare("SELECT e.* FROM expenses e WHERE e.id = ?").get(id) as { amount_enc: string; employee_user_id: string; payment_error: string | null };
+  const e = db.prepare("SELECT e.* FROM expenses e WHERE e.id = ?").get(id) as { id: string; amount_enc: string; employee_user_id: string; payment_error: string | null };
   const sealed = sealedClaim(db, id);
   try {
     if (ws.operators_status !== "ready") throw new Error(`expense operator not ready (${ws.operators_status})`);
     // Paid to the address pinned at submission, checked against the owner-approved wallet: never the live users row.
     const to = payeeFor(db, wsId, id, e.employee_user_id);
-    const amount = decAmount(e.amount_enc);
+    const amount = decAmount(e.amount_enc, of.claim(e));
     const { hash, via } = sealed
       ? { hash: await paySealed(db, ws, sealed, to, amount, e.payment_error), via: "sealed-pay" }
       : await payFromOperator(db, ws, id, to, amount);

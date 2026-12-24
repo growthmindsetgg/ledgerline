@@ -11,6 +11,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import type { Context, MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { DEFAULT_APP_URL } from "./alerts.ts";
+import { sessionKey } from "./crypto.ts";
 import { now, type DB } from "./db.ts";
 
 export type Role = "owner" | "manager" | "employee" | "auditor";
@@ -35,8 +37,17 @@ const SESSION_DAYS = 7;
 const CHALLENGE_MINUTES = 5;
 const SEP53_PREFIX = "Stellar Signed Message:\n";
 
+/**
+ * The website people sign in on, as their wallet shows it. It comes from the server's settings and never from the
+ * request: a fake site can pass our challenge on to someone, but it can't make the challenge name the fake site.
+ */
+export function siteName(env: Record<string, string | undefined> = process.env): string {
+  const url = env.APP_URL?.trim() || (env.VERCEL ? DEFAULT_APP_URL : "http://localhost:5173");
+  return url.replace(/^https?:\/\//i, "").split("/")[0]!;
+}
+
 export const signInMessage = (address: string, nonce: string) =>
-  `Ledgerline sign-in\naccount: ${address}\nnonce: ${nonce}`;
+  `Sign in to Ledgerline\nwebsite: ${siteName()}\nOnly sign this if your browser shows that website.\naccount: ${address}\nnonce: ${nonce}`;
 
 /** SEP-53 payload: sha256(prefix || message). */
 export const sep53Digest = (message: string) => createHash("sha256").update(SEP53_PREFIX + message, "utf8").digest();
@@ -90,9 +101,10 @@ export function verifyChallenge(
     db.prepare("UPDATE users SET display_name = ? WHERE id = ?").run(displayName.trim(), user.id);
     user.display_name = displayName.trim();
   }
-  const token = randomBytes(32).toString("base64url");
+  // The token names its person, so a session row pointed at someone else signs nobody in.
+  const token = `${user.id}.${randomBytes(32).toString("base64url")}`;
   const expires = new Date(Date.now() + SESSION_DAYS * 86_400_000).toISOString();
-  db.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)").run(token, user.id, expires);
+  db.prepare("INSERT INTO user_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(sessionKey(token), user.id, expires);
   return { token, user };
 }
 
@@ -102,10 +114,10 @@ export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   const db = c.get("db");
   const user = db
     .prepare(
-      "SELECT u.id, u.stellar_address, u.display_name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?",
+      "SELECT u.id, u.stellar_address, u.display_name FROM user_sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?",
     )
-    .get(token, now()) as SessionUser | undefined;
-  if (!user) throw new HTTPException(401, { message: "session expired; sign in again" });
+    .get(sessionKey(token), now()) as SessionUser | undefined;
+  if (!user || !token.startsWith(`${user.id}.`)) throw new HTTPException(401, { message: "session expired; sign in again" });
   c.set("user", user);
   await next();
 };

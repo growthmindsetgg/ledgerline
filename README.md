@@ -50,9 +50,9 @@ pnpm dev:web     # terminal 2, open http://localhost:5173
 ### How the AI is kept inside the limits
 
 1. Claude (`claude-opus-5-5`, structured outputs) only fills form fields. Receipt text is treated as untrusted data.
-2. The policy engine in `packages/core/src/policy.ts` (27 tests) decides:
+2. The policy engine in `packages/core/src/policy.ts` (28 tests) decides:
    - **Rejects:** over the per-claim or monthly limit, duplicate receipt.
-   - **Approves within budget:** anything under the category limits, unless something looks wrong. The owner can set a lower amount per category, or review everything.
+   - **Approves small claims:** under 100 each and 300 a month per person by default, unless something looks wrong. The owner sets both amounts, or reviews everything.
    - **Sends to a human:** no receipt file where one is required, a required receipt whose amount couldn't be read, a likely duplicate, an amount above the receipt's total, totals that don't add up, a vendor that isn't the one on the receipt, small claims without a receipt that add up over the month (ones a person approved no longer count), an owner's own claim, another currency (the approver enters the amount in USD), someone else's bill, text aimed at the reviewer, a date out of range.
    - **Notes on the record:** details the employee typed or corrected.
    - Nobody can approve their own claim.
