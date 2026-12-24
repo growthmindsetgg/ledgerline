@@ -205,6 +205,9 @@ async function withWallet<T>(m: KitModule, request: () => Promise<T>): Promise<T
 function walletError(e: unknown, walletName: string): Error {
   const msg = messageOf(e);
   if (/reject|denied|declin|cancel/i.test(msg)) return new Error(`You declined the request in ${walletName}.`);
+  // The kit's words when the wallet's window was closed, or never unlocked, before an address was shared.
+  if (/request access first/i.test(msg))
+    return new Error(`${walletName} didn't share your address. Choose Connect again, then unlock the wallet and approve the request in its window.`);
   if (NOT_REACHED.test(msg))
     return new Error(`${walletName} isn't answering. Open the extension and unlock it, check it has an account set to Testnet, then reload this page and try again.`);
   return new Error(`${walletName}: ${msg}`);
