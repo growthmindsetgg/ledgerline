@@ -2,6 +2,7 @@
 import { investKeys, keepAlive, sharedKeys, type KeepAliveResult } from "@ledgerline/core";
 import { chainContext, withLock } from "./chain.ts";
 import type { DB } from "./db.ts";
+import { recordJob } from "./jobs.ts";
 import { sipDeploymentFor } from "./sip.ts";
 
 /** Renewing many entries takes several runs; each stops well before the function's own time limit. */
@@ -32,7 +33,7 @@ export function startKeepAliveJob(db: DB, everyMs = 60 * 60_000): () => void {
     if (busy) return;
     busy = true;
     try {
-      await keepAliveTick(db);
+      await recordJob(db, "keepalive", () => keepAliveTick(db), (r) => r.errors.length);
     } catch (e) {
       console.error("[keepalive]", (e as Error).message);
     } finally {

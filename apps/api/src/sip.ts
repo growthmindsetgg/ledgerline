@@ -12,7 +12,8 @@
  *
  * `sip_plans` and `sip_runs` are caches for the screens (plan ids, the last skip reason, buy
  * transaction hashes). The chain is the record: plan terms, status and totals are read from it.
- * Nothing here writes to the audit log or notifies anyone: the employer sees nothing of a plan.
+ * Nothing here writes to the audit log: the employer sees nothing of a plan. Only the plan's owner is told, in
+ * their own notifications and without amounts, when it can't buy, is about to end or has ended (tellPlanOwner).
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -43,7 +44,8 @@ import { LOCAL_DIR } from "@ledgerline/core/node";
 import bundled from "../../../deployments/sip-testnet.json" with { type: "json" };
 import { withLock } from "./chain.ts";
 import { now, type DB } from "./db.ts";
-import { errMsg } from "./util.ts";
+import { recordJob } from "./jobs.ts";
+import { errMsg, notify } from "./util.ts";
 
 const net = TESTNET;
 
@@ -239,6 +241,34 @@ export function cacheRun(db: DB, sip: string, r: { planId: number; owner: string
   ).run(sip, r.planId, r.owner, r.period, r.tx, r.amountIn.toString(), r.amountOut.toString(), r.at);
 }
 
+const PLAN_NEWS = {
+  limit: "A recurring buy is waiting: your plans' spending limit is too low or has ended. Renew it to keep buying.",
+  funds: "A recurring buy is waiting: there isn't enough public tUSDC in your account. Add some to keep buying.",
+  asset: "A recurring buy is waiting: your account can't hold that asset yet. Open the plan and save it to add the asset.",
+  lastBuy: "One of your recurring buy plans just made its last buy before it ends. Extend it to keep buying.",
+  ended: "One of your recurring buy plans has ended. Extend it to keep buying.",
+} as const;
+export type PlanNews = keyof typeof PLAN_NEWS;
+
+/** What a skipped buy means for its owner. Only what they can fix: prices and feeds sort themselves out. */
+export const newsFor = (reason: number): PlanNews | null => (reason === 14 ? "limit" : reason === 15 ? "funds" : reason === 16 ? "asset" : null);
+
+const NEWS_AGAIN_DAYS = 7;
+
+/** Tell a plan's owner, and nobody else, in each company they're active in. The same news at most once a week. */
+export function tellPlanOwner(db: DB, owner: string, news: PlanNews): void {
+  const message = PLAN_NEWS[news];
+  const since = new Date(Date.now() - NEWS_AGAIN_DAYS * 86_400_000).toISOString();
+  const rows = db
+    .prepare(
+      `SELECT m.workspace_id, m.user_id FROM memberships m JOIN users u ON u.id = m.user_id
+       WHERE u.stellar_address = ? AND m.status = 'active' AND NOT EXISTS (
+         SELECT 1 FROM notifications n WHERE n.user_id = m.user_id AND n.workspace_id = m.workspace_id AND n.message = ? AND n.created_at > ?)`,
+    )
+    .all(owner, message, since) as { workspace_id: string; user_id: string }[];
+  for (const m of rows) notify(db, m.workspace_id, [m.user_id], "invest", message, "/invest");
+}
+
 export interface TickResult {
   skipped?: string;
   feeds?: (string | null)[];
@@ -320,7 +350,13 @@ export async function sipTick(db: DB, tusdc: string): Promise<TickResult> {
       // After a buy, or when waiting for a later period: look again at the next period. Paused or ended (it can
       // be resumed or extended): hourly. Any other refusal (feeds, allowance, balance): at the next tick.
       let after: number | null = null;
-      if (reason === 0 && q.ok) after = await readQuote(dep.sip, p.plan_id, net).then((x) => x.nextRunAt, () => null);
+      let news = newsFor(reason);
+      if (status === "ended" && p.status !== "ended") news = "ended";
+      if (reason === 0 && q.ok) {
+        after = await readQuote(dep.sip, p.plan_id, net).then((x) => x.nextRunAt, () => null);
+        const endAt = after === null ? null : await readPlan(dep.sip, p.plan_id, net).then((x) => x.terms.endAt, () => null);
+        if (after !== null && endAt !== null && after >= endAt) news = "lastBuy";
+      }
       else if (status === "paused" || status === "ended") after = nowSecs + 3_600;
       else if (q.reason === 4 || q.reason === 6 || q.reason === 7) after = q.nextRunAt;
       db.prepare("UPDATE sip_plans SET status = ?, last_reason = ?, next_run_at = ?, checked_at = ? WHERE sip = ? AND plan_id = ?").run(
@@ -331,6 +367,7 @@ export async function sipTick(db: DB, tusdc: string): Promise<TickResult> {
         dep.sip,
         p.plan_id,
       );
+      if (news) tellPlanOwner(db, p.owner, news);
     } catch (e) {
       out.errors.push(`plan ${p.plan_id}: ${errMsg(e)}`);
     }
@@ -345,7 +382,7 @@ export function startSipKeeper(db: DB, tusdc: string, everyMs: number): () => vo
   const tick = async () => {
     if (running) return;
     running = true;
-    await sipTick(db, tusdc).catch((e) => console.error("[sip]", e));
+    await recordJob(db, "sip", () => sipTick(db, tusdc), (r) => r.errors.length).catch((e) => console.error("[sip]", e));
     running = false;
   };
   // The first round comes soon after a start: otherwise restarts closer together than `everyMs` would let prices go stale.

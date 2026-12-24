@@ -1,6 +1,6 @@
 /**
- * Subscriptions (tracking), reports, the audit log, and the status of modules
- * that are designed but not integrated (SIP, lending, yield).
+ * Subscriptions (tracking), reports, the audit log, and what state each module is in: recurring buys and
+ * lending run on testnet, the rest is designed but not built (GET /modules).
  */
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";

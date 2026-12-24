@@ -13,7 +13,8 @@ process.env.LEDGERLINE_AI = "off";
 const { openDb, now, leaseStore } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
 const { sep53Digest } = await import("./auth.ts");
-const { appendAudit, verifyAudit } = await import("./audit.ts");
+const { appendAudit, unanchoredWorkspaces, verifyAudit, verifySinceAnchor } = await import("./audit.ts");
+const { jobStatuses, recordJob } = await import("./jobs.ts");
 const { extractWithRules, extractReceipt, setExtractionClient } = await import("./extract.ts");
 const { textPdf } = await import("./pdf.ts");
 /** A receipt as a digital PDF (text layer = the given text): typed .txt uploads no longer count as receipt files. */
@@ -148,6 +149,69 @@ test("audit chain detects tampering", () => {
   const v = verifyAudit(db, ws);
   assert.equal(v.ok, false);
   assert.equal(v.brokenAt, 3);
+});
+
+test("the anchor job reads only what is new since the last anchor, and still refuses a changed event", () => {
+  const owner = db.prepare("SELECT id FROM users LIMIT 1").get() as { id: string };
+  const ws = fakeWorkspace(owner.id, "ws_anchor_new");
+  const waiting = () => unanchoredWorkspaces(db).includes(ws);
+  db.prepare("UPDATE workspaces SET anchor_writer_secret_enc = ? WHERE id = ?").run(encrypt(Keypair.random().secret()), ws);
+  const had = verifySinceAnchor(db, ws).checked;
+  for (let i = 0; i < 4; i++) appendAudit(db, ws, "tester", "test.event", `s${i}`, { i });
+  assert.deepEqual(verifySinceAnchor(db, ws), { ok: true, brokenAt: null, checked: had + 4 });
+  assert.equal(waiting(), true);
+
+  const head = had + 4;
+  db.prepare("UPDATE audit_events SET anchored_tx = 'tx' WHERE workspace_id = ? AND seq = ?").run(ws, head);
+  assert.equal(waiting(), false, "nothing new to anchor");
+  assert.equal(verifySinceAnchor(db, ws).checked, 0);
+
+  appendAudit(db, ws, "tester", "test.event", "later", { i: 77 });
+  appendAudit(db, ws, "tester", "test.event", "last", { i: 78 });
+  assert.equal(waiting(), true);
+  assert.deepEqual(verifySinceAnchor(db, ws), { ok: true, brokenAt: null, checked: 2 });
+  db.prepare("UPDATE audit_events SET body_json = replace(body_json, '\"i\":77', '\"i\":99') WHERE workspace_id = ? AND seq = ?").run(ws, head + 1);
+  assert.deepEqual(verifySinceAnchor(db, ws), { ok: false, brokenAt: head + 1, checked: 2 });
+
+  // A company without an anchor key is never picked.
+  db.prepare("UPDATE workspaces SET anchor_writer_secret_enc = NULL WHERE id = ?").run(ws);
+  assert.equal(waiting(), false);
+});
+
+test("background jobs: each round is noted, an error is passed on, and only the owner sees when they last ran", async () => {
+  const get = (name: string, at?: number) => jobStatuses(db, at).find((j) => j.name === name)!;
+  assert.equal(get("anchor").lastRunAt, null);
+  assert.equal(get("anchor").late, false, "never run is not late");
+
+  assert.equal(await recordJob(db, "anchor", async () => 7), 7);
+  const first = get("anchor");
+  assert.deepEqual([first.ok, first.problems, first.late], [true, 0, false]);
+  assert.equal(first.lastOkAt, first.lastRunAt);
+
+  await recordJob(db, "anchor", async () => ({ errors: 2 }), (r) => r.errors);
+  assert.deepEqual([get("anchor").ok, get("anchor").problems], [true, 2]);
+  assert.equal(get("anchor").lastOkAt, first.lastOkAt, "the last good round is kept");
+  await assert.rejects(recordJob(db, "anchor", async () => { throw new Error("no network"); }), /no network/);
+  assert.equal(get("anchor").ok, false);
+  assert.equal(get("anchor").lastOkAt, first.lastOkAt);
+  assert.equal(get("anchor", Date.now() + 24 * 60_000).late, false);
+  assert.equal(get("anchor", Date.now() + 26 * 60_000).late, true);
+
+  // A database that can't take the note doesn't stop the job.
+  const broken = { ...db, prepare: () => { throw new Error("read only"); } } as unknown as typeof db;
+  assert.equal(await recordJob(broken, "sip", async () => "bought"), "bought");
+
+  const owner = await signInFrom("203.0.113.77", Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_jobs");
+  const r = await call(`/api/workspaces/${ws}/admin/jobs`, { token: owner.token });
+  assert.equal(r.status, 200);
+  const { jobs } = (await r.json()) as { jobs: { name: string }[] };
+  assert.deepEqual(jobs.map((j) => j.name), ["payroll", "archive", "anchor", "keepalive", "sip"]);
+  assert.ok(!JSON.stringify(jobs).includes("no network"), "times and counts only");
+  const stranger = await signInFrom("203.0.113.77", Keypair.random(), "Stranger");
+  assert.equal((await call(`/api/workspaces/${ws}/admin/jobs`, { token: stranger.token })).status, 403);
+  db.prepare("INSERT INTO memberships (workspace_id, user_id, role, created_at) VALUES (?, ?, 'manager', ?)").run(ws, stranger.userId, now());
+  assert.equal((await call(`/api/workspaces/${ws}/admin/jobs`, { token: stranger.token })).status, 403);
 });
 
 test("rule-based extraction reads a text receipt", () => {

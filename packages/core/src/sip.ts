@@ -108,6 +108,39 @@ export interface SipPlan {
   createdAt: number;
 }
 
+const YEAR_SECS = 31_536_000;
+
+/** What one buy costs in the period starting at `periodStart`: the contract's `stepped_amount`. */
+export function steppedAmount(t: Pick<SipTerms, "amount" | "startAt" | "stepUpBps" | "maxAmount">, periodStart: number): bigint {
+  if (t.stepUpBps === 0) return t.amount;
+  const years = Math.floor(Math.max(0, periodStart - t.startAt) / YEAR_SECS);
+  let a = t.amount;
+  for (let y = 0; y < years && a < t.maxAmount; y++) a += (a * BigInt(t.stepUpBps)) / 10_000n;
+  return a > t.maxAmount ? t.maxAmount : a;
+}
+
+/**
+ * The most a plan can spend from `now` up to and including `until`, by the contract's schedule: one buy a period,
+ * the current period's now if it isn't used, none at or after the end. Times are unix seconds.
+ */
+export function plannedSpend(
+  plan: Pick<SipPlan, "status" | "lastPeriod" | "skipPeriod"> & { terms: Pick<SipTerms, "amount" | "startAt" | "endAt" | "periodSecs" | "stepUpBps" | "maxAmount"> },
+  now: number,
+  until: number,
+): { total: bigint; buys: number } {
+  const t = plan.terms;
+  const out = { total: 0n, buys: 0 };
+  if (plan.status !== "active") return out;
+  for (let p = Math.floor(Math.max(0, now - t.startAt) / t.periodSecs); ; p++) {
+    const start = t.startAt + p * t.periodSecs;
+    const at = Math.max(now, start);
+    if (at > until || at >= t.endAt) return out;
+    if ((plan.lastPeriod !== null && plan.lastPeriod >= p) || plan.skipPeriod === p) continue;
+    out.total += steppedAmount(t, start);
+    out.buys++;
+  }
+}
+
 export interface SipQuote {
   ok: boolean;
   reason: number;

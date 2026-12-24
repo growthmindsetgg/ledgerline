@@ -7,6 +7,8 @@
  * - The AI never decides or pays. It fills fields; evaluateExpense() decides.
  * - The server is the authority: at submit it re-reads its own stored extraction
  *   (never fields or flags from the client) and re-runs the policy.
+ * - Only small claims are approved without a person: under 100 each and 300 a month per person to start with
+ *   (DEFAULT_AUTO_UNDER, DEFAULT_AUTO_MONTH). The owner sets the first by category, the second for everyone.
  * - A field the employee typed or corrected is noted on the claim and doesn't hold it. Where a receipt is
  *   required, one whose amount nothing could read never auto-approves.
  * - Near-copies (same vendor, date and total) and receipts whose totals don't add

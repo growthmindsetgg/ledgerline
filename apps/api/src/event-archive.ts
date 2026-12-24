@@ -8,6 +8,7 @@
 import { EventArchive, rpcServer, type ArchivePage, type ArchivedEvent } from "@ledgerline/core";
 import type { rpc } from "@stellar/stellar-sdk";
 import type { DB } from "./db.ts";
+import { recordJob } from "./jobs.ts";
 
 /** The RPC takes 5 filters of 5 contracts in one request. */
 const TOKENS_PER_REQUEST = 25;
@@ -121,7 +122,7 @@ export function startArchiveJob(db: DB, everyMs = 5 * 60_000): () => void {
     if (busy) return;
     busy = true;
     try {
-      await archiveTick(db);
+      await recordJob(db, "archive", () => archiveTick(db));
     } catch (e) {
       console.error("[archive]", (e as Error).message);
     } finally {
