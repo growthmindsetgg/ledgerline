@@ -17,7 +17,7 @@ never how much. Alerts keep that promise. An alert says
 - Free text is never copied into an alert. That covers reject reasons, approval
   notes and raw payment errors, because an operator error can quote the
   remaining allowance. Failures are reduced to a fixed phrase such as
-  "the operator allowance is too low".
+  "not enough money is set aside for automatic payments".
 - A final scrub replaces anything shaped like a money figure (`$480.00`,
   `1,234.56`, `12 USDC`) with `[amount hidden]`, in case a vendor or workspace
   name carries one.
@@ -99,7 +99,7 @@ Example messages:
   expense claim (travel, Hotel Lisboa). It needs a reviewer: over the per-claim
   limit, receipt missing. https://ledgerline-stellar.vercel.app/expenses
 - **Acme Studio: Payroll payment failed: January 2027.** A payroll payment for
-  January 2027 failed: the operator allowance is too low. 2 of 5 paid so far.
+  January 2027 failed: not enough money is set aside for automatic payments. 2 of 5 paid so far.
   Retry from the Payroll page. https://ledgerline-stellar.vercel.app/treasury
 
 ## Environment variables

@@ -24,7 +24,7 @@ On **Treasury**:
 
 1. Choose **Add funds**. If you skipped **Get test dollars**, request 5,000 tUSDC from the faucet. This is public.
 2. In the same window, move 4,500 into your private balance. The amount you move in is public; the balance shows as a sealed strip and is decrypted only in this browser.
-3. Under **Operator allowances**, choose **Grant allowance** on the **expense operator** and grant 400 for 30 days. The balance drops by 400, because the allowance is escrowed by the token.
+3. Under **Automatic payments**, choose **Turn on** beside **Expenses** and set aside 400 for 30 days. The balance drops by 400, because the token holds that money as an on-chain allowance for the expense operator.
 
 ## 3. Owner: add your team (1 min)
 
@@ -38,7 +38,7 @@ Someone joining on their own device chooses **Login as Employee** on the sign-in
 
 ## 4. Employee: claims that pay themselves, and claims that don't (2 min)
 
-As Ana, on her **Overview** choose **Upload invoice** (or on **Expenses**, **New claim**), then **Paste receipt text instead**, paste this receipt and choose **Read receipt**, then **Submit claim**:
+As Ana, on her **Overview** choose **New claim** (also on **Expenses**), then **Paste receipt text instead**, paste this receipt and choose **Read receipt**, then **Submit claim**:
 
 ```
 Blue Bottle Coffee
@@ -49,7 +49,7 @@ TOTAL $18.40
 
 The claim is within the meals budget and nothing looks wrong, so the **expense operator pays it from its allowance**. Its status goes from `paying` to `paid`.
 
-Then open **Upload invoice** again and paste a hotel folio:
+Then choose **New claim** again and paste a hotel folio:
 
 ```
 Hilton Garden Inn Austin Downtown
@@ -60,7 +60,7 @@ Date: 2026-12-11
 TOTAL DUE $400.96
 ```
 
-Submit it. It goes to review, and shows under **Pending bill payments** on her Overview: lodging always needs a receipt file, and pasted text isn't one. With a PDF whose text can be read it would be approved automatically, because it is within budget. A photo goes to review unless an AI key is set, because nothing can read it. The expanded claim lists each check.
+Submit it. It goes to review, and shows under **Claims in progress** on her Overview: lodging always needs a receipt file, and pasted text isn't one. With a PDF whose text can be read it would be approved automatically, because it is within budget. A photo goes to review unless an AI key is set, because nothing can read it. The expanded claim lists each check.
 
 To see a hard limit, submit a claim of 5,000 in "equipment". It is rejected outright.
 
@@ -73,15 +73,14 @@ Switch to Olivia with **Acting as**, under **Business** (or the guide's **Switch
 
 ## 6. Owner: payroll, two ways (2 min)
 
-1. On **Team**, choose **Set pay** on Ana's row and add her to payroll at 1,200 per month. (The Overview setup checklist's **Set pay on Team** button links here too.)
+1. On **Team**, choose **Set pay** on Ana's row and add her to payroll at 1,200 per month. (The Overview's setup steps link here too.)
 2. On **Payroll**, choose **Prepare pay run** for "December 2026".
-3. First choose **Pay with payroll operator** without an allowance: its review shows the allowance can't cover the run. Cancel.
-4. Then choose **Pay 1 now from treasury**. A review lists who gets paid, the total and your private balance; confirm with **Pay 1,200.00 tUSDC**.
-5. On **Treasury**, grant the payroll operator 1,500; on **Payroll**, prepare "January 2027", choose **Pay with payroll operator** and confirm. It pays without your signature.
+3. Choose **Pay 1 person**. A review lists who gets paid, the total and your private balance; confirm with **Pay 1,200.00 tUSDC**.
+4. On **Treasury**, under **Automatic payments**, turn on **Payroll** with 1,500. On **Payroll**, prepare "January 2027", choose **Pay from set-aside money** and confirm. It pays without your signature.
 
 ## 7. Auditor: check the books against the chain (1 min)
 
-Open Priya's auditor link (from **Team**, **Pending invites**); as before, the page asks for the invited person's name, so join as Priya. On **Audit**, choose **Decrypt with auditor key**:
+Open Priya's auditor link (from **Team**, **Pending invites**); as before, the page asks for the invited person's name, so join as Priya. On **Audit**, choose **Show amounts**:
 
 - Every confidential payment on the company token is decrypted in this browser and matched to its payroll or expense record (✓).
 - The **Tamper check** card shows that no past entry in the log has been changed, and links to where the log was last stamped on Stellar. Open any activity row for its details.
@@ -89,6 +88,6 @@ Open Priya's auditor link (from **Team**, **Pending invites**); as before, the p
 ## 8. Employee: cash out, and offboarding (1 min)
 
 1. As Ana, on her **Overview** (or **My wallet**), her balance is decrypted locally. Choose **Withdraw** and move 100 to her public balance; that amount becomes public.
-   - Optional: **Transfer**, **To a teammate, private** sends from her private balance to another member with a set-up wallet; the chain shows who paid whom, not how much. **To any Stellar address, public** sends public tUSDC (the 100 just withdrawn) to any testnet address with a tUSDC trustline; amount and addresses are public.
+   - Optional: **Transfer**, **Teammate (private)** sends from her private balance to another member with a set-up wallet; the chain shows who paid whom, not how much. **Any address (public)** sends public tUSDC (the 100 just withdrawn) to any testnet address with a tUSDC trustline; amount and addresses are public.
 2. As Olivia, on **Team**, choose **Offboard** on Ana's row and confirm. She is taken off payroll and her access is limited to cashing out, while she stays on the allowlist.
 3. **Close account** (confirm again) removes her from the allowlist on chain. After that the token refuses any withdrawal or payment involving her account; `pnpm judge` shows both refusals.

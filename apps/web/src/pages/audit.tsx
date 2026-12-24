@@ -77,8 +77,8 @@ export function Audit() {
       api<{ tx_hash: string | null; amount: string; vendor: string; employee_name: string }[]>(`/api/workspaces/${ws}/expenses`),
     ]);
     const names: Record<string, string> = Object.fromEntries(members.map((m) => [m.stellar_address, m.display_name]));
-    names[workspace.payrollOperator] = "Payroll operator";
-    names[workspace.expenseOperator] = "Expense operator";
+    names[workspace.payrollOperator] = "Automatic payroll";
+    names[workspace.expenseOperator] = "Automatic expenses";
     if (workspace.sealed) names[workspace.sealed.contract] = "Sealed claims";
     const appTx = new Map<string, BookRecord>();
     for (const r of runs) for (const i of r.items) if (i.tx_hash) appTx.set(i.tx_hash, { what: `Payroll ${r.period_label}`, name: i.display_name, amount: i.amount });
@@ -131,7 +131,7 @@ export function Audit() {
   const publicMoves = count("public");
   const typeLabel = (e: AuditedEntry) =>
     e.type === "spender_transfer"
-      ? `From ${who(e.from)}, by ${who(e.spender!)}`
+      ? `From ${who(e.from)}, paid automatically`
       : e.type === "withdraw"
         ? "Cashed out"
         : e.type === "deposit"
@@ -142,7 +142,7 @@ export function Audit() {
     <div>
       <PageHeader
         title="Audit"
-        primary={secret ? <Button onClick={() => decrypt.run()} busy={decrypt.busy}>{chain ? "Decrypt again" : "Decrypt with auditor key"}</Button> : undefined}
+        primary={secret ? <Button onClick={() => decrypt.run()} busy={decrypt.busy}>{chain ? "Refresh" : "Show amounts"}</Button> : undefined}
       />
       <div className="grid grid-cols-1 gap-8 xl:grid-cols-12 xl:gap-6">
         <div className="min-w-0 xl:col-span-8">
@@ -150,7 +150,7 @@ export function Audit() {
             <PanelTitle
               id="onchain-title"
               title="Payments"
-              help="The auditor key opens each private amount and checks it against your records."
+              help="Opens each private amount with the auditor key and checks it against your records."
             />
             <div className="mt-2">
               {twice.map((t) => (
@@ -175,7 +175,7 @@ export function Audit() {
                   <SkeletonRows rows={3} label="Decrypting payments" />
                 </div>
               ) : results === null ? (
-                <p className="border-y border-rule py-4 text-sm text-ink-soft">Choose Decrypt with auditor key to see recent payments and check them against your records.</p>
+                <p className="border-y border-rule py-4 text-sm text-ink-soft">Choose Show amounts to check recent payments against your records.</p>
               ) : results.length === 0 ? (
                 <Empty>{eventArchive.missingBefore ? "No payments found in the history Ledgerline has saved." : "No payments yet."}</Empty>
               ) : (
@@ -315,7 +315,7 @@ export function Audit() {
         {/* On tablets the cards sit above the tables, side by side, so nobody scrolls past the log to find them. */}
         <div className="flex min-w-0 flex-col gap-4 sm:gap-6 sm:max-xl:order-first sm:max-xl:flex-row sm:max-xl:*:flex-1 xl:col-span-4">
           <section className="surface rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="integrity-title">
-            <PanelTitle id="integrity-title" title="Tamper check" help="A fingerprint of the activity log is saved on Stellar every few minutes, so nobody can quietly change past entries." />
+            <PanelTitle id="integrity-title" title="Tamper check" help="The log's fingerprint is saved on Stellar every few minutes, so nobody can quietly change past entries." />
             {log ? (
               <>
                 <div className="mt-3"><VerifyLine log={log} /></div>
@@ -413,7 +413,7 @@ const ACTIONS: Record<string, string> = {
   "payroll.item_failed": "Payslip payment failed",
   "payroll.run_created": "Pay run prepared",
   "payroll.run_closed": "Pay run closed",
-  "workspace.operators_retried": "Payment operators set up again",
+  "workspace.operators_retried": "Automatic payments set up again",
   "expense.submitted": "Claim submitted",
   "expense.approved": "Claim approved",
   "expense.rejected": "Claim rejected",

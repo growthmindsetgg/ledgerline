@@ -37,7 +37,7 @@ export function PositionsCard({ assets, positions, canLend }: { assets: SipAsset
   const note = !s ? null : s.incomplete ? <span className="text-warn">Something here has no price right now, so the total leaves it out.</span> : s.net === 0n && s.borrowed === 0n ? `Nothing here yet. Buy a test asset${canLend ? " or lend tUSDC" : ""} to start.` : null;
   return (
     <section className={`${cardCls} flex h-full flex-col`} aria-labelledby="position-title">
-      <PanelTitle id="position-title" title="Your position" help="What you hold, lent and locked, minus what you borrowed. The tUSDC in your wallet isn't counted." />
+      <PanelTitle id="position-title" title="Your position" help="What you hold and lent, minus what you borrowed. Your wallet isn't counted." />
       <div className="mt-3 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div className="text-[2rem] leading-10 font-medium tracking-[-0.03em] sm:text-[2.5rem] sm:leading-[48px]">{s ? <Figure units={toCent(s.net)} suffix="tUSDC" /> : <Skeleton className="h-10 w-48" />}</div>
         {s && s.weakest ? (
@@ -208,7 +208,7 @@ export function LendingCard({ pool, supplied, disabled, onLend }: { pool: LendPo
       <PanelTitle
         id="lending-title"
         title="Lend tUSDC"
-        help="Your tUSDC is lent to people who lock test assets. The rate moves with demand. If a loan can't be covered, lenders share the loss."
+        help="Your tUSDC is lent to people who lock test assets. The rate changes. If a loan can't be covered, lenders share the loss."
       />
       <div className="mt-3 text-[1.75rem] leading-9 font-medium tracking-[-0.02em]">{pool ? <span className="figure">{rate(pool.supplyRateBps)}</span> : <Skeleton className="h-9 w-24" />}</div>
       <p className="mt-0.5 text-sm text-ink-soft">a year, right now</p>

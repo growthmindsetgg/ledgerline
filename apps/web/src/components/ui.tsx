@@ -671,8 +671,13 @@ const NO_REASON = "Something went wrong and no reason was given. Try again.";
 export function humanError(e: unknown): string {
   const m = errorText(e);
   if (/StateDiverged|StateUnverified/.test(e instanceof Error ? e.name : "")) return "Your balance here doesn't match the network yet. Wait a minute and refresh; your money is safe on chain.";
-  if (/Error\(Contract, #3504\)|DelegationNotFound/.test(m)) return "No live allowance for this operator. The owner needs to grant one on the Treasury page.";
-  if (/Error\(Contract, #3505\)|DelegationExpired/.test(m)) return "The operator's allowance has expired. The owner needs to grant a new one.";
+  if (/Error\(Contract, #3504\)|DelegationNotFound/.test(m)) return "No money is set aside for automatic payments. The owner can set some aside on Treasury.";
+  if (/Error\(Contract, #3505\)|DelegationExpired/.test(m)) return "The money set aside for automatic payments has run past its end date. The owner can set it aside again on Treasury.";
+  if (/operator has no allowance/i.test(m)) return "No money is set aside for automatic payments. Set some aside on Treasury.";
+  if (/operator's allowance has expired/i.test(m)) return "The money set aside for automatic payments has run past its end date. Set it aside again on Treasury.";
+  const left = /operator's allowance has ([\d,.]+) left/i.exec(m)?.[1];
+  if (left) return `Only ${left} tUSDC is set aside for automatic payments. Set more aside on Treasury.`;
+  if (/operators? (are )?(still being set up|not ready)/i.test(m)) return "Automatic payments are still being set up. Try again in a minute.";
   if (e instanceof InsufficientBalanceError)
     return `Not enough in the private balance: this needs ${formatAmount(e.needed)} tUSDC and ${formatAmount(e.available)} is available. Add funds on Treasury first.`;
   const sealed = /Error\(Contract, #(400\d)\)/.exec(m)?.[1];

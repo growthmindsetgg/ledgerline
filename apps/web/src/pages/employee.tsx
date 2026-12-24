@@ -2,11 +2,10 @@
  * The employee's Overview: their pay, claims waiting to be paid, and their own money, on one page.
  * Everything here is real data: the balance is decrypted in this browser (useBalances), payslips come
  * from /payroll/mine and claims from /expenses (which the API scopes to the employee). The Invest card
- * reads the employee's own SIP plans (/sip/mine).
+ * reads the employee's own SIP plans (/sip/mine) and shows only while they have one.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { FileUp } from "lucide-react";
 import { Amount, Button, LoadError, PageHeader, PanelTitle, Sheet, SkeletonRows, StatusPill, TxIcon, buttonCls, claimStatus, fmtDate, plainReason, useLoad, useToast } from "../components/ui";
 import { formatAmount, sipReason } from "@ledgerline/core";
 import { api } from "../lib/api";
@@ -70,8 +69,6 @@ export function EmployeeHome() {
   const canClaim = registered && !offboarding;
   const first = identity.name.trim().split(/\s+/)[0] ?? identity.name;
   const slips = pay.data;
-  const latest = slips?.[0];
-  const paidSlips = (slips ?? []).filter((p) => p.status === "paid");
   const pending = (claims.data ?? []).filter((c) => PENDING.includes(c.status));
   const history: { key: string; kind: string; title: string; date: string; amount: string; status: string; tx?: string | null; reason?: string | null }[] = [
     ...(slips ?? []).map((p) => ({ key: `p-${p.id}`, kind: "Pay", title: p.period_label, date: p.created_at, amount: p.amount, status: p.status, tx: p.tx_hash })),
@@ -85,19 +82,14 @@ export function EmployeeHome() {
   const closeOnly = (p: Panel) => () => {
     if (!busy) setSheet((s) => (s === p ? null : s));
   };
-  const upload = (
-    <Button onClick={() => setSheet("claim")}>
-      <FileUp className="size-4" aria-hidden />
-      Upload invoice
-    </Button>
-  );
+  const newClaim = <Button onClick={() => setSheet("claim")}>New claim</Button>;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Overview"
         lede={`Hi ${first}.`}
-        primary={canClaim ? upload : !registered ? <Link to="/setup" className={buttonCls("primary")}>Set up your private wallet</Link> : undefined}
+        primary={canClaim ? newClaim : !registered ? <Link to="/setup" className={buttonCls("primary")}>Set up your private wallet</Link> : undefined}
         actions={
           <>
             <Button variant="quiet" disabled={!registered} onClick={() => setSheet("send")}>Transfer</Button>
@@ -106,43 +98,19 @@ export function EmployeeHome() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:gap-6 lg:grid-cols-12">
-        <div className="min-w-0 lg:col-span-8">
-          <BalanceHero
-            title="My balance"
-            balances={balances}
-            error={error}
-            emptyText="Nothing here yet. Your pay and reimbursements land here."
-            unregisteredText="Set up your private wallet to get paid here."
-          />
-        </div>
-
-        <section className={`${cardCls} min-w-0 self-start lg:col-span-4`} aria-labelledby="payslip-title">
-          <PanelTitle id="payslip-title" title="Latest payslip" aside={slips && slips.length > 0 ? <Link to="/wallet" className={linkCls}>All pay</Link> : undefined} />
-          {pay.error && !slips ? (
-            <div className="mt-3"><LoadError what="your pay" error={pay.error} onRetry={() => void pay.reload()} /></div>
-          ) : !slips ? (
-            <div className="mt-3"><SkeletonRows rows={3} label="Loading your pay" /></div>
-          ) : latest ? (
-            <dl className="mt-3 text-sm">
-              <Row label={latest.period_label}><span className="font-medium tabular-nums"><Amount units={latest.amount} /></span></Row>
-              <Row label="Status" last={paidSlips.length < 2}><StatusPill status={latest.status} /></Row>
-              {paidSlips.length > 1 ? (
-                <Row label="Paid in total" last><span className="font-medium tabular-nums"><Amount units={paidSlips.reduce((a, p) => a + BigInt(p.amount), 0n)} /></span></Row>
-              ) : null}
-            </dl>
-          ) : (
-            <p className="mt-3 text-sm text-ink-soft">No pay yet.</p>
-          )}
-        </section>
-      </div>
+      <BalanceHero
+        title="My balance"
+        balances={balances}
+        error={error}
+        emptyText="Nothing here yet. Your pay and reimbursements land here."
+        unregisteredText="Set up your private wallet to get paid here."
+      />
 
       <div className="grid grid-cols-1 gap-3 sm:gap-6 lg:grid-cols-12">
         <section className={`${cardCls} min-w-0 lg:col-span-6`} aria-labelledby="pending-title">
           <PanelTitle
             id="pending-title"
-            title={pending.length ? `Pending bill payments (${pending.length})` : "Pending bill payments"}
-            help="Claims within budget are paid automatically. The rest wait for a manager."
+            title={pending.length ? `Claims in progress (${pending.length})` : "Claims in progress"}
             aside={!offboarding ? <Link to="/expenses" className={linkCls}>All claims</Link> : undefined}
           />
           {claims.error && !claims.data ? (
@@ -150,12 +118,7 @@ export function EmployeeHome() {
           ) : !claims.data ? (
             <div className="mt-3"><SkeletonRows rows={3} label="Loading your claims" /></div>
           ) : pending.length === 0 ? (
-            <div className="mt-3">
-              <p className="text-sm text-ink-soft">Nothing waiting.</p>
-              {canClaim ? (
-                <Button variant="quiet" size="sm" className="mt-3" onClick={() => setSheet("claim")}>Upload invoice</Button>
-              ) : null}
-            </div>
+            <p className="mt-3 text-sm text-ink-soft">Nothing waiting.</p>
           ) : (
             <ul className="m-0 mt-2 list-none p-0">
               {pending.map((c) => (
@@ -177,7 +140,7 @@ export function EmployeeHome() {
         </section>
 
         <section className={`${cardCls} min-w-0 lg:col-span-6`} aria-labelledby="history-title">
-          <PanelTitle id="history-title" title="History" help="Your latest pay and claims. Money you send yourself isn't listed here." />
+          <PanelTitle id="history-title" title="Paid to you" aside={slips && slips.length > 0 ? <Link to="/wallet" className={linkCls}>All pay</Link> : undefined} />
           {!slips && !claims.data ? (
             <div className="mt-3"><SkeletonRows rows={3} label="Loading your history" /></div>
           ) : history.length === 0 ? (
@@ -247,15 +210,6 @@ export function EmployeeHome() {
   );
 }
 
-function Row({ label, children, last = false }: { label: string; children: ReactNode; last?: boolean }) {
-  return (
-    <div className={`flex min-h-11 items-center justify-between gap-4 ${last ? "" : "border-b border-rule"}`}>
-      <dt className="text-ink-soft">{label}</dt>
-      <dd>{children}</dd>
-    </div>
-  );
-}
-
 interface SipMineSummary {
   enabled: boolean;
   plans: { plan: { id: number; status: string; terms: { amount: string } }; quote: { ok: boolean; reason: number; nextRunAt: number } | null }[];
@@ -265,8 +219,9 @@ interface SipMineSummary {
 function InvestCard() {
   const mine = useLoad(() => api<SipMineSummary>("/api/sip/mine"), []);
   const data = mine.data;
-  if (data && !data.enabled) return null;
-  const live = (data?.plans ?? []).filter((p) => p.plan.status !== "cancelled" && p.quote?.reason !== 5);
+  if (!data || !data.enabled) return null;
+  const live = data.plans.filter((p) => p.plan.status !== "cancelled" && p.quote?.reason !== 5);
+  if (live.length === 0) return null;
   const next = live
     .filter((p) => p.plan.status === "active" && p.quote)
     .map((p) => p.quote!)
@@ -275,24 +230,15 @@ function InvestCard() {
     <section className={cardCls} aria-labelledby="invest-title">
       <PanelTitle
         id="invest-title"
-        title="Invest"
-        help="Buy, sell, lend or borrow with your own public money. These are made-up test assets with pretend prices, so nothing here is a real investment."
+        title="Recurring buys"
         aside={<Link to="/invest" className={linkCls}>Open Invest</Link>}
       />
-      {mine.error && !data ? (
-        <div className="mt-3"><LoadError what="your plans" error={mine.error} onRetry={() => void mine.reload()} /></div>
-      ) : !data ? (
-        <div className="mt-3"><SkeletonRows rows={1} label="Loading your plans" /></div>
-      ) : (
-        <p className="mt-2 text-sm text-ink-soft">
-          {live.length === 0
-            ? "No recurring buys yet."
-            : `${live.length} ${live.length === 1 ? "plan" : "plans"}, ${formatAmount(live.reduce((s, p) => s + BigInt(p.plan.terms.amount), 0n))} tUSDC each time. ${
-                next ? (next.ok ? "A buy is due now." : next.reason === 6 || next.reason === 7 || next.reason === 4 ? `Next buy ${fmtDate(next.nextRunAt * 1000)}.` : `Waiting: ${sipReason(next.reason)}.`) : ""
-              }`}{" "}
-          <span className="text-ink">Buys are public: anyone can see them.</span>
-        </p>
-      )}
+      <p className="mt-2 text-sm text-ink-soft">
+        {`${live.length} ${live.length === 1 ? "plan" : "plans"}, ${formatAmount(live.reduce((s, p) => s + BigInt(p.plan.terms.amount), 0n))} tUSDC each time. ${
+          next ? (next.ok ? "A buy is due now." : next.reason === 6 || next.reason === 7 || next.reason === 4 ? `Next buy ${fmtDate(next.nextRunAt * 1000)}.` : `Waiting: ${sipReason(next.reason)}.`) : ""
+        }`}{" "}
+        <span className="text-ink">Buys are public.</span>
+      </p>
     </section>
   );
 }

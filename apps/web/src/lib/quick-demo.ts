@@ -391,20 +391,20 @@ export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ own
     throw last;
   });
 
-  // 8. The expense allowance, as on Treasury > Operator allowances. The operators are set up in the
+  // 8. The expense allowance, as on Treasury > Automatic payments. The operators are set up in the
   // background after Create company, so wait for them; a finished earlier run without this step gets it on resume.
   await step("allowance", async (tx) => {
     let info = ws;
     for (let i = 0; i < 30 && info.operatorsStatus !== "ready"; i++) {
       if (info.operatorsStatus.startsWith("failed"))
-        throw new Error("The company's operators couldn't be set up, so the expense allowance can't be granted. Open the company's Overview to try the operator setup again.");
+        throw new Error("Automatic payments couldn't be set up. Open the company's Overview to try again.");
       await sleep(3000);
       info = await as<WorkspaceInfo>(owner, `/api/workspaces/${wsId}`);
     }
-    if (info.operatorsStatus !== "ready") throw new Error("The expense operator is still being set up. Wait a few seconds and choose Retry.");
+    if (info.operatorsStatus !== "ready") throw new Error("Automatic payments are still being set up. Wait a few seconds and choose Retry.");
     if (await ownerWallet.delegation(info.expenseOperator)) return "already granted";
     const latest = await ownerWallet.client.latestLedger();
-    tx("Expense allowance", await ownerWallet.setSpender(info.expenseOperator, parseAmount(EXPENSE_ALLOWANCE), latest + 30 * LEDGERS_PER_DAY));
+    tx("Money set aside", await ownerWallet.setSpender(info.expenseOperator, parseAmount(EXPENSE_ALLOWANCE), latest + 30 * LEDGERS_PER_DAY));
   });
 
   // 9. The auditor: an auditor invite; the key travels as on the invite link (#k=), straight into Avery's storage here.
