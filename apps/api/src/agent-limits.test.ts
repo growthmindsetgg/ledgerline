@@ -52,7 +52,8 @@ Object.assign(process.env, {
 });
 const { openDb, now } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
-const { sep53Digest } = await import("./auth.ts");
+const { sep53Digest, siteName } = await import("./auth.ts");
+const { nameKey } = await import("./util.ts");
 const { decAmount, encAmount, encrypt, of } = await import("./crypto.ts");
 const { textPdf } = await import("./pdf.ts");
 const { verifyAudit } = await import("./audit.ts");
@@ -1151,4 +1152,75 @@ test("access: the database holds nothing that signs anyone in", async () => {
   assert.equal((await call(ana, "/me")).status, 200);
   assert.equal((await call(ana, "/auth/sign-out", {})).status, 200);
   assert.equal((await call(ana, "/me")).status, 401);
+});
+
+// ===== names, addresses and the sign-in message ============================================================
+
+test("sign-in: the wallet shows the website from our settings, whatever the request says", async () => {
+  const ask = async () => ((await (await app.request("/api/auth/challenge", {
+    method: "POST",
+    headers: { "content-type": "application/json", host: "fake.example", origin: "https://fake.example", "x-forwarded-host": "fake.example", "x-forwarded-for": "10.77.0.1" },
+    body: JSON.stringify({ address: Keypair.random().publicKey() }),
+  })).json()) as { message: string }).message;
+  const before = process.env.APP_URL;
+  try {
+    process.env.APP_URL = "https://pay.example/app/";
+    const message = await ask();
+    assert.match(message, /^website: pay\.example$/m);
+    assert.ok(!message.includes("fake"));
+  } finally {
+    if (before === undefined) delete process.env.APP_URL;
+    else process.env.APP_URL = before;
+  }
+  assert.equal(siteName({}), "localhost:5173");
+  assert.equal(siteName({ VERCEL: "1", APP_URL: "" }), "ledgerline-stellar.vercel.app");
+  assert.equal(siteName({ VERCEL: "1", APP_URL: "pay.example" }), "pay.example");
+});
+
+test("team: an employee sees names, and asks for one address at a time to send money", async () => {
+  const c = await company(2);
+  const [ana, ben] = c.staff as [Person, Person];
+  type Row = { user_id: string; display_name: string; stellar_address: string | null; approved_address: string | null; same_name?: boolean };
+  const team = async (who: Person) => (await call(who, `/workspaces/${c.id}/members`)).json as unknown as Row[];
+  const seen = await team(ana);
+  assert.equal(seen.length, 4, "everyone is still listed");
+  assert.deepEqual(seen.filter((m) => m.stellar_address).map((m) => m.stellar_address), [ana.kp.publicKey()], "only their own");
+  assert.ok(seen.every((m) => m.user_id === ana.id || m.approved_address === null));
+  assert.ok((await team(c.owner)).every((m) => m.stellar_address), "the owner sees them all");
+
+  const address = (who: Person, of: string) => call(who, `/workspaces/${c.id}/members/${of}/address`);
+  db.prepare("UPDATE memberships SET onchain_status = 'registered' WHERE workspace_id = ? AND user_id = ?").run(c.id, ben.id);
+  assert.equal((await address(ana, ben.id)).json.address, ben.kp.publicKey());
+  assert.equal((await address(await person("Stranger"), ben.id)).status, 403);
+  db.prepare("INSERT OR REPLACE INTO member_approvals (workspace_id, user_id, address, approved_by, approved_at) VALUES (?, ?, ?, ?, ?)").run(c.id, ben.id, Keypair.random().publicKey(), c.owner.id, new Date().toISOString());
+  assert.equal((await address(ana, ben.id)).status, 409, "never a wallet other than the one the owner approved");
+  db.prepare("UPDATE memberships SET onchain_status = 'pending' WHERE workspace_id = ? AND user_id = ?").run(c.id, ben.id);
+  assert.equal((await address(ana, ben.id)).status, 404, "they can't receive money yet");
+  let last = 0;
+  for (let i = 0; i < 20; i++) last = (await address(ana, ben.id)).status;
+  assert.equal(last, 429, "not a way to collect everyone's");
+});
+
+test("team: the owner is told when a new person's name looks like someone else's", async () => {
+  for (const same of ["ana torres", "Ana  Tórres", "Torres, Ana", "\u0410na T\u043Erres", "Ana\u200B Torres", "AnaTorres"]) assert.equal(nameKey(same), nameKey("Ana Torres"), same);
+  assert.equal(nameKey("Iris Lee"), nameKey("lris Lee"), "a small L for a capital i");
+  for (const other of ["Ana Torre", "Anna Torres", "Ana"]) assert.notEqual(nameKey(other), nameKey("Ana Torres"), other);
+  assert.equal(nameKey("🙂"), "");
+
+  const c = await company(0);
+  const join = async (name: string) => {
+    const who = await person(name);
+    assert.equal((await accept(who, await inviteFrom(c, c.owner))).status, 200);
+    const note = (db.prepare("SELECT message FROM notifications WHERE workspace_id = ? AND user_id = ? ORDER BY rowid DESC LIMIT 1").get(c.id, c.owner.id) as { message: string }).message;
+    return { who, note };
+  };
+  const real = await join("Ana Torres");
+  assert.doesNotMatch(real.note, /has that name/);
+  const copy = await join("\u0410na Torres");
+  assert.match(copy.note, /Someone else on Team has that name/);
+  assert.doesNotMatch((await join("Ben Okafor")).note, /has that name/);
+
+  const flags = (rows: unknown) => (rows as { display_name: string; same_name?: boolean }[]).filter((m) => m.same_name).length;
+  assert.equal(flags((await call(c.owner, `/workspaces/${c.id}/members`)).json), 2);
+  assert.equal(flags((await call(copy.who, `/workspaces/${c.id}/members`)).json), 0, "the newcomer isn't told");
 });

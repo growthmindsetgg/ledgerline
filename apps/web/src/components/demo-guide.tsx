@@ -256,10 +256,11 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
 
   /** The member of a role the demo means: the person acting now, else one saved on this device, else the first. */
   const pick = (rows: MemberRow[]) =>
-    rows.find((x) => x.stellar_address === identity?.publicKey) ?? rows.find((x) => onDevice.has(x.stellar_address)) ?? rows[0];
+    rows.find((x) => x.stellar_address === identity?.publicKey) ?? rows.find((x) => onDevice.has(x.stellar_address ?? "")) ?? rows[0];
   const personFor = (who: Who) => {
     const m = pick((members ?? []).filter((x) => x.role === who && (x.status === "active" || x.status === "offboarding")));
-    return m ? { name: onDevice.get(m.stellar_address)?.name ?? m.display_name, pk: onDevice.has(m.stellar_address) ? m.stellar_address : null } : null;
+    const saved = onDevice.get(m?.stellar_address ?? "");
+    return m ? { name: saved?.name ?? m.display_name, pk: saved?.publicKey ?? null } : null;
   };
   // For progress, any employee counts, offboarded ones too (the last step ends with one).
   const emp = pick((members ?? []).filter((x) => x.role === "employee"));

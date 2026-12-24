@@ -33,6 +33,7 @@ const MIN = 60_000;
  *   quick demo makes 1 draft and 1 workspace per run.
  * - Auditor-key registration (per IP): needs no sign-in and costs a transaction. The /proof self-test and
  *   the quick demo make 1 each, so it gets the faucet's allowance.
+ * - A teammate's address (per user): asked once for each person someone picks to send money to.
  * - Saved events (per IP): a wallet asks only when its history is over a week old, one call per 1,000 events.
  */
 export const LIMITS = {
@@ -43,6 +44,7 @@ export const LIMITS = {
   draftUser: { scope: "workspaces.draft.user", limit: 10, windowMs: 60 * MIN },
   draftIp: { scope: "workspaces.draft.ip", limit: 30, windowMs: 60 * MIN },
   auditorKey: { scope: "chain.auditorKey", limit: 30, windowMs: 60 * MIN },
+  memberAddress: { scope: "members.address", limit: 20, windowMs: 60 * MIN },
   events: { scope: "chain.events", limit: 300, windowMs: 10 * MIN },
   // Covering fees is also capped in XLM per person and per company (sponsor.ts); these only stop a loop.
   sponsorCover: { scope: "sponsor.cover", limit: 60, windowMs: 10 * MIN },

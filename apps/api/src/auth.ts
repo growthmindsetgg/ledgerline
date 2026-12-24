@@ -11,6 +11,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import type { Context, MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { DEFAULT_APP_URL } from "./alerts.ts";
 import { sessionKey } from "./crypto.ts";
 import { now, type DB } from "./db.ts";
 
@@ -36,8 +37,17 @@ const SESSION_DAYS = 7;
 const CHALLENGE_MINUTES = 5;
 const SEP53_PREFIX = "Stellar Signed Message:\n";
 
+/**
+ * The website people sign in on, as their wallet shows it. It comes from the server's settings and never from the
+ * request: a fake site can pass our challenge on to someone, but it can't make the challenge name the fake site.
+ */
+export function siteName(env: Record<string, string | undefined> = process.env): string {
+  const url = env.APP_URL?.trim() || (env.VERCEL ? DEFAULT_APP_URL : "http://localhost:5173");
+  return url.replace(/^https?:\/\//i, "").split("/")[0]!;
+}
+
 export const signInMessage = (address: string, nonce: string) =>
-  `Ledgerline sign-in\naccount: ${address}\nnonce: ${nonce}`;
+  `Sign in to Ledgerline\nwebsite: ${siteName()}\nOnly sign this if your browser shows that website.\naccount: ${address}\nnonce: ${nonce}`;
 
 /** SEP-53 payload: sha256(prefix || message). */
 export const sep53Digest = (message: string) => createHash("sha256").update(SEP53_PREFIX + message, "utf8").digest();

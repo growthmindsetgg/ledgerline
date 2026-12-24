@@ -313,7 +313,7 @@ export function WithdrawForm({ balances, onDone, onBusy, hint }: { balances: Bal
   );
 }
 
-interface TeamMember { user_id: string; display_name: string; stellar_address: string; role: string; status: string; onchain_status: string }
+interface TeamMember { user_id: string; display_name: string; role: string; status: string; onchain_status: string }
 type SendMode = "teammate" | "address";
 
 /** A tUSDC trustline on an account, read from Horizon: undefined = no account, null = no trustline. */
@@ -361,11 +361,19 @@ export function TransferForm({
   const [memo, setMemo] = useState("");
   const ws = workspace?.id;
   const team = useLoad(() => (ws ? api<TeamMember[]>(`/api/workspaces/${ws}/members`) : Promise.resolve([] as TeamMember[])), [ws]);
+  // The team list has no addresses for an employee, so the chosen person's is asked for. It says whose it is: while
+  // another choice loads, the last one's address must not be paid.
+  const wanted = useLoad(
+    async () => (ws && to ? { user: to, ...(await api<{ address: string }>(`/api/workspaces/${ws}/members/${to}/address`)) } : null),
+    [ws, to],
+    { live: false },
+  );
   if (!workspace || !wallet || !identity) return null;
   const mates = (team.data ?? []).filter(
-    (m) => m.stellar_address !== identity.publicKey && m.status === "active" && m.role !== "auditor" && m.onchain_status === "registered",
+    (m) => m.user_id !== workspace.me.user_id && m.status === "active" && m.role !== "auditor" && m.onchain_status === "registered",
   );
-  const mate = mates.find((m) => m.stellar_address === to);
+  const mate = mates.find((m) => m.user_id === to);
+  const mateAddress = mate && wanted.data?.user === mate.user_id ? wanted.data.address : null;
   const avail = privateTotal(balances);
   const pub = balances?.publicBalance ?? null;
   const addr = address.trim();
@@ -405,17 +413,27 @@ export function TransferForm({
 
       {mode === "teammate" ? (
         <>
-          <Field label="Teammate" hint={team.data && mates.length === 0 ? "Nobody else here has set up a private wallet yet." : undefined}>
+          <Field
+            label="Teammate"
+            hint={
+              team.data && mates.length === 0
+                ? "Nobody else here has set up a private wallet yet."
+                : mateAddress
+                  ? `Goes to their wallet, ${mateAddress.slice(0, 4)}…${mateAddress.slice(-4)}.`
+                  : undefined
+            }
+          >
             <Select value={to} onChange={(e) => setTo(e.target.value)} disabled={!team.data || busy}>
               <option value="">{team.data ? "Choose a teammate" : "Loading the team…"}</option>
               {mates.map((m) => (
-                <option key={m.user_id} value={m.stellar_address}>
-                  {m.display_name} ({m.stellar_address.slice(0, 4)}…{m.stellar_address.slice(-4)})
+                <option key={m.user_id} value={m.user_id}>
+                  {m.display_name}, {m.role}
                 </option>
               ))}
             </Select>
           </Field>
           {team.error && <LoadError what="the team" error={team.error} onRetry={() => void team.reload()} />}
+          {mate && wanted.error && <LoadError what="their wallet" error={wanted.error} onRetry={() => void wanted.reload()} />}
           <AmountForm
             label="Amount"
             cta="Send privately"
@@ -426,13 +444,13 @@ export function TransferForm({
               </>
             }
             check={(u) =>
-              !mate ? "Choose a teammate first." : avail !== null && u > avail ? `You have ${fmt(avail)} tUSDC in the private balance. Enter that or less.` : null
+              !mate ? "Choose a teammate first." : !mateAddress ? "Still looking up their wallet. Try again in a moment." : avail !== null && u > avail ? `You have ${fmt(avail)} tUSDC in the private balance. Enter that or less.` : null
             }
             busyText={signingText(identity.kind, { proof: "payment", n: 2, upTo: true, steps: "collecting money you received if needed, then the payment" })}
             onBusy={busyNow}
             action={async (u) => {
               const name = mate!.display_name;
-              const tx = await wallet.pay(mate!.stellar_address, u);
+              const tx = await wallet.pay(mateAddress!, u);
               toast({ text: `Sent ${fmt(u)} tUSDC to ${name}. The amount stays private.`, tx });
               await onDone();
             }}

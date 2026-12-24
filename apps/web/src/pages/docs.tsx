@@ -420,7 +420,7 @@ function Roles() {
     {
       role: "Employee",
       does: "Gets paid privately, submits receipts, sees their own pay, withdraws to public tUSDC when they choose.",
-      cannot: "See anyone else's pay, or approve claims.",
+      cannot: "See anyone else's pay or the team's wallet addresses, or approve claims.",
     },
     {
       role: "Auditor",

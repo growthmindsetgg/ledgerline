@@ -16,7 +16,7 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { z } from "zod";
 import { TESTNET, allowMember, defaultAutoApprove, friendbotFund, parseAmount, removeMember } from "@ledgerline/core";
 import { appendAudit } from "../audit.ts";
-import { allowlistGate, recordApproval, walletApproved } from "../approvals.ts";
+import { allowlistGate, checkApprovedWallet, recordApproval, walletApproved } from "../approvals.ts";
 import { actorOf, issueChallenge, requireMember, requireUser, verifyChallenge, type AppEnv, type Role } from "../auth.ts";
 import { chainContext, withLock } from "../chain.ts";
 import { decrypt, encAmount, encrypt, of, sessionKey } from "../crypto.ts";
@@ -24,7 +24,7 @@ import { now, tx } from "../db.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
 import { ensureSponsor } from "../sponsor.ts";
 import { sealedAccount } from "../sealed-service.ts";
-import { background, body, membersWithRole, newId, notify } from "../util.ts";
+import { background, body, membersWithRole, nameKey, newId, notify } from "../util.ts";
 import {
   agentSigner,
   claimOperatorRetry,
@@ -239,6 +239,21 @@ workspaceRoutes.get("/workspaces/:ws/pulse", requireUser, requireMember(), (c) =
   return c.json({ v: createHash("sha256").update(JSON.stringify([ws, user, row])).digest("base64url").slice(0, 22) });
 });
 
+interface MemberRow {
+  user_id: string;
+  display_name: string;
+  stellar_address: string;
+  role: Role;
+  status: string;
+  onchain_status: string;
+  created_at: string;
+  approved_address: string | null;
+}
+
+/**
+ * The team. The chain shows which wallets a company has, but not whose they are, so an employee gets the names without
+ * the addresses (their own aside). Owners and managers are told when two people have the same name.
+ */
 workspaceRoutes.get("/workspaces/:ws/members", requireUser, requireMember(), (c) => {
   const rows = c
     .get("db")
@@ -247,8 +262,27 @@ workspaceRoutes.get("/workspaces/:ws/members", requireUser, requireMember(), (c)
          (SELECT a.address FROM member_approvals a WHERE a.workspace_id = m.workspace_id AND a.user_id = m.user_id) AS approved_address
        FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY m.created_at`,
     )
-    .all(c.req.param("ws"));
-  return c.json(rows);
+    .all(c.req.param("ws")) as unknown as MemberRow[];
+  const { role, user_id: me } = c.get("member");
+  if (role === "employee") return c.json(rows.map((r) => (r.user_id === me ? r : { ...r, stellar_address: null, approved_address: null })));
+  if (role === "auditor") return c.json(rows);
+  const keys = rows.map((r) => nameKey(r.display_name));
+  return c.json(rows.map((r, i) => ({ ...r, same_name: !!keys[i] && keys.some((k, j) => j !== i && k === keys[i]) })));
+});
+
+/** One teammate's wallet, for sending them money. Only someone who can receive it has one to give. */
+workspaceRoutes.get("/workspaces/:ws/members/:userId/address", requireUser, requireMember(), rateLimit(LIMITS.memberAddress, "user"), (c) => {
+  const db = c.get("db");
+  const [ws, userId] = [c.req.param("ws"), c.req.param("userId")];
+  const m = db
+    .prepare(
+      `SELECT u.stellar_address FROM memberships m JOIN users u ON u.id = m.user_id
+       WHERE m.workspace_id = ? AND m.user_id = ? AND m.status = 'active' AND m.role != 'auditor' AND m.onchain_status = 'registered'`,
+    )
+    .get(ws, userId) as { stellar_address: string } | undefined;
+  if (!m) throw new HTTPException(404, { message: "this person can't receive money here yet" });
+  checkApprovedWallet(db, ws, userId, m.stellar_address);
+  return c.json({ address: m.stellar_address });
 });
 
 /** The workspace agent allowlists the caller so they can register on the token, once the owner has approved their wallet. */
@@ -397,11 +431,16 @@ workspaceRoutes.post("/invites/:code/accept", requireUser, (c) => {
       db.prepare("INSERT INTO memberships (workspace_id, user_id, role, joined_name, created_at) VALUES (?, ?, ?, ?, ?)").run(inv.workspace_id, user.id, inv.role, user.display_name, now());
     }
     appendAudit(db, inv.workspace_id, `${user.display_name} <${user.stellar_address}>`, "invite.accepted", inviteRef(c.req.param("code")), { role: inv.role, ...(existing ? { rejoined: true } : {}) });
-    if (inv.role === "auditor") notify(db, inv.workspace_id, [inv.created_by], "member", `${user.display_name} joined as auditor`, "/people");
+    const others = db
+      .prepare("SELECT COALESCE(m.joined_name, u.display_name) AS name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id != ?")
+      .all(inv.workspace_id, user.id) as { name: string }[];
+    const key = nameKey(user.display_name);
+    const twin = !!key && others.some((o) => nameKey(o.name) === key) ? " Someone else on Team has that name, so make sure it's really them." : "";
+    if (inv.role === "auditor") notify(db, inv.workspace_id, [inv.created_by], "member", twin ? `${user.display_name} joined as auditor.${twin}` : `${user.display_name} joined as auditor`, "/people");
     else {
       // Their wallet waits for the owner's approval before it can go on the token allowlist.
       const to = [...new Set([inv.created_by, ...membersWithRole(db, inv.workspace_id, "owner")])];
-      notify(db, inv.workspace_id, to, "member", `${user.display_name} joined as ${inv.role}. Approve their wallet on Team so they can be paid.`, "/people");
+      notify(db, inv.workspace_id, to, "member", `${user.display_name} joined as ${inv.role}. Approve their wallet on Team so they can be paid.${twin}`, "/people");
     }
     return { workspaceId: inv.workspace_id, role: inv.role };
   });
