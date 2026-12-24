@@ -1039,12 +1039,12 @@ input[inputmode="decimal"] {
 
 /* The lens cuts through the sealed rows to the auditor's rows, which lie underneath in the same places. */
 .auditor-lens {
-  --lx: calc(100% - 5.6rem);
+  --lx: calc(100% - 5rem);
   --ly: 50%;
 }
 @media (min-width: 40rem) {
   .auditor-lens {
-    --lx: calc(100% - 6.5rem);
+    --lx: calc(100% - 5.25rem);
   }
 }
 .auditor-lens-open {
