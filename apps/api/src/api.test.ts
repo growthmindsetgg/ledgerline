@@ -588,6 +588,24 @@ test("a claim within budget doesn't wait for a manager, unless nothing could rea
   assert.equal(await autoOf("lodging"), "0", "saving it turns the default off");
 });
 
+test("a subscription added by mistake can be removed, by its own company only, and the log keeps it", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const other = await signIn(Keypair.random(), "Other");
+  const ws = fakeWorkspace(owner.userId, "ws_subs");
+  const otherWs = fakeWorkspace(other.userId, "ws_subs_other");
+  const base = `/api/workspaces/${ws}/subscriptions`;
+  const { id } = await (await call(base, { token: owner.token, body: { vendor: "Typo Cloud", amount: "20", cycle: "monthly", nextRenewal: "2028-02-29" } })).json();
+  const remove = (path: string, token: string) => call(path, { method: "DELETE", token });
+  assert.equal((await remove(`${base}/${id}`, other.token)).status, 403);
+  assert.equal((await remove(`/api/workspaces/${otherWs}/subscriptions/${id}`, other.token)).status, 404);
+  assert.equal((await remove(`${base}/${id}`, owner.token)).status, 200);
+  assert.deepEqual(await (await call(base, { token: owner.token })).json(), []);
+  assert.equal((await remove(`${base}/${id}`, owner.token)).status, 404);
+  const log = JSON.stringify(await (await call(`/api/workspaces/${ws}/audit`, { token: owner.token })).json());
+  assert.match(log, /subscription\.removed/);
+  assert.match(log, /Typo Cloud/);
+});
+
 test("a renewal date that doesn't exist is refused, and so is a file too large for the host", async () => {
   const owner = await signIn(Keypair.random(), "Owner");
   const ws = fakeWorkspace(owner.userId, "ws_dates");

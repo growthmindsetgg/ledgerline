@@ -25,6 +25,7 @@ import {
   td,
   th,
   useAction,
+  useConfirm,
   useLoad,
   useToast,
 } from "../components/ui";
@@ -195,6 +196,12 @@ function Subscriptions() {
     toast({ text: `${s.vendor} marked as cancelled.` });
     await reload();
   });
+  const [ask, dialog] = useConfirm();
+  const remove = useAction(async (s: Sub) => {
+    await api(`/api/workspaces/${ws}/subscriptions/${s.id}`, { method: "DELETE" });
+    toast({ text: `${s.vendor} removed.` });
+    await reload();
+  });
   const openSheet = () => {
     add.setError(null);
     setTried(false);
@@ -230,12 +237,31 @@ function Subscriptions() {
               </thead>
               <tbody>
                 {subs.map((s) => {
-                  const cancelBtn =
-                    s.status === "active" ? (
-                      <Button size="sm" variant="quiet" busy={cancel.busy} onClick={() => void cancel.run(s)}>
-                        Mark cancelled
+                  const actions = (
+                    <span className="inline-flex gap-2">
+                      {s.status === "active" && (
+                        <Button size="sm" variant="quiet" busy={cancel.busy} onClick={() => void cancel.run(s)}>
+                          Mark cancelled
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="quiet"
+                        busy={remove.busy}
+                        aria-label={`Remove ${s.vendor}`}
+                        onClick={() =>
+                          ask({
+                            title: `Remove ${s.vendor}?`,
+                            body: "It leaves this list and your reports. Use this for an entry added by mistake.",
+                            yes: "Remove",
+                            onYes: () => void remove.run(s),
+                          })
+                        }
+                      >
+                        Remove
                       </Button>
-                    ) : null;
+                    </span>
+                  );
                   return (
                     <tr key={s.id} className={`${rowHover} ${s.status === "cancelled" ? "text-ink-soft" : ""}`}>
                       <td className={`${td} h-[60px]`}>
@@ -248,7 +274,7 @@ function Subscriptions() {
                             </span>
                           </span>
                         </span>
-                        {cancelBtn && <div className="mt-2 pl-10 sm:hidden">{cancelBtn}</div>}
+                        <div className="mt-2 pl-10 sm:hidden">{actions}</div>
                       </td>
                       <td className={`${td} hidden capitalize text-ink-soft sm:table-cell`}>{s.cycle}</td>
                       <td className={`${td} hidden whitespace-nowrap text-ink-soft tabular-nums sm:table-cell`}>{fmtDate(s.next_renewal)}</td>
@@ -257,7 +283,7 @@ function Subscriptions() {
                         <div className="mt-1 sm:hidden"><StatusPill status={s.status} /></div>
                       </td>
                       <td className={`${td} hidden sm:table-cell`}><StatusPill status={s.status} /></td>
-                      <td className={`${td} hidden text-right sm:table-cell`}>{cancelBtn}</td>
+                      <td className={`${td} hidden text-right sm:table-cell`}>{actions}</td>
                     </tr>
                   );
                 })}
@@ -266,7 +292,8 @@ function Subscriptions() {
           </div>
         )}
       </div>
-      {cancel.error && <div className="mt-3"><Notice tone="error">{cancel.error}</Notice></div>}
+      {(cancel.error ?? remove.error) && <div className="mt-3"><Notice tone="error">{cancel.error ?? remove.error}</Notice></div>}
+      {dialog}
       <Sheet
         open={open}
         onClose={() => setOpen(false)}

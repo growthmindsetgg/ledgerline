@@ -51,6 +51,20 @@ miscRoutes.post("/workspaces/:ws/subscriptions/:id/cancel", requireUser, require
   return c.json({ ok: true });
 });
 
+/** For an entry added by mistake: it leaves the list and the reports. The activity log keeps who removed what. */
+miscRoutes.delete("/workspaces/:ws/subscriptions/:id", requireUser, requireMember("owner", "manager"), (c) => {
+  const db = c.get("db");
+  const [id, ws] = [c.req.param("id"), c.req.param("ws")];
+  const sub = db.prepare("SELECT vendor, cycle, next_renewal FROM subscriptions WHERE id = ? AND workspace_id = ?").get(id, ws) as
+    | { vendor: string; cycle: string; next_renewal: string }
+    | undefined;
+  if (!sub || !db.prepare("DELETE FROM subscriptions WHERE id = ? AND workspace_id = ?").run(id, ws).changes) {
+    throw new HTTPException(404, { message: "subscription not found" });
+  }
+  appendAudit(db, ws, actorOf(c), "subscription.removed", id, { vendor: sub.vendor, cycle: sub.cycle, nextRenewal: sub.next_renewal });
+  return c.json({ ok: true });
+});
+
 // ----- reports ---------------------------------------------------------------------
 
 interface LedgerLine {
