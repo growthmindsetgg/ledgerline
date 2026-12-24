@@ -18,6 +18,7 @@ import {
   type ChainClient,
   MemoryStore,
   SpenderWallet,
+  StateDivergedError,
   StateEngine,
   StateUnverifiedError,
   addressToField,
@@ -28,6 +29,7 @@ import {
   buildWithdrawWitness,
   deriveKeys,
   deriveSk,
+  freshState,
   skSigningMessage,
   skSigningPayload,
   submitDeposit,
@@ -39,6 +41,8 @@ import {
   submitTransfer,
   submitWithdraw,
   type CircuitProver,
+  type AccountState,
+  type IndexerClient,
   type KeyPair,
   type Point,
   type Signer,
@@ -101,6 +105,8 @@ export interface WalletOptions {
   /** Pays this account's network fees and reserves, so it needs no XLM (sponsor.ts). */
   sponsor?: FeeSponsor;
   store?: StateStore;
+  /** Events older than the RPC keeps (archive.ts). Without it, a balance can't be rebuilt after about 7 days away. */
+  archive?: IndexerClient;
   net?: NetworkConfig;
 }
 
@@ -155,6 +161,7 @@ export class ConfidentialWallet {
   readonly engine: StateEngine;
   readonly net: NetworkConfig;
   private readonly opts: WalletOptions;
+  private readonly store: StateStore;
 
   constructor(opts: WalletOptions) {
     this.opts = opts;
@@ -177,9 +184,11 @@ export class ConfidentialWallet {
         auditor: opts.deployments.auditorRegistry,
       },
     });
+    this.store = opts.store ?? new MemoryStore();
     this.engine = new StateEngine({
       client: this.client,
-      store: opts.store ?? new MemoryStore(),
+      indexer: opts.archive,
+      store: this.store,
       keys: this.keys,
       address: this.address,
       fromLedger: opts.fromLedger,
@@ -209,12 +218,23 @@ export class ConfidentialWallet {
    */
   private sync(ledger = 0) {
     const run = async () => {
+      let before: AccountState | null = null;
       for (let i = 0; ; i++) {
         try {
           const s = await this.engine.sync();
           if (s.syncedLedger >= ledger || i >= CATCH_UP_TRIES) return s;
         } catch (e) {
-          if (!(e instanceof StateUnverifiedError) || i >= CATCH_UP_TRIES) throw e;
+          // The stored balance missed a payment that has since left the RPC. The archive has it: start over, once.
+          if (e instanceof StateDivergedError && this.opts.archive && !before) {
+            before = await this.engine.current();
+            await this.store.save(freshState(this.address));
+            continue;
+          }
+          if (!(e instanceof StateUnverifiedError) || i >= CATCH_UP_TRIES) {
+            // Starting over didn't help: put back what was stored, since half of it may still be right and usable.
+            if (before) await this.store.save(before);
+            throw e;
+          }
         }
         await sleep(CATCH_UP_MS);
       }

@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { auditWorkspace, formatAmount, type AuditedEntry } from "@ledgerline/core";
+import { TESTNET, auditWorkspace, formatAmount, paidTwice, type AuditedEntry, type PaidRun } from "@ledgerline/core";
 import {
   Amount,
   Button,
@@ -27,7 +27,7 @@ import {
   useLoad,
   useToast,
 } from "../components/ui";
-import { api } from "../lib/api";
+import { api, eventArchive } from "../lib/api";
 import { loadAuditorSecret } from "../lib/identity";
 import { can, useSession } from "../lib/session";
 
@@ -73,7 +73,7 @@ export function Audit() {
     const [log, members, runs, expenses] = await Promise.all([
       api<AuditResp>(`/api/workspaces/${ws}/audit`),
       api<{ display_name: string; stellar_address: string }[]>(`/api/workspaces/${ws}/members`),
-      api<{ period_label: string; items: { tx_hash: string | null; amount: string; display_name: string }[] }[]>(`/api/workspaces/${ws}/payroll/runs`),
+      api<(PaidRun & { items: { amount: string }[] })[]>(`/api/workspaces/${ws}/payroll/runs`),
       api<{ tx_hash: string | null; amount: string; vendor: string; employee_name: string }[]>(`/api/workspaces/${ws}/expenses`),
     ]);
     const names: Record<string, string> = Object.fromEntries(members.map((m) => [m.stellar_address, m.display_name]));
@@ -83,16 +83,17 @@ export function Audit() {
     const appTx = new Map<string, BookRecord>();
     for (const r of runs) for (const i of r.items) if (i.tx_hash) appTx.set(i.tx_hash, { what: `Payroll ${r.period_label}`, name: i.display_name, amount: i.amount });
     for (const e of expenses) if (e.tx_hash) appTx.set(e.tx_hash, { what: `Expense ${e.vendor}`, name: e.employee_name, amount: e.amount });
-    return { log, names, appTx };
+    return { log, names, appTx, twice: paidTwice(runs) };
   }, [ws, workspace]);
   const log = data?.log ?? null;
   const names = data?.names ?? {};
   const appTx = data?.appTx ?? null;
+  const twice = data?.twice ?? [];
 
   const secret = identity && ws ? loadAuditorSecret(identity.publicKey, ws) : null;
   const decrypt = useAction(async () => {
     if (!workspace || !secret) return;
-    const entries = await auditWorkspace(workspace.deployments, workspace.contracts.token, BigInt(`0x${secret}`), workspace.fromLedger);
+    const entries = await auditWorkspace(workspace.deployments, workspace.contracts.token, BigInt(`0x${secret}`), workspace.fromLedger, TESTNET, eventArchive);
     setChain(entries);
     setRunNo((n) => n + 1);
     const v = entries.map((e) => verdictOf(e, appTx));
@@ -100,7 +101,7 @@ export function Audit() {
     const attention = v.filter((x) => x === "differs" || x === "unbooked").length;
     toast(
       entries.length === 0
-        ? { tone: "info", text: "No payments in the last 7 days." }
+        ? { tone: "info", text: "No payments yet." }
         : !appTx
           ? { tone: "info", text: `Opened ${entries.length} ${entries.length === 1 ? "payment" : "payments"}. Your records didn't load, so they aren't compared yet.` }
           : {
@@ -149,23 +150,34 @@ export function Audit() {
             <PanelTitle
               id="onchain-title"
               title="Payments"
-              help="Opens each private amount with the auditor key and checks it against your records. Last 7 days only."
+              help="Opens each private amount with the auditor key and checks it against your records."
             />
             <div className="mt-2">
+              {twice.map((t) => (
+                <div key={t.txs[0]} className="mb-3">
+                  <Notice>
+                    {t.name} was paid {t.txs.length} times for {t.period}. Check that this was meant.{" "}
+                    {t.txs.map((h, i) => <span key={h} className="mr-3"><TxLink hash={h} label={`Payment ${i + 1}`} /></span>)}
+                  </Notice>
+                </div>
+              ))}
+              {results !== null && eventArchive.missingBefore !== null && (
+                <div className="mb-3"><Notice>Some of this company's first payments are missing here: the network had already dropped them when Ledgerline started keeping copies.</Notice></div>
+              )}
               {!secret ? (
                 <Notice>This browser doesn't have the auditor key, so it can't show private amounts. The key comes with the auditor's invite link.</Notice>
               ) : decrypt.busy ? (
                 <div aria-live="polite">
                   <p role="status" className="flex flex-wrap items-center gap-2 border-t border-rule py-3 text-sm text-ink-soft">
                     <Sealed label="decrypting…" />
-                    Reading the last 7 days of payments…
+                    Reading the payments…
                   </p>
                   <SkeletonRows rows={3} label="Decrypting payments" />
                 </div>
               ) : results === null ? (
                 <p className="border-y border-rule py-4 text-sm text-ink-soft">Choose Show amounts to check recent payments against your records.</p>
               ) : results.length === 0 ? (
-                <Empty>No payments in the last 7 days.</Empty>
+                <Empty>{eventArchive.missingBefore ? "No payments found in the history Ledgerline has saved." : "No payments yet."}</Empty>
               ) : (
                 <div className={tableWrap}>
                   <table className={tableCls}>

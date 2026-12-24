@@ -24,7 +24,7 @@ import {
 import { signingText } from "../../pages/money";
 import { api } from "../../lib/api";
 import { useSession } from "../../lib/session";
-import { Amount, Button, Field, Input, LoadError, Notice, PanelTitle, Select, Sheet, SkeletonRows, StatusPill, TxLink, fmtDate, fmtDateTime, humanError, parseAmountInput, tableCls, tableWrap, td, th, useAction, useLoad, useToast } from "../ui";
+import { Amount, Button, Field, Input, LoadError, Notice, PanelTitle, Select, Sheet, SkeletonRows, StatusPill, TxLink, fmtDate, fmtDateTime, humanError, parseAmountInput, tableCls, tableWrap, td, th, useAction, useConfirm, useLoad, useToast } from "../ui";
 import { Advanced } from "./parts";
 import { addToAccount, shortName, type SipAssetView, type SipConfig } from "./types";
 
@@ -284,6 +284,7 @@ function PlanCard({
   onEdit: () => void;
   onAction: (label: string, method: string) => void;
 }) {
+  const [ask, dialog] = useConfirm();
   const t = plan.terms;
   const ended = quote?.reason === 5;
   const stopped = plan.status === "cancelled";
@@ -347,13 +348,14 @@ function PlanCard({
             variant="danger"
             disabled={busy}
             onClick={() => {
-              if (window.confirm("Stop this plan for good? It won't buy again, and it can't be restarted. What you bought stays yours.")) onAction("Plan stopped", "cancel");
+              ask({ title: "Stop this plan for good?", body: "It won't buy again, and it can't be restarted. What you bought stays yours.", yes: "Stop plan", onYes: () => onAction("Plan stopped", "cancel") });
             }}
           >
             Stop
           </Button>
         </div>
       ) : null}
+      {dialog}
     </article>
   );
 }

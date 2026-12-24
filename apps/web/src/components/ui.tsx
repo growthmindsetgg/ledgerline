@@ -173,7 +173,7 @@ export function TxLink({ hash, label }: { hash?: string | null; label?: string }
   if (!hash) return null;
   return (
     <a
-      className={`${label ? "" : "font-mono text-[0.92em]"} tabular-nums text-ink underline decoration-ink/25 underline-offset-[3px] hover:decoration-ink`}
+      className={`${label ? "" : "font-mono text-[0.92em]"} relative inline-block before:absolute before:-inset-x-1 before:-inset-y-2.5 tabular-nums text-ink underline decoration-ink/25 underline-offset-[3px] hover:decoration-ink`}
       href={TESTNET.explorerTx(hash)}
       target="_blank"
       rel="noreferrer"
@@ -287,7 +287,18 @@ export function Section({ title, help, aside, children }: { title: string; help?
  * Page title, an optional "i" explanation, and the page's actions. `primary` is the one yellow action:
  * on a phone it sits full width under the title, with the secondary `actions` as a row of smaller pills.
  */
+/** The browser tab's title while a page is open. */
+export function usePageTitle(title: string) {
+  useEffect(() => {
+    document.title = `${title} · Ledgerline`;
+    return () => {
+      document.title = "Ledgerline";
+    };
+  }, [title]);
+}
+
 export function PageHeader({ title, lede, help, actions, primary }: { title: string; lede?: ReactNode; help?: ReactNode; actions?: ReactNode; primary?: ReactNode }) {
+  usePageTitle(title);
   return (
     <header className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 lg:mb-8">
       <div className="min-w-0 max-w-2xl">
@@ -457,6 +468,45 @@ export function Info({ label, children, align = "start" }: { label: string; chil
  * A modal sheet built on <dialog>: focus is trapped, Escape closes, the page
  * behind is inert. `side` slides it in from the right as a drawer.
  */
+export interface Question {
+  title: string;
+  body: ReactNode;
+  /** The button that goes ahead, e.g. "Stop plan". */
+  yes: string;
+  onYes: () => void;
+}
+
+/** Ask before something that can't be undone, in the app's own dialog: `const [ask, dialog] = useConfirm()`. */
+export function useConfirm(): [(q: Question) => void, ReactNode] {
+  const [q, setQ] = useState<Question | null>(null);
+  const close = () => setQ(null);
+  const dialog = (
+    <Sheet
+      open={!!q}
+      onClose={close}
+      title={q?.title ?? ""}
+      footer={
+        <>
+          <Button variant="quiet" onClick={close}>Go back</Button>
+          <Button
+            variant="danger"
+            onClick={() => {
+              const go = q?.onYes;
+              close();
+              go?.();
+            }}
+          >
+            {q?.yes ?? ""}
+          </Button>
+        </>
+      }
+    >
+      <p className="text-sm text-ink-soft">{q?.body}</p>
+    </Sheet>
+  );
+  return [setQ, dialog];
+}
+
 export function Sheet({
   open,
   onClose,
@@ -605,8 +655,22 @@ const SEALED_ERRORS: Record<string, string> = {
   4007: "The payment didn't match the approved amount, so the contract refused it. Nothing was paid.",
 };
 
+/** What an error says. Wallet extensions and the network libraries often throw plain objects, not Errors. */
+function errorText(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === "string") return e;
+  const o = (e ?? {}) as { message?: unknown; error?: unknown };
+  if (typeof o.message === "string") return o.message;
+  if (typeof o.error === "string") return o.error;
+  if (o.error && typeof o.error === "object") return errorText(o.error);
+  return "";
+}
+
+const NO_REASON = "Something went wrong and no reason was given. Try again.";
+
 export function humanError(e: unknown): string {
-  const m = e instanceof Error ? e.message : String(e);
+  const m = errorText(e);
+  if (/StateDiverged|StateUnverified/.test(e instanceof Error ? e.name : "")) return "Your balance here doesn't match the network yet. Wait a minute and refresh; your money is safe on chain.";
   if (/Error\(Contract, #3504\)|DelegationNotFound/.test(m)) return "No money is set aside for automatic payments. The owner can set some aside on Treasury.";
   if (/Error\(Contract, #3505\)|DelegationExpired/.test(m)) return "The money set aside for automatic payments has run past its end date. The owner can set it aside again on Treasury.";
   if (/operator has no allowance/i.test(m)) return "No money is set aside for automatic payments. Set some aside on Treasury.";
@@ -633,11 +697,14 @@ export function humanError(e: unknown): string {
     return "The network hasn't confirmed this transaction yet. It may still go through: check the explorer link before trying again.";
   if (/faucet amount must be/i.test(m)) return "Request between 1 and 10,000 tUSDC at a time.";
   if (/user (declined|rejected)|rejected by (the )?user|request (was )?declined/i.test(m)) return "You declined the request in your wallet. Nothing was sent.";
-  return m.split("\n")[0]!.slice(0, 240);
+  const first = m.trim().split("\n")[0]!;
+  // Raw JSON or an unprintable object tells a person nothing.
+  if (!first || /^[[{]/.test(first)) return NO_REASON;
+  return first.slice(0, 240);
 }
 
 /** The tx hash an error message carries, if any, so a failure can still link to the explorer. */
-export const txHashIn = (e: unknown) => /\b[0-9a-f]{64}\b/.exec(e instanceof Error ? e.message : String(e))?.[0] ?? null;
+export const txHashIn = (e: unknown) => /\b[0-9a-f]{64}\b/.exec(errorText(e))?.[0] ?? null;
 
 /**
  * Load data for a page. `data` stays undefined until the first load finishes, so pages can show a

@@ -128,8 +128,8 @@ What the policy said:
 - **R21-tax-invoice**: Within budget, so it was approved automatically
 - **R22-lone-item-below-total**: Within budget, so it was approved automatically
 - **R23-nights-at-rate**: Within budget, so it was approved automatically
-- **C01-rupee-taxi**: Needs approval: The receipt is in INR; approving pays the same number in USD, so convert it first
-- **C02-canadian-dollars**: Needs approval: The receipt is in CAD; approving pays the same number in USD, so convert it first
+- **C01-rupee-taxi**: Needs approval: The receipt is in INR, so the approver must enter the amount in USD
+- **C02-canadian-dollars**: Needs approval: The receipt is in CAD, so the approver must enter the amount in USD
 - **C03-yen-no-decimals**: Needs approval: The receipt is in JPY; check the USD amount the employee entered
 - **T01-just-under-auto**: Within budget, so it was approved automatically
 - **T02-just-over-per-claim**: Rejected: exceeds per-claim limit of 150.00

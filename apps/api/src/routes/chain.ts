@@ -13,7 +13,9 @@ import { faucetPay, parseAmount, registerAuditorKey, TESTNET } from "@ledgerline
 import type { AppEnv } from "../auth.ts";
 import { chainContext, withLock } from "../chain.ts";
 import type { DB } from "../db.ts";
-import { clientIp, hashIp } from "../ratelimit.ts";
+import { readArchive } from "../event-archive.ts";
+import { LIMITS, clientIp, hashIp, rateLimit } from "../ratelimit.ts";
+import { body as readBody } from "../util.ts";
 
 const FAUCET_MAX = parseAmount("10000");
 const FAUCET_COOLDOWN_MS = 10_000;
@@ -60,10 +62,25 @@ chainRoutes.get("/config", async (c) => {
   return c.json({ network: TESTNET.name, rpcUrl: TESTNET.rpcUrl, deployments: ctx.d, deploymentSource: ctx.source });
 });
 
+/** A company token's saved events, for wallets and auditors whose history is older than the public RPC keeps. Public chain data. */
+chainRoutes.get("/events/:token", rateLimit(LIMITS.events, "ip"), (c) => {
+  const q = z
+    .object({ startLedger: z.coerce.number().int().min(0), endLedger: z.coerce.number().int().min(0), after: z.string().regex(/^[\d-]{1,40}$/).optional() })
+    .safeParse(c.req.query());
+  if (!q.success) throw new HTTPException(400, { message: "startLedger and endLedger must be ledger numbers" });
+  const page = readArchive(c.get("db"), c.req.param("token"), q.data);
+  if (!page) throw new HTTPException(404, { message: "No company uses this token" });
+  return c.json(page);
+});
+
 chainRoutes.post("/faucet", async (c) => {
-  const body = z
-    .object({ address: z.string().refine((a) => StrKey.isValidEd25519PublicKey(a), "invalid address"), amount: z.string() })
-    .parse(await c.req.json());
+  const body = await readBody(
+    c,
+    z.object({
+      address: z.string().refine((a) => StrKey.isValidEd25519PublicKey(a), "invalid address"),
+      amount: z.string().regex(/^\d{1,9}(\.\d{1,7})?$/, "enter an amount like 100"),
+    }),
+  );
   const amount = parseAmount(body.amount);
   if (amount <= 0n || amount > FAUCET_MAX) throw new HTTPException(400, { message: "faucet amount must be 0–10,000 tUSDC" });
   const db = c.get("db");
@@ -95,8 +112,8 @@ chainRoutes.post("/faucet", async (c) => {
   }
 });
 
-chainRoutes.post("/auditor-keys", async (c) => {
-  const { publicKeyHex } = z.object({ publicKeyHex: z.string().regex(/^[0-9a-f]{128}$/i) }).parse(await c.req.json());
+chainRoutes.post("/auditor-keys", rateLimit(LIMITS.auditorKey, "ip"), async (c) => {
+  const { publicKeyHex } = await readBody(c, z.object({ publicKeyHex: z.string().regex(/^[0-9a-f]{128}$/i, "expected a 64-byte public key, hex") }));
   const ctx = await chainContext();
   const auditorId = randomInt(1_000_000, 2 ** 31 - 1);
   const tx = await withLock(ctx.registryManager.publicKey, () =>

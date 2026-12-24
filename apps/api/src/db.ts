@@ -81,6 +81,23 @@ CREATE TABLE IF NOT EXISTS workspaces (
   created_at TEXT NOT NULL
 );
 
+-- Company tokens' public events, kept past the RPC's 7 days (event-archive.ts).
+CREATE TABLE IF NOT EXISTS chain_events (
+  token TEXT NOT NULL,
+  id TEXT NOT NULL,
+  ledger INTEGER NOT NULL,
+  tx_hash TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (token, id)
+);
+
+CREATE TABLE IF NOT EXISTS event_archive_state (
+  token TEXT PRIMARY KEY,
+  from_ledger INTEGER NOT NULL,
+  synced_ledger INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS memberships (
   workspace_id TEXT NOT NULL REFERENCES workspaces(id),
   user_id TEXT NOT NULL REFERENCES users(id),
@@ -277,8 +294,6 @@ CREATE TABLE IF NOT EXISTS faucet_ip_windows (
   PRIMARY KEY (ip_hash, window_start)
 );
 
--- Rate limits for sign-in, receipt reading, claims and workspace creation (ratelimit.ts): calls per key per
--- fixed window. The key is a keyed hash of the IP or user id, never the value itself.
 -- The account that pays a company's network fees (sponsor.ts). Holds only XLM and has no role on any contract.
 -- turn_*: the last account setup handed out (its sequence number, for whom, when), so the next one waits its turn.
 CREATE TABLE IF NOT EXISTS fee_sponsors (
@@ -289,6 +304,9 @@ CREATE TABLE IF NOT EXISTS fee_sponsors (
   turn_address TEXT,
   turn_at INTEGER
 );
+
+-- Rate limits for sign-in, receipt reading, claims and workspace creation (ratelimit.ts): calls per key per
+-- fixed window. The key is a keyed hash of the IP or user id, never the value itself.
 CREATE TABLE IF NOT EXISTS rate_windows (
   scope TEXT NOT NULL,
   key_hash TEXT NOT NULL,
@@ -374,6 +392,14 @@ const MIGRATIONS = [
   "ALTER TABLE expenses ADD COLUMN read_date TEXT",
   "ALTER TABLE expenses ADD COLUMN read_amount_enc TEXT",
   "ALTER TABLE invites ADD COLUMN expires_at TEXT",
+  // 1 when the claim came with a receipt file whose amount was read. NULL on older claims: judged by file name.
+  "ALTER TABLE expenses ADD COLUMN has_receipt INTEGER",
+  // The receipt's currency while the claimed amount is still the receipt's own figure; cleared once a person enters USD.
+  "ALTER TABLE expenses ADD COLUMN foreign_currency TEXT",
+  // The month a run pays (YYYY-MM) and whether it is that month's pay or an extra. NULL on older runs: the month
+  // they were made in, regular.
+  "ALTER TABLE payroll_runs ADD COLUMN period TEXT",
+  "ALTER TABLE payroll_runs ADD COLUMN kind TEXT",
 ];
 
 /**

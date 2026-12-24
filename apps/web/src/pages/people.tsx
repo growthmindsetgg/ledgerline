@@ -24,6 +24,7 @@ import {
   td,
   th,
   useAction,
+  useConfirm,
   useLoad,
   useToast,
 } from "../components/ui";
@@ -41,6 +42,7 @@ type Dialog =
   | { kind: "pay"; member: Member; employee?: Employee }
   | { kind: "offboard"; member: Member }
   | { kind: "close"; member: Member }
+  | { kind: "reopen"; member: Member }
   | { kind: "approve"; member: Member; unpaid: boolean };
 
 /** A manager's or employee's wallet waits for the owner's approval before it can go on the token allowlist. */
@@ -90,6 +92,7 @@ export function People() {
     return { members, employees, invites };
   }, [ws, manages]);
   // Playing both sides in one browser: a member who still has to set up is saved here too, so offer to switch to them.
+  const [ask, confirmDialog] = useConfirm();
   const cancelInvite = useAction(async (code: string) => {
     await api(`/api/workspaces/${ws}/invites/${code}`, { method: "DELETE" });
     await team.reload();
@@ -150,7 +153,7 @@ export function People() {
                 // Without a job title the role stands in for it, which the row already says.
                 const title = emp && emp.title !== roleName(m.role) ? emp.title : null;
                 // Add pay for active members with no pay record, change it for anyone on payroll. Auditors are never paid (they hold no wallet).
-                const payAction = canManage && active && (isOwner || m.role === "employee") ? (!emp ? (m.role === "auditor" ? null : "Set pay") : emp.active ? "Change pay" : null) : null;
+                const payAction = canManage && active && (isOwner || m.role === "employee") ? (emp?.active ? "Change pay" : m.role === "auditor" ? null : "Set pay") : null; // someone who came back keeps an inactive pay record
                 // Only the owner sets pay for managers (the server refuses it too).
                 const approve = isOwner && (needsApproval(m) || (!!sealedContract && needsSealedApproval(m)));
                 const switchTo = settingUp(m) && demoHere.has(m.stellar_address);
@@ -162,7 +165,7 @@ export function People() {
                     )}
                     {/* One next step at a time: approving a wallet can set the pay too. */}
                     {payAction && !(approve && !emp) && (
-                      <Button variant="quiet" size="sm" onClick={() => setDialog({ kind: "pay", member: m, employee: emp && emp.active ? emp : undefined })}>
+                      <Button variant="quiet" size="sm" onClick={() => setDialog({ kind: "pay", member: m, employee: emp })}>
                         {payAction}
                       </Button>
                     )}
@@ -171,6 +174,9 @@ export function People() {
                     )}
                     {isOwner && m.status === "offboarding" && (
                       <Button variant="quiet" size="sm" onClick={() => setDialog({ kind: "close", member: m })}>Close account</Button>
+                    )}
+                    {isOwner && m.status === "offboarded" && m.role !== "auditor" && (
+                      <Button variant="ghost" size="sm" onClick={() => setDialog({ kind: "reopen", member: m })}>Reopen account</Button>
                     )}
                   </>
                 ) : null;
@@ -230,7 +236,7 @@ export function People() {
                       className="min-h-10 text-[13px] text-ink-soft hover:text-alert"
                       aria-label={`Cancel ${i.label ? `${i.label}'s` : "this"} invite`}
                       onClick={() => {
-                        if (confirm(`Cancel ${i.label ? `${i.label}'s` : "this"} invite? The link stops working.`)) void cancelInvite.run(i.code);
+                        ask({ title: `Cancel ${i.label ? `${i.label}'s` : "this"} invite?`, body: "The link stops working.", yes: "Cancel invite", onYes: () => void cancelInvite.run(i.code) });
                       }}
                     >
                       Cancel
@@ -243,6 +249,7 @@ export function People() {
           </section>
         )}
       </div>
+      {confirmDialog}
       {(goSetUp.error ?? cancelInvite.error) && <div className="mt-4"><Notice tone="error">{goSetUp.error ?? cancelInvite.error}</Notice></div>}
 
       <Sheet open={dialog?.kind === "invite"} onClose={close} title="Add team member">
@@ -253,7 +260,7 @@ export function People() {
         side
         open={dialog?.kind === "pay"}
         onClose={close}
-        title={dialog?.kind === "pay" ? `${dialog.employee ? "Change" : "Set"} pay for ${dialog.member.display_name}` : "Pay"}
+        title={dialog?.kind === "pay" ? `${dialog.employee?.active ? "Change" : "Set"} pay for ${dialog.member.display_name}` : "Pay"}
       >
         {dialog?.kind === "pay" && <EmployeeForm ws={workspace.id} member={dialog.member} existing={dialog.employee} onDone={afterChange} onCancel={close} />}
       </Sheet>
@@ -301,16 +308,36 @@ export function People() {
         title={dialog?.kind === "close" ? `Close ${dialog.member.display_name}'s account?` : "Close account"}
         description={
           dialog?.kind === "close"
-            ? `${dialog.member.display_name} can no longer be paid or cash out. Anything left in their balance stays locked.`
+            ? `Ask ${dialog.member.display_name} to cash out first. Once closed, anything left in their balance is locked until you reopen the account.`
             : undefined
         }
       >
         {dialog?.kind === "close" && (
           <ConfirmAction
             path={`/api/workspaces/${workspace.id}/members/${dialog.member.user_id}/close`}
+            mustConfirm={`${dialog.member.display_name} has cashed out, or has nothing left to cash out`}
             confirmLabel="Close account"
             keepLabel="Keep open"
             doneText={`Closed ${dialog.member.display_name}'s account.`}
+            onDone={afterChange}
+            onCancel={close}
+          />
+        )}
+      </Sheet>
+
+      <Sheet
+        open={dialog?.kind === "reopen"}
+        onClose={close}
+        title={dialog?.kind === "reopen" ? `Reopen ${dialog.member.display_name}'s account?` : "Reopen account"}
+        description="They can cash out what's left. They stay off payroll. To bring them back to work, send a new invite instead."
+      >
+        {dialog?.kind === "reopen" && (
+          <ConfirmAction
+            path={`/api/workspaces/${workspace.id}/members/${dialog.member.user_id}/reopen`}
+            confirmLabel="Reopen account"
+            confirmTone="primary"
+            keepLabel="Keep closed"
+            doneText={`Reopened ${dialog.member.display_name}'s account. They can cash out from My wallet.`}
             onDone={afterChange}
             onCancel={close}
           />
@@ -439,23 +466,12 @@ function InviteForm({
   );
 }
 
-/** How often someone is paid. */
-function FrequencyField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  return (
-    <Field label="How often">
-      <Select value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="monthly">Monthly</option><option value="biweekly">Biweekly</option><option value="weekly">Weekly</option>
-      </Select>
-    </Field>
-  );
-}
-
 /** A typed pay amount: the shared amount check, and not zero. */
 function readPay(text: string) {
   const pay = parseAmountInput(text);
   return !pay.error && pay.value && !(Number(pay.value) > 0) ? { value: pay.value, error: "Enter an amount above zero." } : pay;
 }
-const payText = (value: string, freq: string) => `${formatAmount(parseAmount(value))} tUSDC ${freq}`;
+const payText = (value: string) => `${formatAmount(parseAmount(value))} tUSDC a month`;
 
 /**
  * The owner checks a member's full wallet address and approves it. Their pay can go in at the same time,
@@ -479,7 +495,6 @@ function ApproveForm({
 }) {
   const toast = useToast();
   const [payInput, setPayInput] = useState("");
-  const [freq, setFreq] = useState("monthly");
   // Set once the approval is recorded, so trying again after the pay failed doesn't approve twice.
   const [approved, setApproved] = useState(false);
   const pay = readPay(payInput);
@@ -494,7 +509,7 @@ function ApproveForm({
     setApproved(true);
     if (withPay && pay.value) {
       try {
-        await api(`/api/workspaces/${ws}/employees`, { body: { userId: member.user_id, title: roleName(member.role), salary: pay.value, payFrequency: freq } });
+        await api(`/api/workspaces/${ws}/employees`, { body: { userId: member.user_id, title: roleName(member.role), salary: pay.value, payFrequency: "monthly" } });
       } catch (e) {
         void onSaved();
         throw new Error(`The wallet is approved, but the pay wasn't saved. ${humanError(e)}`);
@@ -504,7 +519,7 @@ function ApproveForm({
       member.onchain_status === "pending"
         ? "They can finish setting up now."
         : `Their sealed claims can be approved now${member.role === "manager" ? ", and you can add them as an approver on Treasury" : ""}.`;
-    toast({ text: `Approved ${member.display_name}'s wallet${withPay && pay.value ? ` and set pay to ${payText(pay.value, freq)}` : ""}. ${next}` });
+    toast({ text: `Approved ${member.display_name}'s wallet${withPay && pay.value ? ` and set pay to ${payText(pay.value)}` : ""}. ${next}` });
     await onDone();
   });
   return (
@@ -519,12 +534,9 @@ function ApproveForm({
         {member.stellar_address}
       </div>
       {withPay && (
-        <div className="grid grid-cols-2 items-start gap-3">
-          <Field label="Pay in tUSDC" optional error={pay.error}>
-            <Input inputMode="decimal" value={payInput} onChange={(e) => setPayInput(e.target.value)} placeholder="0.00" disabled={a.busy} />
-          </Field>
-          <FrequencyField value={freq} onChange={setFreq} />
-        </div>
+        <Field label="Pay a month, in tUSDC" optional error={pay.error}>
+          <Input inputMode="decimal" value={payInput} onChange={(e) => setPayInput(e.target.value)} placeholder="0.00" disabled={a.busy} />
+        </Field>
       )}
       {a.error && <Notice tone="error">{a.error}</Notice>}
       <div className="flex flex-wrap justify-end gap-2">
@@ -539,15 +551,14 @@ function EmployeeForm({ ws, member, existing, onDone, onCancel }: { ws: string; 
   const toast = useToast();
   const [title, setTitle] = useState("");
   const [salaryText, setSalaryText] = useState("");
-  const [freq, setFreq] = useState("monthly");
   const salary = readPay(salaryText);
+  const returning = !!existing && !existing.active; // back on a new invite: their old record is switched on with new pay
   const a = useAction(async () => {
-    if (existing) await api(`/api/workspaces/${ws}/employees/${existing.id}`, { method: "PATCH", body: { title: title.trim() || undefined, salary: salary.value || undefined } });
-    else await api(`/api/workspaces/${ws}/employees`, { body: { userId: member.user_id, title: title.trim() || roleName(member.role), salary: salary.value, payFrequency: freq } });
-    const per = existing ? existing.pay_frequency : freq;
-    const amount = salary.value ? payText(salary.value, per) : null;
+    if (existing) await api(`/api/workspaces/${ws}/employees/${existing.id}`, { method: "PATCH", body: { title: title.trim() || undefined, salary: salary.value || undefined, ...(returning ? { active: true } : {}) } });
+    else await api(`/api/workspaces/${ws}/employees`, { body: { userId: member.user_id, title: title.trim() || roleName(member.role), salary: salary.value, payFrequency: "monthly" } });
+    const amount = salary.value ? payText(salary.value) : null;
     toast({
-      text: existing
+      text: existing && !returning
         ? amount
           ? `Changed ${member.display_name}'s pay to ${amount}.`
           : `Updated ${member.display_name}'s details. Pay stays the same.`
@@ -557,22 +568,19 @@ function EmployeeForm({ ws, member, existing, onDone, onCancel }: { ws: string; 
   });
   return (
     <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void a.run(); }}>
-      {existing && (
+      {existing && !returning && (
         <p className="text-sm text-ink-soft">
           Now <span className="text-ink"><Amount units={existing.salary} /></span> {existing.pay_frequency}. Empty fields stay the same.
         </p>
       )}
-      <div className={existing ? "" : "grid grid-cols-2 items-start gap-3"}>
-        <Field label="Pay per period" error={salary.error}>
-          <Input inputMode="decimal" value={salaryText} onChange={(e) => setSalaryText(e.target.value)} placeholder="0.00" autoFocus />
-        </Field>
-        {!existing && <FrequencyField value={freq} onChange={setFreq} />}
-      </div>
+      <Field label="Pay a month, in tUSDC" error={salary.error}>
+        <Input inputMode="decimal" value={salaryText} onChange={(e) => setSalaryText(e.target.value)} placeholder="0.00" autoFocus />
+      </Field>
       <Field label="Job title" optional><Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={existing?.title ?? "Engineer"} maxLength={60} /></Field>
       {a.error && <Notice tone="error">{a.error}</Notice>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="quiet" onClick={onCancel} disabled={a.busy}>Cancel</Button>
-        <Button type="submit" busy={a.busy} disabled={!!salary.error || (existing ? !salary.value && !title.trim() : !salary.value)}>{existing ? "Update pay" : "Add to payroll"}</Button>
+        <Button type="submit" busy={a.busy} disabled={!!salary.error || (existing && !returning ? !salary.value && !title.trim() : !salary.value)}>{existing && !returning ? "Update pay" : "Add to payroll"}</Button>
       </div>
     </form>
   );
@@ -580,6 +588,8 @@ function EmployeeForm({ ws, member, existing, onDone, onCancel }: { ws: string; 
 
 function ConfirmAction({
   path,
+  mustConfirm,
+  confirmTone = "danger",
   confirmLabel,
   keepLabel,
   doneText,
@@ -587,6 +597,9 @@ function ConfirmAction({
   onCancel,
 }: {
   path: string;
+  /** A statement the owner has to tick first, for something they can't check on screen. */
+  mustConfirm?: string;
+  confirmTone?: "danger" | "primary";
   confirmLabel: string;
   keepLabel: string;
   doneText: string;
@@ -594,6 +607,7 @@ function ConfirmAction({
   onCancel: () => void;
 }) {
   const toast = useToast();
+  const [ticked, setTicked] = useState(false);
   const a = useAction(async () => {
     await api(path, { method: "POST" });
     toast({ text: doneText });
@@ -601,10 +615,16 @@ function ConfirmAction({
   });
   return (
     <div className="space-y-4">
+      {mustConfirm && (
+        <label className="flex min-h-10 items-center gap-2.5 text-sm">
+          <input type="checkbox" className="size-4 accent-current" checked={ticked} disabled={a.busy} onChange={(e) => setTicked(e.target.checked)} />
+          {mustConfirm}
+        </label>
+      )}
       {a.error && <Notice tone="error">{a.error}</Notice>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="quiet" disabled={a.busy} onClick={onCancel}>{keepLabel}</Button>
-        <Button type="button" variant="danger" busy={a.busy} onClick={() => a.run()}>{confirmLabel}</Button>
+        <Button type="button" variant={confirmTone} busy={a.busy} disabled={!!mustConfirm && !ticked} onClick={() => a.run()}>{confirmLabel}</Button>
       </div>
     </div>
   );

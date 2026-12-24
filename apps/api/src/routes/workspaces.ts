@@ -241,7 +241,7 @@ workspaceRoutes.get("/workspaces/:ws/members", requireUser, requireMember(), (c)
   const rows = c
     .get("db")
     .prepare(
-      `SELECT u.id AS user_id, u.display_name, u.stellar_address, m.role, m.status, m.onchain_status, m.created_at,
+      `SELECT u.id AS user_id, COALESCE(m.joined_name, u.display_name) AS display_name, u.stellar_address, m.role, m.status, m.onchain_status, m.created_at,
          (SELECT a.address FROM member_approvals a WHERE a.workspace_id = m.workspace_id AND a.user_id = m.user_id) AS approved_address
        FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY m.created_at`,
     )
@@ -371,13 +371,19 @@ workspaceRoutes.post("/invites/:code/accept", requireUser, (c) => {
     | { role: string; status: string }
     | undefined;
   if (existing?.status === "active") return c.json({ workspaceId: inv.workspace_id, role: existing.role });
-  if (existing) throw new HTTPException(409, { message: "this account was offboarded from the workspace" });
   tx(db, () => {
     // Two people opening the link at once: only the first gets in.
     const mine = db.prepare("UPDATE invites SET accepted_by = ? WHERE code = ? AND (accepted_by IS NULL OR accepted_by = ?)").run(user.id, c.req.param("code"), user.id);
     if (!mine.changes) throw new HTTPException(409, { message: "invite already used" });
-    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, joined_name, created_at) VALUES (?, ?, ?, ?, ?)").run(inv.workspace_id, user.id, inv.role, user.display_name, now());
-    appendAudit(db, inv.workspace_id, `${user.display_name} <${user.stellar_address}>`, "invite.accepted", inviteRef(c.req.param("code")), { role: inv.role });
+    if (existing) {
+      // Someone who left is back on a new invite. They start over: the owner approves their wallet again
+      // before it can be paid, and their old pay stays off until someone sets it.
+      db.prepare("UPDATE memberships SET role = ?, status = 'active', onchain_status = 'pending', joined_name = ? WHERE workspace_id = ? AND user_id = ?").run(inv.role, user.display_name, inv.workspace_id, user.id);
+      db.prepare("DELETE FROM member_approvals WHERE workspace_id = ? AND user_id = ?").run(inv.workspace_id, user.id);
+    } else {
+      db.prepare("INSERT INTO memberships (workspace_id, user_id, role, joined_name, created_at) VALUES (?, ?, ?, ?, ?)").run(inv.workspace_id, user.id, inv.role, user.display_name, now());
+    }
+    appendAudit(db, inv.workspace_id, `${user.display_name} <${user.stellar_address}>`, "invite.accepted", inviteRef(c.req.param("code")), { role: inv.role, ...(existing ? { rejoined: true } : {}) });
     if (inv.role === "auditor") notify(db, inv.workspace_id, [inv.created_by], "member", `${user.display_name} joined as auditor`, "/people");
     else {
       // Their wallet waits for the owner's approval before it can go on the token allowlist.
@@ -394,7 +400,8 @@ workspaceRoutes.post("/invites/:code/accept", requireUser, (c) => {
  * Offboarding has two steps, because the token's compliance hooks check the allowlist on withdrawals too:
  * an account removed from the allowlist can no longer cash out.
  *   1. offboard: off payroll, no new claims or app actions; still allowlisted so they can unwrap what they hold.
- *   2. close: removed from the allowlist on chain. Anything not cashed out stays locked until re-allowed.
+ *   2. close: removed from the allowlist on chain. Anything not cashed out stays locked until re-allowed,
+ *      which the owner does with reopen: back to step 1, so the person can cash out what is left.
  */
 workspaceRoutes.post("/workspaces/:ws/members/:userId/offboard", requireUser, requireMember("owner"), async (c) => {
   const db = c.get("db");
@@ -429,6 +436,27 @@ workspaceRoutes.post("/workspaces/:ws/members/:userId/close", requireUser, requi
   tx(db, () => {
     db.prepare("UPDATE memberships SET status = 'offboarded', onchain_status = 'removed' WHERE workspace_id = ? AND user_id = ?").run(ws.id, c.req.param("userId"));
     appendAudit(db, ws.id, actorOf(c), "member.closed", target.stellar_address, { role: target.role, tx: txHash });
+  });
+  return c.json({ tx: txHash });
+});
+
+workspaceRoutes.post("/workspaces/:ws/members/:userId/reopen", requireUser, requireMember("owner"), async (c) => {
+  const db = c.get("db");
+  const ws = getWorkspace(db, c.req.param("ws"));
+  const userId = c.req.param("userId");
+  const target = db
+    .prepare("SELECT m.role, u.stellar_address FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ? AND m.status = 'offboarded'")
+    .get(ws.id, userId) as { role: string; stellar_address: string } | undefined;
+  if (!target) throw new HTTPException(404, { message: "only a closed account can be reopened" });
+  // Only a wallet that was set up here can hold anything, and it was approved by the owner back then.
+  await verifyRegistered(ws, target.stellar_address);
+  const ctx = await chainContext();
+  const agent = agentSigner(ws);
+  const txHash = await withLock(agent.publicKey, () => allowMember(ctx.d, contractsOf(ws), agent, target.stellar_address));
+  tx(db, () => {
+    db.prepare("UPDATE memberships SET status = 'offboarding', onchain_status = 'registered' WHERE workspace_id = ? AND user_id = ? AND status = 'offboarded'").run(ws.id, userId);
+    appendAudit(db, ws.id, actorOf(c), "member.reopened", target.stellar_address, { role: target.role, tx: txHash });
+    notify(db, ws.id, [userId], "member", `${ws.name} reopened your account so you can cash out what is left. Do it from My wallet.`, "/wallet");
   });
   return c.json({ tx: txHash });
 });

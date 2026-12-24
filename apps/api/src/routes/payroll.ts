@@ -21,7 +21,7 @@ import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { withLock } from "../chain.ts";
 import { decAmount, encAmount } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
-import { background, body, errMsg, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
+import { approvedName, background, body, errMsg, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
 import { checkOwnerPayment, landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
 import { getWorkspace, operatorWallet, ownerAddress } from "../workspace-service.ts";
 import { recordIfLanded } from "./expenses.ts";
@@ -37,7 +37,15 @@ const runBelongsToWorkspace: MiddlewareHandler<AppEnv> = async (c, next) => {
 payrollRoutes.use("/workspaces/:ws/payroll/runs/:run", runBelongsToWorkspace);
 payrollRoutes.use("/workspaces/:ws/payroll/runs/:run/*", runBelongsToWorkspace);
 
-const amount = z.string().regex(/^\d+(\.\d{1,7})?$/, "amount like 1234.56");
+/** Far above any real monthly pay: an amount past this is a slip of the keyboard. */
+const MAX_PAY = 10_000_000;
+const amount = z
+  .string()
+  .regex(/^\d+(\.\d{1,7})?$/, "amount like 1234.56")
+  .refine((v) => Number(v) <= MAX_PAY, "pay can be at most 10,000,000 a month");
+const title = z.string().trim().min(1).max(60);
+/** Payroll pays once a month, so that is the only frequency there is. Older records may still say otherwise. */
+const payFrequency = z.literal("monthly", { error: "pay is monthly: enter the amount for one month" });
 
 // ----- employees -------------------------------------------------------------
 
@@ -46,10 +54,10 @@ payrollRoutes.get("/workspaces/:ws/employees", requireUser, requireMember(), (c)
   const m = c.get("member");
   const rows = db
     .prepare(
-      `SELECT e.id, e.user_id, e.title, e.salary_enc, e.pay_frequency, e.active, u.display_name, u.stellar_address, mb.onchain_status
+      `SELECT e.id, e.user_id, e.title, e.salary_enc, e.pay_frequency, e.active, COALESCE(mb.joined_name, u.display_name) AS display_name, u.stellar_address, mb.onchain_status
        FROM employees e JOIN users u ON u.id = e.user_id
        JOIN memberships mb ON mb.workspace_id = e.workspace_id AND mb.user_id = e.user_id
-       WHERE e.workspace_id = ? ${m.role === "employee" ? "AND e.user_id = ?" : ""} ORDER BY u.display_name`,
+       WHERE e.workspace_id = ? ${m.role === "employee" ? "AND e.user_id = ?" : ""} ORDER BY display_name`,
     )
     .all(...[c.req.param("ws"), ...(m.role === "employee" ? [m.user_id] : [])]) as ({ salary_enc: string } & Record<string, unknown>)[];
   return c.json(rows.map(({ salary_enc, ...r }) => ({ ...r, salary: decAmount(salary_enc).toString() })));
@@ -64,11 +72,11 @@ function payIsTheirsToSet(c: Context<AppEnv>, role: string): void {
 function tellOwner(c: Context<AppEnv>, text: string, link: string): void {
   if (c.get("member").role === "manager") notify(c.get("db"), c.req.param("ws")!, membersWithRole(c.get("db"), c.req.param("ws")!, "owner"), "payroll", `${c.get("user").display_name} ${text}`, link);
 }
-const nameOf = (db: DB, userId: string) => (db.prepare("SELECT display_name FROM users WHERE id = ?").get(userId) as { display_name: string }).display_name;
+const nameOf = (db: DB, wsId: string, userId: string) => (db.prepare(`SELECT ${approvedName("?")} AS name FROM users u WHERE u.id = ?`).get(wsId, userId) as { name: string }).name;
 
 payrollRoutes.post("/workspaces/:ws/employees", requireUser, requireMember("owner", "manager"), async (c) => {
   const db = c.get("db");
-  const b = await body(c, z.object({ userId: z.string(), title: z.string().min(1).max(60), salary: amount, payFrequency: z.enum(["weekly", "biweekly", "monthly"]) }));
+  const b = await body(c, z.object({ userId: z.string(), title, salary: amount, payFrequency }));
   const member = db.prepare("SELECT role FROM memberships WHERE workspace_id = ? AND user_id = ? AND status = 'active'").get(c.req.param("ws"), b.userId) as
     | { role: string }
     | undefined;
@@ -92,13 +100,13 @@ payrollRoutes.post("/workspaces/:ws/employees", requireUser, requireMember("owne
   }
   // Audit records that compensation changed, never the amount.
   appendAudit(db, c.req.param("ws"), actorOf(c), "employee.created", id, { userId: b.userId, title: b.title, payFrequency: b.payFrequency });
-  tellOwner(c, `set pay for ${nameOf(db, b.userId)}`, "/people");
+  tellOwner(c, `set pay for ${nameOf(db, c.req.param("ws"), b.userId)}`, "/people");
   return c.json({ id });
 });
 
 payrollRoutes.patch("/workspaces/:ws/employees/:id", requireUser, requireMember("owner", "manager"), async (c) => {
   const db = c.get("db");
-  const b = await body(c, z.object({ title: z.string().min(1).max(60).optional(), salary: amount.optional(), active: z.boolean().optional() }));
+  const b = await body(c, z.object({ title: title.optional(), salary: amount.optional(), active: z.boolean().optional() }));
   const row = db
     .prepare(
       `SELECT e.id, e.active, e.user_id, mb.role, mb.status AS member_status FROM employees e
@@ -116,7 +124,7 @@ payrollRoutes.patch("/workspaces/:ws/employees/:id", requireUser, requireMember(
   appendAudit(db, c.req.param("ws"), actorOf(c), "employee.updated", c.req.param("id"), {
     fields: Object.keys(b).filter((k) => (b as Record<string, unknown>)[k] !== undefined),
   });
-  if (b.salary || b.active !== undefined) tellOwner(c, `changed pay for ${nameOf(db, row.user_id)}`, "/people");
+  if (b.salary || b.active !== undefined) tellOwner(c, `changed pay for ${nameOf(db, c.req.param("ws"), row.user_id)}`, "/people");
   return c.json({ ok: true });
 });
 
@@ -134,8 +142,31 @@ interface ItemRow {
   display_name?: string;
 }
 
-function createRun(db: DB, wsId: string, periodLabel: string, actorUserId: string, actor: string): string {
-  const emps = db
+/** The month a run pays, and whether it is that month's pay or something on top of it. */
+interface Period {
+  month: string; // YYYY-MM
+  kind: "regular" | "bonus";
+}
+const monthName = (month: string) => new Date(`${month}-01T00:00:00Z`).toLocaleString("en", { month: "long", year: "numeric", timeZone: "UTC" });
+/** Everyone with a payslip in this month's regular pay already, paid or not. */
+const hasPayslip = (db: DB, wsId: string, month: string) =>
+  new Set(
+    (
+      db
+        .prepare(
+          `SELECT i.employee_id FROM payroll_items i JOIN payroll_runs r ON r.id = i.run_id
+           WHERE r.workspace_id = ? AND COALESCE(r.period, substr(r.created_at, 1, 7)) = ? AND COALESCE(r.kind, 'regular') = 'regular'`,
+        )
+        .all(wsId, month) as { employee_id: string }[]
+    ).map((r) => r.employee_id),
+  );
+
+/**
+ * A regular run holds each person once a month: only those without a payslip for it yet, so someone who joined late
+ * can still be paid and nobody is paid twice by accident. Paying everyone again takes a bonus run.
+ */
+function createRun(db: DB, wsId: string, periodLabel: string, { month, kind }: Period, actorUserId: string, actor: string): string {
+  const everyone = db
     .prepare(
       `SELECT e.id, e.salary_enc, u.stellar_address FROM employees e
        JOIN users u ON u.id = e.user_id
@@ -143,19 +174,24 @@ function createRun(db: DB, wsId: string, periodLabel: string, actorUserId: strin
        WHERE e.workspace_id = ? AND e.active = 1 AND m.status = 'active' AND m.onchain_status = 'registered'`,
     )
     .all(wsId) as { id: string; salary_enc: string; stellar_address: string }[];
-  if (!emps.length) throw new HTTPException(400, { message: "no active employees registered on the workspace token yet" });
+  if (!everyone.length) throw new HTTPException(400, { message: "no active employees registered on the workspace token yet" });
   const id = newId("run");
   tx(db, () => {
-    db.prepare("INSERT INTO payroll_runs (id, workspace_id, period_label, status, created_by, created_at) VALUES (?, ?, ?, 'draft', ?, ?)").run(
+    const done = kind === "regular" ? hasPayslip(db, wsId, month) : new Set<string>();
+    const emps = everyone.filter((e) => !done.has(e.id));
+    if (!emps.length) throw new HTTPException(409, { message: `Everyone already has a payslip for ${monthName(month)}. Pay or close that run, or prepare a bonus run to pay people again.` });
+    db.prepare("INSERT INTO payroll_runs (id, workspace_id, period_label, period, kind, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?)").run(
       id,
       wsId,
       periodLabel,
+      month,
+      kind,
       actorUserId,
       now(),
     );
     const stmt = db.prepare("INSERT INTO payroll_items (id, run_id, employee_id, recipient_address, amount_enc, status) VALUES (?, ?, ?, ?, ?, 'pending')");
     for (const e of emps) stmt.run(newId("pi"), id, e.id, e.stellar_address, e.salary_enc);
-    appendAudit(db, wsId, actor, "payroll.run_created", id, { periodLabel, items: emps.length });
+    appendAudit(db, wsId, actor, "payroll.run_created", id, { periodLabel, period: month, kind, items: emps.length });
   });
   return id;
 }
@@ -177,8 +213,8 @@ function runView(db: DB, runId: string) {
   if (!run) throw new HTTPException(404, { message: "run not found" });
   const items = db
     .prepare(
-      `SELECT pi.*, u.display_name FROM payroll_items pi JOIN employees e ON e.id = pi.employee_id JOIN users u ON u.id = e.user_id
-       WHERE pi.run_id = ? ORDER BY u.display_name`,
+      `SELECT pi.*, ${approvedName("e.workspace_id")} AS display_name FROM payroll_items pi JOIN employees e ON e.id = pi.employee_id JOIN users u ON u.id = e.user_id
+       WHERE pi.run_id = ? ORDER BY display_name`,
     )
     .all(runId) as unknown as ItemRow[];
   const view = items.map(({ amount_enc, ...i }) => ({ ...i, amount: decAmount(amount_enc).toString() }));
@@ -191,9 +227,21 @@ payrollRoutes.get("/workspaces/:ws/payroll/runs", requireUser, requireMember("ow
   return c.json(runs.map((r) => runView(db, r.id)));
 });
 
+/** The month `n` months from now, as YYYY-MM. */
+const monthAhead = (n: number) => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + n, 1)).toISOString().slice(0, 7);
+
 payrollRoutes.post("/workspaces/:ws/payroll/runs", requireUser, requireMember("owner", "manager"), async (c) => {
-  const { periodLabel } = await body(c, z.object({ periodLabel: z.string().min(1).max(40) }));
-  const id = createRun(c.get("db"), c.req.param("ws"), periodLabel, c.get("user").id, actorOf(c));
+  const b = await body(
+    c,
+    z.object({
+      periodLabel: z.string().trim().min(1).max(40),
+      period: z.string().regex(/^20\d\d-(0[1-9]|1[0-2])$/, "a month like 2027-01").optional(),
+      kind: z.enum(["regular", "bonus"]).default("regular"),
+    }),
+  );
+  const month = b.period ?? now().slice(0, 7);
+  if (month > monthAhead(12)) throw new HTTPException(400, { message: "Choose a month within the next year." });
+  const id = createRun(c.get("db"), c.req.param("ws"), b.periodLabel, { month, kind: b.kind }, c.get("user").id, actorOf(c));
   return c.json(runView(c.get("db"), id));
 });
 
@@ -278,7 +326,7 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/items/:item/result", requi
   if (item.status !== "paying" && !held) throw new HTTPException(409, { message: `item is ${item.status}` });
   if (b.tx) {
     try {
-      await checkOwnerPayment(db, ws.id, b.tx, item.id);
+      await checkOwnerPayment(db, ws.id, b.tx, "payroll_items", item.id);
     } catch (e) {
       if (held) db.prepare("UPDATE payroll_items SET status = 'failed' WHERE id = ? AND status = 'paying'").run(item.id);
       throw e;
@@ -306,7 +354,7 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/execute-operator", require
 /** Pay every unpaid item from the payroll operator's on-chain allowance. Stops at the first allowance shortfall. */
 export async function executeRunWithOperator(db: DB, wsId: string, runId: string, actor: string): Promise<void> {
   const ws = getWorkspace(db, wsId);
-  const operator = await operatorWallet(ws, "payroll");
+  const operator = await operatorWallet(ws, "payroll", db);
   const owner = ownerAddress(db, ws);
   db.prepare("UPDATE payroll_runs SET method = 'operator' WHERE id = ?").run(runId);
   const items = db.prepare("SELECT * FROM payroll_items WHERE run_id = ? AND status IN ('pending','failed')").all(runId) as unknown as ItemRow[];
@@ -370,13 +418,14 @@ function notifyPaid(db: DB, wsId: string, item: ItemRow) {
   notify(db, wsId, [emp.user_id], "payroll", "Your pay arrived (confidential). Open your wallet to see it.", "/wallet");
 }
 
+/** A run still being prepared is not pay yet: its payslips appear once paying starts. */
 payrollRoutes.get("/workspaces/:ws/payroll/mine", requireUser, requireMember(), (c) => {
   const rows = c
     .get("db")
     .prepare(
       `SELECT pi.id, pi.amount_enc, pi.status, pi.tx_hash, r.period_label, r.created_at FROM payroll_items pi
        JOIN payroll_runs r ON r.id = pi.run_id JOIN employees e ON e.id = pi.employee_id
-       WHERE r.workspace_id = ? AND e.user_id = ? ORDER BY r.created_at DESC`,
+       WHERE r.workspace_id = ? AND e.user_id = ? AND r.status != 'draft' ORDER BY r.created_at DESC`,
     )
     .all(c.req.param("ws"), c.get("user").id) as ({ amount_enc: string } & Record<string, unknown>)[];
   return c.json(rows.map(({ amount_enc, ...r }) => ({ ...r, amount: decAmount(amount_enc).toString() })));
@@ -388,6 +437,7 @@ payrollRoutes.put("/workspaces/:ws/payroll/schedule", requireUser, requireMember
   const b = await body(c, z.object({ nextPayrollAt: z.string().datetime().nullable(), auto: z.boolean() }));
   // A past payday would be due at once. An old form saved again after payday would pay everyone twice.
   if (b.nextPayrollAt && Date.parse(b.nextPayrollAt) <= Date.now()) throw new HTTPException(400, { message: "Choose a payday in the future." });
+  if (b.nextPayrollAt && Date.parse(b.nextPayrollAt) > Date.now() + 366 * 86_400_000) throw new HTTPException(400, { message: "Choose a payday within the next year." });
   const day = b.nextPayrollAt ? new Date(b.nextPayrollAt).getUTCDate() : null;
   c.get("db").prepare("UPDATE workspaces SET next_payroll_at = ?, payday_day = ?, payroll_auto = ? WHERE id = ?").run(b.nextPayrollAt, day, b.auto ? 1 : 0, c.req.param("ws"));
   appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "payroll.schedule_set", c.req.param("ws"), b);
@@ -416,7 +466,8 @@ export async function payrollTick(db: DB): Promise<void> {
       const mine = db.prepare("UPDATE workspaces SET next_payroll_at = ? WHERE id = ? AND next_payroll_at = ?").run(next, w.id, w.next_payroll_at);
       if (!mine.changes) continue;
       try {
-        const runId = createRun(db, w.id, `Scheduled ${w.next_payroll_at.slice(0, 10)}`, w.owner_user_id, "payroll-scheduler");
+        const month = w.next_payroll_at.slice(0, 7);
+        const runId = createRun(db, w.id, monthName(month), { month, kind: "regular" }, w.owner_user_id, "payroll-scheduler");
         if (w.payroll_auto) await executeRunWithOperator(db, w.id, runId, "payroll-scheduler");
         else notify(db, w.id, membersWithRole(db, w.id, "owner", "manager"), "payroll", "A scheduled payroll run is ready to pay", "/payroll");
       } catch (e) {

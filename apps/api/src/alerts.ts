@@ -18,6 +18,7 @@
 import { randomBytes } from "node:crypto";
 import { waitUntil } from "@vercel/functions";
 import { leaseStore, now, type DB } from "./db.ts";
+import { approvedName } from "./util.ts";
 
 export const DEFAULT_APP_URL = "https://ledgerline-stellar.vercel.app";
 const MAX_ATTEMPTS = 5;
@@ -126,6 +127,9 @@ const RULE_WORDS: Record<string, string> = {
   monthly_max: "over the monthly budget",
   receipt_present: "receipt missing",
   receipt_read: "receipt could not be read",
+  second_person: "an owner's own claim",
+  vendor_matches_receipt: "vendor differs from the receipt",
+  unreceipted_month: "several claims without a receipt this month",
   date_reasonable: "date outside the policy window",
   extraction_confidence: "low extraction confidence",
   budget_moved: "moved to another category or month",
@@ -152,7 +156,7 @@ function userNameByAddress(db: DB, address: string): string {
 
 function expenseInfo(db: DB, id: string): { who: string; category: string; vendor: string } {
   const r = db
-    .prepare("SELECT e.category, e.vendor, u.display_name FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.id = ?")
+    .prepare(`SELECT e.category, e.vendor, ${approvedName("e.workspace_id")} AS display_name FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.id = ?`)
     .get(id) as { category: string; vendor: string | null; display_name: string } | undefined;
   return { who: clip(r?.display_name ?? "A team member", 40), category: clip(r?.category ?? "expense", 30), vendor: clip(r?.vendor ?? "", 40) };
 }
@@ -295,6 +299,8 @@ export function messageFor(
       return { subject: "Member offboarded", body: `${who} offboarded ${userNameByAddress(db, ev.subject)} (${clip(d.role, 12)}).`, path: "/people" };
     case "member.closed":
       return { subject: "Member account closed", body: `${who} closed ${userNameByAddress(db, ev.subject)}'s account and removed it from the token allowlist.`, path: "/people" };
+    case "member.reopened":
+      return { subject: "Member account reopened", body: `${who} reopened ${userNameByAddress(db, ev.subject)}'s closed account so they can cash out.`, path: "/people" };
     case "report.exported":
       return { subject: "Ledger exported", body: `${who} exported the ledger report.`, path: "/reports" };
   }

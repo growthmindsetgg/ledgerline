@@ -24,7 +24,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { billedToMatches, describeEdits, evaluateExpense, formatAmount, isCalendarDate, isOwnVendor, parseAmount, vendorKey, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
+import { billedToMatches, describeEdits, evaluateExpense, formatAmount, isCalendarDate, isOwnVendor, parseAmount, vendorKey, vendorChange, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
 import { aiMeter } from "../ai-usage.ts";
 import { appendAudit } from "../audit.ts";
 import { payeeFor, pinPayee } from "../approvals.ts";
@@ -36,7 +36,7 @@ import { CATEGORIES, extractReceipt, type Extraction } from "../extract.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
 import { checkOwnerPayment, landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
 import { sealedAccount, sealedChain, sealedClaim, type SealedClaimRow } from "../sealed-service.ts";
-import { background, body, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
+import { approvedName, background, body, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
 import { getWorkspace, operatorWallet, ownerAddress, publicKeyOf, type WorkspaceRow } from "../workspace-service.ts";
 import { requireChainApproval, requireNoChainApproval } from "./sealed.ts";
 
@@ -168,7 +168,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
     c,
     z.object({
       uploadId: z.string().optional(),
-      vendor: z.string().min(1).max(80),
+      vendor: z.string().trim().min(1, "enter the vendor").max(80),
       amount: amountStr,
       date: z.string().refine(isCalendarDate, "that date doesn't exist"),
       category: z.enum(CATEGORIES),
@@ -196,6 +196,12 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
   const confidence = edited ? Math.min(ex?.confidence ?? 0, MANUAL_CONFIDENCE) : ex!.confidence;
   const read = ex && ex.source !== "none" ? ex : null;
   const readFacts: ReadFacts | null = read?.amount && read.date ? { vendor: read.vendor, date: read.date, amount: parseAmount(read.amount) } : null;
+  // From the bytes at upload (a photo, scan or PDF); a typed .txt counts as pasted text. Older uploads: by name.
+  const hasReceipt = !!upload && (ex?.receiptFile ?? upload.file_name !== "pasted-text.txt");
+  // Text typed beside a file says nothing about what is on the file.
+  const receiptUnread = !read?.amount || read.textFrom === "typed";
+  // The claim carries the receipt's own number in another currency: nobody has said what it is in USD yet.
+  const foreign = risk?.currency && ex?.amount && parseAmount(ex.amount) === amount ? risk.currency : null;
   const id = newId("exp");
 
   // Lookups, decision and insert in one write transaction, so two near-identical claims submitted at once
@@ -209,14 +215,14 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
     const spent = monthTotal(db, wsId, user.id, b.category, b.date, SPENT);
     const pending = monthTotal(db, wsId, user.id, b.category, b.date, ["flagged"]);
 
+    const unreceipted = monthTotal(db, wsId, user.id, b.category, b.date, [...SPENT, "flagged"], undefined, true);
+
     const result = evaluateExpense(
       {
         amount,
         category: b.category,
-        // From the bytes at upload (a photo, scan or PDF); a typed .txt counts as pasted text. Older uploads: by name.
-        hasReceipt: !!upload && (ex?.receiptFile ?? upload.file_name !== "pasted-text.txt"),
-        // Text typed beside a file says nothing about what is on the file.
-        receiptUnread: !read?.amount || read.textFrom === "typed",
+        hasReceipt,
+        receiptUnread,
         confidence,
         duplicate,
         date: b.date,
@@ -226,9 +232,11 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         receiptInstructions: !!risk?.instructions?.length,
         refund: !!risk?.refund,
         vendor: b.vendor,
+        vendorChangedFrom: vendorChange(read?.vendor, b.vendor),
+        ownersClaim: c.get("member").role === "owner",
         ownVendor: isOwnVendor(b.vendor, joinedName) || isOwnVendor(read?.vendor ?? "", joinedName),
         // Missing on uploads stored before these checks: the check is left out rather than guessed.
-        currency: risk && "currency" in risk ? (risk.currency ? { code: risk.currency, amountIsForeign: !!ex?.amount && parseAmount(ex.amount) === amount } : null) : undefined,
+        currency: risk && "currency" in risk ? (risk.currency ? { code: risk.currency, amountIsForeign: !!foreign } : null) : undefined,
         billedTo:
           risk && "billedTo" in risk
             ? risk.billedTo
@@ -241,14 +249,14 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         readingDoubt: ex && !risk ? "this receipt was never screened" : (risk?.doubt ?? null),
         edits: read ? describeEdits(read, { vendor: b.vendor, amount: b.amount, date: b.date, category: b.category }) : undefined,
       },
-      { policy: loadPolicy(db, wsId, b.category), spentThisMonth: spent, pendingThisMonth: pending, today: now().slice(0, 10) },
+      { policy: loadPolicy(db, wsId, b.category), spentThisMonth: spent, pendingThisMonth: pending, unreceiptedThisMonth: unreceipted, today: now().slice(0, 10) },
       (v) => formatAmount(v),
     );
     const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
     db.prepare(
       `INSERT INTO expenses (id, workspace_id, employee_user_id, file_name, file_sha256, vendor, expense_date, amount_enc, category, description,
-        ai_source, edited, policy_decision, ai_confidence, policy_json, status, decision_reason, created_at, read_vendor, read_date, read_amount_enc)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ai_source, edited, policy_decision, ai_confidence, policy_json, status, decision_reason, created_at, read_vendor, read_date, read_amount_enc, has_receipt, foreign_currency)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       wsId,
@@ -273,6 +281,8 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
       readFacts?.vendor ?? null,
       readFacts?.date ?? null,
       readFacts ? encAmount(readFacts.amount) : null,
+      hasReceipt && !receiptUnread ? 1 : 0,
+      foreign,
     );
     // Fix the payout address now; payment never reads the live users row.
     pinPayee(db, id, user.stellar_address);
@@ -286,7 +296,10 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
     // A sealed claim reaches the reviewers once its claimant has signed it on chain.
     const sealed = status === "flagged" && sealedAccount(db, wsId)?.status === "ready";
     if (sealed) db.prepare("INSERT INTO sealed_claims (expense_id, claim_id, status) VALUES (?, ?, 'offered')").run(id, randomBytes(32).toString("hex"));
-    if (status === "flagged" && !sealed) notify(db, wsId, membersWithRole(db, wsId, "owner", "manager").filter((u) => u !== user.id), "expense", `${user.display_name} submitted an expense for review`, "/expenses");
+    const reviewers = membersWithRole(db, wsId, "owner", "manager").filter((u) => u !== user.id);
+    if (status === "flagged" && !sealed) notify(db, wsId, reviewers, "expense", `${joinedName} submitted an expense for review`, "/expenses");
+    if (status === "approved") notify(db, wsId, membersWithRole(db, wsId, "owner").filter((u) => u !== user.id), "expense", `${joinedName}'s ${b.category} claim was within budget and was approved automatically`, "/expenses");
+    if (status === "flagged" && !reviewers.length) result.summary += ". Nobody else here can approve it yet: invite a manager on the People page";
     return { result, status, sealed };
   });
   if (status === "approved") background(payExpense(db, wsId, id, "expense-agent (policy auto-approval)"));
@@ -301,7 +314,7 @@ expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) 
   const rows = c
     .get("db")
     .prepare(
-      `SELECT e.*, u.display_name AS employee_name, d.display_name AS decided_by_name, p.address AS payee_address, s.status AS sealed_status FROM expenses e
+      `SELECT e.*, ${approvedName("e.workspace_id")} AS employee_name, ${approvedName("e.workspace_id", "d")} AS decided_by_name, p.address AS payee_address, s.status AS sealed_status FROM expenses e
        JOIN users u ON u.id = e.employee_user_id LEFT JOIN users d ON d.id = e.decided_by LEFT JOIN expense_payees p ON p.expense_id = e.id
        LEFT JOIN sealed_claims s ON s.expense_id = e.id
        WHERE e.workspace_id = ? ${own ? "AND e.employee_user_id = ?" : ""} ORDER BY e.created_at DESC LIMIT 200`,
@@ -324,23 +337,31 @@ function movedBudget(db: DB, wsId: string, userId: string, read: Extraction, sen
 /** Statuses that count against the monthly limit: approved and owed, being paid, or paid. */
 const SPENT = ["approved", "paying", "paid", "failed"];
 
+/** Claims with no receipt anyone could read. Rows from before has_receipt existed say so by their file. */
+const UNRECEIPTED = "COALESCE(has_receipt, file_name IS NOT NULL AND file_name != 'pasted-text.txt') = 0";
+
 /** An employee's claims in one category and calendar month (of `date`) with one of `statuses`, summed. */
-function monthTotal(db: DB, wsId: string, userId: string, category: string, date: string, statuses: string[], exceptId?: string): bigint {
+function monthTotal(db: DB, wsId: string, userId: string, category: string, date: string, statuses: string[], exceptId?: string, unreceiptedOnly = false): bigint {
   const rows = db
     .prepare(
       `SELECT amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND category = ? AND substr(expense_date, 1, 7) = ?
-       AND status IN (${statuses.map(() => "?").join(",")}) AND id != ?`,
+       AND status IN (${statuses.map(() => "?").join(",")}) AND id != ?${unreceiptedOnly ? ` AND ${UNRECEIPTED}` : ""}`,
     )
     .all(wsId, userId, category, date.slice(0, 7), ...statuses, exceptId ?? "") as { amount_enc: string }[];
   return rows.reduce((s, r) => s + decAmount(r.amount_enc), 0n);
 }
 
-interface ExpenseRow { id: string; status: string; employee_user_id: string; policy_decision: string; amount_enc: string; category: string; expense_date: string; paid_via: string | null }
+interface ExpenseRow { id: string; status: string; employee_user_id: string; policy_decision: string; amount_enc: string; category: string; expense_date: string; paid_via: string | null; foreign_currency: string | null }
 
 export function loadExpense(db: DB, wsId: string, id: string): ExpenseRow {
   const e = db.prepare("SELECT * FROM expenses WHERE id = ? AND workspace_id = ?").get(id, wsId) as ExpenseRow | undefined;
   if (!e) throw new HTTPException(404, { message: "expense not found" });
   return e;
+}
+
+/** A sealed claim's amount is signed on chain, so nobody can correct it here. Throws 409 for one still in another currency. */
+export function refuseForeignSealed(e: ExpenseRow): void {
+  if (e.foreign_currency) throw new HTTPException(409, { message: `this claim is in ${e.foreign_currency} and its amount is already signed; reject it and ask for a new claim in USD` });
 }
 
 /** Would approving this claim now break its per-claim or monthly limit? Throws 409 if so. */
@@ -361,17 +382,24 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireM
   if (e.employee_user_id === c.get("user").id) throw new HTTPException(403, { message: "you cannot approve your own expense" });
   if (e.policy_decision === "reject") throw new HTTPException(409, { message: "this claim broke a hard policy limit; change the policy first if it should be allowed" });
   if (e.status !== "flagged") throw new HTTPException(409, { message: `expense is ${e.status}` });
-  const { note } = await body(c, z.object({ note: z.string().max(200).optional() }));
+  const { note, amount } = await body(c, z.object({ note: z.string().max(200).optional(), amount: amountStr.optional() }));
   const wsId = c.req.param("ws");
+  if (sealedClaim(db, e.id)) refuseForeignSealed(e);
+  // Paying the receipt's number as dollars would over- or underpay, so the approver says what it is in USD.
+  if (e.foreign_currency && !amount) throw new HTTPException(400, { message: `this receipt is in ${e.foreign_currency}; enter the amount in USD to approve it` });
+  if (e.foreign_currency && parseAmount(amount!) <= 0n) throw new HTTPException(400, { message: "enter an amount above zero" });
+  if (!e.foreign_currency && amount) throw new HTTPException(400, { message: "only a claim in another currency can have its amount changed" });
   await requireChainApproval(db, wsId, e.id);
   // Re-check the limits on the number that will be paid, against what is approved now, in the same write
   // transaction as the approval: claims that each passed at submit cannot together overshoot the month.
   tx(db, () => {
     const cur = loadExpense(db, wsId, e.id);
     if (cur.status !== "flagged") throw new HTTPException(409, { message: `expense is ${cur.status}` });
+    if (amount) cur.amount_enc = encAmount(parseAmount(amount));
     checkLimits(db, wsId, cur);
+    if (amount) db.prepare("UPDATE expenses SET amount_enc = ?, foreign_currency = NULL WHERE id = ?").run(cur.amount_enc, e.id);
     db.prepare("UPDATE expenses SET status = 'approved', decided_by = ?, decision_reason = ? WHERE id = ?").run(c.get("user").id, note ?? "approved by supervisor", e.id);
-    appendAudit(db, wsId, actorOf(c), "expense.approved", e.id, { note: note ?? null });
+    appendAudit(db, wsId, actorOf(c), "expense.approved", e.id, { note: note ?? null, ...(amount ? { convertedFrom: e.foreign_currency } : {}) });
   });
   background(payExpense(db, c.req.param("ws"), e.id, actorOf(c)));
   return c.json({ ok: true });
@@ -447,7 +475,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/paid", requireUser, requireMemb
   if (!["approved", "failed"].includes(e.status) && !(e.status === "paying" && e.paid_via === "owner")) throw new HTTPException(409, { message: `expense is ${e.status}` });
   if (sealedClaim(db, e.id)) throw new HTTPException(409, { message: SEALED_NOT_DIRECT });
   const { tx: hash } = await body(c, z.object({ tx: z.string() }));
-  await checkOwnerPayment(db, ws.id, hash, e.id);
+  await checkOwnerPayment(db, ws.id, hash, "expenses", e.id);
   db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = 'owner', payment_error = NULL WHERE id = ?").run(hash, e.id);
   appendAudit(db, ws.id, actorOf(c), "expense.paid", e.id, { tx: hash, via: "owner" });
   notify(db, ws.id, [e.employee_user_id], "expense", "Your expense was reimbursed (confidential)", "/wallet");
@@ -477,7 +505,7 @@ async function paySealed(db: DB, ws: WorkspaceRow, s: SealedClaimRow, to: string
 const viaOf = (by: "operator" | "owner") => (by === "owner" ? "owner" : "expense-operator");
 
 async function payFromOperator(db: DB, ws: WorkspaceRow, id: string, to: string, amount: bigint): Promise<{ hash: string; via: string }> {
-  const op = await operatorWallet(ws, "expense");
+  const op = await operatorWallet(ws, "expense", db);
   // Checked once it is this payment's turn: an earlier attempt may have been waiting in the same queue.
   return withLock(op.address, async () => {
     const landed = await landedAttempt(db, ws.id, "expenses", id);

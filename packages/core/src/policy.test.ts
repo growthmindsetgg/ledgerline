@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { evaluateExpense, isCalendarDate, isOwnVendor, vendorKey, type CategoryPolicy, type ExpenseClaim } from "./policy.ts";
+import { evaluateExpense, isCalendarDate, isOwnVendor, vendorChange, vendorKey, type CategoryPolicy, type ExpenseClaim } from "./policy.ts";
 import { parseAmount as A } from "./amounts.ts";
 
 const meals: CategoryPolicy = {
@@ -150,6 +150,33 @@ test("vendorKey ignores case, punctuation, accents and company suffixes", () => 
   assert.equal(vendorKey("Café Lyon"), vendorKey("Cafe Lyon"));
   assert.equal(vendorKey("Marlow & Finch Cafe"), vendorKey("Marlow and Finch Cafe"));
   assert.notEqual(vendorKey("Cafe Lyon"), vendorKey("Cafe Lyons"));
+});
+
+test("a claim naming another business than its receipt goes to a person; a tidied name doesn't", () => {
+  assert.equal(vendorChange("Fennimore Noodle Kitchen, LLC", "fennimore noodle kitchen"), null);
+  assert.equal(vendorChange("Larkspur Kitchen", "Larkspur"), null);
+  assert.equal(vendorChange(null, "Anything"), null, "nothing was read, so nothing was changed");
+  assert.equal(vendorChange("Larkspur Kitchen", "Dell"), "Larkspur Kitchen");
+  assert.equal(vendorChange("Dell Technologies", "De"), "Dell Technologies");
+  const r = evaluateExpense({ ...base, vendor: "Dell", vendorChangedFrom: "Larkspur Kitchen" }, ctx);
+  assert.equal(r.decision, "needs_approval");
+  assert.match(r.summary, /receipt is from "Larkspur Kitchen", but the claim names "Dell"/);
+});
+
+test("an owner's own claim always needs a second person", () => {
+  assert.equal(evaluateExpense({ ...base, ownersClaim: true }, ctx).decision, "needs_approval");
+  assert.equal(evaluateExpense({ ...base, ownersClaim: false }, ctx).decision, "auto_approve");
+});
+
+test("small claims without a receipt are automatic only until together they would need one", () => {
+  const limits = { ...ctx, policy: { ...ctx.policy!, receiptRequiredOver: 250_000_000n } }; // 25.00
+  const small = { ...base, amount: 100_000_000n, printedTotal: null, hasReceipt: false };
+  assert.equal(evaluateExpense(small, { ...limits, unreceiptedThisMonth: 0n }).decision, "auto_approve");
+  assert.equal(evaluateExpense(small, { ...limits, unreceiptedThisMonth: 150_000_000n }).decision, "auto_approve", "25.00 exactly");
+  const over = evaluateExpense(small, { ...limits, unreceiptedThisMonth: 150_000_001n });
+  assert.equal(over.decision, "needs_approval");
+  assert.ok(over.checks.some((k) => k.rule === "unreceipted_month" && !k.pass));
+  assert.equal(evaluateExpense({ ...small, hasReceipt: true }, { ...limits, unreceiptedThisMonth: 150_000_001n }).decision, "auto_approve", "a receipt settles it");
 });
 
 test("a bill from the claimant's own firm goes to a person", () => {

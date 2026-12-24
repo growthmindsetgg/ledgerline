@@ -10,8 +10,9 @@
  * itself audited. A claim within budget is approved without a person unless a
  * soft check finds a sign of a problem: a likely duplicate, a missing receipt,
  * a required receipt whose amount nothing could read, an amount above the
- * printed total, another currency. Fields typed or corrected by hand are a note
- * on the record, not a reason to wait. The automatic path is further capped on
+ * printed total, another vendor or currency, many small claims without receipts,
+ * or an owner claiming for themselves. Other fields typed or corrected by hand are
+ * a note on the record, not a reason to wait. The automatic path is further capped on
  * chain by the expense agent's confidential allowance.
  */
 
@@ -67,6 +68,10 @@ export interface ExpenseClaim {
   billedTo?: { printed: string; matches: boolean } | null;
   /** The vendor carries the claimant's own name: they would be paying themselves. */
   ownVendor?: boolean;
+  /** An owner is claiming. Nobody else set the limits they are inside, so another person has to look. */
+  ownersClaim?: boolean;
+  /** The vendor read off the receipt when the claim names a different business; null when they agree. */
+  vendorChangedFrom?: string | null;
   /** Fields the employee changed from what was read off the receipt, e.g. "amount 42.00 → 92.00". Noted, not held. */
   edits?: string[];
   /** The total read off the receipt. Claiming more than it goes to a person; claiming less doesn't. */
@@ -83,6 +88,8 @@ export interface PolicyContext {
   spentThisMonth: bigint;
   /** This employee's claims in this category this month still waiting for a reviewer (flagged). */
   pendingThisMonth?: bigint;
+  /** This employee's other claims in this category this month that had no receipt anyone could read. */
+  unreceiptedThisMonth?: bigint;
   /** Today, ISO date (injected for determinism). */
   today: string;
 }
@@ -165,6 +172,16 @@ export function implausibleVendor(v: string): string | null {
   return odd.length && odd.length * 2 >= considered.length ? `the vendor name "${v}" doesn't look like a real business (${odd.join(", ")})` : null;
 }
 
+/** The vendor on the receipt, when the claim names another business. Case, "Ltd" and a shortened name don't count. */
+export function vendorChange(read: string | null | undefined, sent: string): string | null {
+  if (!read?.trim()) return null;
+  const [a, b] = [vendorKey(read), vendorKey(sent)];
+  // "Larkspur" for "Larkspur Kitchen" is the same place; one or two letters in common say nothing.
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  const same = a || b ? a === b || (short.length >= 4 && long.startsWith(short)) : read.trim().toLowerCase() === sent.trim().toLowerCase();
+  return same ? null : read.trim();
+}
+
 /** What the employee changed from the receipt's reading, field by field (only fields that were read). */
 export function describeEdits(
   read: { vendor: string | null; amount: string | null; date: string | null; category: string },
@@ -208,6 +225,8 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
     const odd = implausibleVendor(claim.vendor);
     add("vendor_plausible", !odd, "soft", odd ?? "vendor name looks like a business");
   }
+  if (claim.ownersClaim) add("second_person", false, "soft", "An owner's own claim needs a manager, or another owner, to approve it");
+  if (claim.vendorChangedFrom) add("vendor_matches_receipt", false, "soft", `The receipt is from "${claim.vendorChangedFrom}", but the claim names "${claim.vendor ?? "another vendor"}"`);
   if (claim.ownVendor) add("own_vendor", false, "soft", "The receipt is from the person claiming it");
   if (claim.billedTo !== undefined) {
     const b = claim.billedTo;
@@ -227,7 +246,7 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
       !cur
         ? "receipt amounts are in USD"
         : cur.amountIsForeign
-          ? `The receipt is in ${cur.code}; approving pays the same number in USD, so convert it first`
+          ? `The receipt is in ${cur.code}, so the approver must enter the amount in USD`
           : `The receipt is in ${cur.code}; check the USD amount the employee entered`,
     );
   }
@@ -303,6 +322,19 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
             : `a receipt photo or PDF is needed above ${fmt(p.receiptRequiredOver)}`
         : "receipt not required at this amount",
     );
+    // Many small claims without a receipt would otherwise add up to a large one nobody checked.
+    const unreceipted = !claim.hasReceipt || !!claim.receiptUnread;
+    if (unreceipted && !needsReceipt && ctx.unreceiptedThisMonth) {
+      const all = ctx.unreceiptedThisMonth + claim.amount;
+      add(
+        "unreceipted_month",
+        all <= p.receiptRequiredOver,
+        "soft",
+        all <= p.receiptRequiredOver
+          ? `${fmt(all)} claimed without a receipt this month, within ${fmt(p.receiptRequiredOver)}`
+          : `This makes ${fmt(all)} claimed without a receipt this month; above ${fmt(p.receiptRequiredOver)} a person must check`,
+      );
+    }
     if (needsReceipt && claim.hasReceipt && claim.receiptUnread !== undefined) {
       add(
         "receipt_read",

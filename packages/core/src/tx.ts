@@ -3,7 +3,7 @@
  * browser (onboarding: trustlines) and Node (deploy script, API faucet).
  * Every helper returns the tx hash so callers can record it for verification.
  */
-import { Contract, Keypair, TransactionBuilder, rpc, type FeeBumpTransaction, type Transaction, type xdr } from "@stellar/stellar-sdk";
+import { Contract, Keypair, Memo, TransactionBuilder, rpc, type FeeBumpTransaction, type Transaction, type xdr } from "@stellar/stellar-sdk";
 import { ChainClient, type InvokeResult, type Signer } from "stellar-confidential-token-sdk";
 import { TESTNET, type NetworkConfig } from "./network.ts";
 
@@ -97,11 +97,14 @@ export async function submitOperations(
   signer: Signer,
   ops: xdr.Operation[],
   net: NetworkConfig = TESTNET,
+  /** A text memo, at most 28 bytes. Exchanges use it to tell whose payment it is. */
+  memo = "",
 ): Promise<SubmitResult> {
   const server = rpcServer(net);
   const source = await server.getAccount(signer.publicKey);
   const builder = new TransactionBuilder(source, { fee: MAX_INCLUSION_FEE, networkPassphrase: net.passphrase }).setTimeout(180);
   for (const op of ops) builder.addOperation(op);
+  if (memo) builder.addMemo(Memo.text(memo));
   let tx = builder.build();
   // Soroban ops need simulation for resources/auth; RPC refuses to simulate classic ops.
   const SOROBAN_OPS = new Set(["invokeHostFunction", "extendFootprintTtl", "restoreFootprint"]);

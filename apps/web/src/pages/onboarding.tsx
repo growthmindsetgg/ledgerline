@@ -8,7 +8,7 @@ import { QuickDemo } from "../components/quick-demo";
 import { DemoAccountForm, WalletPicker, isUnnamed, walletSignIn } from "../components/connect";
 import { GetTestDollars } from "../components/get-test-dollars";
 import { SetupSteps, phaseOf, stepsOf, useSteps, type Phase, type Step, type StepDef } from "../components/setup-steps";
-import { Button, Field, Initials, Input, Notice, PageHeader, Skeleton, buttonCls, sentence, shortAddr, useAction } from "../components/ui";
+import { Button, Field, Initials, Input, Notice, PageHeader, Skeleton, buttonCls, sentence, shortAddr, useAction, useConfirm } from "../components/ui";
 import { ApiError, api, getSessionToken } from "../lib/api";
 import { TwoViews } from "./landing";
 import { createIdentity, identitySigner, listIdentities, removeIdentity, saveAuditorSecret, saveIntent, saveToken, type EntryIntent, type Identity } from "../lib/identity";
@@ -61,6 +61,7 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
     await land(await switchIdentity(pk));
   };
   const pick = useAction(signIn);
+  const [ask, dialog] = useConfirm();
 
   const connect = async (address: string, walletId: string) => {
     await walletSignIn(address, walletId, intent === "company" ? name : "");
@@ -76,6 +77,7 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
       </p>
 
       {demo && <QuickDemo />}
+      {dialog}
 
       {mine.length > 0 && (
         <section className="mt-6" aria-labelledby="continue-h">
@@ -93,11 +95,16 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
                   className="min-h-11 px-2 text-xs text-ink-faint hover:text-alert"
                   aria-label={`Forget ${i.name}`}
                   onClick={() => {
-                    const warn = i.kind === "demo" ? `Forget ${i.name}'s demo key on this device? Any testnet funds it holds become unreachable.` : `Forget ${i.name}'s wallet connection on this device? The wallet keeps its key.`;
-                    if (confirm(warn)) {
-                      removeIdentity(i.publicKey);
-                      setIds(listIdentities());
-                    }
+                    const warn = i.kind === "demo" ? `This deletes the demo key from this device. Any testnet funds it holds become unreachable.` : `This removes the wallet connection from this device. The wallet keeps its key.`;
+                    ask({
+                      title: `Forget ${i.name}?`,
+                      body: warn,
+                      yes: "Forget",
+                      onYes: () => {
+                        removeIdentity(i.publicKey);
+                        setIds(listIdentities());
+                      },
+                    });
                   }}
                 >
                   Forget

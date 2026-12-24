@@ -18,7 +18,7 @@ import {
   parseAmount,
   type Deployments,
 } from "@ledgerline/core";
-import { ApiError } from "./api";
+import { ApiError, eventArchive } from "./api";
 import { createIdentity, identitySigner, listIdentities, loadToken, saveAuditorSecret, saveToken, signMessage, type DemoIdentity } from "./identity";
 import { browserProvers } from "./prover";
 import type { WorkspaceInfo } from "./session";
@@ -177,6 +177,7 @@ function walletOf(id: DemoIdentity, ws: WorkspaceInfo, covered = false): Confide
     deployments: ws.deployments,
     provers: browserProvers,
     fromLedger: ws.fromLedger,
+    archive: eventArchive,
     store: new LocalStorageStore(`ledgerline:state:${ws.contracts.token}:`),
     secret: id.secret,
     sponsor: covered ? companySponsor(ws.id, (path, body) => as(id, path, body)) : undefined,

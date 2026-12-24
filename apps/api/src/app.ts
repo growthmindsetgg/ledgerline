@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { kickAlerts } from "./alerts.ts";
@@ -30,8 +31,14 @@ export function buildApp(db: DB, extra?: (app: Hono<AppEnv>) => void): Hono<AppE
   });
   app.onError((err, c) => {
     if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
-    console.error(err);
-    return c.json({ error: err instanceof Error ? err.message.split("\n")[0] : String(err) }, 500);
+    // The details go to the server log, with a reference the person can quote. They never see internals.
+    const ref = randomBytes(4).toString("hex");
+    console.error(`[error ${ref}]`, err);
+    const text = err instanceof Error ? `${err.name} ${err.message}` : String(err);
+    if (/TxFailed|simulate |friendbot|fetch failed|ECONN|ETIMEDOUT|timeout/i.test(text)) {
+      return c.json({ error: `The Stellar test network refused this or didn't answer. Try again in a minute (reference ${ref}).` }, 502);
+    }
+    return c.json({ error: `Something went wrong on the server. Try again, and quote reference ${ref} if it keeps happening.` }, 500);
   });
   app.get("/api/health", (c) => c.json({ ok: true }));
   extra?.(app);

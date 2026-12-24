@@ -21,6 +21,7 @@ const pdfFile = (text: string, name = "receipt.pdf") => new File([new Uint8Array
 const { encrypt } = await import("./crypto.ts");
 const { useLeases, withLock } = await import("./chain.ts");
 const { recoverInterruptedPayments } = await import("./routes/payroll.ts");
+const { csvCell } = await import("./routes/misc.ts");
 
 const db = openDb(":memory:");
 const app = buildApp(db);
@@ -221,6 +222,20 @@ test("offboarding: member keeps read access to cash out, loses everything else; 
   const closed = (await (await call(`/api/workspaces/${ws}/members/${emp.userId}/close`, { token: owner.token, method: "POST" })).json()) as { tx: string | null };
   assert.equal(closed.tx, null);
   assert.equal((await call(`/api/workspaces/${ws}/payroll/mine`, { token: emp.token })).status, 403);
+
+  // a new invite brings them back, starting over: wallet approved again, old pay still off
+  const again = (await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "employee" } })).json()) as { code: string };
+  db.prepare("INSERT INTO member_approvals (workspace_id, user_id, address, approved_by, approved_at) VALUES (?, ?, 'G_OLD', ?, '2026-01-01')").run(ws, emp.userId, owner.userId);
+  assert.equal((await call(`/api/invites/${again.code}/accept`, { token: emp.token, method: "POST" })).status, 200);
+  const back = db.prepare("SELECT role, status, onchain_status FROM memberships WHERE workspace_id = ? AND user_id = ?").get(ws, emp.userId);
+  assert.deepEqual({ ...(back as object) }, { role: "employee", status: "active", onchain_status: "pending" });
+  assert.equal(db.prepare("SELECT 1 FROM member_approvals WHERE workspace_id = ? AND user_id = ?").get(ws, emp.userId), undefined, "the owner approves the wallet again");
+  assert.equal((await call(`/api/workspaces/${ws}/members/me/allowlist`, { token: emp.token, method: "POST" })).status, 403);
+  assert.notEqual((await call(`/api/workspaces/${ws}/payroll/runs`, { token: owner.token, body: { periodLabel: "Test" } })).status, 200, "still off payroll");
+  assert.equal((await call(`/api/workspaces/${ws}/employees/${empRow!.id}`, { token: owner.token, method: "PATCH", body: { active: true, salary: "1200" } })).status, 200);
+  // only a closed account can be reopened, and only by the owner
+  assert.equal((await call(`/api/workspaces/${ws}/members/${emp.userId}/reopen`, { token: owner.token, method: "POST" })).status, 404);
+  assert.equal((await call(`/api/workspaces/${ws}/members/${emp.userId}/reopen`, { token: emp.token, method: "POST" })).status, 403);
 
   // an offboarded manager drops to employee-level reads: no salaries, runs or reports
   const minv = (await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "manager" } })).json()) as { code: string };
@@ -573,6 +588,24 @@ test("a claim within budget doesn't wait for a manager, unless nothing could rea
   assert.equal(await autoOf("lodging"), "0", "saving it turns the default off");
 });
 
+test("a subscription added by mistake can be removed, by its own company only, and the log keeps it", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const other = await signIn(Keypair.random(), "Other");
+  const ws = fakeWorkspace(owner.userId, "ws_subs");
+  const otherWs = fakeWorkspace(other.userId, "ws_subs_other");
+  const base = `/api/workspaces/${ws}/subscriptions`;
+  const { id } = await (await call(base, { token: owner.token, body: { vendor: "Typo Cloud", amount: "20", cycle: "monthly", nextRenewal: "2028-02-29" } })).json();
+  const remove = (path: string, token: string) => call(path, { method: "DELETE", token });
+  assert.equal((await remove(`${base}/${id}`, other.token)).status, 403);
+  assert.equal((await remove(`/api/workspaces/${otherWs}/subscriptions/${id}`, other.token)).status, 404);
+  assert.equal((await remove(`${base}/${id}`, owner.token)).status, 200);
+  assert.deepEqual(await (await call(base, { token: owner.token })).json(), []);
+  assert.equal((await remove(`${base}/${id}`, owner.token)).status, 404);
+  const log = JSON.stringify(await (await call(`/api/workspaces/${ws}/audit`, { token: owner.token })).json());
+  assert.match(log, /subscription\.removed/);
+  assert.match(log, /Typo Cloud/);
+});
+
 test("a renewal date that doesn't exist is refused, and so is a file too large for the host", async () => {
   const owner = await signIn(Keypair.random(), "Owner");
   const ws = fakeWorkspace(owner.userId, "ws_dates");
@@ -618,7 +651,7 @@ test("expense gaps: pending claims, foreign currency, billed-to, odd vendors and
     return (await r.json()) as Sub;
   };
   const failed = (s: Sub, rule: string) => s.checks.some((k) => k.rule === rule && !k.pass);
-  const approve = (id: string) => call(`/api/workspaces/${ws}/expenses/${id}/approve`, { token: owner.token, body: {} });
+  const approve = (id: string, body = {}) => call(`/api/workspaces/${ws}/expenses/${id}/approve`, { token: owner.token, body });
   const lunch = (vendor: string, total: string, extra: string[] = []) => [vendor, `Date: ${today}`, `Team lunch ${total}`, `Total ${total}`, ...extra].join("\n");
 
   // A clean receipt billed to the claimant still auto-approves: none of the new checks fire on it.
@@ -647,7 +680,16 @@ test("expense gaps: pending claims, foreign currency, billed-to, odd vendors and
   const lic = await submit(license);
   assert.equal(lic.status, "flagged", "a euro figure over the dollar cap goes to a person, not an automatic reject");
   assert.ok(failed(lic, "currency_usd") && failed(lic, "per_claim_max"));
-  assert.equal((await approve(lic.id)).status, 409, "approving would pay 1234.56 over the 500 cap");
+  //    Nobody approves a euro number as dollars: the approver enters the USD amount, and the limits apply to that.
+  const bare = await approve(eur.id);
+  assert.equal(bare.status, 400);
+  assert.match(((await bare.json()) as { error: string }).error, /receipt is in EUR; enter the amount in USD/);
+  assert.equal((await approve(lic.id, { amount: "1340.00" })).status, 409, "1340.00 is over the 500 cap");
+  assert.equal((await approve(eur.id, { amount: "0" })).status, 400);
+  assert.equal((await approve(eur.id, { amount: "45.60" })).status, 200);
+  const converted = (await (await call(`/api/workspaces/${ws}/expenses`, { token: owner.token })).json()) as { id: string; amount: string; foreign_currency: string | null }[];
+  assert.deepEqual(converted.filter((x) => x.id === eur.id).map((x) => [x.amount, x.foreign_currency]), [["456000000", null]]);
+  assert.equal((await approve(b.id, { amount: "1.00" })).status, 400, "a dollar claim's amount can't be changed by the approver");
   //    The employee entering the USD figure instead makes the dollar limits hard again.
   const licUsd = await submit(await extract(["Vossberg Software", `Invoice date: ${today}`, "Annual license, 1 seat EUR 1.234,56", "Total EUR 1.234,56", " "].join("\n")), { amount: "1340.00" });
   assert.equal(licUsd.status, "rejected");
@@ -1192,4 +1234,51 @@ test("AI spend cap: AI_DAILY_TOKEN_CAP defaults to 200,000; 0 stops every Claude
     if (prev === undefined) delete process.env.AI_DAILY_TOKEN_CAP;
     else process.env.AI_DAILY_TOKEN_CAP = prev;
   }
+});
+
+test("exported cells can't run as spreadsheet formulas; amounts stay numbers", () => {
+  for (const s of ["=1+1", "+1+1", "-1+1", "@SUM(A1)", "\t=1", " =1"]) assert.equal(csvCell(s).replace(/^"/, "")[0], "'", s);
+  assert.equal(csvCell("120.50"), "120.50");
+  assert.equal(csvCell("-5.00"), "-5.00");
+  assert.equal(csvCell("Coffee-Shop"), "Coffee-Shop");
+  assert.equal(csvCell('=A,"b"'), '"\'=A,""b"""');
+  assert.equal(csvCell("a\rb"), '"a\rb"');
+});
+
+test("renaming yourself doesn't change the name your company knows you by", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_names");
+  const inv = (await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "employee" } })).json()) as { code: string };
+  const kp = Keypair.random();
+  const emp = await signIn(kp, "Ana Ruiz");
+  await call(`/api/invites/${inv.code}/accept`, { token: emp.token, method: "POST" });
+  await call(`/api/workspaces/${ws}/employees`, { token: owner.token, body: { userId: emp.userId, title: "Engineer", salary: "1000", payFrequency: "monthly" } });
+  await signIn(kp, "Owner Two");
+  for (const path of ["members", "employees"]) {
+    const rows = (await (await call(`/api/workspaces/${ws}/${path}`, { token: owner.token })).json()) as { user_id: string; display_name: string }[];
+    assert.equal(rows.find((r) => r.user_id === emp.userId)!.display_name, "Ana Ruiz", path);
+  }
+});
+
+test("a crash answers with a reference, never the internal message", async () => {
+  const broken = buildApp(db, (a) => {
+    a.get("/api/boom", () => { throw new Error("SQLITE secret table detail"); });
+    a.get("/api/chain-boom", () => { throw new Error("simulate transfer failed: HostError"); });
+  });
+  const log = console.error;
+  console.error = () => {};
+  try {
+    const r = await broken.request("/api/boom");
+    const text = await r.text();
+    assert.equal(r.status, 500);
+    assert.ok(!text.includes("SQLITE"));
+    assert.match(text, /reference [0-9a-f]{8}/);
+    const chain = await broken.request("/api/chain-boom");
+    assert.equal(chain.status, 502);
+    assert.ok(!(await chain.text()).includes("HostError"));
+  } finally {
+    console.error = log;
+  }
+  assert.equal((await call("/api/chain/faucet", { body: { address: "nope", amount: "1" } })).status, 400);
+  assert.equal((await app.request("/api/chain/auditor-keys", { method: "POST", body: "{" })).status, 400);
 });

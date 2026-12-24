@@ -16,10 +16,10 @@ export function installBrowserProver(): void {
   if (installed) return;
   installed = true;
   setUltraHonkBackendLoader(async () => {
-    // A native import that Vite cannot rewrite: Vite refuses to serve /public
-    // files as modules once it tags the URL with ?import.
-    const nativeImport = new Function("u", "return import(u)") as (u: string) => Promise<any>;
-    const mod = await nativeImport(new URL("/bbjs/index.js", location.origin).href);
+    // A full URL, not a path: Vite tags paths with ?import and then refuses to serve /public files as modules.
+    // Never build this import from text (new Function): the site's content security policy blocks that.
+    const url = new URL("/bbjs/index.js", location.origin).href;
+    const mod = await import(/* @vite-ignore */ url);
     return mod.UltraHonkBackend;
   });
 }

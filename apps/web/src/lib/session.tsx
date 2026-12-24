@@ -5,7 +5,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ConfidentialWallet, LocalStorageStore, confidentialKeysFromRoot, signerRootMessage, type Deployments, type KeyPair, type WorkspaceContracts } from "@ledgerline/core";
-import { api, ApiError, setSessionToken } from "./api";
+import { api, ApiError, eventArchive, setSessionToken } from "./api";
 import { forgetKeys, recallKeys, rememberKeys } from "./key-vault";
 import { sameData, useLivePulse } from "./live";
 import { activeKey, identitySigner, listIdentities, loadToken, saveToken, setActiveKey, signMessage, signMessageRaw, type Identity } from "./identity";
@@ -245,6 +245,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       deployments: workspace.deployments,
       provers: browserProvers,
       fromLedger: workspace.fromLedger,
+      archive: eventArchive,
       store: new LocalStorageStore(`ledgerline:state:${workspace.contracts.token}:`),
       sponsor: feesCovered(workspace.me.role) ? companySponsor(workspace.id) : undefined,
     };

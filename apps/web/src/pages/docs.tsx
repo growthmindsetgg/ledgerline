@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { DOCS, Ext, REPO } from "../components/landing/evidence";
 import { HeroLedger } from "../components/landing/hero-ledger";
 import { Site } from "../components/landing/site";
+import { usePageTitle } from "../components/ui";
 import { openTour } from "../components/welcome-tour";
 import { useSession } from "../lib/session";
 
@@ -55,12 +56,7 @@ export function Docs({ inApp = false }: { inApp?: boolean }) {
     next.set("view", l === "tech" ? "technical" : "simple");
     setParams(next, { replace: true, preventScrollReset: true });
   };
-  useEffect(() => {
-    document.title = "How Ledgerline works · Docs";
-    return () => {
-      document.title = "Ledgerline";
-    };
-  }, []);
+  usePageTitle("How Ledgerline works");
 
   const sections = level === "plain" ? SIMPLE_SECTIONS : TECH_SECTIONS;
   const body = (
@@ -157,7 +153,7 @@ function Simple({ inApp }: { inApp: boolean }) {
           <li><b>Checked by a person:</b> the receipt is missing or can't be read, it looks like a duplicate, or something doesn't add up.</li>
           <li><b>Rejected:</b> it's over a limit or the same receipt was already claimed. You see why.</li>
         </ul>
-        <P>Nobody can approve their own claim.</P>
+        <P>Nobody can approve their own claim. An owner's claim waits for someone else.</P>
       </Section>
 
       <Section id="payroll" title="Automatic payments">
@@ -181,7 +177,6 @@ function Simple({ inApp }: { inApp: boolean }) {
           <li>This runs on Stellar's test network with test dollars (tUSDC). Nothing here is real money.</li>
           <li>Ledgerline's code hasn't had a security audit.</li>
           <li>Withdrawing a whole salary at once shows how much it was.</li>
-          <li>The auditor's view covers about the last 7 days.</li>
           <li>Invest uses made-up assets with simulated prices.</li>
         </ul>
         <P>
@@ -611,7 +606,10 @@ function Expenses() {
             "the owner set a lower automatic limit for that category",
             "it looks like an earlier claim, or its totals don't add up",
             "the receipt contains instructions aimed at a reviewer or the AI",
-            "it is in another currency, or billed to someone else",
+            "it is in another currency (the approver enters the amount in dollars), or billed to someone else",
+            "the vendor typed isn't the one on the receipt",
+            "small claims without a receipt add up over the month",
+            "an owner is claiming for themselves",
             "the vendor name looks made up, or the date is in the future or too old",
           ]}
         />
@@ -700,7 +698,7 @@ function Audit() {
       <P>
             Each event stores <code>hash = sha256(prev_hash ‖ canonical_json(event))</code>. A cron job anchors the head through the AuditAnchor contract every 5
             minutes, so anyone can check the log was not rewritten. The auditor view decrypts on-chain amounts in the browser and matches each tx hash to its
-            payroll or expense row. The public RPC keeps events for about 7 days, which bounds that view.
+            payroll or expense row. The public RPC keeps events for about 7 days, so the server copies them every 5 minutes and the view reaches further back.
           </P>
       <Figure
         caption={
@@ -824,7 +822,7 @@ function Limits() {
         </li>
         <li>Amounts moved into or out of a private balance are public. Withdrawing a whole salary at once reveals it.</li>
         <li>The full flow was tested with a development wallet. No third-party wallet extension has been run end to end yet.</li>
-        <li>The public Stellar RPC keeps events for about 7 days, which limits how far back the auditor view reaches.</li>
+        <li>The public Stellar network keeps events for about 7 days. Ledgerline copies them every 5 minutes so history lasts, but events dropped before it began copying a company's can't be recovered.</li>
         <li>
           On the live site no AI key is configured: typed receipts and digital PDFs are read automatically, and for photos the employee types the
           details, and a manager checks the claim wherever a receipt is required.

@@ -358,6 +358,7 @@ export function TransferForm({
   };
   const [to, setTo] = useState("");
   const [address, setAddress] = useState("");
+  const [memo, setMemo] = useState("");
   const ws = workspace?.id;
   const team = useLoad(() => (ws ? api<TeamMember[]>(`/api/workspaces/${ws}/members`) : Promise.resolve([] as TeamMember[])), [ws]);
   if (!workspace || !wallet || !identity) return null;
@@ -375,6 +376,7 @@ export function TransferForm({
       : addr === identity.publicKey
         ? "That's your own address."
         : null;
+  const memoError = new TextEncoder().encode(memo.trim()).length > 28 ? "A memo can be 28 characters at most." : null;
   const [code, issuer] = workspace.deployments.underlying.asset.split(":") as [string, string];
   const asset = new Asset(code, issuer);
   const modes: { id: SendMode; label: string }[] = [
@@ -441,6 +443,13 @@ export function TransferForm({
           <Field label="Stellar address" error={addrError}>
             <Input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="G…" autoComplete="off" spellCheck={false} disabled={busy} className="font-mono text-[13px]" />
           </Field>
+          <Field
+            label="Memo (optional)"
+            hint="Sending to an exchange? Paste the memo it gave you, or the money may not reach your account there. Anyone can read it."
+            error={memoError}
+          >
+            <Input value={memo} onChange={(e) => setMemo(e.target.value)} autoComplete="off" spellCheck={false} disabled={busy} />
+          </Field>
           <AmountForm
             label="Amount"
             cta="Send publicly"
@@ -463,6 +472,8 @@ export function TransferForm({
             check={(u) =>
               !addr || addrError
                 ? "Enter the Stellar address to send to."
+                : memoError
+                  ? memoError
                 : pub === null || pub === 0n
                   ? "You have no public tUSDC. Withdraw from your private balance first."
                   : u > pub
@@ -476,9 +487,10 @@ export function TransferForm({
               if (line === undefined) throw new Error("That account doesn't exist on Stellar testnet yet, so it can't receive money. Check the address with them.");
               if (line === null) throw new Error("That account can't receive tUSDC yet. Ask them to add the tUSDC asset in their wallet, then send again.");
               if (!line.authorized) throw new Error("That account isn't allowed to receive tUSDC, so nothing was sent.");
-              const r = await submitOperations(wallet.signer, [Operation.payment({ destination: addr, asset, amount: unitsToDecimal(u) })], wallet.net);
+              const r = await submitOperations(wallet.signer, [Operation.payment({ destination: addr, asset, amount: unitsToDecimal(u) })], wallet.net, memo.trim());
               toast({ text: `Sent ${fmt(u)} tUSDC to ${addr.slice(0, 4)}…${addr.slice(-4)}. Anyone can see this payment.`, tx: r.hash });
               setAddress("");
+              setMemo("");
               await onDone();
             }}
           />
