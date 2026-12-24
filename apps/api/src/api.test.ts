@@ -558,6 +558,22 @@ test("a claim within budget never waits for a manager: new companies, and older 
   assert.equal(await autoOf("lodging"), "0", "saving it turns the default off");
 });
 
+test("a renewal date that doesn't exist is refused, and so is a file too large for the host", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_dates");
+  const add = (nextRenewal: string) => call(`/api/workspaces/${ws}/subscriptions`, { token: owner.token, body: { vendor: "Lumenstack Cloud", amount: "20", cycle: "monthly", nextRenewal } });
+  for (const bad of ["2026-99-99", "2026-02-30", "2027-1-5", ""]) assert.equal((await add(bad)).status, 400, bad);
+  assert.equal((await add("2028-02-29")).status, 200);
+
+  const send = (bytes: number) => {
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array(bytes)], "receipt.jpg", { type: "image/jpeg" }));
+    return app.request(`/api/workspaces/${ws}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${owner.token}` }, body: form });
+  };
+  assert.equal((await send(4 * 1024 * 1024)).status, 200);
+  assert.equal((await send(4 * 1024 * 1024 + 1)).status, 413);
+});
+
 test("expense gaps: pending claims, foreign currency, billed-to, odd vendors and edits; approval re-checks the limits", async () => {
   const owner = await signIn(Keypair.random(), "Owner");
   const ws = fakeWorkspace(owner.userId, "ws_gaps2"); // workspace name "Acme"

@@ -40,7 +40,8 @@ import { getWorkspace, operatorWallet, ownerAddress, publicKeyOf, type Workspace
 import { requireChainApproval, requireNoChainApproval } from "./sealed.ts";
 
 export const expenseRoutes = new Hono<AppEnv>();
-const MAX_UPLOAD = 8 * 1024 * 1024;
+/** Vercel refuses request bodies over 4.5 MB before they get here. The web app shrinks photos to fit (lib/receipt-file.ts). */
+const MAX_UPLOAD = 4 * 1024 * 1024;
 const amountStr = z.string().regex(/^\d+(\.\d{1,2})?$/, "amount like 42.50");
 
 // ----- policies ----------------------------------------------------------------
@@ -95,7 +96,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, rateLimit(LI
   const text = (form.get("text") as string | null)?.slice(0, 20_000) || undefined;
   let f: { bytes: Buffer; mime: string; name: string } | null = null;
   if (file && typeof file !== "string") {
-    if (file.size > MAX_UPLOAD) throw new HTTPException(413, { message: "receipt files are limited to 8 MB" });
+    if (file.size > MAX_UPLOAD) throw new HTTPException(413, { message: "receipt files are limited to 4 MB" });
     f = { bytes: Buffer.from(await file.arrayBuffer()), mime: file.type || "application/octet-stream", name: file.name };
   }
   if (!f && !text) throw new HTTPException(400, { message: "upload a receipt file or paste its text" });

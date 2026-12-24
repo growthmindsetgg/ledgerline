@@ -20,7 +20,7 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 - The model returns only the fields in a fixed schema. Receipt content is treated as untrusted data; the system prompt tells it to ignore instructions written on receipts.
 - A non-USD currency, a total the reader couldn't confirm, a refund hint, or a claim above the printed total goes to a person. A field the employee typed or corrected is noted on the claim and doesn't hold it.
 - Turn the AI off entirely with `LEDGERLINE_AI=off`; the rule parser takes over. The live demo runs without Claude.
-- Uploads are capped at 8 MB.
+- Uploads are capped at 4 MB, because Vercel refuses requests over 4.5 MB. The web app shrinks larger photos before sending them.
 
 **AI spend cap**
 - Each company gets a daily budget of Claude tokens (input + output, counted from `response.usage`, per UTC day): `AI_DAILY_TOKEN_CAP`, default 200,000, roughly 40 to 100 receipts depending on image size. Code: `apps/api/src/ai-usage.ts`.

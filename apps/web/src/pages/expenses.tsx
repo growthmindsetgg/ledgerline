@@ -39,6 +39,7 @@ import {
   useToast,
 } from "../components/ui";
 import { api } from "../lib/api";
+import { fitForUpload } from "../lib/receipt-file";
 import { approveCheckedClaim, checkClaimForApproval, signClaim, withdrawApproval, type CheckedClaim } from "../lib/sealed";
 import { can, useSession } from "../lib/session";
 
@@ -362,7 +363,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
 
   const upload = async (f: File | null) => {
     const fd = new FormData();
-    if (f) fd.append("file", f);
+    if (f) fd.append("file", await fitForUpload(f));
     if (text.trim()) fd.append("text", text);
     const r = await api<{ uploadId: string; duplicate: boolean; extraction: Extraction }>(`/api/workspaces/${workspace!.id}/expenses/extract`, { body: fd });
     setProposal(r);
@@ -446,7 +447,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
       }
     >
       <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) void extract.run(file); }} className="space-y-4">
-        <Field label="Receipt" hint="Photo or PDF, up to 8 MB">
+        <Field label="Receipt" hint="Photo, or a PDF up to 4 MB">
           <input type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); setProposal(null); if (f) void extract.run(f); }} className="block w-full text-sm text-ink-soft file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-veil file:px-3.5 file:py-1.5 file:text-sm file:font-medium file:text-ink hover:file:bg-veil-2" />
         </Field>
         {showPaste ? (

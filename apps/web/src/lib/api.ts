@@ -22,10 +22,26 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
     headers,
     body: opts.body === undefined ? undefined : opts.body instanceof FormData ? opts.body : JSON.stringify(opts.body),
   });
-  const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
-  if (!res.ok) throw new ApiError(data?.error ?? `${res.status} ${res.statusText}`, res.status);
+  const data = readJson(await res.text());
+  if (!res.ok) throw new ApiError(data?.error ?? plainStatus(res), res.status);
+  if (data === undefined) throw new ApiError("The server sent an answer the app couldn't read. Reload the page and try again.", res.status);
   return data as T;
+}
+
+/** The host answers some requests itself (too large, timed out) with plain text, not JSON: undefined, not a parse error. */
+function readJson(text: string) {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function plainStatus(res: Response): string {
+  if (res.status === 413) return "That file is too large to upload. Try a smaller one.";
+  if (res.status >= 500) return "The Ledgerline server didn't answer. Wait a moment and try again.";
+  return `${res.status} ${res.statusText}`.trim();
 }
 
 export const getSessionToken = () => sessionToken;
