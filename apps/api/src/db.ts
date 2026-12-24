@@ -294,6 +294,17 @@ CREATE TABLE IF NOT EXISTS faucet_ip_windows (
   PRIMARY KEY (ip_hash, window_start)
 );
 
+-- The account that pays a company's network fees (sponsor.ts). Holds only XLM and has no role on any contract.
+-- turn_*: the last account setup handed out (its sequence number, for whom, when), so the next one waits its turn.
+CREATE TABLE IF NOT EXISTS fee_sponsors (
+  workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id),
+  secret_enc TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  turn_sequence TEXT,
+  turn_address TEXT,
+  turn_at INTEGER
+);
+
 -- Rate limits for sign-in, receipt reading, claims and workspace creation (ratelimit.ts): calls per key per
 -- fixed window. The key is a keyed hash of the IP or user id, never the value itself.
 CREATE TABLE IF NOT EXISTS rate_windows (

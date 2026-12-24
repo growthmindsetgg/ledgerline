@@ -50,6 +50,7 @@ import {
 } from "stellar-confidential-token-sdk";
 import { TESTNET, type NetworkConfig } from "./network.ts";
 import type { Deployments } from "./deployments.ts";
+import { spareXlm, sponsoredHold, sponsoredSigner, type FeeSponsor } from "./sponsor.ts";
 import { NetworkClient, reportingSigner, rpcServer, secretSigner, submitOperations, type SentTx } from "./tx.ts";
 
 export type CircuitName = "register" | "transfer" | "withdraw" | "set_spender" | "spender_transfer";
@@ -101,6 +102,8 @@ export interface WalletOptions {
   provers: ProverFactory;
   /** Ledger to start event replay from (workspace creation ledger). */
   fromLedger: number;
+  /** Pays this account's network fees and reserves, so it needs no XLM (sponsor.ts). */
+  sponsor?: FeeSponsor;
   store?: StateStore;
   /** Events older than the RPC keeps (archive.ts). Without it, a balance can't be rebuilt after about 7 days away. */
   archive?: IndexerClient;
@@ -149,7 +152,10 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export class ConfidentialWallet {
   readonly address: string;
+  /** Signs for this account; with a sponsor, the sponsor pays the fee of what it signs. */
   readonly signer: Signer;
+  /** The account's own signature and nothing else. */
+  private readonly ownSigner: Signer;
   readonly keys: KeyPair;
   readonly client: ChainClient;
   readonly engine: StateEngine;
@@ -161,12 +167,13 @@ export class ConfidentialWallet {
     this.opts = opts;
     this.net = opts.net ?? TESTNET;
     if (opts.secret) {
-      this.signer = secretSigner(opts.secret, this.net);
+      this.ownSigner = secretSigner(opts.secret, this.net);
       this.keys = deriveConfidentialKeys(opts.secret, opts.workspace.token);
     } else if (opts.signer && opts.keys) {
-      this.signer = opts.signer;
+      this.ownSigner = opts.signer;
       this.keys = opts.keys;
     } else throw new Error("ConfidentialWallet needs a secret, or a signer with its confidential keys");
+    this.signer = opts.sponsor ? sponsoredSigner(this.ownSigner, opts.sponsor, this.net) : this.ownSigner;
     this.address = this.signer.publicKey;
     this.client = new NetworkClient({
       rpcUrl: this.net.rpcUrl,
@@ -283,8 +290,28 @@ export class ConfidentialWallet {
   /** Add a trustline for tUSDC so the account can hold and withdraw it. Idempotent. */
   async ensureTrustline(): Promise<string | null> {
     if ((await this.publicBalance()) !== null) return null;
-    const r = await submitOperations(this.signer, [Operation.changeTrust({ asset: this.underlyingAsset })], this.net);
-    return r.hash;
+    return this.hold(this.underlyingAsset);
+  }
+
+  /** Let the account hold `asset` (a trustline). A sponsor opens the account too if need be. Null when it already can. */
+  async hold(asset: Asset): Promise<string | null> {
+    const itself = async () => (await submitOperations(this.ownSigner, [Operation.changeTrust({ asset })], this.net)).hash;
+    const { sponsor } = this.opts;
+    if (!sponsor) return itself();
+    const id = `${asset.getCode()}:${asset.getIssuer()}`;
+    let declined: unknown;
+    const setup = () => sponsor.setup([id]).catch((e) => {
+      declined = e;
+      throw e;
+    });
+    try {
+      return await sponsoredHold(this.ownSigner, setup, [id], this.net);
+    } catch (e) {
+      // Only when the sponsor said no, and this account can pay for itself: 0.5 XLM of reserve and the fee.
+      const own = e === declined ? await spareXlm(this.address, this.net).catch(() => null) : null;
+      if (own && own.spare >= 6_000_000n) return itself();
+      throw e;
+    }
   }
 
   /** Register this account on the workspace token under the workspace auditor. Idempotent. */

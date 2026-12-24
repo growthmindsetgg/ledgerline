@@ -16,6 +16,7 @@
     "sip:setup": "tsx scripts/sip-setup.ts",
     "judge:sip": "tsx scripts/judge-sip.ts",
     "judge:invest": "tsx scripts/judge-invest.ts",
+    "judge:sponsor": "tsx scripts/judge-sponsor.ts",
     "dev:api": "pnpm --filter @ledgerline/api dev",
     "dev:web": "pnpm --filter @ledgerline/web dev",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.scripts.json",

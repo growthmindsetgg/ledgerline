@@ -36,6 +36,7 @@ pnpm test           # policy engine (13) and API (auth, RBAC, offboarding, audit
 pnpm test:contracts # AuditAnchor, SealedPay and the SIP (needs Rust; optional)
 pnpm judge:sealed   # SealedPay on testnet with real proofs, and 8 attacks it must refuse
 pnpm judge:sip      # the SIP on testnet: one Soroswap buy and every refusal in docs/SIP-SPEC.md
+pnpm judge:sponsor  # people holding 0 XLM join, are paid, invest, cash out and leave; then misuse of the fee account
 pnpm judge:invest   # buy, sell, lend, borrow, repay and liquidate on testnet: docs/LEND-SPEC.md
 ```
 

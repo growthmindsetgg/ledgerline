@@ -10,6 +10,7 @@ import { forgetKeys, recallKeys, rememberKeys } from "./key-vault";
 import { sameData, useLivePulse } from "./live";
 import { activeKey, identitySigner, listIdentities, loadToken, saveToken, setActiveKey, signMessage, signMessageRaw, type Identity } from "./identity";
 import { browserProvers } from "./prover";
+import { companySponsor, feesCovered } from "./sponsor";
 
 export type Role = "owner" | "manager" | "employee" | "auditor";
 
@@ -246,11 +247,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       fromLedger: workspace.fromLedger,
       archive: eventArchive,
       store: new LocalStorageStore(`ledgerline:state:${workspace.contracts.token}:`),
+      sponsor: feesCovered(workspace.me.role) ? companySponsor(workspace.id) : undefined,
     };
     if (identity.kind === "demo") return new ConfidentialWallet({ ...common, secret: identity.secret });
     const keys = walletKeys.current.get(`${identity.publicKey}:${workspace.contracts.token}`);
     return keys ? new ConfidentialWallet({ ...common, signer: identitySigner(identity), keys }) : null;
-  }, [identity, workspace?.id, workspace?.contracts.token, unlocked]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [identity, workspace?.id, workspace?.contracts.token, workspace?.me.role, unlocked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const walletLocked = !!identity && identity.kind === "wallet" && !!workspace && !wallet;
 

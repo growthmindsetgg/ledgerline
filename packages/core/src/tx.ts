@@ -32,10 +32,16 @@ const POLL_MS = 1_000;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const timeLimit = (tx: Transaction | FeeBumpTransaction) => Number(("innerTransaction" in tx ? tx.innerTransaction : tx).timeBounds?.maxTime ?? 0);
 
+/** A transaction's result; for a fee bump whose inner transaction failed, the inner one's, which is what says why. */
+function innerResult(r: xdr.TransactionResult) {
+  const result = r.result();
+  return result.switch().name === "txFeeBumpInnerFailed" ? result.innerResultPair().result().result() : result;
+}
+
 /** The first operation's own result name, e.g. "paymentNoTrust". */
 function whyFailed(r: rpc.Api.GetFailedTransactionResponse): string {
   try {
-    const why = (r.resultXdr.result().results()[0]!.tr().value() as { switch(): { name: string } }).switch().name;
+    const why = (innerResult(r.resultXdr).results()[0]!.tr().value() as { switch(): { name: string } }).switch().name;
     return `: ${why}`;
   } catch {
     return "";
@@ -50,7 +56,7 @@ function whyFailed(r: rpc.Api.GetFailedTransactionResponse): string {
 export async function sendAndWait(server: rpc.Server, signed: Transaction | FeeBumpTransaction, what = "transaction"): Promise<InvokeResult> {
   const sent = await server.sendTransaction(signed);
   if (sent.status === "ERROR") {
-    throw new TxFailedError(`send ${what} rejected: ${JSON.stringify(sent.errorResult?.result().switch().name ?? sent.errorResult)}`);
+    throw new TxFailedError(`send ${what} rejected: ${JSON.stringify(sent.errorResult ? innerResult(sent.errorResult).switch().name : undefined)}`);
   }
   let queued = sent.status !== "TRY_AGAIN_LATER";
   const until = timeLimit(signed) || Math.floor(Date.now() / 1000) + 180;
