@@ -21,7 +21,7 @@ export function Landing() {
           </h1>
           <div className="grid items-end gap-12 lg:grid-cols-[1fr_30rem] lg:gap-16">
             <div>
-              <p className="max-w-[40ch] text-[1.125rem] leading-relaxed text-ink-soft sm:text-[1.25rem]">
+              <p className="max-w-[40ch] text-[1.125rem] leading-relaxed text-ink-soft sm:text-[1.25rem] lg:max-w-[23rem]">
                 Pay salaries and expenses in USDC on Stellar. Others can see who was paid, never how much.
               </p>
               <div className="mt-8 flex flex-wrap gap-3">

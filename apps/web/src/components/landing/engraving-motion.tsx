@@ -132,7 +132,7 @@ export function MotionToggle({ className = "" }: { className?: string }) {
   const stopped = useSyncExternalStore(watch, () => paused, () => false);
   const label = stopped ? "Play background motion" : "Pause background motion";
   return (
-    <button type="button" onClick={() => setPaused(!stopped)} aria-label={label} title={label} className={`motion-toggle grid size-11 place-items-center rounded-full text-ink-faint hover:text-ink ${className}`}>
+    <button type="button" onClick={() => setPaused(!stopped)} aria-label={label} title={label} className={`motion-toggle grid size-11 place-items-center rounded-full bg-paper/85 text-ink-soft hover:text-ink ${className}`}>
       <svg viewBox="0 0 16 16" className="size-4" fill="currentColor" aria-hidden focusable="false">
         {stopped ? <path d="M4.5 2.8v10.4L13 8z" /> : <path d="M4 3h2.6v10H4zM9.4 3H12v10H9.4z" />}
       </svg>
