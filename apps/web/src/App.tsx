@@ -3,6 +3,7 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from
 import { Bell, Check, ChevronsUpDown, CircleHelp, Menu, Plus, X } from "lucide-react";
 import { Mark, Wordmark } from "./components/brand";
 import { DemoGuide } from "./components/demo-guide";
+import { ErrorBoundary } from "./components/error-boundary";
 import { GuidedContext } from "./components/guide-mode";
 import { Icon } from "./components/icons";
 import { ThemeToggle } from "./components/theme-toggle";
@@ -245,6 +246,7 @@ function menuKeys(e: React.KeyboardEvent<HTMLElement>) {
 function Shell({ children }: { children: React.ReactNode }) {
   const { identity, workspace, switchIdentity } = useSession();
   const nav = useNavigate();
+  const { pathname } = useLocation();
   const [guided, setGuided] = useState(() => localStorage.getItem("ledgerline.guided") === "1");
   const wide = useMedia("(min-width: 1024px)");
   const tablet = useMedia("(min-width: 768px)");
@@ -329,7 +331,10 @@ function Shell({ children }: { children: React.ReactNode }) {
             {/* Mounted for every page and during the guided demo: the top bar's Quick tour opens it anywhere. */}
             <WelcomeTour />
             <WalletGate>
-              <Suspense fallback={<PageFallback />}>{children}</Suspense>
+              {/* Inside the shell, so the menu still works; keyed by page, so leaving the broken one clears it. */}
+              <ErrorBoundary key={`${workspace?.id}${pathname}`}>
+                <Suspense fallback={<PageFallback />}>{children}</Suspense>
+              </ErrorBoundary>
             </WalletGate>
           </main>
         </div>

@@ -7,7 +7,7 @@ Ledgerline has one AI component and four automated actors. None of them can move
 | Actor | What it is | What it can do | What it cannot do |
 |---|---|---|---|
 | **Receipt reader** (AI) | Claude (`claude-opus-5-5`, effort low, structured output) when credentials are set; otherwise a rule-based text parser. Code: `apps/api/src/extract.ts` | Propose vendor, amount, date, category and description for a receipt | Approve, reject or pay anything. Its output only pre-fills a form the employee confirms |
-| **Expense policy** | Deterministic code, no model calls. Code: `packages/core/src/policy.ts` (22 tests) | Decide reject, needs approval, or auto-approve, from the owner's numbers | Be influenced by receipt text: it only sees amounts, dates, flags and confidence |
+| **Expense policy** | Deterministic code, no model calls. Code: `packages/core/src/policy.ts` (24 tests) | Decide reject, needs approval, or auto-approve, from the owner's numbers | Be influenced by receipt text: it only sees amounts, dates, flags and confidence |
 | **Expense operator** | A server-held Stellar key per company | Pay approved claims from the confidential allowance the owner granted it on chain | Spend past the allowance, after it expires or is revoked, or to anyone off the company allowlist. The token contract enforces all of this |
 | **Payroll operator** | A second server-held key per company | Pay payroll runs (manually triggered, or on the schedule when the owner turns auto-pay on) from its own allowance | Same on-chain limits as the expense operator |
 | **Workspace agent** | A third server-held key per company | Add and remove people on the company allowlist; write audit-log anchors | Move funds of any kind |
@@ -20,11 +20,11 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 - The model returns only the fields in a fixed schema. Receipt content is treated as untrusted data; the system prompt tells it to ignore instructions written on receipts.
 - A non-USD currency, a total the reader couldn't confirm, a refund hint, or a claim above the printed total goes to a person. A field the employee typed or corrected is noted on the claim and doesn't hold it.
 - Turn the AI off entirely with `LEDGERLINE_AI=off`; the rule parser takes over. The live demo runs without Claude.
-- Uploads are capped at 8 MB.
+- Uploads are capped at 4 MB, because Vercel refuses requests over 4.5 MB. The web app shrinks larger photos before sending them.
 
 **AI spend cap**
 - Each company gets a daily budget of Claude tokens (input + output, counted from `response.usage`, per UTC day): `AI_DAILY_TOKEN_CAP`, default 200,000, roughly 40 to 100 receipts depending on image size. Code: `apps/api/src/ai-usage.ts`.
-- Past the budget, Claude is not called. The rule parser reads the receipt (typed text and digital PDFs; a photo comes back empty for the employee to fill in), the extraction carries `fallback: "daily_cap"` and a note saying why, and the claim records `rules` as its source. Low confidence or edited fields still send it to a person.
+- Past the budget, Claude is not called. The rule parser reads the receipt (typed text and digital PDFs; a photo comes back empty for the employee to fill in), the extraction carries `fallback: "daily_cap"` and a note saying why, and the claim records `rules` as its source. Where a receipt is required, a photo nothing could read goes to a person.
 - The budget is checked before each call, so it is a soft cap: calls already running when it is reached finish, and can pass it by their own size. `AI_DAILY_TOKEN_CAP=0` stops every Claude call.
 
 **Rate limits**
@@ -43,7 +43,7 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 
 **Approval requirements**
 - Hard limits reject outright and cannot be approved in the app: over the per-claim maximum, over the monthly maximum, duplicate receipt, non-positive amount.
-- Soft failures need an owner or manager: no receipt file where required, a likely duplicate, an amount above the receipt's total, totals that don't add up, another currency, someone else's bill, text aimed at the reviewer, date older than 90 days or in the future, no policy for the category, or at or above the automatic limit if the owner set one below the per-claim maximum.
+- Soft failures need an owner or manager: no receipt file where required, a required receipt whose amount couldn't be read, a likely duplicate, an amount above the receipt's total, totals that don't add up, another currency, someone else's bill, text aimed at the reviewer, date older than 90 days or in the future, no policy for the category, or at or above the automatic limit if the owner set one below the per-claim maximum.
 - Nobody can approve their own claim. By default a claim within budget is approved automatically. The owner can choose a lower amount or "Never" per category; the amount can never exceed the per-claim maximum.
 
 **Spending caps**
@@ -52,7 +52,7 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 - If an allowance is short or expired, nothing is sent: the claim stays approved and the owner can pay it from the treasury.
 
 **What can still happen without a person**
-- An employee's claims within budget are paid automatically, up to the monthly category maximum (with the default travel limits: up to 1,500 a claim, 4,000 a month). The only other bound is the expense operator's remaining allowance. A receipt file is required above 25 (always, for lodging, software, equipment and other) and duplicates are refused, but with no AI key a photo is not read, so any picture counts as the receipt and the typed amount is paid. A plausible fabricated receipt would be paid. This is why the owner should set limits they are content to pay unseen, size the allowance small, and look over what was approved automatically.
+- An employee's claims within budget are paid automatically, up to the monthly category maximum (with the default travel limits: up to 1,500 a claim, 4,000 a month). The only other bound is the expense operator's remaining allowance. A receipt file is required above 25 (always, for lodging, software, equipment and other) and duplicates are refused. A receipt whose amount couldn't be read, which is every photo when there is no AI key, goes to a person where a receipt is required. A plausible fabricated receipt would be paid. This is why the owner should set limits they are content to pay unseen, size the allowance small, and look over what was approved automatically.
 
 **Logging**
 - Every approval, payment, policy change, invite, schedule change and offboarding goes into a hash-chained audit log; the log head is anchored on Stellar. Each payment records which actor paid and the transaction hash.

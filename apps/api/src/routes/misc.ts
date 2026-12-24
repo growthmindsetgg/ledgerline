@@ -5,7 +5,7 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { parseAmount, formatAmount } from "@ledgerline/core";
+import { parseAmount, formatAmount, isCalendarDate } from "@ledgerline/core";
 import { anchorWorkspace, appendAudit, listAudit, verifyAudit } from "../audit.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { decAmount, encAmount } from "../crypto.ts";
@@ -30,7 +30,7 @@ const subSchema = z.object({
   vendor: z.string().min(1).max(60),
   amount: z.string().regex(/^\d+(\.\d{1,2})?$/),
   cycle: z.enum(["monthly", "yearly"]),
-  nextRenewal: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  nextRenewal: z.string().refine(isCalendarDate, "that date doesn't exist"),
   ownerUserId: z.string().nullable().optional(),
 });
 

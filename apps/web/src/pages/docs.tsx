@@ -842,7 +842,7 @@ function Limits() {
         <li>The public Stellar RPC keeps events for about 7 days, which limits how far back the auditor view reaches.</li>
         <li>
           On the live site no AI key is configured: typed receipts and digital PDFs are read automatically, and for photos the employee types the
-          details, and nobody checks them against the picture unless a manager does.
+          details, and a manager checks the claim wherever a receipt is required.
         </li>
         <li>Anyone can create a company on the live site. Treat everything on it as public test data.</li>
       </ul>

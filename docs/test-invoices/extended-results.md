@@ -151,7 +151,7 @@ All 54 give the same decision and the same failed checks.
 
 ## 3. Pictures
 
-**No model (the live site today):** 80 of 80 PNGs came back empty with confidence 0, as they should. With the fields typed by hand, 51 of 53 were approved automatically. That is the current rule, not a reader fault: nothing on such a picture has been checked, and the claim is paid on the employee's word up to the per-claim limit.
+**No model (the live site today):** 80 of 80 PNGs came back empty with confidence 0, as they should. With the fields typed by hand, 32 of 53 were approved automatically. That is the current rule, not a reader fault: they are small enough to need no receipt, so they are paid on the employee's word. The rest go to a person.
 
 **Simulated model answers:** 10 of 12 as expected. The answers are written by hand (`MODEL_CASES`). They show what the server does with a given answer, not what a real model would say.
 

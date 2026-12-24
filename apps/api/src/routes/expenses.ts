@@ -7,7 +7,8 @@
  * - The AI never decides or pays. It fills fields; evaluateExpense() decides.
  * - The server is the authority: at submit it re-reads its own stored extraction
  *   (never fields or flags from the client) and re-runs the policy.
- * - Edited or hand-typed claims are never auto-approved (confidence forced low).
+ * - A field the employee typed or corrected is noted on the claim and doesn't hold it. Where a receipt is
+ *   required, one whose amount nothing could read never auto-approves.
  * - Near-copies (same vendor, date and total) and receipts whose totals don't add
  *   up, that carry instructions, or that are refunds never auto-approve.
  * - Hard-limit failures are rejected and cannot be approved in-app; approval re-checks the
@@ -40,7 +41,8 @@ import { getWorkspace, operatorWallet, ownerAddress, publicKeyOf, type Workspace
 import { requireChainApproval, requireNoChainApproval } from "./sealed.ts";
 
 export const expenseRoutes = new Hono<AppEnv>();
-const MAX_UPLOAD = 8 * 1024 * 1024;
+/** Vercel refuses request bodies over 4.5 MB before they get here. The web app shrinks photos to fit (lib/receipt-file.ts). */
+const MAX_UPLOAD = 4 * 1024 * 1024;
 const amountStr = z.string().regex(/^\d+(\.\d{1,2})?$/, "amount like 42.50");
 
 // ----- policies ----------------------------------------------------------------
@@ -95,7 +97,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, rateLimit(LI
   const text = (form.get("text") as string | null)?.slice(0, 20_000) || undefined;
   let f: { bytes: Buffer; mime: string; name: string } | null = null;
   if (file && typeof file !== "string") {
-    if (file.size > MAX_UPLOAD) throw new HTTPException(413, { message: "receipt files are limited to 8 MB" });
+    if (file.size > MAX_UPLOAD) throw new HTTPException(413, { message: "receipt files are limited to 4 MB" });
     f = { bytes: Buffer.from(await file.arrayBuffer()), mime: file.type || "application/octet-stream", name: file.name };
   }
   if (!f && !text) throw new HTTPException(400, { message: "upload a receipt file or paste its text" });
@@ -213,6 +215,8 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         category: b.category,
         // From the bytes at upload (a photo, scan or PDF); a typed .txt counts as pasted text. Older uploads: by name.
         hasReceipt: !!upload && (ex?.receiptFile ?? upload.file_name !== "pasted-text.txt"),
+        // Text typed beside a file says nothing about what is on the file.
+        receiptUnread: !read?.amount || read.textFrom === "typed",
         confidence,
         duplicate,
         date: b.date,

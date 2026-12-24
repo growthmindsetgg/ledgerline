@@ -785,9 +785,14 @@ const toDate = (d: string | number | Date) => (d instanceof Date ? d : new Date(
 const DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const DATETIME = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const DAYMONTH = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
-export const fmtDate = (d: string | number | Date) => DATE.format(toDate(d));
-export const fmtDateTime = (d: string | number | Date) => DATETIME.format(toDate(d));
-export const fmtDayMonth = (d: string | number | Date) => DAYMONTH.format(toDate(d));
+/** Intl throws on a date that doesn't exist, which would take the whole page down over one bad record. */
+const safely = (f: Intl.DateTimeFormat) => (d: string | number | Date) => {
+  const t = toDate(d);
+  return Number.isNaN(t.getTime()) ? "Invalid date" : f.format(t);
+};
+export const fmtDate = safely(DATE);
+export const fmtDateTime = safely(DATETIME);
+export const fmtDayMonth = safely(DAYMONTH);
 
 /**
  * Keep what someone types in an amount field honest: digits and one decimal point, at most 7 decimals

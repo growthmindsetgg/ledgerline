@@ -521,7 +521,7 @@ test("expense gaps: near-copies, totals that don't add up, embedded instructions
   assert.deepEqual(approvedOrFailed.map((r) => r.id).sort(), [control.id, lowered.id].sort());
 });
 
-test("a claim within budget never waits for a manager: new companies, and older ones whose limits were never saved", async () => {
+test("a claim within budget doesn't wait for a manager, unless nothing could read its required receipt: new companies, and older ones whose limits were never saved", async () => {
   const owner = await signIn(Keypair.random(), "Owner");
   const ws = fakeWorkspace(owner.userId, "ws_budget");
   const inv = (await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "employee" } })).json()) as { code: string };
@@ -533,8 +533,9 @@ test("a claim within budget never waits for a manager: new companies, and older 
     call(`/api/workspaces/${ws}/expense-policies/${cat}`, { token: owner.token, method: "PUT", body: { perClaimMax: "800", monthlyMax: "3000", receiptRequiredOver: "0", autoApproveUnder: auto } });
   const autoOf = async (cat: string) => ((await (await call(`/api/workspaces/${ws}/expense-policies`, { token: owner.token })).json()) as { category: string; autoApproveUnder: string }[]).find((p) => p.category === cat)!.autoApproveUnder;
   // A photo nobody could read, with the details typed in: what every photo is on a site with no AI key.
-  const photo = async (n: number) => {
+  const photo = async (n: number, pasted?: string) => {
     const form = new FormData();
+    if (pasted) form.append("text", pasted);
     form.append("file", new File([Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n])], "hotel.png", { type: "image/png" }));
     const r = await app.request(`/api/workspaces/${ws}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${ana.token}` }, body: form });
     return (await r.json()) as { uploadId: string };
@@ -542,20 +543,50 @@ test("a claim within budget never waits for a manager: new companies, and older 
   const claim = async (body: Record<string, unknown>) =>
     (await (await call(`/api/workspaces/${ws}/expenses`, { token: ana.token, body: { date: today, category: "lodging", ...body } })).json()) as { status: string; summary: string };
 
+  const readable = async (vendor: string, total: string) => {
+    const form = new FormData();
+    form.append("file", pdfFile([vendor, `Date: ${today}`, `Hotel room, 1 night ${total}`, `Total ${total}`].join("\n")));
+    const r = await app.request(`/api/workspaces/${ws}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${ana.token}` }, body: form });
+    return (await r.json()) as { uploadId: string };
+  };
+
   await put("lodging", "800");
-  const paid = await claim({ uploadId: (await photo(1)).uploadId, vendor: "Alderbank Hotel", amount: "346.82" });
+  const paid = await claim({ uploadId: (await readable("Alderbank Hotel", "346.82")).uploadId, vendor: "Alderbank Hotel", amount: "346.82" });
   assert.equal(paid.status, "approved", paid.summary);
+  const unread = await claim({ uploadId: (await photo(1)).uploadId, vendor: "Tarn Hotel", amount: "346.82" });
+  assert.equal(unread.status, "flagged", "any picture would do: the amount is only what was typed");
+  assert.match(unread.summary, /No amount could be read from the receipt/);
+  // Pasting text next to the picture doesn't mean the picture was read.
+  const pasted = await claim({ uploadId: (await photo(4, `Moor Hotel\nDate: ${today}\nTotal 346.82`)).uploadId, vendor: "Moor Hotel", amount: "346.82" });
+  assert.equal(pasted.status, "flagged");
+  assert.match(pasted.summary, /No amount could be read from the receipt/);
   assert.equal((await claim({ vendor: "Harbour Hotel", amount: "210" })).status, "flagged", "no receipt still needs a person");
   assert.equal((await claim({ uploadId: (await photo(2)).uploadId, vendor: "Grand Hotel", amount: "800.01" })).status, "rejected");
 
   // An owner's "review everything" is kept, even though older untouched limits follow the new default.
   await put("lodging", "0");
   assert.equal(await autoOf("lodging"), "0");
-  assert.equal((await claim({ uploadId: (await photo(3)).uploadId, vendor: "Quay Hotel", amount: "120" })).status, "flagged");
+  assert.equal((await claim({ uploadId: (await readable("Quay Hotel", "120.00")).uploadId, vendor: "Quay Hotel", amount: "120" })).status, "flagged");
   db.prepare("UPDATE expense_policies SET auto_default = 1 WHERE workspace_id = ? AND category = 'lodging'").run(ws);
   assert.equal(await autoOf("lodging"), "8000000000", "an untouched older row reads as within budget");
   await put("lodging", "0");
   assert.equal(await autoOf("lodging"), "0", "saving it turns the default off");
+});
+
+test("a renewal date that doesn't exist is refused, and so is a file too large for the host", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_dates");
+  const add = (nextRenewal: string) => call(`/api/workspaces/${ws}/subscriptions`, { token: owner.token, body: { vendor: "Lumenstack Cloud", amount: "20", cycle: "monthly", nextRenewal } });
+  for (const bad of ["2026-99-99", "2026-02-30", "2027-1-5", ""]) assert.equal((await add(bad)).status, 400, bad);
+  assert.equal((await add("2028-02-29")).status, 200);
+
+  const send = (bytes: number) => {
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array(bytes)], "receipt.jpg", { type: "image/jpeg" }));
+    return app.request(`/api/workspaces/${ws}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${owner.token}` }, body: form });
+  };
+  assert.equal((await send(4 * 1024 * 1024)).status, 200);
+  assert.equal((await send(4 * 1024 * 1024 + 1)).status, 413);
 });
 
 test("expense gaps: pending claims, foreign currency, billed-to, odd vendors and edits; approval re-checks the limits", async () => {
