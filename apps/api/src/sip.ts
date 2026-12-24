@@ -284,6 +284,32 @@ const MAX_PLANS_PER_TICK = 40;
 /** Counted as a problem, so Testing tools and the alerts show it: without the key, pools drift until buys are refused. */
 export const NO_LIQUIDITY_KEY = "pools: no usable liquidity key, so drifted pools are not traded back";
 
+/**
+ * Look at each plan that is due, the longest-waiting first. One that can't be looked at goes to the back of the line:
+ * anyone can create plans, so a few broken ones must never keep the others from their buys. When it is the contract
+ * that can't work the plan out, rather than the network, trying again soon won't help: look again in an hour.
+ */
+export async function eachDuePlan(db: DB, sip: string, look: (p: CachedPlan) => Promise<void>): Promise<{ checked: number; errors: string[] }> {
+  const nowSecs = Math.floor(Date.now() / 1000);
+  const due = db
+    // Also any plan not looked at for an hour, in case its owner changed it outside the Invest screen.
+    .prepare(
+      "SELECT plan_id, owner, status, next_run_at FROM sip_plans WHERE sip = ? AND status != 'cancelled' AND (next_run_at IS NULL OR next_run_at <= ? OR checked_at IS NULL OR checked_at < ?) ORDER BY checked_at LIMIT ?",
+    )
+    .all(sip, nowSecs, new Date(Date.now() - 3_600_000).toISOString(), MAX_PLANS_PER_TICK) as unknown as CachedPlan[];
+  const errors: string[] = [];
+  for (const p of due) {
+    try {
+      await look(p);
+    } catch (e) {
+      errors.push(`plan ${p.plan_id}: ${errMsg(e)}`);
+      const next = /simulate quote failed/.test(errMsg(e)) ? nowSecs + 3_600 : p.next_run_at;
+      db.prepare("UPDATE sip_plans SET next_run_at = ?, checked_at = ? WHERE sip = ? AND plan_id = ?").run(next, now(), sip, p.plan_id);
+    }
+  }
+  return { checked: due.length, errors };
+}
+
 export async function sipTick(db: DB, tusdc: string): Promise<TickResult> {
   const out: TickResult = { checked: 0, bought: [], errors: [] };
   const dep = sipDeploymentFor(tusdc);
@@ -320,63 +346,54 @@ export async function sipTick(db: DB, tusdc: string): Promise<TickResult> {
     out.errors.push(`sync: ${errMsg(e)}`);
   }
   const nowSecs = Math.floor(Date.now() / 1000);
-  const due = db
-    // Also any plan not looked at for an hour, in case its owner changed it outside the Invest screen.
-    .prepare(
-      "SELECT plan_id, owner, status, next_run_at FROM sip_plans WHERE sip = ? AND status != 'cancelled' AND (next_run_at IS NULL OR next_run_at <= ? OR checked_at IS NULL OR checked_at < ?) ORDER BY checked_at LIMIT ?",
-    )
-    .all(dep.sip, nowSecs, new Date(Date.now() - 3_600_000).toISOString(), MAX_PLANS_PER_TICK) as unknown as CachedPlan[];
   const keeper = secretSigner(keys.keeper, net);
-  for (const p of due) {
-    out.checked++;
-    try {
-      const q = await readQuote(dep.sip, p.plan_id, net);
-      let reason = q.reason;
-      const status = q.reason === 3 ? "cancelled" : q.reason === 2 ? "paused" : q.reason === 5 ? "ended" : "active";
-      if (q.ok) {
-        const r = await withLock(keeper.publicKey, async () => {
-          try {
-            const prepared = await prepareInvoke(dep.sip, "execute", [sipArgs.u64(p.plan_id)], keeper, net);
-            return await prepared.submit();
-          } catch (e) {
-            reason = sipErrorCode(e) ?? reason;
-            return null;
-          }
-        });
-        if (r?.ok) {
-          const [spent, got] = scValToNative(r.returnValue!) as [bigint, bigint];
-          cacheRun(db, dep.sip, { planId: p.plan_id, owner: p.owner, period: q.period, tx: r.hash, amountIn: BigInt(spent), amountOut: BigInt(got), at: now() });
-          out.bought.push({ planId: p.plan_id, tx: r.hash });
-          reason = 0;
-        } else if (r && !r.ok) {
-          out.errors.push(`plan ${p.plan_id}: execute failed on chain (tx ${r.hash})`);
+  const plans = await eachDuePlan(db, dep.sip, async (p) => {
+    const q = await readQuote(dep.sip, p.plan_id, net);
+    let reason = q.reason;
+    const status = q.reason === 3 ? "cancelled" : q.reason === 2 ? "paused" : q.reason === 5 ? "ended" : "active";
+    if (q.ok) {
+      const r = await withLock(keeper.publicKey, async () => {
+        try {
+          const prepared = await prepareInvoke(dep.sip, "execute", [sipArgs.u64(p.plan_id)], keeper, net);
+          return await prepared.submit();
+        } catch (e) {
+          reason = sipErrorCode(e) ?? reason;
+          return null;
         }
+      });
+      if (r?.ok) {
+        const [spent, got] = scValToNative(r.returnValue!) as [bigint, bigint];
+        cacheRun(db, dep.sip, { planId: p.plan_id, owner: p.owner, period: q.period, tx: r.hash, amountIn: BigInt(spent), amountOut: BigInt(got), at: now() });
+        out.bought.push({ planId: p.plan_id, tx: r.hash });
+        reason = 0;
+      } else if (r && !r.ok) {
+        out.errors.push(`plan ${p.plan_id}: execute failed on chain (tx ${r.hash})`);
       }
-      // After a buy, or when waiting for a later period: look again at the next period. Paused or ended (it can
-      // be resumed or extended): hourly. Any other refusal (feeds, allowance, balance): at the next tick.
-      let after: number | null = null;
-      let news = newsFor(reason);
-      if (status === "ended" && p.status !== "ended") news = "ended";
-      if (reason === 0 && q.ok) {
-        after = await readQuote(dep.sip, p.plan_id, net).then((x) => x.nextRunAt, () => null);
-        const endAt = after === null ? null : await readPlan(dep.sip, p.plan_id, net).then((x) => x.terms.endAt, () => null);
-        if (after !== null && endAt !== null && after >= endAt) news = "lastBuy";
-      }
-      else if (status === "paused" || status === "ended") after = nowSecs + 3_600;
-      else if (q.reason === 4 || q.reason === 6 || q.reason === 7) after = q.nextRunAt;
-      db.prepare("UPDATE sip_plans SET status = ?, last_reason = ?, next_run_at = ?, checked_at = ? WHERE sip = ? AND plan_id = ?").run(
-        status,
-        reason,
-        after,
-        now(),
-        dep.sip,
-        p.plan_id,
-      );
-      if (news) tellPlanOwner(db, p.owner, news);
-    } catch (e) {
-      out.errors.push(`plan ${p.plan_id}: ${errMsg(e)}`);
     }
-  }
+    // After a buy, or when waiting for a later period: look again at the next period. Paused or ended (it can
+    // be resumed or extended): hourly. Any other refusal (feeds, allowance, balance): at the next tick.
+    let after: number | null = null;
+    let news = newsFor(reason);
+    if (status === "ended" && p.status !== "ended") news = "ended";
+    if (reason === 0 && q.ok) {
+      after = await readQuote(dep.sip, p.plan_id, net).then((x) => x.nextRunAt, () => null);
+      const endAt = after === null ? null : await readPlan(dep.sip, p.plan_id, net).then((x) => x.terms.endAt, () => null);
+      if (after !== null && endAt !== null && after >= endAt) news = "lastBuy";
+    }
+    else if (status === "paused" || status === "ended") after = nowSecs + 3_600;
+    else if (q.reason === 4 || q.reason === 6 || q.reason === 7) after = q.nextRunAt;
+    db.prepare("UPDATE sip_plans SET status = ?, last_reason = ?, next_run_at = ?, checked_at = ? WHERE sip = ? AND plan_id = ?").run(
+      status,
+      reason,
+      after,
+      now(),
+      dep.sip,
+      p.plan_id,
+    );
+    if (news) tellPlanOwner(db, p.owner, news);
+  });
+  out.checked = plans.checked;
+  out.errors.push(...plans.errors);
   if (out.errors.length) console.warn("[sip] tick:", out.errors.join("; "));
   return out;
 }
