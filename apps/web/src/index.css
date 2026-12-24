@@ -169,11 +169,11 @@
 
   --atmo-glow: #fdda2414;
   /* Line engraving (landing, sign-in): print, print in the light, strong outline, sealed band. */
-  --engrave: #ffffff1c;
-  --engrave-light: #fdda24a6;
-  --engrave-line: #ffffff42;
-  --engrave-strong: #ffffff9e;
-  --engrave-glare: #fdda240d;
+  --engrave: #ffffff4d;
+  --engrave-light: #fdda24f2;
+  --engrave-line: #ffffff85;
+  --engrave-strong: #ffffffd9;
+  --engrave-glare: #fdda241a;
 }
 
 /*
@@ -323,11 +323,11 @@
   --slab-blur: blur(14px) saturate(1.15);
 
   --atmo-glow: #fdda243d;
-  --engrave: #0f172a1f;
-  --engrave-light: #946800c7;
-  --engrave-line: #0f172a4d;
-  --engrave-strong: #0f172ab3;
-  --engrave-glare: #fdda2433;
+  --engrave: #0f172a57;
+  --engrave-light: #9a6700ff;
+  --engrave-line: #0f172a94;
+  --engrave-strong: #0f172ae0;
+  --engrave-glare: #fdda2459;
 }
 
 html {

@@ -107,7 +107,7 @@ export function EngravedGround({ className = "", lit = false }: { className?: st
         ctx.fillRect(0, 0, w, h);
       }
       const scale = size / 1000;
-      ctx.lineWidth = 0.8 / scale;
+      ctx.lineWidth = 1 / scale;
       RINGS.forEach((ring, i) => {
         const step = 360 / ring.waves / ring.copies;
         for (let k = 0; k < ring.copies; k++) {
@@ -168,7 +168,7 @@ export function PayrollFan({ className = "" }: { className?: string }) {
       const scale = Math.max(w / FAN.w, h / FAN.h);
       ctx.translate(w - FAN.w * scale, (h - FAN.h * scale) / 2);
       ctx.scale(scale, scale);
-      ctx.lineWidth = 0.8;
+      ctx.lineWidth = 1;
       for (let p = 0; p < PEOPLE; p++) {
         const since = t - p * GAP;
         const run = Math.floor(since / RUN);
@@ -190,7 +190,7 @@ export function PayrollFan({ className = "" }: { className?: string }) {
           return line;
         });
         ctx.strokeStyle = ink;
-        ctx.lineWidth = 0.8;
+        ctx.lineWidth = 1;
         strands.forEach((s) => ctx.stroke(s));
         // The payment itself: a length of the same thread, lit as it passes.
         if (head < FAN.to + 150) {
@@ -199,7 +199,7 @@ export function PayrollFan({ className = "" }: { className?: string }) {
           packet.addColorStop(0.85, light);
           packet.addColorStop(1, clear(light));
           ctx.strokeStyle = packet;
-          ctx.lineWidth = 1.3;
+          ctx.lineWidth = 2;
           strands.forEach((s) => ctx.stroke(s));
         }
         if (head >= FAN.to && paid[p] !== run) {
@@ -287,7 +287,7 @@ export function ReceiptsAtLimit({ className = "" }: { className?: string }) {
 const drawBand = ({ ctx, w, h, t, ink }: Frame) => {
   ctx.scale(w / 144, h / 32);
   ctx.strokeStyle = ink;
-  ctx.lineWidth = 0.9;
+  ctx.lineWidth = 1.2;
   for (let k = 0; k < 7; k++) {
     ctx.beginPath();
     for (let x = 0; x <= 144; x += 2) {
