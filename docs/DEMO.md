@@ -68,7 +68,7 @@ To see a hard limit, submit a claim of 5,000 in "equipment". It is rejected outr
 
 Switch to Olivia with **Acting as**, under **Business** (or the guide's **Switch to Olivia**), then go to **Expenses**, **Needs review**, and open the hotel claim:
 
-1. **Approve and pay** the hotel claim. The expense operator has only 381.60 left, so the payment is refused before anything is sent. The claim shows **Not paid yet**, stays under **Needs review** and says why.
+1. **Review** the hotel claim, then **Approve and pay**. The expense operator has only 381.60 left, so the payment is refused before anything is sent. The claim shows **Not paid yet**, stays under **Needs review** and says why.
 2. **Pay from treasury now.** Your browser makes the proof, and the server checks the transaction on chain before marking the claim paid.
 
 ## 6. Owner: payroll, two ways (2 min)

@@ -59,7 +59,7 @@ Prior work to read: [ACAN](https://github.com/phoenix-2203/acan) (confidential v
 | 2 | Adjustable SIP on test assets | Employees invest from their pay | Built: contract, Soroswap testnet buys, keeper and Invest screen; live on the hosted site. Spec: [SIP-SPEC.md](SIP-SPEC.md) |
 | 3 | Payroll through SealedPay | A hacked server can still spend the payroll allowance on any allowlisted account | Planned |
 | 4 | CI on every pull request | Typecheck, unit tests and contract tests run on each pull request and push to main | Built: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). Testnet runs (`pnpm judge*`) stay manual |
-| 5 | Event archive | Public RPC keeps about 7 days, which limits the auditor view | Planned |
+| 5 | Event archive | Public RPC keeps about 7 days, which limited the auditor view and balances on a new device | Built: `apps/api/src/event-archive.ts` copies each company's events every 5 minutes |
 | 6 | Encrypt salaries and claims in the browser | The server can read them today (ARCHITECTURE, D5) | Planned |
 | 7 | Confidential x402 vendor channel | Section 4 | Design only |
 | 8 | Zero-knowledge proofs | Section 2 | Waiting on OpenZeppelin |

@@ -50,10 +50,10 @@ pnpm dev:web     # terminal 2, open http://localhost:5173
 ### How the AI is kept inside the limits
 
 1. Claude (`claude-opus-5-5`, structured outputs) only fills form fields. Receipt text is treated as untrusted data.
-2. The policy engine in `packages/core/src/policy.ts` (24 tests) decides:
+2. The policy engine in `packages/core/src/policy.ts` (27 tests) decides:
    - **Rejects:** over the per-claim or monthly limit, duplicate receipt.
    - **Approves within budget:** anything under the category limits, unless something looks wrong. The owner can set a lower amount per category, or review everything.
-   - **Sends to a human:** no receipt file where one is required, a required receipt whose amount couldn't be read, a likely duplicate, an amount above the receipt's total, totals that don't add up, another currency, someone else's bill, text aimed at the reviewer, a date out of range.
+   - **Sends to a human:** no receipt file where one is required, a required receipt whose amount couldn't be read, a likely duplicate, an amount above the receipt's total, totals that don't add up, a vendor that isn't the one on the receipt, small claims without a receipt that add up over the month, an owner's own claim, another currency (the approver enters the amount in USD), someone else's bill, text aimed at the reviewer, a date out of range.
    - **Notes on the record:** details the employee typed or corrected.
    - Nobody can approve their own claim.
 3. Automatically approved claims are paid by the expense operator, which can only spend the confidential allowance the owner granted, until it expires. When the allowance is short, the payment is refused before anything is sent (the contract would refuse it too), and the claim waits with the reason shown.
@@ -161,7 +161,7 @@ Run of 17 Dec 2026: 27 transactions in 234 s.
 
 - Testnet only; Ledgerline's own code is not audited, and the v0.8.0 proofs are not yet zero-knowledge (see Privacy above). Demo accounts keep their Stellar key in the browser's `localStorage` so one browser can play every role.
 - **Wallets** connect through the Stellar Wallets Kit's modules (Freighter/Varial, xBull extension, Hana, LOBSTR, Klever, OneKey, Bitget). Ledgerline needs a wallet that signs transactions and SEP-53 messages, because each person's confidential keys come from a message signature (the SDK's signer root). The code verifies every such signature, requires two identical signatures before the keys are registered, and afterwards requires the keys to match the ones registered on chain. The full flow (sign-in, company creation, registration, wrap) was tested with a development wallet that answers like a SEP-53 extension; no third-party wallet extension has been run against it yet. Albedo, Rabet, Ledger, Trezor and HOT are not offered: their modules cannot sign messages, only reach testnet unreliably, or use a popup that the cross-origin isolation needed by the in-browser prover blocks.
-- The public RPC keeps events for about 7 days, which bounds the auditor view.
+- The public RPC keeps events for about 7 days, so the server copies each company's events to its own database every 5 minutes. They hold what is already public on chain, and each browser still checks the balance it rebuilds against the chain. Events the network had already dropped before a company's copy began can't be recovered.
 - Holders are G-accounts. Passkey smart accounts were not attempted.
 - **The SIP** spends public tUSDC, so each buy shows its amount on chain. Its prices are simulated, and the Soroswap testnet pools have no arbitrage, so pool prices drift a little with every buy. No wallet extension has signed its transactions yet. On Vercel the keeper runs only once `LEDGERLINE_SIP_KEEPER_SECRET` and the two feed keys are set.
 - Claude extraction has unit tests with a stubbed client: schema normalisation, the non-USD confidence cap, and refusal fallback. It was not run against the live API during development, because no API key was available there. The rule-based path is what the demo and `pnpm judge` exercise.

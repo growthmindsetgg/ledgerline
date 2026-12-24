@@ -92,7 +92,7 @@ Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what m
 
 - **Hidden:** confidential balances and transfer amounts (payroll, reimbursements, operator payments).
 - **Public:** sender and receiver addresses, timing, and the amounts of wraps (deposits) and unwraps (withdrawals).
-- **Readable by the auditor:** every amount on the company token. The public RPC keeps events for about 7 days, so the auditor view covers that window.
+- **Readable by the auditor:** every amount on the company token. The public RPC keeps events for about 7 days, so the server copies each company's events to its own database every 5 minutes. They hold what is already public on chain, and each browser still checks the balance it rebuilds against the chain. Events the network had already dropped before a company's copy began can't be recovered.
 
 ## 5. Data model
 

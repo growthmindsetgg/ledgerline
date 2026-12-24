@@ -45,7 +45,7 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 
 **Approval requirements**
 - Hard limits reject outright and cannot be approved in the app: over the per-claim maximum, over the monthly maximum, duplicate receipt, non-positive amount.
-- Soft failures need an owner or manager: no receipt file where required, a required receipt whose amount couldn't be read, a likely duplicate, an amount above the receipt's total, totals that don't add up, another currency, someone else's bill, text aimed at the reviewer, date older than 90 days or in the future, no policy for the category, or at or above the automatic limit if the owner set one below the per-claim maximum.
+- Soft failures need an owner or manager: no receipt file where required, a required receipt whose amount couldn't be read, a likely duplicate, an amount above the receipt's total, totals that don't add up, a vendor that isn't the one on the receipt, small claims without a receipt that add up over the month, an owner's own claim, another currency (the approver enters the amount in USD), someone else's bill, text aimed at the reviewer, date older than 90 days or in the future, no policy for the category, or at or above the automatic limit if the owner set one below the per-claim maximum.
 - Nobody can approve their own claim. By default a claim within budget is approved automatically. The owner can choose a lower amount or "Never" per category; the amount can never exceed the per-claim maximum.
 
 **Spending caps**

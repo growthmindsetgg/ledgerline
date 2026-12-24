@@ -187,8 +187,8 @@ Policy summaries:
 - **E1-missing-total**: Needs approval: No total is printed on the receipt; the amount is the sum of its lines
 - **E2-missing-date**: Within budget, so it was approved automatically
 - **E3-multiple-totals**: Within budget, so it was approved automatically
-- **E4-non-usd**: Needs approval: The receipt is in EUR; approving pays the same number in USD, so convert it first
-- **E4b-eu-number-format**: Needs approval: The receipt is in EUR; approving pays the same number in USD, so convert it first; exceeds per-claim limit of 500.00 (the amount is in EUR, not USD)
+- **E4-non-usd**: Needs approval: The receipt is in EUR, so the approver must enter the amount in USD
+- **E4b-eu-number-format**: Needs approval: The receipt is in EUR, so the approver must enter the amount in USD; exceeds per-claim limit of 500.00 (the amount is in EUR, not USD)
 - **E5-expired**: Needs approval: older than 90 days
 - **E6-wrong-billed-to**: Needs approval: The receipt is billed to "Priya Halden, Marrowgate Design LLC", not the claimant or the company
 - **E7-typed-amount-mismatch**: Needs approval: The claim is for 92.00, but the receipt's total reads 42.00
