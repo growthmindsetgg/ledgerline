@@ -643,22 +643,39 @@ function WaitingForApproval({ identity, workspace }: { identity: Identity; works
     await openWorkspace(workspace.id);
     nav("/people");
   });
+  // Opens this person's approval on the owner's Team page. It only opens it: the owner still checks and approves there.
+  const link = `${location.origin}/people?company=${encodeURIComponent(workspace.id)}&approve=${encodeURIComponent(workspace.me.user_id)}`;
+  const [copied, setCopied] = useState(false);
+  const copy = useAction(async () => {
+    await navigator.clipboard.writeText(link).catch(() => {
+      throw new Error("Your browser didn't allow copying. Ask the owner to open their Team page instead.");
+    });
+    setCopied(true);
+  });
+  useEffect(() => {
+    if (!copied) return;
+    const h = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(h);
+  }, [copied]);
   return (
     <div className="max-w-xl">
-      <PageHeader title="Waiting for approval" lede={`Ask the owner of ${workspace.name} to approve your wallet on their Team page.`} />
+      <PageHeader
+        title="Your wallet is connected"
+        lede={`Now the owner of ${workspace.name} has to approve it. They have a notification, and there is nothing more to do in your wallet yet.`}
+      />
       <div className="surface rounded-[14px] p-5">
         <p className="text-[13px] font-medium text-ink-soft">Your wallet address</p>
         <div className="well mt-1.5 rounded-[10px] px-3 py-2.5 font-mono text-xs leading-relaxed break-all text-ink">{identity.publicKey}</div>
         <p role="status" className="mt-4 flex items-center gap-2.5 text-sm text-ink-soft">
           <span className="size-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />
-          This page moves on by itself once they approve.
+          Waiting for the owner. This page moves on by itself once they approve.
         </p>
-        {owner && (
-          <div className="mt-4">
-            <Button variant="quiet" busy={goOwner.busy} onClick={() => void goOwner.run(owner.publicKey)}>Switch to {owner.name}</Button>
-          </div>
-        )}
-        {goOwner.error && <div className="mt-3"><Notice tone="error">{goOwner.error}</Notice></div>}
+        <div className="mt-4 flex flex-wrap gap-2">
+          {owner && <Button busy={goOwner.busy} onClick={() => void goOwner.run(owner.publicKey)}>Switch to {owner.name}</Button>}
+          <Button variant="quiet" onClick={() => void copy.run()}>{copied ? "Copied" : "Copy approval link"}</Button>
+        </div>
+        <p className="mt-2 text-[13px] text-ink-soft">Send the link to the owner. It opens your approval on their Team page.</p>
+        {(goOwner.error || copy.error) && <div className="mt-3"><Notice tone="error">{goOwner.error ?? copy.error}</Notice></div>}
       </div>
     </div>
   );

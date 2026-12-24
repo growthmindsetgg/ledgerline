@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Check, Copy } from "lucide-react";
 import { formatAmount, parseAmount } from "@ledgerline/core";
 import {
@@ -64,8 +64,10 @@ const settingUp = (m: Member) =>
 const roleName = (r: string) => r.charAt(0).toUpperCase() + r.slice(1);
 
 export function People() {
-  const { workspace, identity, wallet, switchIdentity, openWorkspace } = useSession();
+  const { workspace, identity, wallet, memberships, switchIdentity, openWorkspace } = useSession();
   const nav = useNavigate();
+  const toast = useToast();
+  const [search, setSearch] = useSearchParams();
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const ws = workspace?.id;
   const sealedContract = workspace?.sealed?.status === "ready" ? workspace.sealed.contract : null;
@@ -97,6 +99,32 @@ export function People() {
     await api(`/api/workspaces/${ws}/invites/${code}`, { method: "DELETE" });
     await team.reload();
   });
+  // The link a waiting person sends the owner (/people?company=…&approve=…). It opens the approval and approves nothing.
+  const linkCompany = search.get("company");
+  const linkApprove = search.get("approve");
+  const isOwnerHere = workspace?.me.role === "owner";
+  useEffect(() => {
+    if (!linkApprove || !ws) return;
+    if (linkCompany && linkCompany !== ws && memberships.some((m) => m.workspace_id === linkCompany)) {
+      openWorkspace(linkCompany).catch(() => setSearch({}, { replace: true }));
+      return;
+    }
+    if (linkCompany && linkCompany !== ws) {
+      setSearch({}, { replace: true });
+      toast({ text: "That approval link is for a company you are not in. Sign in as its owner and open it again." });
+      return;
+    }
+    // Another company's list can still be showing just after a switch, so wait until this person's own row is there.
+    if (!team.data?.members.some((m) => m.user_id === workspace?.me.user_id)) return;
+    const member = team.data.members.find((m) => m.user_id === linkApprove);
+    // The list for the company just left can hold the owner too: wait for the new one to bring the person in.
+    if (!member) return;
+    setSearch({}, { replace: true });
+    if (!isOwnerHere) toast({ text: "Only the owner can approve a wallet." });
+    else if (needsApproval(member)) setDialog({ kind: "approve", member, unpaid: !team.data.employees.some((e) => e.user_id === member.user_id) });
+    else toast({ text: `${member.display_name}'s wallet has no approval waiting.` });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkApprove, linkCompany, ws, isOwnerHere, memberships, team.data]);
   const goSetUp = useAction(async (pk: string) => {
     await switchIdentity(pk);
     if (ws) await openWorkspace(ws);

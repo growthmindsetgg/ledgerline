@@ -95,10 +95,15 @@ export function SetupSteps({ phases, steps, walletAsks }: { phases: Phase[]; ste
                 <div role="status" className="mt-0.5 text-[13px] leading-snug text-ink-soft">
                   {r.current.now ?? `${r.current.label}…`}
                   {walletAsks && r.current.asks && (
-                    <span className="mt-1.5 flex items-center gap-1.5 font-medium text-ink">
-                      <Wallet className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-                      Approve in your wallet when it asks.
-                    </span>
+                    <>
+                      <span className="mt-1.5 flex items-center gap-1.5 font-medium text-ink">
+                        <Wallet className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+                        Approve in your wallet when it asks.
+                      </span>
+                      <span className="mt-1 block">
+                        Can't see the request? Its window may be behind this one, or open your wallet from the browser toolbar. If it's gone, reload this page and choose Set up wallet again.
+                      </span>
+                    </>
                   )}
                 </div>
               )}
