@@ -25,7 +25,7 @@ scripts/test-invoices/
   record.ts                 runs the sets and keeps every decision in runs/
   report.ts                 writes heldout-2-results.md and the table under "Before and now" from runs/
   run-extended.ts           runs the extended set (see "Extended set" below)
-  run-photos.ts             has the live model read the pictures (needs a key; see "Photos" below)
+  run-photos.ts             puts the pictures through the checks, read by the live model or from kept answers (see "Photos" below)
   through-api.ts            sends specimens through the API's own routes, in memory
   pdf.ts                    PDFs with white text, several pages or accents, which the API's textPdf cannot write
 ```
@@ -64,7 +64,7 @@ The runner works entirely locally. It never touches the live site, the deployed 
 
 **Barcodes:** `code128.ts` checks its pattern table (11 modules per symbol, 13 for Stop, even bar count, all distinct) and round-trips every invoice ID through its own decoder with checksum verification. **No independent scanner has verified them yet.** Scan one PNG with a phone before relying on the barcodes.
 
-**Scope of this run:** no Claude credentials were present, so the PDFs were read from their text layer and the images were not read by a model; the PNG cases show the `source=none` fallback. The Claude path's behaviour on these documents is untested against the live model (API tests cover it with a stubbed model); `run-photos.ts` tests it when there is a key. On the Claude path, `extract.ts` always runs the deterministic text scan as well: on typed text, on the PDF's own text layer, or, for photos and scanned PDFs, on the model's verbatim transcript. It ORs the flags in and flags any disagreement on the total.
+**Scope of this run:** no Claude credentials were present, so the PDFs were read from their text layer and the images were not read by a model; the PNG cases show the `source=none` fallback. The Claude path is not part of this run: API tests cover it with a stubbed model, and "Photos" below has the pictures read by the app's model. On the Claude path, `extract.ts` always runs the deterministic text scan as well: on typed text, on the PDF's own text layer, or, for photos and scanned PDFs, on the model's verbatim transcript. It ORs the flags in and flags any disagreement on the total.
 
 ## Extended set
 
@@ -85,10 +85,17 @@ pnpm exec tsx scripts/test-invoices/run-extended.ts --print    # also compare wi
 
 ## Photos
 
-`run-photos.ts` uploads the extended set and the second held-out set as pictures, and the live model reads each one. It is the only runner that calls a model: 124 paid calls on the key's account. **It has not been run with a real key yet**, only against a stand-in that answered from the documents' text. A run writes `photo-results.md`: made-up receipts that were paid, genuine ones that were not, and the pictures the model could not read.
+`run-photos.ts` uploads the extended set and the second held-out set as pictures and writes `photo-results.md`: made-up receipts that were paid, genuine ones that were not, and pictures nobody could read.
+
+**The result, 2026-12-25:** all 124 pictures were read. 7 of 62 made-up receipts were paid, the same seven as from their PDFs (0 of 23 in the extended set, 7 of 39 in the second held-out set). 1 of 56 genuine ones went to a person: R22 lists one line of 11.00 under a total of 18.40. The other six are the first half of a pair, fine by itself, and were paid.
+
+**What the pictures found:** before a fix on the same day, 9 of the 56 genuine ones went to a person. In eight of them the header has two columns, a model writes it down row by row, and the reader took the invoice number beside "Bill to" for the name. `extract.test.ts` now covers it ("billed two columns" and the lines after it).
+
+**Who read them:** eight Claude Code readers on the app's model, not the app's own paid call. Their answers are kept in `runs/photo-answers.json`, so the check can be repeated without a key. **The run through the app's own call has not been made**: it needs a key and is 124 paid calls.
 
 ```
-ANTHROPIC_API_KEY=... pnpm exec tsx scripts/test-invoices/run-photos.ts                  # every picture
+pnpm exec tsx scripts/test-invoices/run-photos.ts --answers docs/test-invoices/runs/photo-answers.json   # the kept answers, no key
+ANTHROPIC_API_KEY=... pnpm exec tsx scripts/test-invoices/run-photos.ts                  # every picture, read by the live model
 ANTHROPIC_API_KEY=... pnpm exec tsx scripts/test-invoices/run-photos.ts --only K02,L24   # these, printed only
 ```
 
@@ -97,7 +104,7 @@ ANTHROPIC_API_KEY=... pnpm exec tsx scripts/test-invoices/run-photos.ts --only K
 "Before" is the code before it looked for vendor names that say they are made up or were typed along the keyboard, for an invoice number claimed earlier, for one bill claimed in parts, and for bills that contradict themselves (more than quantity times price, more nights than the stay, a day that doesn't exist, an estimate or an unpaid invoice). This block is written by `report.ts` from `runs/`.
 
 <!-- runs:start -->
-Before is commit 13ed3da, now is ba8d095. "Now" for the second held-out set includes changes made after its first run; the untouched first result is in [heldout-2-results.md](heldout-2-results.md).
+Before is commit 13ed3da, now is c6050a9. "Now" for the second held-out set includes changes made after its first run; the untouched first result is in [heldout-2-results.md](heldout-2-results.md).
 
 | Set | Documents | Number | Before: paid / held / rejected | Now: paid / held / rejected |
 |---|---|---|---|---|

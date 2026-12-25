@@ -4,8 +4,8 @@ Written by `scripts/test-invoices/report.ts` from the records in `runs/`. Do not
 
 - **Who wrote it:** a separate agent that was not shown the code that decides. The session that wrote the rules briefed it, and knew the older sets and the names of the checks, so it is independent of the rules but not of the project.
 - **When it was run:** the rules and the set were committed together before the first run, and nobody working on the rules had opened the set.
-- **Before** is commit 13ed3da, **first run** is 6626465, **now** is ba8d095. A "+" means there were changes not yet committed.
-- All of it is without AI: PDFs are read from their text. Reading photos with the live model was not tested.
+- **Before** is commit 13ed3da, **first run** is 6626465, **now** is c6050a9. A "+" means there were changes not yet committed.
+- All of it is without AI: PDFs are read from their text. `photo-results.md` has the same receipts as photos.
 
 ## First run
 
