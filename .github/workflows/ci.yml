@@ -1,11 +1,11 @@
-# Runs the checks from AGENTS.md ("Check it") on every pull request and on main.
+# Runs the checks from AGENTS.md ("Check it") on every pull request, on main and on the live branch.
 # Offline only: nothing here deploys, touches testnet keys or needs secrets.
 name: CI
 
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, overnight]
 
 permissions:
   contents: read
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   app:
-    name: Typecheck and tests
+    name: Typecheck, tests and site build
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -29,6 +29,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+      - run: pnpm --filter @ledgerline/web build # the site exactly as it ships
 
   contracts:
     name: Contract tests (Rust)
