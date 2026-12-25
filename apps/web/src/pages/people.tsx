@@ -43,13 +43,13 @@ import type { CapRole } from "../lib/caps";
 import { editable } from "../lib/amount";
 import { findAuditorKey } from "../lib/auditor-key";
 import { activeKey, listIdentities } from "../lib/identity";
-import { needsApproval } from "../lib/members";
+import { needsApproval, unconfirmedAuditor } from "../lib/members";
 import { mayHoldMoney, offboardWords } from "../lib/offboard";
 import { isOnChainApprover } from "../lib/sealed";
 import { can, useSession } from "../lib/session";
 
 /** Employees get no address but their own. `same_name` is for owners and managers. */
-interface Member { user_id: string; display_name: string; stellar_address: string | null; role: string; status: string; onchain_status: string; approved_address?: string | null; same_name?: boolean }
+interface Member { user_id: string; display_name: string; stellar_address: string | null; role: string; status: string; onchain_status: string; approved_address?: string | null; same_name?: boolean; awaiting_owner?: number }
 interface Employee { id: string; user_id: string; title: string; salary: string; pay_frequency: string; active: number; display_name: string; onchain_status: string }
 interface Invite { code: string; role: string; label: string | null; accepted_by: string | null; created_at: string }
 
@@ -69,6 +69,9 @@ type Dialog =
 const needsSealedApproval = (m: Member) =>
   m.status === "active" && (m.role === "manager" || m.role === "employee") && m.onchain_status !== "pending" && m.approved_address !== m.stellar_address;
 
+/** What a manager asked the owner to pay someone. */
+interface PayRequest { user_id: string; title: string; salary: string; by: string }
+
 /** Approved, but their own on-chain setup isn't finished: nothing for the owner to do. */
 const settingUp = (m: Member) =>
   m.status === "active" && (m.role === "manager" || m.role === "employee") && !needsApproval(m) && (m.onchain_status === "pending" || m.onchain_status === "allowlisted");
@@ -76,7 +79,7 @@ const settingUp = (m: Member) =>
 const roleName = (r: string) => r.charAt(0).toUpperCase() + r.slice(1);
 
 /** Waiting for something, then active, then leaving, then gone. The names keep the server's order inside each. */
-const place = (m: Member) => (m.status === "offboarding" ? 2 : m.status !== "active" ? 3 : needsApproval(m) || settingUp(m) ? 0 : 1);
+const place = (m: Member) => (m.status === "offboarding" ? 2 : m.status !== "active" ? 3 : needsApproval(m) || unconfirmedAuditor(m) || settingUp(m) ? 0 : 1);
 
 /** Pending invites shown before "Show all". */
 const FEW = 3;
@@ -94,25 +97,30 @@ export function People() {
   const sealedContract = workspace?.sealed?.status === "ready" ? workspace.sealed.contract : null;
   const manages = workspace?.me.role === "owner" || workspace?.me.role === "manager";
   const team = useLoad(async () => {
-    if (!ws) return new Promise<{ ws: string; members: Member[]; employees: Employee[] }>(() => {});
-    const [members, employees] = await Promise.all([
+    if (!ws) return new Promise<{ ws: string; members: Member[]; employees: Employee[]; asked: PayRequest[] }>(() => {});
+    const [members, employees, asked] = await Promise.all([
       api<Member[]>(`/api/workspaces/${ws}/members`),
       api<Employee[]>(`/api/workspaces/${ws}/employees`),
+      manages ? api<PayRequest[]>(`/api/workspaces/${ws}/pay-requests`) : [],
     ]);
-    return { ws, members, employees };
-  }, [ws]);
+    return { ws, members, employees, asked };
+  }, [ws, manages]);
   // On their own, so the team still shows when only the invites fail. Only owners and managers may list them.
   const invited = useLoad(async () => (ws && manages ? api<Invite[]>(`/api/workspaces/${ws}/invites`) : []), [ws, manages]);
   const payOf = (m: Member) => team.data?.employees.find((e) => e.user_id === m.user_id);
   const changed = useChanged(
     team.data?.members,
     (m) => m.user_id,
-    (m) => [m.role, m.status, m.onchain_status, m.approved_address, payOf(m)?.title, payOf(m)?.salary, payOf(m)?.active].join("|"),
+    (m) => [m.role, m.status, m.onchain_status, m.approved_address, m.awaiting_owner, payOf(m)?.title, payOf(m)?.salary, payOf(m)?.active].join("|"),
   );
   const [ask, confirmDialog] = useConfirm();
   const cancelInvite = useAction(async (code: string) => {
     // Refused means it was used or cancelled in the meantime, so the list is out of date then too.
     await api(`/api/workspaces/${ws}/invites/${code}`, { method: "DELETE" }).finally(() => invited.reload());
+  });
+  /** The owner says no to a manager's pay request, or the manager takes it back. */
+  const dropRequest = useAction(async (userId: string) => {
+    await api(`/api/workspaces/${ws}/pay-requests/${userId}`, { method: "DELETE" }).finally(() => team.reload());
   });
   // The link a waiting person sends the owner (/people?company=…&approve=…). It opens the approval and approves nothing.
   const linkCompany = search.get("company");
@@ -138,7 +146,7 @@ export function People() {
     setSearch({}, { replace: true });
     if (!isOwnerHere) toast({ text: "Only the owner can approve a wallet." });
     else if (!member) toast({ tone: "error", text: `Nobody on ${workspace?.name}'s team matches that approval link. Ask them to copy it again.` });
-    else if (needsApproval(member)) setDialog({ kind: "approve", member, unpaid: !team.data.employees.some((e) => e.user_id === member.user_id) });
+    else if (needsApproval(member) || unconfirmedAuditor(member)) setDialog({ kind: "approve", member, unpaid: !team.data.employees.some((e) => e.user_id === member.user_id) });
     else toast({ text: `${member.display_name}'s wallet has no approval waiting.` });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkApprove, linkCompany, ws, isOwnerHere, memberships, team.data]);
@@ -150,7 +158,7 @@ export function People() {
     nav("/setup");
   });
   if (!workspace || !identity) return null;
-  const { members = [], employees = [] } = team.data ?? {};
+  const { members = [], employees = [], asked = [] } = team.data ?? {};
   const isOwner = workspace.me.role === "owner";
   const canManage = can(workspace, "owner", "manager");
   // An employee sees who works here, and only their own pay: in their own row, which comes first.
@@ -179,7 +187,7 @@ export function People() {
   };
 
   const demoHere = new Set(listIdentities().flatMap((i) => (i.kind === "demo" && i.publicKey !== identity.publicKey ? [i.publicKey] : [])));
-  const failed = goSetUp.error ?? cancelInvite.error;
+  const failed = goSetUp.error ?? cancelInvite.error ?? dropRequest.error;
   const show = sheet?.show;
 
   return (
@@ -265,23 +273,28 @@ export function People() {
               // Only the owner sets pay for managers (the server refuses it too). Auditors are never paid (they hold no
               // wallet). Someone who came back keeps an inactive pay record, so theirs is set again.
               const mayPay = canManage && active && (isOwner || m.role === "employee");
+              const wants = asked.find((r) => r.user_id === m.user_id);
+              const auditor = isOwner && unconfirmedAuditor(m);
               const approve = isOwner && (needsApproval(m) || (!!sealedContract && needsSealedApproval(m)));
               const switchTo = canManage && settingUp(m) && !!m.stellar_address && demoHere.has(m.stellar_address);
               const pay = () => setDialog({ kind: "pay", member: m, employee: emp });
               // What the row waits for, first; its button is the first one that applies and the rest go in the menu.
               // One next step at a time: approving a wallet can set the pay too, so "Set pay" waits for it.
               const steps: Step[] = [
+                auditor && { label: "Confirm auditor", onSelect: () => setDialog({ kind: "approve", member: m, unpaid: false }) },
                 approve && { label: "Approve wallet", onSelect: () => setDialog({ kind: "approve", member: m, unpaid: !emp }) },
                 switchTo && { label: `Switch to ${m.display_name}`, busy: goSetUp.busy, onSelect: () => void goSetUp.run(m.stellar_address!) },
-                mayPay && !emp?.active && m.role !== "auditor" && !(approve && !emp) && { label: "Set pay", onSelect: pay },
+                isOwner && wants && !approve && { label: "Review pay", onSelect: pay },
+                mayPay && !wants && !emp?.active && m.role !== "auditor" && !(approve && !emp) && { label: "Set pay", onSelect: pay },
                 isOwner && m.status === "offboarding" && { label: "Close account", onSelect: () => setDialog({ kind: "close", member: m }) },
               ].filter((s) => !!s);
-              const change = mayPay && !!emp?.active;
+              const change = mayPay && !wants && !!emp?.active;
               const step = steps[0];
               const more: MenuItem[] = [
                 ...steps.slice(1).map(({ label, onSelect, busy }) => ({ label, onSelect, disabled: busy })),
                 ...(change ? [{ label: "Change pay", onSelect: pay, phoneOnly: !step }] : []),
                 ...(isOwner && m.status === "offboarded" && mayHold(m) ? [{ label: "Reopen account", onSelect: () => setDialog({ kind: "reopen", member: m }) }] : []),
+                ...(wants && canManage ? [{ label: isOwner ? "Decline pay change" : "Cancel pay request", onSelect: () => void dropRequest.run(m.user_id) }] : []),
                 ...(m.stellar_address ? [{ label: "Copy wallet address", onSelect: () => void copyAddress(m) }] : []),
                 ...(isOwner && m.role !== "owner" && active ? [{ label: "Offboard", danger: true, onSelect: () => setDialog({ kind: "offboard", member: m }) }] : []),
               ];
@@ -317,6 +330,7 @@ export function People() {
                         ) : (
                           <span className="text-ink-faint">–</span>
                         )}
+                        {wants && <span className="block text-xs text-warn">{isOwner ? `${wants.by} asks for ` : "Waiting for the owner: "}<Amount units={wants.salary} /></span>}
                         <div className="mt-0.5 lg:hidden"><MemberStatus member={m} /></div>
                       </td>
                       <td className={`${td} ${cols.status}`}><MemberStatus member={m} /></td>
@@ -349,9 +363,9 @@ export function People() {
       {show?.kind === "invite" && (
         <InviteSheet key={sheet!.n} open={sheet!.open} ws={workspace.id} isOwner={isOwner} auditorKeyMissing={!auditorSecret} linkFor={inviteLink} onCreated={reload} onClose={close} />
       )}
-      {show?.kind === "pay" && <PaySheet key={sheet!.n} open={sheet!.open} ws={workspace.id} member={show.member} existing={show.employee} onDone={afterChange} onClose={close} />}
+      {show?.kind === "pay" && <PaySheet key={sheet!.n} open={sheet!.open} ws={workspace.id} member={show.member} existing={show.employee} asked={isOwner ? asked.find((r) => r.user_id === show.member.user_id) : undefined} onDone={afterChange} onClose={close} />}
       {show?.kind === "approve" && (
-        <ApproveSheet key={sheet!.n} open={sheet!.open} ws={workspace.id} member={show.member} withPay={show.unpaid} onSaved={reload} onDone={afterChange} onClose={close} />
+        <ApproveSheet key={sheet!.n} open={sheet!.open} ws={workspace.id} member={show.member} withPay={show.unpaid} asked={asked.find((r) => r.user_id === show.member.user_id)} onDone={afterChange} onClose={close} />
       )}
       {show?.kind === "offboard" && (
         <OffboardSheet
@@ -422,6 +436,7 @@ function StepButton({ step, name, className = "" }: { step: Step; name: string; 
 function MemberStatus({ member: m }: { member: Member }) {
   if (m.status !== "active") return <Status status={m.status} />;
   if (needsApproval(m)) return <Status status="needs_approval" />;
+  if (unconfirmedAuditor(m)) return <Status status="to_confirm" />;
   if (m.role !== "auditor" && m.onchain_status !== "registered") return <Status status={m.onchain_status === "removed" ? "removed" : "setting_up"} />;
   return <Status status="active" />;
 }
@@ -547,9 +562,9 @@ function InviteSheet({
           </div>
           <p className="mt-2 text-[13px] text-ink-soft">
             {created.role !== "auditor"
-              ? `Send it to them. Once they join, ${isOwner ? "approve their wallet here" : "the owner approves their wallet"}.`
+              ? `Send it to them. Once they join, ${isOwner ? `approve their wallet here${created.role === "manager" ? ". They can't manage anything until then" : ""}` : "the owner approves their wallet"}.`
               : auditorKeyMissing
-                ? "Send it to them. It doesn't hold the auditor key, so it won't let them read amounts."
+                ? "Send it to them, then confirm them here once they join. It doesn't hold the auditor key, so it won't let them read amounts."
                 : "Anyone with this link can read every amount, so send it privately. The key inside can't be changed later: removing them from the team doesn't take it back."}
           </p>
         </div>
@@ -595,7 +610,7 @@ function ApproveSheet({
   ws,
   member,
   withPay,
-  onSaved,
+  asked,
   onDone,
   onClose,
 }: {
@@ -603,25 +618,20 @@ function ApproveSheet({
   ws: string;
   member: Member;
   withPay: boolean;
-  onSaved: () => Promise<void>;
+  asked?: PayRequest;
   onDone: () => Promise<void>;
   onClose: () => void;
 }) {
   const toast = useToast();
-  const [payInput, setPayInput] = useState("");
-  // Set when the wallet was approved but the pay failed, so trying again only saves the pay.
-  const [approved, setApproved] = useState(false);
+  const [payInput, setPayInput] = useState(withPay && asked ? editable(BigInt(asked.salary)) : "");
+  const auditor = member.role === "auditor";
   const pay = readPay(payInput);
   const a = useAction(async () => {
-    if (!approved) await api(`/api/workspaces/${ws}/members/${member.user_id}/approve`, { body: { address: member.stellar_address } });
-    if (withPay && pay.value) {
-      try {
-        await api(`/api/workspaces/${ws}/employees`, { body: { userId: member.user_id, title: roleName(member.role), salary: pay.value, payFrequency: "monthly" } });
-      } catch (e) {
-        setApproved(true);
-        void onSaved();
-        throw new Error(`The wallet is approved, but the pay wasn't saved. ${humanError(e)}`);
-      }
+    // Both at once, so a connected wallet asks once.
+    await api(`/api/workspaces/${ws}/members/${member.user_id}/approve`, { body: { address: member.stellar_address, ...(withPay && pay.value ? { pay: pay.value } : {}) } });
+    if (auditor) {
+      toast({ text: `${member.display_name} can now read this company's books.` });
+      return onDone();
     }
     const next =
       member.onchain_status === "pending"
@@ -636,13 +646,17 @@ function ApproveSheet({
       onClose={() => {
         if (!a.busy) onClose();
       }}
-      title={`Approve ${member.display_name}'s wallet?`}
-      description="Check this address with them first. Only this wallet can be paid."
+      title={auditor ? `Confirm ${member.display_name} as auditor?` : `Approve ${member.display_name}'s wallet?`}
+      description={
+        auditor
+          ? "Check this address with them first. They will see everyone's pay and every claim."
+          : `Check this address with them first. Only this wallet can be paid.${member.role === "manager" ? " As a manager, they will see everyone's pay." : ""}`
+      }
       error={a.error}
       footer={
         <>
-          <Button variant="quiet" disabled={a.busy} onClick={onClose}>{approved ? "Close" : "Not now"}</Button>
-          <Button busy={a.busy} disabled={withPay && !!pay.error} onClick={() => void a.run()}>{approved ? "Save pay" : "Approve wallet"}</Button>
+          <Button variant="quiet" disabled={a.busy} onClick={onClose}>Not now</Button>
+          <Button busy={a.busy} disabled={withPay && !!pay.error} onClick={() => void a.run()}>{auditor ? "Confirm auditor" : "Approve wallet"}</Button>
         </>
       }
     >
@@ -672,23 +686,25 @@ const oldPayText = ({ period, paid }: OldPay) => {
 };
 
 /** Sets or changes someone's pay and job title. A change starts from what is saved, and only what differs is sent. */
-function PaySheet({ open, ws, member, existing, onDone, onClose }: { open: boolean; ws: string; member: Member; existing?: Employee; onDone: () => Promise<void>; onClose: () => void }) {
+function PaySheet({ open, ws, member, existing, asked, onDone, onClose }: { open: boolean; ws: string; member: Member; existing?: Employee; asked?: PayRequest; onDone: () => Promise<void>; onClose: () => void }) {
   const toast = useToast();
   const returning = !!existing && !existing.active; // back on a new invite: their old record is switched on with new pay
   const change = !!existing && !returning;
   // Without a job title the role is saved in its place; it isn't one to edit.
   const oldTitle = existing && existing.title !== roleName(member.role) ? existing.title : "";
-  const [title, setTitle] = useState(oldTitle);
-  const [salaryText, setSalaryText] = useState(change ? editable(BigInt(existing.salary)) : "");
+  const [title, setTitle] = useState(asked && asked.title !== roleName(member.role) ? asked.title : oldTitle);
+  const [salaryText, setSalaryText] = useState(asked ? editable(BigInt(asked.salary)) : change ? editable(BigInt(existing.salary)) : "");
   const salary = readPay(salaryText);
   const newTitle = title.trim() !== oldTitle ? title.trim() || roleName(member.role) : undefined;
   const newSalary = !salary.error && salary.value && !(change && parseAmount(salary.value) === BigInt(existing.salary)) ? salary.value : undefined;
   const a = useAction(async () => {
     let stale: OldPay | null | undefined;
-    if (existing) ({ stale } = await api<{ stale?: OldPay | null }>(`/api/workspaces/${ws}/employees/${existing.id}`, { method: "PATCH", body: { title: newTitle, salary: newSalary, ...(returning ? { active: true } : {}) } }));
-    else await api(`/api/workspaces/${ws}/employees`, { body: { userId: member.user_id, title: title.trim() || roleName(member.role), salary: salary.value, payFrequency: "monthly" } });
+    let waiting: boolean | undefined;
+    if (existing) ({ stale, waiting } = await api<{ stale?: OldPay | null; waiting?: boolean }>(`/api/workspaces/${ws}/employees/${existing.id}`, { method: "PATCH", body: { title: newTitle, salary: newSalary, ...(returning ? { active: true } : {}) } }));
+    else ({ waiting } = await api<{ waiting?: boolean }>(`/api/workspaces/${ws}/employees`, { body: { userId: member.user_id, title: title.trim() || roleName(member.role), salary: salary.value, payFrequency: "monthly" } }));
     const amount = newSalary ? payText(newSalary) : null;
-    toast({
+    if (waiting) toast({ text: `Asked the owner to set ${member.display_name}'s pay to ${payText(salary.value)}.` });
+    else toast({
       text: change
         ? amount
           ? `Changed ${member.display_name}'s pay to ${amount}.${stale ? ` ${oldPayText(stale)}` : ""}`
@@ -713,6 +729,7 @@ function PaySheet({ open, ws, member, existing, onDone, onClose }: { open: boole
       }
     >
       <form id="pay-form" className="space-y-5" onSubmit={(e) => { e.preventDefault(); void a.run(); }}>
+        {asked && <p className="text-sm text-ink-soft">{asked.by} asked for {payText(formatAmount(BigInt(asked.salary)).replace(/,/g, ""))}.</p>}
         <Field label="Pay a month" error={salary.error}>
           <AmountInput value={salaryText} onChange={(e) => setSalaryText(e.target.value)} />
         </Field>

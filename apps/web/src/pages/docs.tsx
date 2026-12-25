@@ -177,12 +177,12 @@ function Simple({ inApp }: { inApp: boolean }) {
       <Section id="expenses" title="Expense claims">
         <P>Upload a receipt, check the details, submit. Then one of three things happens:</P>
         <ul className={`${listCls} list-disc`}>
-          <li><b>Paid automatically:</b> it's within the limits and nothing looks wrong.</li>
-          <li><b>Checked by a person:</b> it takes you over your weekly or monthly cap, the receipt is missing or can't be read, it looks like a duplicate, or something doesn't add up.</li>
+          <li><b>Paid automatically:</b> it's within the limits, the company's expense policy allows it, and nothing looks wrong.</li>
+          <li><b>Checked by a manager:</b> it takes you over your weekly or monthly cap, it's outside the policy or miscellaneous, or something doesn't add up.</li>
           <li><b>Rejected:</b> it's over a limit or the same receipt was already claimed. You see why.</li>
         </ul>
         <P>
-          A claim within budget needs no manager. It's paid from money the owner has set aside; until there is enough, it waits and is then paid by itself. A
+          The owner writes the policy in <b>Settings</b>, or uploads it as a text file. AI compares each claim with it. Automatic claims are paid from money the owner has set aside; until there is enough, it waits and is then paid by itself. A
           payment that doesn't go through is marked failed, the owner is told, and it is tried again by itself.
         </P>
         <P>
@@ -202,10 +202,14 @@ function Simple({ inApp }: { inApp: boolean }) {
       <Section id="roles" title="Who does what">
         <ul className={`${listCls} list-disc`}>
           <li><b>Owner:</b> holds the money, approves wallets, sets limits, pays people.</li>
-          <li><b>Manager:</b> sets employees' pay, prepares pay runs, reviews claims.</li>
+          <li><b>Manager:</b> asks the owner to set pay, prepares pay runs, reviews claims.</li>
           <li><b>Employee:</b> gets paid, claims expenses, withdraws, invests.</li>
           <li><b>Auditor:</b> reads every amount. Can't move money.</li>
         </ul>
+        <P>
+          Changes that could redirect money or show pay, such as a new manager, a wallet or someone's pay, need the owner's wallet to confirm them each time. A new
+          manager or auditor sees nothing until the owner confirms them.
+        </P>
       </Section>
 
       <Section id="limits" title="Good to know">
@@ -419,13 +423,13 @@ function Roles() {
   const rows: { role: string; does: ReactNode; cannot: ReactNode }[] = [
     {
       role: "Owner",
-      does: "Creates the company and holds its treasury. Pays from it, sets the monthly schedule, expense limits and each person's weekly and monthly caps, grants the automatic payers their allowances, approves each member's wallet, offboards people.",
+      does: "Creates the company and holds its treasury. Pays from it, sets the monthly schedule, expense limits and each person's weekly and monthly caps, grants the automatic payers their allowances, approves each member's wallet, offboards people. Each of these, and each change of pay, needs a fresh signature from the owner's wallet.",
       cannot: "Approve their own expense claim.",
     },
     {
       role: "Manager",
-      does: "Adds people to payroll, prepares this month's pay and runs it through the payroll operator, reviews expense claims, invites employees.",
-      cannot: "Prepare extra pay or another month, pay from the treasury, change limits, caps or the schedule, invite managers, offboard anyone, approve their own claim.",
+      does: "Asks the owner to set or change pay, prepares this month's pay and runs it through the payroll operator, reviews expense claims, invites employees.",
+      cannot: "Do any of this before the owner confirms them, change pay by themselves, prepare extra pay or another month, pay from the treasury, change limits, caps or the schedule, invite managers, offboard anyone, approve their own claim.",
     },
     {
       role: "Employee",
@@ -615,6 +619,8 @@ function Expenses() {
             "there is no photo, scan or PDF above the receipt threshold (typed text doesn't count)",
             "it claims more than the receipt's total",
             "it takes the person over their weekly or monthly cap, whatever the category",
+            "the company's expense policy doesn't clearly allow it, or AI couldn't check it against the policy",
+            "it is miscellaneous, a category for what fits nowhere else",
             "it is over an automatic limit the owner set, for the category or for one person's month",
             "it looks like an earlier claim, its invoice number was claimed before, or its totals don't add up",
             "it may be one bill claimed in parts to stay under a limit",

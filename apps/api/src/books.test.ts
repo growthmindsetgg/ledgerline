@@ -12,10 +12,11 @@ process.env.LEDGERLINE_AI = "off";
 const { openDb, now } = await import("./db.ts");
 const { encAmount, encrypt, of } = await import("./crypto.ts");
 const { buildApp } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const { sep53Digest } = await import("./auth.ts");
 
 const db = openDb();
-const app = buildApp(db);
+const app = withWallets(buildApp(db));
 
 interface Person {
   id: string;

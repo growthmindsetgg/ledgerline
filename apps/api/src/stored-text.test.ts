@@ -22,6 +22,7 @@ globalThis.fetch = (async () => {
 Object.assign(process.env, { LEDGERLINE_DB: ":memory:", LEDGERLINE_DATA_KEY: Buffer.alloc(32, 7).toString("base64"), LEDGERLINE_AI: "off" });
 const { openDb, now, sealOldTexts } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const { sep53Digest } = await import("./auth.ts");
 const { decText, encAmount, encrypt, of } = await import("./crypto.ts");
 const { textPdf } = await import("./pdf.ts");
@@ -74,7 +75,7 @@ const RUNS = "/workspaces/ws/payroll/runs";
 let people = 0;
 /** One company per database, with its operators ready and the owner's own limits for meals. */
 async function company(db: DB) {
-  const app = buildApp(db);
+  const app = withWallets(buildApp(db));
   const call = caller(app);
   const person = async (name: string): Promise<Person> => {
     const [kp, ip] = [Keypair.random(), `198.51.100.${++people % 250}`];
@@ -311,7 +312,7 @@ test("an older version's texts are sealed when the database is opened, and read 
     const db = openDb(file);
     assert.deepEqual(readableFigures(db), []);
     assert.ok(!quotesOne(bytes()), "nothing is left in the file either");
-    const again = { ...c, db, call: caller(buildApp(db)) };
+    const again = { ...c, db, call: caller(withWallets(buildApp(db))) };
     const after = await list(again);
     assert.deepEqual(claims(after), claims(before).map((r) => ({ ...r, file_name: r.file_name.slice(0, 120), payment_error: r.payment_error?.replace("12.345Z", "[amount hidden]Z") ?? null })));
     assert.ok(after.some((r) => /71\.50 with the tip, Zürich \u{1F695}$/u.test(r.description)));

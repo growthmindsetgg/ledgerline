@@ -45,9 +45,10 @@ import {
 } from "../components/ui";
 import { editable } from "../lib/amount";
 import { api, apiFile } from "../lib/api";
+import { PolicyReader, usePolicy } from "../components/company-policy";
 import { ClaimCaps, MyCaps } from "../components/spending-caps";
 import type { PersonCaps } from "../lib/caps";
-import { EMPTY_FORM, fillForm, foreignOf, leftIn, overLimit, parseCents, spentIn, takeBack, unitsOf, whatNext, withinBudgetAuto, type AutoMonth, type Extraction, type Policy } from "../lib/claim-form";
+import { EMPTY_FORM, categoryName, fillForm, foreignOf, leftIn, overLimit, parseCents, spentIn, takeBack, unitsOf, whatNext, withinBudgetAuto, type AutoMonth, type Extraction, type Policy } from "../lib/claim-form";
 import { monthOf } from "../lib/month";
 import { fitForUpload } from "../lib/receipt-file";
 import { claimPayProblem } from "../lib/pay-problem";
@@ -220,6 +221,8 @@ export function Expenses() {
     }
   }, [items, unrecorded, setUnrecorded]);
 
+  const companyPolicy = usePolicy(workspace?.id);
+  const [reading, setReading] = useState(false);
   if (!workspace || !user) return null;
   const all = items ?? [];
   const reviewer = can(workspace, "owner", "manager");
@@ -242,8 +245,17 @@ export function Expenses() {
     <div>
       <PageHeader
         title="Expenses"
-        help="Claims within the limits are paid automatically. Anything unusual waits for a person."
-        actions={isOwner ? <Button variant="quiet" onClick={() => setPolicyOpen(true)}>Spending limits</Button> : undefined}
+        help="Claims within the limits and the expense policy are paid automatically. The rest wait for a manager."
+        actions={
+          <>
+            {companyPolicy.data ? (
+              <Button variant="quiet" onClick={() => setReading(true)}>Policy</Button>
+            ) : isOwner && companyPolicy.data === null ? (
+              <Link to="/company?policy=1" className={buttonCls("quiet")}>Add policy</Link>
+            ) : null}
+            {isOwner ? <Button variant="quiet" onClick={() => setPolicyOpen(true)}>Spending limits</Button> : null}
+          </>
+        }
         primary={canClaim ? newClaim : undefined}
       />
 
@@ -419,6 +431,8 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
   };
   const x = proposal?.extraction;
   const units = unitsOf(form.amount);
+  const written = usePolicy(workspace?.id);
+  const misc = form.category === "other";
   const policy = policies.data?.find((p) => p.category === form.category);
   const month = form.date.slice(0, 7) || monthOf(new Date());
   const monthLeft = policy && claims.data && user ? { month, left: leftIn(policy, spentIn(claims.data, user.id, policy.category, month)) } : null;
@@ -433,6 +447,8 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
     vendor: form.vendor.trim() ? null : "Enter the vendor.",
     amount: amountParse ?? (units ? null : "Enter the amount, above 0."),
     date: form.date ? null : "Enter the date on the receipt.",
+    // It fits no category, so whoever checks it has nothing else to go by.
+    description: misc && !form.description.trim() ? "Say what it was for." : null,
   };
   const submit = useAction(async () => {
     // A receipt that was added but never read still goes with the claim, and is only uploaded once if sending fails.
@@ -538,7 +554,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
           e.preventDefault();
           if (reading || submit.busy) return;
           setTried(true);
-          if (!errors.vendor && !errors.amount && !errors.date) void submit.run();
+          if (!errors.vendor && !errors.amount && !errors.date && !errors.description) void submit.run();
         }}
         className="mt-6 space-y-4 border-t border-rule pt-6"
       >
@@ -555,18 +571,18 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
           <Field label="Vendor" error={show("vendor")}><Input value={form.vendor} onChange={set("vendor")} /></Field>
           <Field label={`Amount (${foreign && !fixed ? foreign : "tUSDC"})`} error={show("amount") ?? amountWarning}><Input inputMode="decimal" value={form.amount} onChange={set("amount")} placeholder="0.00" /></Field>
           <Field label="Date" error={show("date")}><Input type="date" value={form.date} onChange={set("date")} /></Field>
-          <Field label="Category"><Select value={form.category} onChange={set("category")}>{CATEGORIES.map((c) => <option key={c} value={c}>{sentence(c)}</option>)}</Select></Field>
+          <Field label="Category"><Select value={form.category} onChange={set("category")}>{CATEGORIES.map((c) => <option key={c} value={c}>{categoryName(c)}</option>)}</Select></Field>
         </div>
         {policy ? (
           <p className="-mt-1 text-xs text-ink-faint empty:hidden">
             {foreign && fixed
               ? null // the amount field already says what to do
-              : whatNext(policy, units, { auto: auto.data, caps: caps.data?.person, month: monthLeft, hasFile: !!file, unread: !!x && (!x.amount || x.textFrom === "typed"), currency: x?.risk?.currency ?? null, foreign: !!foreign, isOwner: workspace?.me.role === "owner" })}
+              : whatNext(policy, units, { auto: auto.data, caps: caps.data?.person, month: monthLeft, hasFile: !!file, unread: !!x && (!x.amount || x.textFrom === "typed"), currency: x?.risk?.currency ?? null, foreign: !!foreign, isOwner: workspace?.me.role === "owner", companyPolicy: !!written.data })}
           </p>
         ) : policies.error ? (
           <p className="-mt-1 text-xs text-ink-faint">Couldn't load the spending limits. They still apply.</p>
         ) : null}
-        <Field label="What was it for?" optional><Input value={form.description} onChange={set("description")} maxLength={200} /></Field>
+        <Field label="What was it for?" optional={!misc} error={show("description")}><Input value={form.description} onChange={set("description")} maxLength={200} /></Field>
       </form>
     </Sheet>
   );
@@ -713,7 +729,7 @@ function ExpenseRow({
               <span className="font-medium text-ink max-lg:line-clamp-2 lg:block lg:truncate">{e.vendor}</span>
               <span className="block text-xs text-ink-faint">
                 {showEmployee ? `${e.employee_name}, ` : null}
-                {sentence(e.category)}
+                {categoryName(e.category)}
                 <span className="xl:hidden">, <span className="whitespace-nowrap tabular-nums">{receiptDate(e.expense_date)}</span></span>
               </span>
               {reason &&
@@ -1158,30 +1174,10 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
   const invalid = !!monthError || edited.some((r) => r.invalid);
 
   const save = useAction(async () => {
-    const jobs = [
-      ...(monthChanged ? [{ name: "Approved automatically", put: () => api(`${base}/auto-approval`, { method: "PUT", body: { monthMax: noTotal ? null : normAmount(month!) } }) }] : []),
-      ...edited.map((r) => ({
-        name: sentence(r.p.category),
-        put: () => api(`${base}/expense-policies/${r.p.category}`, { method: "PUT", body: Object.fromEntries(POLICY_FIELDS.map(([k]) => [k, normAmount(r.send[k])])) }),
-      })),
-    ];
-    const problems = new Map<string, string[]>(); // the reason, and what it stopped
-    for (const job of jobs) {
-      try {
-        await job.put();
-      } catch (err) {
-        console.error(err);
-        const why = sentence(humanError(err)).replace(/[^.!?]$/, "$&.");
-        problems.set(why, [...(problems.get(why) ?? []), job.name]);
-      }
-    }
-    // Read again also after a failure: what was saved then counts as unchanged, and isn't sent a second time.
+    // Together, so the owner's wallet asks once: all of it is saved, or none.
+    const categories = Object.fromEntries(edited.map((r) => [r.p.category, Object.fromEntries(POLICY_FIELDS.map(([k]) => [k, normAmount(r.send[k])]))]));
+    await api(`${base}/spending-limits`, { method: "PUT", body: { categories, ...(monthChanged ? { monthMax: noTotal ? null : normAmount(month!) } : {}) } });
     await Promise.all([auto.reload(), policies.reload()]);
-    if (problems.size) {
-      const failed = [...problems.values()].flat().length;
-      save.setError([...[...problems].map(([why, names]) => `Not saved: ${names.join(", ")}. ${why}`), ...(failed < jobs.length ? ["The other changes are saved."] : [])].join(" "));
-      return false;
-    }
     toast({ text: "Spending limits saved." });
     return true;
   });
@@ -1249,7 +1245,7 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
                 const wide = "max-sm:col-span-2";
                 return (
                   <section key={p.category} aria-labelledby={`limits-${p.category}`} className="border-t border-rule pt-6 first:border-t-0 first:pt-0">
-                    <h3 id={`limits-${p.category}`} className="mb-3 text-sm font-medium text-ink">{sentence(p.category)}</h3>
+                    <h3 id={`limits-${p.category}`} className="mb-3 text-sm font-medium text-ink">{categoryName(p.category)}</h3>
                     <div className="grid grid-cols-2 items-start gap-3">
                       {POLICY_FIELDS.slice(0, 3).map((f, i) => <div key={f[0]} className={i === 2 ? wide : undefined}>{amountField(f)}</div>)}
                       <div className={wide}>

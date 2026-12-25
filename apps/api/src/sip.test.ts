@@ -12,6 +12,7 @@ const { basePriceUnits, cacheRun, eachDuePlan, keeperKeys, newsFor, nextSimulate
 const { openDb } = await import("./db.ts");
 const { errMsg } = await import("./util.ts");
 const { buildApp } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const hosted = (await import("../../../deployments/sip-testnet.json", { with: { type: "json" } })).default;
 
 test("simulated prices stay within 0.3% of base, so two feeds never differ by more than 1%", () => {
@@ -68,7 +69,7 @@ test("the keeper is off without its keys, and refuses keys that don't match the 
 });
 
 test("GET /api/modules describes the SIP on testnet, not a savings stub", async () => {
-  const app = buildApp(openDb(":memory:"));
+  const app = withWallets(buildApp(openDb(":memory:")));
   const mods = (await (await app.request("/api/modules")).json()) as { key: string; status: string; note: string }[];
   const sip = mods.find((m) => m.key === "sip")!;
   assert.equal(sip.status, "testnet");

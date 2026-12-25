@@ -79,6 +79,8 @@ export interface ExpenseClaim {
   sameVendorAnyCategory?: { amount: bigint; largestLimit: bigint; undated?: boolean };
   /** Set when the receipt's line items + tax (+ tip) do not add up to the total, or it prints conflicting totals. */
   totalsIssue?: string | null;
+  /** How the claim compares with the company's own written policy. Left out when it has none. Anything but allowed goes to a person. */
+  companyPolicy?: { allowed: boolean; detail: string };
   /** The receipt text contains instruction-like lines aimed at the reviewer or the AI. */
   receiptInstructions?: boolean;
   /** The receipt is a refund, credit note or has a negative total: money received, not spent. */
@@ -360,6 +362,10 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
       claim.receiptInstructions ? "Receipt contains instructions; the amount was read from the total line only and a human must check it" : "no instruction-like text on the receipt",
     );
   }
+
+  if (claim.companyPolicy) add("company_policy", claim.companyPolicy.allowed, "soft", claim.companyPolicy.detail);
+  // Nobody has said what belongs here, so somebody has to look. The limits below still hold.
+  if (claim.category === "other") add("miscellaneous", false, "soft", "Miscellaneous claims go to a manager");
 
   const p = ctx.policy;
   if (!p) {

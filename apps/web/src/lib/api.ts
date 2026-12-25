@@ -1,5 +1,6 @@
 /** Tiny fetch wrapper for the Ledgerline API: JSON in/out, session header, readable errors. */
 import { archiveOverHttp, type ArchivePage } from "@ledgerline/core";
+import { confirmation } from "./confirm";
 
 export class ApiError extends Error {
   constructor(
@@ -15,16 +16,28 @@ export const setSessionToken = (t: string | null) => {
   sessionToken = t;
 };
 
+/** Signs what the server wants confirmed, as whoever is signed in (session.tsx). Null: nobody is. */
+let signer: ((message: string) => Promise<string>) | null = null;
+export const setConfirmSigner = (s: typeof signer) => {
+  signer = s;
+};
+
 export async function api<T>(path: string, opts: { method?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
   const headers: Record<string, string> = { ...(opts.headers ?? {}) };
   if (opts.body !== undefined && !(opts.body instanceof FormData)) headers["content-type"] = "application/json";
   if (sessionToken) headers.authorization = `Bearer ${sessionToken}`;
-  const res = await fetch(path, {
+  const request = {
     method: opts.method ?? (opts.body === undefined ? "GET" : "POST"),
-    headers,
     body: opts.body === undefined ? undefined : opts.body instanceof FormData ? opts.body : JSON.stringify(opts.body),
-  });
-  const data = readJson(await res.text());
+  };
+  const sign = signer;
+  let res = await fetch(path, { ...request, headers });
+  let data = readJson(await res.text());
+  const confirmed = sign && (await confirmation(res.status, data, sign));
+  if (confirmed) {
+    res = await fetch(path, { ...request, headers: { ...headers, ...confirmed } });
+    data = readJson(await res.text());
+  }
   if (!res.ok) throw new ApiError(data?.error ?? plainStatus(res), res.status);
   if (data === undefined) throw new ApiError("The server sent an answer the app couldn't read. Reload the page and try again.", res.status);
   return data as T;

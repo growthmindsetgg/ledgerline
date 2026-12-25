@@ -61,6 +61,10 @@ export function spentIn(claims: { employee_user_id: string; category: string; ex
     .reduce((sum, c) => sum + BigInt(c.amount), 0n);
 }
 
+/** "other" is where the claims go that fit nowhere else. A manager always looks at those. */
+export const categoryName = (c: string) => (c === "other" ? "Miscellaneous" : `${c.charAt(0).toUpperCase()}${c.slice(1)}`);
+const inText = (c: string) => categoryName(c).toLowerCase();
+
 /** The month a claim counts in, and what is left of its category's limit there. */
 export interface MonthLeft { month: string; left: bigint }
 
@@ -71,8 +75,8 @@ const monthName = (month: string) => new Date(`${month}-01T00:00:00Z`).toLocaleS
 /** Why a claim in US dollars will be rejected, or null. */
 export function overLimit(p: Policy, units: bigint | null, m: MonthLeft | null): string | null {
   if (!units) return null;
-  if (units > BigInt(p.perClaimMax)) return `Over the ${p.category} limit of ${fmt(p.perClaimMax)} tUSDC per claim. This claim will be rejected.`;
-  if (m && units > m.left) return `Only ${fmt(m.left)} tUSDC is left of the ${p.category} limit for ${monthName(m.month)}. This claim will be rejected.`;
+  if (units > BigInt(p.perClaimMax)) return `Over the ${inText(p.category)} limit of ${fmt(p.perClaimMax)} tUSDC per claim. This claim will be rejected.`;
+  if (m && units > m.left) return `Only ${fmt(m.left)} tUSDC is left of the ${inText(p.category)} limit for ${monthName(m.month)}. This claim will be rejected.`;
   return null;
 }
 
@@ -87,17 +91,18 @@ const capLeftLine = (over: ("weekly" | "monthly")[], caps: Pick<PersonCaps, "wee
 export function whatNext(
   p: Policy,
   units: bigint | null,
-  about: { auto?: AutoMonth; month: MonthLeft | null; hasFile: boolean; unread: boolean; currency: string | null; foreign: boolean; isOwner?: boolean; caps?: Pick<PersonCaps, "week" | "month"> | null },
+  about: { auto?: AutoMonth; month: MonthLeft | null; hasFile: boolean; unread: boolean; currency: string | null; foreign: boolean; isOwner?: boolean; companyPolicy?: boolean; caps?: Pick<PersonCaps, "week" | "month"> | null },
 ): string | null {
   const { auto, month, hasFile, unread, currency, foreign, isOwner, caps } = about;
   if (foreign) return `This receipt is in ${currency}, so a manager checks it and enters the amount in US dollars.`;
   if (!units && currency) return `This receipt is in ${currency}. Enter what it is worth in US dollars.`;
   if (!units) {
-    const limits = `${p.category.charAt(0).toUpperCase()}${p.category.slice(1)}: up to ${fmt(p.perClaimMax)} a claim, ${fmt(p.monthlyMax)} a month.`;
+    const limits = `${categoryName(p.category)}: up to ${fmt(p.perClaimMax)} a claim, ${fmt(p.monthlyMax)} a month.`;
     return month ? `${limits} ${fmt(month.left)} is left for ${monthName(month.month)}.` : limits;
   }
   if (overLimit(p, units, month)) return null; // the amount field already says so
   if (isOwner) return "A manager or another owner has to approve your own claims.";
+  if (p.category === "other") return "A manager checks every miscellaneous claim. Say what it was for.";
   if (currency) return `This receipt is in ${currency}, so a manager checks the US dollar amount you entered.`;
   const over = caps ? capsOver(caps, units) : [];
   if (caps && over.length) return `${capLeftLine(over, caps)} You can still send this: a manager has to approve it.`;
@@ -105,5 +110,5 @@ export function whatNext(
   if (units > BigInt(p.receiptRequiredOver) && unread) return "We couldn't read the amount on this receipt, so a manager checks this one.";
   if (units >= BigInt(p.autoApproveUnder) && !withinBudgetAuto(p)) return "A manager checks this one.";
   if (auto && auto.monthMax !== null && BigInt(auto.used) + units > BigInt(auto.monthMax)) return "You've reached what is paid automatically each month, so a manager checks this one.";
-  return "Paid automatically, unless something looks wrong.";
+  return about.companyPolicy ? "Paid automatically if the expense policy allows it. If not, a manager checks it." : "Paid automatically, unless something looks wrong.";
 }

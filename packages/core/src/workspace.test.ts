@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { Address, Keypair, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import type { ChainClient } from "stellar-confidential-token-sdk";
 import type { Deployments } from "./deployments.ts";
-import { verifyCompanyContracts } from "./workspace.ts";
+import { companyControl, verifyCompanyContracts } from "./workspace.ts";
 
 const contract = (n: number) => StrKey.encodeContract(Buffer.alloc(32, n));
 const [token, policy, verifier, auditorRegistry, dollar, elsewhere] = [1, 2, 3, 4, 5, 6].map(contract) as [string, string, string, string, string, string];
@@ -52,4 +52,35 @@ test("our own code set up another way is refused", async () => {
   await assert.rejects(check({ policyAdmin: stranger }), /belong to someone else/);
   await assert.rejects(check({ listed: elsewhere }), /another list of members/);
   for (const part of ["Verifier", "Auditor", "UnderlyingAsset"] as const) await assert.rejects(check({ [part]: elsewhere }), /another verifier, auditor or dollar/, part);
+});
+
+test("who controls a company is read from the chain, and what the network leaves out stays unknown", async () => {
+  const instance = (admin: string) => new xdr.ScContractInstance({ executable: xdr.ContractExecutable.contractExecutableWasm(Buffer.alloc(32)), storage: [new xdr.ScMapEntry({ key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Admin")]), val: new Address(admin).toScVal() })] });
+  const asked: number[] = [];
+  const server = (offerEnds: number, gone: string[] = []) =>
+    ({
+      getLedgerEntries: async (...keys: xdr.LedgerKey[]) => {
+        asked.push(keys.length);
+        return {
+          latestLedger: 100,
+          entries: keys.flatMap((key): unknown[] => {
+            if (key.switch().name === "account") return [{ key, val: { account: () => ({ signers: () => [] }) } }];
+            const id = Address.fromScAddress(key.contractData().contract()).toString();
+            if (gone.includes(id)) return [];
+            const offer = key.contractData().durability().name === "temporary";
+            if (offer && id !== token) return [];
+            const val = offer ? new Address(stranger).toScVal() : xdr.ScVal.scvContractInstance(instance(id === policy ? stranger : owner));
+            return [{ key, val: { contractData: () => ({ val: () => val }) }, liveUntilLedgerSeq: offer ? offerEnds : 200 }];
+          }),
+        };
+      },
+    }) as unknown as Parameters<typeof companyControl>[0];
+  const company = { token, policy, owner };
+  const [now] = await companyControl(server(150), [company]);
+  assert.deepEqual(now, { tokenAdmin: { known: true, admin: owner }, policyAdmin: { known: true, admin: stranger }, pending: [stranger], otherSigners: [] });
+  const [late] = await companyControl(server(99), [company]);
+  assert.deepEqual(late!.pending, [], "an offer that ran out is no offer");
+  const [missing, broken] = await companyControl(server(99, [policy]), [company, { token: "CTOKEN", policy: "CPOLICY", owner }]);
+  assert.deepEqual([missing!.policyAdmin.known, broken!.tokenAdmin.known], [false, false]);
+  assert.ok(asked.every((n) => n <= 200));
 });

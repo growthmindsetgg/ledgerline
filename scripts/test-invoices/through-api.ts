@@ -3,6 +3,7 @@
  * (the workspace's payment operators are never ready, so an approved claim stops there).
  * Import it only after the LEDGERLINE_* variables are set: see run-extended.ts.
  */
+import { withWallets } from "../../apps/api/src/test-wallets.ts";
 import { Keypair } from "@stellar/stellar-sdk";
 import { buildApp } from "../../apps/api/src/app.ts";
 import { sep53Digest } from "../../apps/api/src/auth.ts";
@@ -20,7 +21,7 @@ export interface ApiDecision {
 
 export async function apiDecisions(cases: Case[], fileOf: (c: Case) => SpecimenFile | null): Promise<Map<string, ApiDecision>> {
   const db = openDb(":memory:");
-  const app = buildApp(db);
+  const app = withWallets(buildApp(db));
   const [claimant, company] = CLAIMANT.split(", ") as [string, string];
   let people = 0;
   // Each person on their own network address, so the sign-in limit never comes into it.
@@ -48,13 +49,12 @@ export async function apiDecisions(cases: Case[], fileOf: (c: Case) => SpecimenF
   ).run(WS, company, owner.id, key, key, key, now());
   join(owner.id, "owner");
   const usd = (v: bigint) => formatAmount(v).replace(/,/g, "");
-  for (const p of DEFAULT_POLICY.values()) {
-    const r = await send(`/workspaces/${WS}/expense-policies/${p.category}`, owner.ip, owner.token, { perClaimMax: usd(p.perClaimMax), monthlyMax: usd(p.monthlyMax), receiptRequiredOver: usd(p.receiptRequiredOver), autoApproveUnder: usd(p.autoApproveUnder) }, "PUT");
-    if (r.status !== 200) throw new Error(`policy ${p.category}: ${await r.text()}`);
-  }
-
+  const categories = Object.fromEntries(
+    [...DEFAULT_POLICY.values()].map((p) => [p.category, { perClaimMax: usd(p.perClaimMax), monthlyMax: usd(p.monthlyMax), receiptRequiredOver: usd(p.receiptRequiredOver), autoApproveUnder: usd(p.autoApproveUnder) }]),
+  );
   // No monthly total here, as in evaluate.ts: these cases are about the receipts.
-  await send(`/workspaces/${WS}/auto-approval`, owner.ip, owner.token, { monthMax: "1000000" }, "PUT");
+  const limits = await send(`/workspaces/${WS}/spending-limits`, owner.ip, owner.token, { categories, monthMax: "1000000" }, "PUT");
+  if (limits.status !== 200) throw new Error(`limits: ${await limits.text()}`);
 
   const staff = new Map<string, Awaited<ReturnType<typeof signIn>>>();
   const out = new Map<string, ApiDecision>();

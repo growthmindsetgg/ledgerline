@@ -3,7 +3,7 @@
  * manage who may hold it, register its auditor key, fund accounts from the
  * tUSDC faucet, and decrypt the workspace's history as its auditor.
  */
-import { Address, Asset, Operation, type rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { Address, Asset, Contract, Keypair, Operation, StrKey, type rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import {
   type ChainClient,
   H,
@@ -65,6 +65,58 @@ export async function verifyCompanyContracts(client: ChainClient, d: Deployments
   if (token.kept("Verifier") !== d.verifier || token.kept("Auditor") !== d.auditorRegistry || token.kept("UnderlyingAsset") !== d.underlying.contractId) {
     throw new Error("this token was set up with another verifier, auditor or dollar");
   }
+}
+
+/** `known` is false when the network has no answer (an archived contract, or none). `admin` is null when it was given up. */
+interface ContractAdmin {
+  known: boolean;
+  admin: string | null;
+}
+
+/**
+ * Who controls these companies on chain: the admin of both contracts, anyone the admin role has been offered to
+ * (OpenZeppelin's two-step transfer keeps the offer in temporary storage), and other keys that can sign for the owner.
+ * Forty companies cost one request.
+ */
+export async function companyControl(
+  server: Pick<rpc.Server, "getLedgerEntries">,
+  companies: { token: string; policy: string; owner: string }[],
+): Promise<{ tokenAdmin: ContractAdmin; policyAdmin: ContractAdmin; pending: string[]; otherSigners: string[] }[]> {
+  const pendingKey = (contract: string) =>
+    xdr.LedgerKey.contractData(
+      new xdr.LedgerKeyContractData({ contract: new Address(contract).toScAddress(), key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("PendingAdmin")]), durability: xdr.ContractDataDurability.temporary() }),
+    );
+  // An address that isn't one asks for nothing, and so stays unknown.
+  const keysOf = (c: (typeof companies)[number]) =>
+    StrKey.isValidContract(c.token) && StrKey.isValidContract(c.policy)
+      ? [new Contract(c.token).getFootprint(), new Contract(c.policy).getFootprint(), pendingKey(c.token), pendingKey(c.policy), xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(c.owner).xdrAccountId() }))]
+      : [];
+  const id = (k: xdr.LedgerKey) => k.toXDR("base64");
+  const all = companies.map(keysOf);
+  const wanted = [...new Map(all.flat().map((k) => [id(k), k])).values()];
+  const found = new Map<string, xdr.LedgerEntryData>();
+  for (let i = 0; i < wanted.length; i += 200) {
+    const r = await whenNotBusy(() => server.getLedgerEntries(...wanted.slice(i, i + 200)));
+    // One past its last ledger is no longer there for the contract either.
+    for (const e of r.entries) if (!e.liveUntilLedgerSeq || e.liveUntilLedgerSeq >= r.latestLedger) found.set(id(e.key), e.val);
+  }
+  const adminOf = (k: xdr.LedgerKey | undefined): ContractAdmin => {
+    const e = k && found.get(id(k));
+    if (!e) return { known: false, admin: null };
+    const kept = (e.contractData().val().instance().storage() ?? []).find((x) => String(scValToNative(x.key())) === "Admin");
+    return { known: true, admin: kept ? String(scValToNative(kept.val())) : null };
+  };
+  return all.map(([token, policy, ...rest], i) => {
+    const owner = companies[i]!.owner;
+    const offered = rest.slice(0, 2).flatMap((k) => (found.has(id(k)) ? [String(scValToNative(found.get(id(k))!.contractData().val()))] : []));
+    const account = rest[2] && found.get(id(rest[2]))?.account();
+    return {
+      tokenAdmin: adminOf(token),
+      policyAdmin: adminOf(policy),
+      pending: [...new Set(offered)].filter((a) => a !== owner),
+      otherSigners: (account?.signers() ?? []).filter((s) => s.weight() > 0).map((s) => (s.key().switch().name === "signerKeyTypeEd25519" ? StrKey.encodeEd25519PublicKey(s.key().ed25519()) : s.key().toXDR("hex"))),
+    };
+  });
 }
 
 /**

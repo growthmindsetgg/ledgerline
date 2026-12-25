@@ -12,6 +12,7 @@ const { openDb, now } = await import("./db.ts");
 const { appendAudit } = await import("./audit.ts");
 const { encrypt, sessionKey } = await import("./crypto.ts");
 const { buildApp } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const alerts = await import("./alerts.ts");
 
 const ENV_KEYS = ["RESEND_API_KEY", "ALERT_EMAIL_FROM", "ALERT_EMAILS", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_IDS", "ALERT_WORKSPACES", "ALERTS_DISABLED", "APP_URL"];
@@ -218,7 +219,7 @@ test("ALERT_WORKSPACES limits which workspaces alert", () => {
 });
 
 test("status endpoint: owner only, masked recipients, no secrets", async () => {
-  const app = buildApp(db);
+  const app = withWallets(buildApp(db));
   const session = (token: string, userId: string) => db.prepare("INSERT INTO user_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(sessionKey(token), userId, new Date(Date.now() + 3600_000).toISOString());
   const [tokOwner, tokEmp] = [`${owner.id}.x`, `${emp.id}.y`];
   session(tokOwner, owner.id);

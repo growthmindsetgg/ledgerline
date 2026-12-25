@@ -335,3 +335,17 @@ test("a bill in parts that together reach the automatic limit goes to a person, 
   // Where everything within budget is automatic there is no such limit to stay under.
   assert.equal(at("30.00", "20.00", { ...meals, autoApproveUnder: meals.perClaimMax }).decision, "auto_approve");
 });
+
+test("the company's own policy can hold a claim, never let one through", () => {
+  const allowed = { allowed: true, detail: "Allowed" };
+  assert.equal(evaluateExpense({ ...base, companyPolicy: allowed }, ctx).decision, "auto_approve");
+  assert.equal(evaluateExpense({ ...base, companyPolicy: { allowed: false, detail: "Outside" } }, ctx).decision, "needs_approval");
+  for (const worse of [{ amount: A("150.01") }, { duplicate: true }]) assert.equal(evaluateExpense({ ...base, companyPolicy: allowed, ...worse }, ctx).decision, "reject");
+  for (const worse of [{ amount: A("80") }, { hasReceipt: false }]) assert.equal(evaluateExpense({ ...base, companyPolicy: allowed, ...worse }, ctx).decision, "needs_approval");
+});
+
+test("a miscellaneous claim goes to a manager, whatever the policy says of it", () => {
+  const other = { ...ctx, policy: { ...meals, category: "other" } };
+  assert.equal(evaluateExpense({ ...base, category: "other", companyPolicy: { allowed: true, detail: "Allowed" } }, other).decision, "needs_approval");
+  assert.equal(evaluateExpense({ ...base, category: "other", amount: A("151") }, other).decision, "reject");
+});

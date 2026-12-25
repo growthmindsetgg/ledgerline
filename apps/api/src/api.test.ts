@@ -13,6 +13,7 @@ process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 process.env.LEDGERLINE_AI = "off";
 const { openDb, now, leaseStore } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const { sep53Digest } = await import("./auth.ts");
 const { appendAudit, unanchoredWorkspaces, verifyAudit, verifySinceAnchor } = await import("./audit.ts");
 const { jobStatuses, recordJob } = await import("./jobs.ts");
@@ -27,7 +28,7 @@ const { recoverInterruptedPayments } = await import("./routes/payroll.ts");
 const { csvCell, renewsOn } = await import("./routes/misc.ts");
 
 const db = openDb(":memory:");
-const app = buildApp(db);
+const app = withWallets(buildApp(db));
 const call = (path: string, init: { method?: string; body?: unknown; token?: string } = {}) =>
   app.request(path, {
     method: init.method ?? (init.body ? "POST" : "GET"),
@@ -94,6 +95,10 @@ test("RBAC: invites, role limits, employees cannot read others' pay", async () =
   const mgr = await signIn(Keypair.random(), "Manager");
   assert.equal((await call(`/api/invites/${inv.code}/accept`, { token: mgr.token, method: "POST" })).status, 200);
 
+  // a role from a link gives nothing until the owner confirms the person
+  assert.equal((await call(`/api/workspaces/${ws}/invites`, { token: mgr.token, body: { role: "employee" } })).status, 403);
+  const { stellar_address: address } = db.prepare("SELECT stellar_address FROM users WHERE id = ?").get(mgr.userId) as { stellar_address: string };
+  assert.equal((await call(`/api/workspaces/${ws}/members/${mgr.userId}/approve`, { token: owner.token, body: { address } })).status, 200);
   // managers may invite employees only
   assert.equal((await call(`/api/workspaces/${ws}/invites`, { token: mgr.token, body: { role: "auditor" } })).status, 403);
   const einv = (await (await call(`/api/workspaces/${ws}/invites`, { token: mgr.token, body: { role: "employee" } })).json()) as { code: string };
@@ -104,7 +109,7 @@ test("RBAC: invites, role limits, employees cannot read others' pay", async () =
   assert.equal((await call(`/api/invites/${einv.code}/accept`, { token: intruder.token, method: "POST" })).status, 409);
   assert.equal((await call(`/api/workspaces/${ws}`, { token: intruder.token })).status, 403);
 
-  assert.equal((await call(`/api/workspaces/${ws}/employees`, { token: mgr.token, body: { userId: emp.userId, title: "Engineer", salary: "4200", payFrequency: "monthly" } })).status, 200);
+  assert.equal((await call(`/api/workspaces/${ws}/employees`, { token: owner.token, body: { userId: emp.userId, title: "Engineer", salary: "4200", payFrequency: "monthly" } })).status, 200);
   const empOther = await signIn(Keypair.random(), "Ravi");
   const rinv = (await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "employee" } })).json()) as { code: string };
   await call(`/api/invites/${rinv.code}/accept`, { token: empOther.token, method: "POST" });
@@ -314,6 +319,8 @@ test("offboarding: member keeps read access to cash out, loses everything else; 
   const minv = (await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "manager" } })).json()) as { code: string };
   const mgr = await signIn(Keypair.random(), "Manager");
   await call(`/api/invites/${minv.code}/accept`, { token: mgr.token, method: "POST" });
+  const { stellar_address: address } = db.prepare("SELECT stellar_address FROM users WHERE id = ?").get(mgr.userId) as { stellar_address: string };
+  await call(`/api/workspaces/${ws}/members/${mgr.userId}/approve`, { token: owner.token, body: { address } });
   assert.equal((await call(`/api/workspaces/${ws}/payroll/runs`, { token: mgr.token })).status, 200);
   await call(`/api/workspaces/${ws}/members/${mgr.userId}/offboard`, { token: owner.token, method: "POST" });
   assert.equal((await call(`/api/workspaces/${ws}/payroll/runs`, { token: mgr.token })).status, 403);
@@ -356,6 +363,8 @@ test("expense routes: hard limits reject, duplicates reject, nobody approves the
     const inv = (await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role } })).json()) as { code: string };
     const u = await signIn(Keypair.random(), name);
     await call(`/api/invites/${inv.code}/accept`, { token: u.token, method: "POST" });
+    const { stellar_address: address } = db.prepare("SELECT stellar_address FROM users WHERE id = ?").get(u.userId) as { stellar_address: string };
+    assert.equal((await call(`/api/workspaces/${ws}/members/${u.userId}/approve`, { token: owner.token, body: { address } })).status, 200);
     return u;
   };
   const mgr = await join("Manager", "manager");

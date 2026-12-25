@@ -520,7 +520,7 @@ function actorOf(actor: string): { name: string; app: boolean } {
   // Only a person's entry carries an address, so nobody can pass for the app by choosing one of these names.
   const person = actor.replace(/ <G[A-Z2-7]{55}>$/, "");
   if (person !== actor) return { name: person, app: false };
-  if (["workspace-agent", "payment-check", "payroll-scheduler"].includes(actor)) return { name: "Ledgerline", app: true };
+  if (["workspace-agent", "payment-check", "payroll-scheduler", "ledgerline"].includes(actor)) return { name: "Ledgerline", app: true };
   if (actor === "expense-agent (money set aside)") return { name: "Automatic payment", app: true };
   return { name: actor.startsWith("expense-agent") ? "Automatic approval" : actor, app: true };
 }
@@ -529,6 +529,10 @@ function actorOf(actor: string): { name: string; app: boolean } {
 const ACTIONS: Record<string, string> = {
   "member.allowlisted": "Wallet can now be paid",
   "member.registered": "Wallet set up",
+  "ownership.changed": "Control of the company changed on Stellar",
+  "ownership.restored": "The owner alone controls the company again",
+  "pay.requested": "Pay change asked for",
+  "pay.request_declined": "Pay change declined",
   "payroll.item_paid": "Payslip paid",
   "payroll.item_failed": "Payslip payment failed",
   "payroll.run_created": "Pay run prepared",

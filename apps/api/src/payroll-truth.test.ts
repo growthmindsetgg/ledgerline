@@ -27,6 +27,7 @@ Object.assign(process.env, { LEDGERLINE_DB: ":memory:", LEDGERLINE_DATA_KEY: Buf
 
 const { openDb, now } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const { sep53Digest } = await import("./auth.ts");
 const { useLeases } = await import("./chain.ts");
 const { encAmount, encrypt, of } = await import("./crypto.ts");
@@ -36,7 +37,7 @@ const { noteSent, setTxFate } = await import("./sent-payments.ts");
 const { setSealedChain } = await import("./sealed-service.ts");
 
 const db = openDb(":memory:");
-const app = buildApp(db);
+const app = withWallets(buildApp(db));
 const $ = parseAmount;
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

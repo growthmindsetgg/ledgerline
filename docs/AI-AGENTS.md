@@ -7,6 +7,7 @@ Ledgerline has one AI component and the automated actors below. None of them can
 | Actor | What it is | What it can do | What it cannot do |
 |---|---|---|---|
 | **Receipt reader** (AI) | Claude (`claude-opus-5-5`, effort low, structured output) when credentials are set; otherwise a rule-based text parser. Code: `apps/api/src/extract.ts` | Propose vendor, amount, date, category and description for a receipt | Approve, reject or pay anything. Its output only pre-fills a form the employee confirms |
+| **Policy reader** (AI) | The same model compares a claim with the company's own written policy, if it has one. Code: `apps/api/src/company-policy.ts` | Say that a rule allows the claim, quoting it; that a rule is against it; or that no rule covers it | Lift a limit or approve by itself. An "allowed" without a rule that is really in the policy counts as not covered, and a claim it couldn't check goes to a manager |
 | **Expense policy** | Deterministic code, no model calls. Code: `packages/core/src/policy.ts` | Decide reject, needs approval, or auto-approve, from the owner's numbers | Be influenced by receipt text: it only sees amounts, dates, flags and confidence |
 | **Expense operator** | A server-held Stellar key per company | Pay approved claims from the confidential allowance the owner granted it on chain | Spend past the allowance, after it expires or is revoked, or to anyone off the company allowlist. The token contract enforces all of this |
 | **Payroll operator** | A second server-held key per company | Pay payroll runs (manually triggered, or on the schedule when the owner turns auto-pay on) from its own allowance | Same on-chain limits as the expense operator |
@@ -23,6 +24,7 @@ Five schedules drive the automatic paths: payroll (every minute; it then pays cl
 **AI scope**
 - The model returns only the fields in a fixed schema. Receipt content is treated as untrusted data; the system prompt tells it to ignore instructions written on receipts.
 - A non-USD currency, a total the reader couldn't confirm, a refund hint, or a claim above the printed total goes to a person. A field the employee typed or corrected is noted on the claim and doesn't hold it.
+- With a written company policy, every claim it doesn't clearly allow goes to a manager, and so does every claim while the AI is off, over its daily budget or not answering. Claims under "miscellaneous" always go to a manager.
 - Turn the AI off entirely with `LEDGERLINE_AI=off`; the rule parser takes over. The live site has used Claude since 24 December 2026, so receipts there, photos and text, are sent to Anthropic.
 - Uploads are capped at 4 MB, because Vercel refuses requests over 4.5 MB. The web app shrinks larger photos before sending them.
 - One receipt can't keep the server busy: the text is read to 20,000 characters and 2,000 a line, the adding-up has a fixed limit, and a PDF is read in a thread of its own with about 20 seconds and 512 MB. A receipt over a limit goes to a person. PDFs are read one at a time, and the account that has had the least reading time goes first; one that waited over a minute is not opened, says so, and also goes to a person.

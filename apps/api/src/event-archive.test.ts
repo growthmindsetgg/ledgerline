@@ -9,6 +9,7 @@ process.env.LEDGERLINE_AI = "off";
 const { openDb, now } = await import("./db.ts");
 const { encrypt } = await import("./crypto.ts");
 const { buildApp } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const { archiveTick, readArchive } = await import("./event-archive.ts");
 
 const contract = () => StrKey.encodeContract(randomBytes(32));
@@ -105,7 +106,7 @@ test("a run cut off partway keeps its progress and never claims more than it sav
 
 test("GET /api/chain/events pages through a company token and refuses anything else", async () => {
   const db = openDb(":memory:");
-  const app = buildApp(db);
+  const app = withWallets(buildApp(db));
   const token = company(db, 1000);
   await run(db, fakeRpc([2000, 2001, 2002].map((ledger) => ({ token, ledger })), { oldest: 500, latest: 30_000 }));
   const get = async (path: string) => {

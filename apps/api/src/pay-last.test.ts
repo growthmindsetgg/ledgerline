@@ -26,6 +26,7 @@ Object.assign(process.env, { LEDGERLINE_DB: ":memory:", LEDGERLINE_DATA_KEY: Buf
 
 const { addColumn, openDb, now } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const { sep53Digest } = await import("./auth.ts");
 const { useLeases } = await import("./chain.ts");
 const { encAmount, encrypt, of } = await import("./crypto.ts");
@@ -35,7 +36,7 @@ const { noteSent, setTxFate } = await import("./sent-payments.ts");
 const { setSealedChain } = await import("./sealed-service.ts");
 
 const db = openDb(":memory:");
-const app = buildApp(db);
+const app = withWallets(buildApp(db));
 const $ = parseAmount;
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -347,7 +348,9 @@ test("changing pay names the prepared run that still has the old pay, and says i
   assert.equal((await set({ salary: "130.00" })).json.stale, null); // the run has this pay
   assert.equal((await set({ title: "Lead" })).json.stale, null);
   const period = now().slice(0, 7);
-  const changed = await set({ salary: "140.00" }, c.manager);
+  assert.deepEqual((await set({ salary: "140.00" }, c.manager)).json, { waiting: true }, "a manager only asks");
+  assert.equal((await set({ salary: "130.00" })).json.stale, null, "and the pay is still what the owner set");
+  const changed = await set({ salary: "140.00" });
   assert.deepEqual(changed.json, { ok: true, stale: { runId: run.id, period, paid: false } });
   assert.doesNotMatch(JSON.stringify(changed.json).replace(run.id, ""), /130|140/); // a random id may hold these digits
   assert.equal((await set({ salary: "150.00" }, c.staff[0]!)).status, 403);

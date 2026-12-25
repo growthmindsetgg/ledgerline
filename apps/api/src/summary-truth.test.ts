@@ -11,11 +11,12 @@ process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 process.env.LEDGERLINE_AI = "off";
 const { openDb, now } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const { sep53Digest } = await import("./auth.ts");
 const { encAmount, encrypt, of } = await import("./crypto.ts");
 
 const db = openDb(":memory:");
-const app = buildApp(db);
+const app = withWallets(buildApp(db));
 const call = (path: string, init: { body?: unknown; token?: string } = {}) =>
   app.request(path, {
     method: init.body ? "POST" : "GET",

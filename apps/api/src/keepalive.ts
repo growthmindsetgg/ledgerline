@@ -6,8 +6,10 @@ import { SEALED_PAY_EARLIER_SHA256, SEALED_PAY_WASM_SHA256, codeKey, investKeys,
 import { chainContext, withLock } from "./chain.ts";
 import type { DB } from "./db.ts";
 import { recordJob } from "./jobs.ts";
+import { ownershipTick } from "./ownership.ts";
 import { deleteOldDrafts } from "./routes/workspaces.ts";
 import { sipDeploymentFor } from "./sip.ts";
+import { errMsg } from "./util.ts";
 
 /** Renewing many entries takes several runs; each stops well before the function's own time limit. */
 const BUDGET_MS = 240_000;
@@ -26,6 +28,8 @@ export function contractKeys(db: DB, d: Parameters<typeof sharedKeys>[0]) {
 
 export async function keepAliveTick(db: DB): Promise<KeepAliveResult> {
   deleteOldDrafts(db); // first: the work on chain can fail or take minutes
+  // Before the renewals too, and on its own: a network that doesn't answer must not stop either.
+  await ownershipTick(db).catch((e) => console.error("[ownership]", errMsg(e)));
   const { d, registryManager } = await chainContext();
   const r = await keepAlive(registryManager, contractKeys(db, d), {
     budgetMs: BUDGET_MS,

@@ -726,7 +726,7 @@ export const EXTENDED: XCase[] = [
     },
     upload: "pdf",
     typed: truth("Northlight Builders Conference", "150.00", "2026-12-08", "other"),
-    expected: { decision: "auto_approve", amount: "150.00", category: "other", date: "2026-12-08", why: "clean and within the 200 limit" },
+    expected: { decision: "needs_approval", amount: "150.00", category: "other", date: "2026-12-08", why: "clean and within the 200 limit" },
   },
   {
     id: "R13-restaurant-tip",

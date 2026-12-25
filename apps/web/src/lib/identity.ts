@@ -5,6 +5,7 @@
  * - wallet: an external Stellar wallet (Freighter, xBull, ...). Only its
  *   address and wallet id are stored; every signature comes from the wallet.
  */
+import { assertOurs } from "./confirm";
 import { Keypair } from "@stellar/stellar-sdk";
 import { TESTNET, secretSigner, sep53Payload, type Signer } from "@ledgerline/core";
 import { forgetKeys } from "./key-vault";
@@ -92,9 +93,9 @@ export async function signMessageRaw(id: Identity, message: string): Promise<Uin
   return new Uint8Array(Keypair.fromSecret(id.secret).sign(Buffer.from(sep53Payload(new TextEncoder().encode(message)))));
 }
 
-/** Sign-in signature, base64 as the API expects. */
+/** Sign one of the server's own texts (a sign-in, or an action to confirm), base64 as the API expects. */
 export async function signMessage(id: Identity, message: string): Promise<string> {
-  return Buffer.from(await signMessageRaw(id, message)).toString("base64");
+  return Buffer.from(await signMessageRaw(id, assertOurs(message))).toString("base64");
 }
 
 // Per-identity API session tokens.

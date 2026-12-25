@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import net from "node:net";
 import { randomBytes } from "node:crypto";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
+import { withWallets } from "./test-wallets.ts";
 import "./made-up-deployment.ts";
 import { ConfidentialWallet, parseAmount } from "@ledgerline/core";
 
@@ -30,7 +31,7 @@ ConfidentialWallet.prototype.payFromAllowance = async function () {
 };
 
 const db = openDb(":memory:");
-const app = buildApp(db);
+const app = withWallets(buildApp(db));
 const $ = parseAmount;
 const units = (v: string) => $(v).toString();
 

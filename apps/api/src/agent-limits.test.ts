@@ -37,6 +37,7 @@ Object.assign(process.env, {
 });
 const { openDb, now } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const { sep53Digest, siteName } = await import("./auth.ts");
 const { nameKey } = await import("./util.ts");
 const { decAmount, encAmount, encrypt, of } = await import("./crypto.ts");
@@ -48,7 +49,7 @@ const { setTxFate } = await import("./sent-payments.ts");
 const { setSealedChain } = await import("./sealed-service.ts");
 
 const db = openDb(":memory:");
-const app = buildApp(db);
+const app = withWallets(buildApp(db));
 const $ = parseAmount;
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const today = now().slice(0, 10);
@@ -474,14 +475,14 @@ test("in: one bill in parts is held once the parts pass the per-claim limit, to 
 test("in: filing the parts under two categories doesn't hide one bill", async () => {
   const c = await company(2, WHOLE_BUDGET);
   const [ana, ben] = c.staff as [Person, Person];
-  await setLimits(c, "other", { ...WHOLE_BUDGET, perClaimMax: "80", autoApproveUnder: "80" });
+  await setLimits(c, "office", { ...WHOLE_BUDGET, perClaimMax: "80", autoApproveUnder: "80" });
   assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "60.00" })).json.status, "approved");
-  assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "40.00" }, { category: "other" })).json.status, "approved", "100.00, the larger of the two limits");
-  const third = await bill(c, ana, { shop: "Thornwick Grill", amount: "0.01" }, { category: "other" });
+  assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "40.00" }, { category: "office" })).json.status, "approved", "100.00, the larger of the two limits");
+  const third = await bill(c, ana, { shop: "Thornwick Grill", amount: "0.01" }, { category: "office" });
   assert.equal(third.json.status, "flagged");
   assert.ok(failed(third, "split_bill"));
   // The order they are sent in doesn't matter.
-  assert.equal((await bill(c, ben, { shop: "Thornwick Grill", amount: "40.01" }, { category: "other" })).json.status, "approved");
+  assert.equal((await bill(c, ben, { shop: "Thornwick Grill", amount: "40.01" }, { category: "office" })).json.status, "approved");
   assert.ok(failed(await bill(c, ben, { shop: "Thornwick Grill", amount: "60.00" }), "split_bill"));
 });
 
@@ -963,11 +964,14 @@ test("out: a manager can't set their own pay, and the owner hears about what the
   await onPayroll(c, c.manager);
   const { id } = db.prepare("SELECT id FROM employees WHERE workspace_id = ? AND user_id = ?").get(c.id, c.manager.id) as { id: string };
   assert.equal((await call(c.manager, `/workspaces/${c.id}/employees/${id}`, { salary: "49000" }, "PATCH")).status, 403);
-  assert.equal((await call(c.manager, `/workspaces/${c.id}/employees`, { userId: ana.id, title: "Designer", salary: "100", payFrequency: "monthly" })).status, 200);
+  const pay = { userId: ana.id, title: "Designer", salary: "100", payFrequency: "monthly" };
+  assert.deepEqual((await call(c.manager, `/workspaces/${c.id}/employees`, pay)).json, { waiting: true });
+  assert.equal(db.prepare("SELECT 1 FROM employees WHERE workspace_id = ? AND user_id = ?").get(c.id, ana.id), undefined, "nobody is on payroll because a manager said so");
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/employees`, pay)).status, 200);
   const anas = db.prepare("SELECT id FROM employees WHERE workspace_id = ? AND user_id = ?").get(c.id, ana.id) as { id: string };
   assert.equal((await call(c.owner, `/workspaces/${c.id}/employees/${anas.id}`, { salary: "0" }, "PATCH")).status, 400);
   const told = db.prepare("SELECT message AS text FROM notifications WHERE workspace_id = ? AND user_id = ?").all(c.id, c.owner.id) as { text: string }[];
-  assert.ok(told.some((n) => n.text === "Mina set pay for Ana 1"), JSON.stringify(told));
+  assert.ok(told.some((n) => n.text === "Mina asked to set pay for Ana 1. Check it on Team"), JSON.stringify(told));
 });
 
 test("out: a prepared run skips people who have left, and can be closed", async () => {
@@ -1200,6 +1204,8 @@ test("access: someone who left can't come back on their old link, or on one from
   const [mia, ana] = [await person("Mia"), await person("Ana")];
   const [mias, anas] = [await inviteFrom(c, c.owner, "manager"), await inviteFrom(c, c.owner)];
   assert.equal((await accept(mia, mias)).status, 200);
+  assert.equal(await inviteFrom(c, mia), undefined, "not a manager until the owner confirms them");
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/members/${mia.id}/approve`, { address: mia.kp.publicKey() })).status, 200);
   assert.equal((await accept(ana, anas)).status, 200);
   assert.equal((await accept(ana, anas)).status, 200, "opening it again while still in changes nothing");
   const [spare, seen, theirs] = [await inviteFrom(c, c.owner, "auditor"), await inviteFrom(c, c.owner), await inviteFrom(c, mia)];

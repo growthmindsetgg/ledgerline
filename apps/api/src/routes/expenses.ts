@@ -27,7 +27,7 @@
  *   person's own signature over the amount.
  */
 import { createHash } from "node:crypto";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -37,6 +37,8 @@ import { appendAudit } from "../audit.ts";
 import { payeeFor, pinPayee } from "../approvals.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { withLock } from "../chain.ts";
+import { MAX_POLICY, checkCompanyPolicy, cleanPolicy, companyPolicy, saveCompanyPolicy } from "../company-policy.ts";
+import { oneLine, signed } from "../confirm.ts";
 import { decAmount, decrypt, encAmount, encText, of, scrubAmounts } from "../crypto.ts";
 import { MAX_FILE_NAME, NO_CHECKS, NO_READING, now, textOf, tx, type DB } from "../db.ts";
 import { CATEGORIES, extractReceipt, type Extraction } from "../extract.ts";
@@ -99,14 +101,13 @@ expenseRoutes.get("/workspaces/:ws/auto-approval", requireUser, requireMember(),
   return c.json({ monthMax: autoMonthMax(db, c.req.param("ws"))?.toString() ?? null, used: autoApprovedThisMonth(db, c.req.param("ws"), c.get("user").id).toString() });
 });
 
-expenseRoutes.put("/workspaces/:ws/auto-approval", requireUser, requireMember("owner"), async (c) => {
+/** The most one person can be paid back in a month without anybody looking. Null: no total. */
+function setAutoMonth(c: Context<AppEnv>, monthMax: string | null) {
   const db = c.get("db");
-  const id = c.req.param("ws");
-  const b = await body(c, z.object({ monthMax: amountStr.nullable() }));
-  db.prepare("UPDATE workspaces SET auto_month_max_enc = ? WHERE id = ?").run(b.monthMax === null ? null : encAmount(parseAmount(b.monthMax), of.autoMonth({ id })), id);
-  appendAudit(db, id, actorOf(c), "policy.updated", "automatic approvals", { monthlyMaxPerPerson: b.monthMax ?? "no total" });
-  return c.json({ ok: true });
-});
+  const id = c.req.param("ws")!;
+  db.prepare("UPDATE workspaces SET auto_month_max_enc = ? WHERE id = ?").run(monthMax === null ? null : encAmount(parseAmount(monthMax), of.autoMonth({ id })), id);
+  appendAudit(db, id, actorOf(c), "policy.updated", "automatic approvals", { monthlyMaxPerPerson: monthMax ?? "no total" });
+}
 
 expenseRoutes.get("/workspaces/:ws/expense-policies", requireUser, requireMember(), (c) => {
   const db = c.get("db");
@@ -117,23 +118,78 @@ expenseRoutes.get("/workspaces/:ws/expense-policies", requireUser, requireMember
   );
 });
 
-expenseRoutes.put("/workspaces/:ws/expense-policies/:category", requireUser, requireMember("owner"), async (c) => {
+const LimitsSchema = z.object({ perClaimMax: amountStr, monthlyMax: amountStr, receiptRequiredOver: amountStr, autoApproveUnder: amountStr });
+
+function setLimits(c: Context<AppEnv>, cat: string, b: z.infer<typeof LimitsSchema>) {
   const db = c.get("db");
-  const cat = c.req.param("category");
-  if (!(CATEGORIES as readonly string[]).includes(cat)) throw new HTTPException(400, { message: "unknown category" });
-  const b = await body(c, z.object({ perClaimMax: amountStr, monthlyMax: amountStr, receiptRequiredOver: amountStr, autoApproveUnder: amountStr }));
   const v = Object.fromEntries(Object.entries(b).map(([k, s]) => [k, parseAmount(s)])) as Record<keyof typeof b, bigint>;
   if (v.autoApproveUnder > v.perClaimMax) throw new HTTPException(400, { message: "The amount approved automatically can't be more than the limit per claim." });
   if (v.perClaimMax > v.monthlyMax) throw new HTTPException(400, { message: "The limit per claim can't be more than the limit per month." });
-  const at = { workspace_id: c.req.param("ws"), category: cat };
+  const at = { workspace_id: c.req.param("ws")!, category: cat };
   db.prepare(
     `INSERT INTO expense_policies (workspace_id, category, per_claim_max_enc, monthly_max_enc, receipt_required_over_enc, auto_approve_under_enc)
      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, category) DO UPDATE SET per_claim_max_enc = excluded.per_claim_max_enc,
      monthly_max_enc = excluded.monthly_max_enc, receipt_required_over_enc = excluded.receipt_required_over_enc, auto_approve_under_enc = excluded.auto_approve_under_enc, auto_default = 0`,
-  ).run(c.req.param("ws"), cat, encAmount(v.perClaimMax, of.limit(at, "claim")), encAmount(v.monthlyMax, of.limit(at, "month")), encAmount(v.receiptRequiredOver, of.limit(at, "receipt")), encAmount(v.autoApproveUnder, of.limit(at, "auto")));
+  ).run(at.workspace_id, cat, encAmount(v.perClaimMax, of.limit(at, "claim")), encAmount(v.monthlyMax, of.limit(at, "month")), encAmount(v.receiptRequiredOver, of.limit(at, "receipt")), encAmount(v.autoApproveUnder, of.limit(at, "auto")));
   // Policy limits are configuration, not salaries: logged in full so the auditor can see what rules applied when.
-  appendAudit(db, c.req.param("ws"), actorOf(c), "policy.updated", cat, b);
+  appendAudit(db, at.workspace_id, actorOf(c), "policy.updated", cat, b);
+}
+
+const signedLimits = signed((c, b) => {
+  const one = c.req.param("category");
+  if (one) b = { categories: { [one]: b } };
+  const parts = b.categories && typeof b.categories === "object" ? Object.entries(b.categories as Record<string, Record<string, unknown> | null>).slice(0, CATEGORIES.length) : [];
+  const said = parts.map(([cat, l]) => `${oneLine(cat, 12)} ${oneLine(l?.perClaimMax, 14)} a claim, ${oneLine(l?.monthlyMax, 14)} a month, automatic under ${oneLine(l?.autoApproveUnder, 14)}`);
+  if (b.monthMax !== undefined) said.push(`approved automatically per person each month: ${b.monthMax === null ? "no total" : oneLine(b.monthMax, 14)}`);
+  return `Change spending limits. ${said.join("; ")}`;
+});
+
+/** Every limit that changed, together: all of them are saved or none is, and the owner signs once. */
+expenseRoutes.put("/workspaces/:ws/spending-limits", requireUser, requireMember("owner"), signedLimits, async (c) => {
+  const b = await body(c, z.object({ categories: z.record(z.string(), LimitsSchema).default({}), monthMax: amountStr.nullable().optional() }));
+  for (const cat of Object.keys(b.categories)) if (!(CATEGORIES as readonly string[]).includes(cat)) throw new HTTPException(400, { message: "unknown category" });
+  tx(c.get("db"), () => {
+    if (b.monthMax !== undefined) setAutoMonth(c, b.monthMax);
+    for (const [cat, limits] of Object.entries(b.categories)) setLimits(c, cat, limits);
+  });
   return c.json({ ok: true });
+});
+
+expenseRoutes.put("/workspaces/:ws/expense-policies/:category", requireUser, requireMember("owner"), signedLimits, async (c) => {
+  const cat = c.req.param("category");
+  if (!(CATEGORIES as readonly string[]).includes(cat)) throw new HTTPException(400, { message: "unknown category" });
+  const b = await body(c, LimitsSchema);
+  setLimits(c, cat, b);
+  return c.json({ ok: true });
+});
+
+expenseRoutes.put("/workspaces/:ws/auto-approval", requireUser, requireMember("owner"), signedLimits, async (c) => {
+  setAutoMonth(c, (await body(c, z.object({ monthMax: amountStr.nullable() }))).monthMax);
+  return c.json({ ok: true });
+});
+
+// ----- the company's own policy, in words ------------------------------------------
+
+/** Everyone in the company may read it: people should know the rules before they spend. */
+expenseRoutes.get("/workspaces/:ws/company-policy", requireUser, requireMember(), (c) => {
+  const p = companyPolicy(c.get("db"), c.req.param("ws"));
+  return c.json(p ? { version: p.version, text: p.text, updated_at: p.created_at } : null);
+});
+
+const signedPolicy = signed((_c, b) => {
+  const text = typeof b.text === "string" ? cleanPolicy(b.text) : "";
+  return text ? `Set the company's expense policy (${text.length} characters, starting "${oneLine(text, 60)}")` : "Remove the company's expense policy";
+});
+
+/** An empty text takes the policy away. */
+expenseRoutes.put("/workspaces/:ws/company-policy", requireUser, requireMember("owner"), signedPolicy, async (c) => {
+  const db = c.get("db");
+  const text = cleanPolicy((await body(c, z.object({ text: z.string().max(MAX_POLICY * 2) }))).text);
+  if (text.length > MAX_POLICY) throw new HTTPException(400, { message: `The policy can be up to ${MAX_POLICY.toLocaleString("en-US")} characters. This one has ${text.length.toLocaleString("en-US")}.` });
+  const version = saveCompanyPolicy(db, c.req.param("ws"), text, c.get("user").id);
+  // The hash says which text applied when, without putting the text in a log that is anchored for good.
+  appendAudit(db, c.req.param("ws"), actorOf(c), "policy.updated", "company policy", { version, sha256: createHash("sha256").update(text).digest("hex"), ...(text ? {} : { removed: true }) });
+  return c.json({ version });
 });
 
 // ----- extraction -----------------------------------------------------------------
@@ -168,7 +224,8 @@ expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, rateLimit(LI
     now(),
   );
   if (f) keepReceipt(db, c.req.param("ws"), uploadId, f.bytes);
-  return c.json({ uploadId, sha256, duplicate, extraction });
+  const { lines: _, ...shown } = extraction;
+  return c.json({ uploadId, sha256, duplicate, extraction: shown });
 });
 
 // ----- submit ---------------------------------------------------------------------
@@ -334,6 +391,16 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
   const foreign = risk?.currency && ex?.amount && parseAmount(ex.amount) === amount ? risk.currency : null;
   const id = b.key ? `exp_${createHash("sha256").update(`${wsId}:${user.id}:${b.key}`).digest("hex").slice(0, 16)}` : newId("exp");
 
+  // Asked before the write transaction, which must not wait for anything. A claim that is already here isn't asked about again.
+  const rules = b.key && sentBefore(db, wsId, user.id, id) ? null : companyPolicy(db, wsId);
+  const verdict = rules
+    ? await checkCompanyPolicy(
+        rules.text,
+        { vendor: b.vendor, amount: `${b.amount} ${foreign ?? "USD"}`, date: b.date, category: b.category === "other" ? "miscellaneous" : b.category, description: b.description, ...(read ? { receipt: { bought: read.description, lines: read.lines } } : {}) },
+        aiMeter(db, wsId),
+      )
+    : undefined;
+
   // Lookups, decision and insert in one write transaction, so two near-identical claims submitted at once
   // cannot both pass the duplicate and monthly checks.
   const { result, status, sealed, again } = tx(db, () => {
@@ -367,6 +434,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         // Receipt flags come only from the server's stored extraction, never from the request body.
         totalsIssue: risk?.totalsIssue ?? null,
         receiptInstructions: !!risk?.instructions?.length,
+        companyPolicy: verdict,
         refund: !!risk?.refund,
         vendor: b.vendor,
         printedVendor: read?.vendor ?? null,
@@ -433,6 +501,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
       aiSource: ex?.source ?? "manual",
       edited,
       decision: result.decision,
+      ...(rules ? { companyPolicyVersion: rules.version } : {}),
       failedChecks: result.checks.filter((k) => !k.pass && k.severity !== "note").map((k) => k.rule),
     });
     // A sealed claim reaches the reviewers once its claimant has signed it on chain.

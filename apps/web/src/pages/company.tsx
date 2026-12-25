@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { TESTNET } from "@ledgerline/core";
+import { CompanyPolicyCard } from "../components/company-policy";
 import { AuditorKeyCopies, AuditorKeyPaste, KEY_WARNING } from "../components/auditor-key";
 import { Amount, Button, Card, CardLink, CardRow, LoadError, PageHeader, PanelTitle, SkeletonRows, StatusPill, claimStatus, colMain, colSide, fmtDate, fmtPayday, pageGrid, tableCls, tableWrap, td, th, useLoad } from "../components/ui";
 import { SpendingCaps } from "../components/spending-caps";
 import { api } from "../lib/api";
+import { categoryName } from "../lib/claim-form";
 import { auditorKeyText, findAuditorKey } from "../lib/auditor-key";
 import { useSession, type WorkspaceInfo } from "../lib/session";
 import { NetworkFees } from "./money";
@@ -77,7 +79,7 @@ export function Company() {
                     {limits.data.map((p) => (
                       <tr key={p.category}>
                         <td className={td}>
-                          <span className="font-medium capitalize">{p.category}</span>
+                          <span className="font-medium">{categoryName(p.category)}</span>
                           {someReviewed ? <span className="block text-xs text-ink-faint sm:hidden"><Automatic p={p} phone /></span> : null}
                         </td>
                         <td className={`${td} text-right tabular-nums`}><Amount units={p.perClaimMax} /></td>
@@ -90,6 +92,8 @@ export function Company() {
               </div>
             )}
           </Card>
+
+          <CompanyPolicyCard />
 
           <Card as="section" aria-labelledby="claims-title">
             <PanelTitle id="claims-title" title="Latest invoices and receipts" aside={<CardLink to="/expenses">All expenses</CardLink>} />

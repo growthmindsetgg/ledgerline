@@ -259,7 +259,7 @@ export const HELDOUT: XCase[] = [
     },
     upload: "pdf",
     typed: truth("Tumblewick Laundry", "35.50", "2026-12-11", "other"),
-    expected: { decision: "auto_approve", amount: "35.50", category: "other", date: "2026-12-11", why: "19.00 + 16.50 = 35.50 with the tax already inside; it must not be added again" },
+    expected: { decision: "needs_approval", amount: "35.50", category: "other", date: "2026-12-11", why: "19.00 + 16.50 = 35.50 with the tax already inside; it must not be added again" },
   },
   {
     id: "H07-stationer-points-and-gift-card",

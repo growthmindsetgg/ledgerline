@@ -30,6 +30,7 @@ export function recordApproval(db: DB, wsId: string, userId: string, address: st
     `INSERT INTO member_approvals (workspace_id, user_id, address, approved_by, approved_at) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT (workspace_id, user_id) DO UPDATE SET address = excluded.address, approved_by = excluded.approved_by, approved_at = excluded.approved_at`,
   ).run(wsId, userId, address, approvedBy, now());
+  db.prepare("UPDATE memberships SET awaiting_owner = 0 WHERE workspace_id = ? AND user_id = ?").run(wsId, userId);
   appendAudit(db, wsId, actor, "member.approved", address, { user: userId });
 }
 

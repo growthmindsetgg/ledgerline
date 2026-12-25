@@ -13,6 +13,7 @@ process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 process.env.LEDGERLINE_AI = "off";
 const { openDb, now } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const { sep53Digest } = await import("./auth.ts");
 const { encrypt } = await import("./crypto.ts");
 const { setSealedChain } = await import("./sealed-service.ts");
@@ -20,7 +21,7 @@ const { payWaitingClaims } = await import("./routes/expenses.ts");
 const { settleLostPayments } = await import("./routes/payroll.ts");
 
 const db = openDb(":memory:");
-const app = buildApp(db);
+const app = withWallets(buildApp(db));
 const chain = new Map<string, SealedClaim>();
 const payments: { claimId: string; payee: string; amount: bigint }[] = [];
 let failNextPay: "before" | "after" | null = null;

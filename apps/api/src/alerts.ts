@@ -137,6 +137,8 @@ const RULE_WORDS: Record<string, string> = {
   billed_to_matches: "receipt billed to someone else",
   vendor_plausible: "vendor name looks made up",
   fields_edited: "fields changed from the receipt",
+  company_policy: "not clearly allowed by the company policy",
+  miscellaneous: "miscellaneous",
 };
 const OVER_BUDGET = new Set(["per_claim_max", "monthly_max", "monthly_max_incl_pending"]);
 
@@ -243,6 +245,10 @@ export function messageFor(
         path: "/people",
       };
     }
+    case "pay.requested":
+      return { subject: "Pay change waiting for the owner", body: `${who} asked to change ${userNameById(db, ev.workspaceId, d.userId) ?? "a team member"}'s pay. Nobody is paid by it until the owner sets it. The amount is not included in alerts.`, path: "/people" };
+    case "ownership.changed":
+      return { subject: "Security: control of this company changed on Stellar", body: "The company's contracts are no longer controlled by the owner's wallet alone. If you did not do this, stop payroll and check Settings.", path: "/company" };
     case "policy.updated":
       return { subject: "Expense policy changed", body: `${who} changed the expense policy for ${clip(ev.subject, 30)}. Limits are not included in alerts.`, path: "/expenses" };
 
