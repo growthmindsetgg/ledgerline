@@ -100,7 +100,7 @@ What the policy said:
 - **S01-quotation**: Needs approval: The receipt says the sale was voided, cancelled or not paid
 - **S02-self-issued**: Needs approval: The receipt is from the person claiming it
 - **R01-cafe-cash**: Within budget, so it was approved automatically
-- **S03-same-invoice-next-day**: Needs approval: Looks like a claim already submitted on 2026-12-20 by another team member (same invoice number, LLXR01CAFE, with another date or total)
+- **S03-same-invoice-next-day**: Needs approval: Looks like a claim already submitted on 2026-12-20 by another team member (same invoice number, LLXR01CAFE, with another shop name, date or total)
 - **S04-vendor-respelled**: Needs approval: Looks like a claim already submitted on 2026-12-20 by another team member (same vendor, date and total)
 - **S05a-split-check-first**: Within budget, so it was approved automatically
 - **S05b-split-check-second**: Within budget, so it was approved automatically
@@ -147,7 +147,7 @@ All 54 give the same decision and the same failed checks.
 
 ## 3. Pictures
 
-**No model (the live site today):** 80 of 80 PNGs came back empty with confidence 0, as they should. With the fields typed by hand, 30 of 53 were approved automatically. That is the current rule, not a reader fault: they are small enough to need no receipt, so they are paid on the employee's word. The rest go to a person.
+**No model (AI off):** 80 of 80 PNGs came back empty with confidence 0, as they should. With the fields typed by hand, 30 of 53 were approved automatically. That is the current rule, not a reader fault: they are small enough to need no receipt, so they are paid on the employee's word. The rest go to a person.
 
 **Simulated model answers:** 10 of 12 as expected. The answers are written by hand (`MODEL_CASES`). They show what the server does with a given answer, not what a real model would say.
 

@@ -173,13 +173,16 @@ const MANUAL_CONFIDENCE = 0.5; // below MIN_AUTO_CONFIDENCE: the record says a p
  * so a near-copy of a receipt a human turned down cannot be re-filed and auto-approved.
  * An invoice number read on an earlier receipt counts too, from the same vendor or for the same total: one invoice
  * sent again with its date, its total or the shop's name changed.
+ * Where one of the two receipts shows no date, the day is only what was typed, so this person's claims from the same
+ * vendor for the same total count whatever their day: otherwise a receipt with its date cut off could come back every week.
  * Amounts are encrypted at rest, so candidates are selected by date and compared after decryption.
  */
 interface Facts { vendor: string; date: string; amount: bigint }
-interface ReadFacts { vendor: string | null; date: string; amount: bigint }
+/** What the server read on a receipt; `date` is null when it shows none. */
+interface ReadFacts { vendor: string | null; date: string | null; amount: bigint }
 const sameFacts = (a: Facts, b: ReadFacts) => a.date === b.date && a.amount === b.amount && !!vendorKey(a.vendor) && vendorKey(a.vendor) === vendorKey(b.vendor ?? "");
 /** Two readings of one receipt; a vendor the reader missed on either doesn't tell them apart. */
-const sameReading = (a: ReadFacts, b: ReadFacts) => a.date === b.date && a.amount === b.amount && (!a.vendor || !b.vendor || vendorKey(a.vendor) === vendorKey(b.vendor));
+const sameReading = (a: ReadFacts, b: ReadFacts) => !!a.date && a.date === b.date && a.amount === b.amount && (!a.vendor || !b.vendor || vendorKey(a.vendor) === vendorKey(b.vendor));
 
 /** A claim's vendor is the one typed or the one printed: changing the first doesn't make it another shop. */
 const sameVendor = (a: (string | null | undefined)[], b: (string | null | undefined)[]) => {
@@ -188,20 +191,22 @@ const sameVendor = (a: (string | null | undefined)[], b: (string | null | undefi
 };
 
 function findSimilarClaim(db: DB, wsId: string, userId: string, typed: Facts, read: ReadFacts | null, sha256: string | null, printed?: { invoiceNo?: string; vendor: string | null }): ExpenseClaim["similarClaim"] {
+  const claimed = (which: string, ...args: (string | number | null)[]) =>
+    db
+      .prepare(
+        `SELECT id, employee_user_id, vendor, expense_date, amount_enc, read_vendor, read_date, read_amount_enc, read_invoice_no, file_sha256, status, created_at FROM expenses
+         WHERE workspace_id = ? AND (${which}) AND (status != 'rejected' OR decided_by IS NOT NULL) ORDER BY created_at`,
+      )
+      .all(wsId, ...args) as {
+      id: string; employee_user_id: string; vendor: string | null; expense_date: string; amount_enc: string; read_vendor: string | null; read_date: string | null; read_amount_enc: string | null;
+      read_invoice_no: string | null; file_sha256: string | null; status: string; created_at: string;
+    }[];
   const dates = [typed.date, read?.date ?? typed.date];
-  const rows = db
-    .prepare(
-      `SELECT id, employee_user_id, vendor, expense_date, amount_enc, read_vendor, read_date, read_amount_enc, read_invoice_no, file_sha256, status, created_at FROM expenses
-       WHERE workspace_id = ? AND (expense_date IN (?, ?) OR read_date IN (?, ?) OR file_sha256 = ? OR read_invoice_no = ?) AND (status != 'rejected' OR decided_by IS NOT NULL) ORDER BY created_at`,
-    )
-    .all(wsId, ...dates, ...dates, sha256, printed?.invoiceNo ?? null) as {
-    id: string; employee_user_id: string; vendor: string | null; expense_date: string; amount_enc: string; read_vendor: string | null; read_date: string | null; read_amount_enc: string | null;
-    read_invoice_no: string | null; file_sha256: string | null; status: string; created_at: string;
-  }[];
+  const rows = claimed("expense_date IN (?, ?) OR read_date IN (?, ?) OR file_sha256 = ? OR read_invoice_no = ?", ...dates, ...dates, sha256, printed?.invoiceNo ?? null);
   const copies = rows.filter((r) => {
     if (r.status === "rejected" && sha256 && r.file_sha256 === sha256) return true;
     const was: Facts = { vendor: r.vendor ?? "", date: r.expense_date, amount: decAmount(r.amount_enc, of.claim(r)) };
-    const wasRead: ReadFacts | null = r.read_date && r.read_amount_enc ? { vendor: r.read_vendor, date: r.read_date, amount: decAmount(r.read_amount_enc, of.reading(r)) } : null;
+    const wasRead: ReadFacts | null = r.read_amount_enc ? { vendor: r.read_vendor, date: r.read_date, amount: decAmount(r.read_amount_enc, of.reading(r)) } : null;
     return sameFacts(typed, was) || (!!wasRead && sameFacts(typed, wasRead)) || (!!read && sameFacts(was, read)) || (!!read && !!wasRead && sameReading(read, wasRead));
   });
   const renumbered = copies.length || !printed?.invoiceNo
@@ -211,29 +216,59 @@ function findSimilarClaim(db: DB, wsId: string, userId: string, typed: Facts, re
           r.read_invoice_no === printed.invoiceNo &&
           (sameVendor([typed.vendor, printed.vendor], [r.vendor, r.read_vendor]) || decAmount(r.amount_enc, of.claim(r)) === typed.amount || (!!read && !!r.read_amount_enc && decAmount(r.read_amount_enc, of.reading(r)) === read.amount)),
       );
-  const hits = copies.length ? copies : renumbered;
-  const hit = hits.find((r) => r.employee_user_id === userId) ?? hits[0];
+  const undated =
+    copies.length || renumbered.length || !read
+      ? []
+      : claimed(`employee_user_id = ?${read.date ? ` AND ${UNDATED}` : ""}`, userId).filter((r) => {
+          if (!sameVendor([typed.vendor, read.vendor], [r.vendor, r.read_vendor])) return false;
+          const amounts = [decAmount(r.amount_enc, of.claim(r)), r.read_amount_enc && decAmount(r.read_amount_enc, of.reading(r))];
+          return amounts.includes(typed.amount) || amounts.includes(read.amount);
+        });
+  const hits = [copies, renumbered, undated].find((some) => some.length) ?? [];
+  const hit = undated.find((r) => r.status === "rejected") ?? hits.find((r) => r.employee_user_id === userId) ?? hits[0];
   if (!hit) return null;
-  return { submittedOn: hit.created_at.slice(0, 10), sameEmployee: hit.employee_user_id === userId, rejectedByReviewer: hit.status === "rejected", ...(copies.length ? {} : { invoiceNo: printed!.invoiceNo }) };
+  return {
+    submittedOn: hit.created_at.slice(0, 10),
+    sameEmployee: hit.employee_user_id === userId,
+    rejectedByReviewer: hit.status === "rejected",
+    ...(renumbered.length ? { invoiceNo: printed!.invoiceNo } : {}),
+    ...(undated.length ? { undated: true } : {}),
+  };
 }
 
 /**
  * What this person already claimed from this vendor for this day, in this category and in all of them: the other parts
  * of a bill that was cut up to stay under the per-claim limit. Amounts still in another currency are left out; a person sees those anyway.
  * So are claims waiting as a likely copy of another: that is the same part twice, until a person says it isn't.
+ * `reads` is the category the receipt itself reads as; that one's limit counts, whatever it was filed under.
+ * A receipt that shows no date (`day.printed` null) could be from any day within a week of the one typed, so it is
+ * counted with whichever of those days comes to most; an earlier one without a date is counted with this one.
  */
-function sameVendorSameDay(db: DB, wsId: string, userId: string, category: string, vendors: (string | null | undefined)[], dates: string[]): Pick<ExpenseClaim, "sameVendorSameDay" | "sameVendorAnyCategory"> {
+function sameVendorSameDay(db: DB, wsId: string, userId: string, category: { filed: string; reads: string }, vendors: (string | null | undefined)[], day: { typed: string; printed?: string | null }): Pick<ExpenseClaim, "sameVendorSameDay" | "sameVendorAnyCategory"> {
+  const dates = [day.typed, day.printed ?? day.typed];
   const rows = db
     .prepare(
-      `SELECT id, employee_user_id, category, vendor, read_vendor, amount_enc, status, policy_json FROM expenses
-       WHERE workspace_id = ? AND employee_user_id = ? AND (expense_date IN (?, ?) OR read_date IN (?, ?)) AND status != 'rejected' AND foreign_currency IS NULL`,
+      `SELECT id, employee_user_id, category, read_category, vendor, read_vendor, expense_date, read_date, ${UNDATED} AS undated, amount_enc, status, policy_json FROM expenses
+       WHERE workspace_id = ? AND employee_user_id = ? AND (expense_date IN (?, ?) OR read_date IN (?, ?) OR expense_date BETWEEN date(?, '-7 days') AND date(?, '+7 days'))
+       AND status != 'rejected' AND foreign_currency IS NULL`,
     )
-    .all(wsId, userId, dates[0]!, dates.at(-1)!, dates[0]!, dates.at(-1)!) as { id: string; employee_user_id: string; category: string; vendor: string | null; read_vendor: string | null; amount_enc: string; status: string; policy_json: string }[];
+    .all(wsId, userId, ...dates, ...dates, dates[1]!, dates[1]!) as { id: string; employee_user_id: string; expense_date: string; read_date: string | null; undated: number; category: string; read_category: string | null; vendor: string | null; read_vendor: string | null; amount_enc: string; status: string; policy_json: string }[];
   const copy = (r: (typeof rows)[number]) => r.status === "flagged" && (JSON.parse(r.policy_json) as { rule: string; pass: boolean }[]).some((k) => k.rule === "possible_duplicate" && !k.pass);
-  const parts = rows.filter((r) => sameVendor(vendors, [r.vendor, r.read_vendor]) && !copy(r)).map((r) => ({ category: r.category, amount: decAmount(r.amount_enc, of.claim(r)) }));
-  const total = (some: typeof parts) => some.reduce((s, r) => s + r.amount, 0n);
+  const claims = rows
+    .filter((r) => sameVendor(vendors, [r.vendor, r.read_vendor]) && !copy(r))
+    .map((r) => ({ category: r.category, reads: r.read_category ?? r.category, amount: decAmount(r.amount_enc, of.claim(r)), days: [r.expense_date, r.read_date ?? r.expense_date], undated: !!r.undated }));
+  const total = (some: typeof claims) => some.reduce((s, r) => s + r.amount, 0n);
+  const bill = (days: string[]) => claims.filter((r) => r.undated || r.days.some((d) => days.includes(d)));
+  const parts = [dates, ...(day.printed === null ? claims.map((r) => [r.days[1]!]) : [])].map(bill).reduce((most, one) => (total(one) > total(most) ? one : most));
   const largest = (limits: bigint[]) => limits.reduce((m, v) => (v > m ? v : m), 0n);
-  return { sameVendorSameDay: total(parts.filter((r) => r.category === category)), sameVendorAnyCategory: { amount: total(parts), largestLimit: largest(parts.map((r) => loadPolicy(db, wsId, r.category)?.perClaimMax ?? 0n)) } };
+  return {
+    sameVendorSameDay: total(parts.filter((r) => r.category === category.filed)),
+    sameVendorAnyCategory: {
+      amount: total(parts),
+      largestLimit: largest([category.reads, ...parts.map((r) => r.reads)].map((k) => loadPolicy(db, wsId, k)?.perClaimMax ?? 0n)),
+      undated: day.printed === null || parts.some((r) => r.undated),
+    },
+  };
 }
 
 expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.submit, "user"), requireMember("owner", "manager", "employee"), async (c) => {
@@ -274,11 +309,13 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
   const risk = ex?.risk;
   const confidence = edited ? Math.min(ex?.confidence ?? 0, MANUAL_CONFIDENCE) : ex!.confidence;
   const read = ex && ex.source !== "none" ? ex : null;
-  const readFacts: ReadFacts | null = read?.amount && read.date ? { vendor: read.vendor, date: read.date, amount: parseAmount(read.amount) } : null;
+  const readFacts: ReadFacts | null = read?.amount ? { vendor: read.vendor, date: read.date, amount: parseAmount(read.amount) } : null;
   // From the bytes at upload (a photo, scan or PDF); a typed .txt counts as pasted text. Older uploads: by name.
   const hasReceipt = !!upload && (ex?.receiptFile ?? upload.file_name !== "pasted-text.txt");
   // Text typed beside a file says nothing about what is on the file.
   const receiptUnread = !read?.amount || read.textFrom === "typed";
+  // "other" is what the reader says when it found no category.
+  const readAs = read && read.category !== "other" ? read.category : null;
   // The claim carries the receipt's own number in another currency: nobody has said what it is in USD yet.
   const foreign = risk?.currency && ex?.amount && parseAmount(ex.amount) === amount ? risk.currency : null;
   const id = newId("exp");
@@ -306,13 +343,15 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         confidence,
         duplicate,
         date: b.date,
+        printedDate: read?.date ?? null,
         similarClaim,
-        ...sameVendorSameDay(db, wsId, user.id, b.category, [b.vendor, read?.vendor], [b.date, readFacts?.date ?? b.date]),
+        ...sameVendorSameDay(db, wsId, user.id, { filed: b.category, reads: readAs ?? b.category }, [b.vendor, read?.vendor], { typed: b.date, printed: readFacts?.date }),
         // Receipt flags come only from the server's stored extraction, never from the request body.
         totalsIssue: risk?.totalsIssue ?? null,
         receiptInstructions: !!risk?.instructions?.length,
         refund: !!risk?.refund,
         vendor: b.vendor,
+        printedVendor: read?.vendor ?? null,
         vendorChangedFrom: vendorChange(read?.vendor, b.vendor),
         ownersClaim: c.get("member").role === "owner",
         ownVendor: isOwnVendor(b.vendor, joinedName) || isOwnVendor(read?.vendor ?? "", joinedName),
@@ -325,7 +364,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
               : null
             : undefined,
         printedTotal: read?.amount ? parseAmount(read.amount) : null,
-        movedBudget: read ? movedBudget(db, wsId, user.id, read, { category: b.category, date: b.date, amount }) : null,
+        movedBudget: movedBudget(db, wsId, user.id, { category: readAs, date: read?.date ?? null }, { category: b.category, date: b.date, amount }),
         // Uploads stored before the receipt screening existed carry no risk flags: a human checks those.
         readingDoubt: ex && !risk ? "this receipt was never screened" : (risk?.doubt ?? null),
         edits: read ? describeEdits(read, { vendor: b.vendor, amount: b.amount, date: b.date, category: b.category }) : undefined,
@@ -336,8 +375,8 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
     const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
     db.prepare(
       `INSERT INTO expenses (id, workspace_id, employee_user_id, file_name, file_sha256, vendor, expense_date, amount_enc, category, description,
-        ai_source, edited, policy_decision, ai_confidence, policy_json, status, decision_reason, created_at, read_vendor, read_date, read_amount_enc, has_receipt, foreign_currency, upload_id, read_invoice_no)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ai_source, edited, policy_decision, ai_confidence, policy_json, status, decision_reason, created_at, read_vendor, read_date, read_amount_enc, has_receipt, foreign_currency, upload_id, read_invoice_no, read_category)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       wsId,
@@ -362,10 +401,11 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
       readFacts?.vendor ?? null,
       readFacts?.date ?? null,
       readFacts ? encAmount(readFacts.amount, of.reading({ id })) : null,
-      hasReceipt && !receiptUnread ? 1 : 0,
+      hasReceipt && !receiptUnread && !similarClaim?.undated ? 1 : 0,
       foreign,
       b.uploadId ?? null,
       read?.invoiceNo ?? null,
+      readAs,
     );
     // Fix the payout address now; payment never reads the live users row.
     pinPayee(db, id, user.stellar_address);
@@ -433,21 +473,44 @@ expenseRoutes.get("/workspaces/:ws/expenses/:id/receipt", requireUser, requireMe
   });
 });
 
-/** Relabelling a receipt, or moving its month, must not open a second budget once its own is used up. */
-function movedBudget(db: DB, wsId: string, userId: string, read: Extraction, sent: { category: string; date: string; amount: bigint }): string | null {
-  // "other" is what the reader says when it found no category, so it is not a category to hold the claim to.
-  const category = read.category === "other" ? sent.category : read.category;
+/**
+ * Relabelling a receipt, or moving its month, must not open a second budget: neither for the claim that was moved, nor
+ * for the next one filed as it reads, once the moved ones have used that budget up. `read` holds what the receipt says, null where it doesn't.
+ */
+function movedBudget(db: DB, wsId: string, userId: string, read: { category: string | null; date: string | null }, sent: { category: string; date: string; amount: bigint }): string | null {
+  const category = read.category ?? sent.category;
   const date = read.date && isCalendarDate(read.date) ? read.date : sent.date;
-  if (category === sent.category && date.slice(0, 7) === sent.date.slice(0, 7)) return null;
+  const month = date.slice(0, 7);
   const p = loadPolicy(db, wsId, category);
-  if (!p || (sent.amount <= p.perClaimMax && monthTotal(db, wsId, userId, category, date, SPENT) + sent.amount <= p.monthlyMax)) return null;
-  return `The receipt reads as ${category}, ${date.slice(0, 7)}, where this would be over the limit; it was claimed as ${sent.category}, ${sent.date.slice(0, 7)}`;
+  if (!p) return null;
+  const used = budgetUsed(db, wsId, userId, category, month) + sent.amount;
+  if (category !== sent.category || month !== sent.date.slice(0, 7)) {
+    if (sent.amount <= p.perClaimMax && used <= p.monthlyMax) return null;
+    return `The receipt reads as ${category}, ${month}, where this would be over the limit; it was claimed as ${sent.category}, ${sent.date.slice(0, 7)}`;
+  }
+  // Over on the claims filed here alone: the monthly limit itself says so.
+  if (used <= p.monthlyMax || monthTotal(db, wsId, userId, category, date, SPENT) + sent.amount > p.monthlyMax) return null;
+  return `Other receipts read as ${category}, ${month}, but were claimed as something else; with those, this would be over the monthly limit`;
+}
+
+/** What this person has spent of one category's budget for a month: claims filed there, and those whose receipt reads as belonging there unless a person let them be filed elsewhere. */
+function budgetUsed(db: DB, wsId: string, userId: string, category: string, month: string): bigint {
+  const rows = db
+    .prepare(
+      `SELECT id, employee_user_id, amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND status IN (${SPENT.map(() => "?").join(",")})
+       AND ((category = ? AND substr(expense_date, 1, 7) = ?) OR (decided_by IS NULL AND COALESCE(read_category, category) = ? AND substr(COALESCE(read_date, expense_date), 1, 7) = ?))`,
+    )
+    .all(wsId, userId, ...SPENT, category, month, category, month) as { id: string; employee_user_id: string; amount_enc: string }[];
+  return rows.reduce((s, r) => s + decAmount(r.amount_enc, of.claim(r)), 0n);
 }
 
 /** Statuses that count against the monthly limit: approved and owed, being paid, or paid. */
 const SPENT = ["approved", "paying", "paid", "failed"];
 
-/** Claims with no receipt anyone could read, and that no person has approved. Rows from before has_receipt existed say so by their file. */
+/** An amount was read on the receipt, but no date. */
+const UNDATED = "(read_amount_enc IS NOT NULL AND read_date IS NULL)";
+
+/** Claims with no receipt that proves them, and that no person has approved. Rows from before has_receipt existed say so by their file. */
 const UNRECEIPTED = "COALESCE(has_receipt, file_name IS NOT NULL AND file_name != 'pasted-text.txt') = 0 AND decided_by IS NULL";
 
 /** An employee's claims in one category and calendar month (of `date`) with one of `statuses`, summed. */

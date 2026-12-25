@@ -605,13 +605,13 @@ function Expenses() {
             "it claims more than the receipt's total",
             "it is over an automatic limit the owner set, for the category or for one person's month",
             "it looks like an earlier claim, its invoice number was claimed before, or its totals don't add up",
-            "it may be one bill claimed in parts to stay under a limit",
+            "it may be one bill claimed in parts to stay under a limit, the automatic one included",
             "the receipt contains instructions aimed at a reviewer or the AI",
             "it is in another currency (the approver enters the amount in dollars), or billed to someone else",
-            "the vendor typed isn't the one on the receipt",
+            "the vendor typed isn't the one on the receipt, or the receipt reads as another category or month whose budget is used up",
             "small claims without a receipt, that nobody has checked, add up over the month",
             "an owner is claiming for themselves",
-            "the vendor name looks made up, or the date is in the future or too old",
+            "the vendor name looks made up, or the date is in the future or too old, on the claim or on the receipt",
           ]}
         />
       </div>

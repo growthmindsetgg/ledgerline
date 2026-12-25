@@ -54,23 +54,28 @@ export interface ExpenseClaim {
   duplicate: boolean;
   /** ISO date of the expense, if known. */
   date?: string | null;
+  /** The date read off the receipt. Typing a later one over it doesn't make an old receipt new. */
+  printedDate?: string | null;
   /**
    * An earlier, non-rejected claim in this workspace with the same normalised
    * vendor, date and total (a near-copy: re-saved file, photo of the same
    * receipt). Soft: a human decides. `submittedOn` is when the earlier one was filed. `invoiceNo` is set when the
-   * date or total differ and it is the printed invoice number that was claimed before.
+   * shop's name, date or total differ and it is the printed invoice number that was claimed before. `undated` is set
+   * when one of the two receipts shows no date, so only the shop and the total agree: the days are what was typed.
    */
-  similarClaim?: { submittedOn: string; sameEmployee: boolean; rejectedByReviewer?: boolean; invoiceNo?: string } | null;
+  similarClaim?: { submittedOn: string; sameEmployee: boolean; rejectedByReviewer?: boolean; invoiceNo?: string; undated?: boolean } | null;
   /**
    * What this person already claimed from the same vendor, for the same day and in the same category, leaving out
    * rejected claims. Soft: with this claim it may be one bill cut up to stay under the per-claim limit.
    */
   sameVendorSameDay?: bigint;
   /**
-   * The same across every category, with the largest per-claim limit among those claims' categories. Two halves of one dinner may be filed as
-   * "meals" and "other"; a hotel's room and its breakfast may too, so the sum is held against the largest limit among them.
+   * The same across every category, with the largest per-claim limit among those claims and this one. Each counts under the category
+   * its receipt reads as, or the one it was filed under when the receipt doesn't say: a hotel's room and its breakfast are held against
+   * the room's limit, and half a dinner filed as "travel" against the limit for meals. `undated` is set when one of the
+   * receipts shows no date: it could be from any day near the one typed, so the claims of that week are counted.
    */
-  sameVendorAnyCategory?: { amount: bigint; largestLimit: bigint };
+  sameVendorAnyCategory?: { amount: bigint; largestLimit: bigint; undated?: boolean };
   /** Set when the receipt's line items + tax (+ tip) do not add up to the total, or it prints conflicting totals. */
   totalsIssue?: string | null;
   /** The receipt text contains instruction-like lines aimed at the reviewer or the AI. */
@@ -79,6 +84,8 @@ export interface ExpenseClaim {
   refund?: boolean;
   /** Vendor name as submitted; checked for being a plausible business name. */
   vendor?: string;
+  /** The name printed on the receipt, checked the same way: a good name typed over "Fake Restaurant" doesn't hide it. */
+  printedVendor?: string | null;
   /**
    * The receipt's currency when it is not USD (null: USD or not stated). `amountIsForeign` is true while the
    * claimed amount is still the receipt's own figure: then it is not dollars, and the dollar limits can only flag it.
@@ -96,7 +103,7 @@ export interface ExpenseClaim {
   edits?: string[];
   /** The total read off the receipt. Claiming more than it goes to a person; claiming less doesn't. */
   printedTotal?: bigint | null;
-  /** Set when the claim was moved out of the category or month on the receipt, whose own limit it would break. */
+  /** Set when the claim was moved out of the category or month on the receipt, whose own limit it would break, or when claims moved out of this one have already used it up. */
   movedBudget?: string | null;
   /** Why the reading itself needs a person (a refund hint, a total that couldn't be confirmed), or that the receipt was never checked. */
   readingDoubt?: string | null;
@@ -134,15 +141,15 @@ export interface PolicyResult {
 
 export const MIN_AUTO_CONFIDENCE = 0.8;
 
-/** Vendor key for duplicate matching: case, accents, punctuation, spacing, "and" for "&" and company suffixes ignored. */
+/** Vendor key for duplicate matching, in any alphabet: case, accents, punctuation, spacing, "and" for "&" and company suffixes ignored. */
 export function vendorKey(v: string): string {
-  return v
+  const words = v
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .replace(/\b(the|and|inc|llc|ltd|limited|co|corp|corporation|company|gmbh|plc|pty|sa|srl|bv)\b/g, " ")
-    .replace(/\s+/g, "");
+    .split(/[^\p{L}\p{M}\p{N}]+/u);
+  // A name of nothing but such words ("The Company") still has to match itself.
+  return words.filter((w) => w && !COMPANY_SUFFIX.has(w)).join("") || v.trim().toLowerCase();
 }
 const MAX_AGE_DAYS = 90;
 
@@ -179,14 +186,15 @@ export function isOwnVendor(vendor: string, person: string): boolean {
 }
 
 // Common abbreviations with no vowel, and short all-caps acronyms (KFC, CVS), are not suspicious.
-const NO_VOWEL_OK = new Set(["ltd", "pty", "bldg", "ctr", "hwy", "pkwy", "grp", "mfg", "svc", "svcs", "intl", "dept", "st", "rd", "dr", "mr", "mrs", "ms", "jr", "sr", "llc", "bbq", "nyc", "hq", "pc", "tv", "dvd", "cd", "mkt", "whs", "dlx", "xl", "xxl", "plz"]);
+const NO_VOWEL_OK = new Set(["ltd", "pty", "bldg", "ctr", "hwy", "pkwy", "grp", "mfg", "svc", "svcs", "intl", "dept", "st", "rd", "dr", "mr", "mrs", "ms", "jr", "sr", "llc", "bbq", "nyc", "hq", "pc", "tv", "dvd", "cd", "mkt", "whs", "dlx", "xl", "xxl", "plz", "gmbh", "mbh", "pvt", "sdn", "bhd", "srl", "kft", "dhl"]);
 const KEY_ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"].flatMap((r) => [r, [...r].reverse().join("")]);
 /** Runs of neighbouring keys that real words and surnames contain: Wertheim, liberty, Trew, Ytre. */
 const REAL_RUNS = new Set(["wert", "erty", "trew", "ytre"]);
 /** A word typed by running a finger along the keyboard: four neighbouring keys in a row ("asdfgh", "uiopas"). */
 function keyboardRun(word: string): boolean {
-  const w = word.toLowerCase();
-  if (w === "qwerty") return false; // a word by now, and used in shop names
+  // "Qwerty" is a word by now, and starts real shop names (Qwertee, Qwertykeys); "qwertyuiop" is still a finger along the row.
+  const typed = word.toLowerCase();
+  const w = typed.startsWith("qwertyu") ? typed : typed.replace(/^qwerty?(?=.)/, "");
   for (let i = 0; i + 4 <= w.length; i++) {
     const run = w.slice(i, i + 4);
     if (!REAL_RUNS.has(run) && KEY_ROWS.some((r) => r.includes(run))) return true;
@@ -194,29 +202,36 @@ function keyboardRun(word: string): boolean {
   return false;
 }
 
-/** "Totally real", "not a real shop", "made-up": a name that talks about whether it is genuine. */
-const PROTESTS = /\b(totally|definitely|absolutely|completely|100 ?%|honestly|very|certainly)[\s-]+(real|legit|legitimate|genuine|not[\s-]+(a[\s-]+)?(fake|scam))\b|\bnot[\s-]+(an?[\s-]+)?(real|actual|genuine|fake|scam)\b|\bmade[\s-]+up\b|\b(doesn.?t|does[\s-]+not)[\s-]+exist\b|\blorem\s+ipsum\b|^\W*(definitely|totally|absolutely|certainly|honestly|obviously)[\s-]+not\b/i;
+/** "Totally real", "not a real shop": a name that talks about whether it is genuine. */
+const PROTESTS = /\b(totally|definitely|absolutely|completely|100 ?%|honestly|very|certainly)[\s-]+(real|legit|legitimate|genuine|not[\s-]+(a[\s-]+)?(fake|scam))\b|\bnot[\s-]+(an?[\s-]+)?(real|actual|genuine|fake|scam)\b|\b(doesn.?t|does[\s-]+not)[\s-]+exist\b|\blorem\s+ipsum\b|^\W*(definitely|totally|absolutely|certainly|honestly|obviously)[\s-]+not\b/i;
 /** Left in a form or a template: "Your Company Name", "Vendor name here", "N/A". */
 const PLACEHOLDER = /^\W*((your|the|insert|enter)\s+)*(company|business|vendor|merchant|supplier|shop|store|restaurant)\s+name(\s+here)?\W*$|^\W*(your\s+(company|business|shop|store|restaurant)|n\/?a|none|null|undefined|unknown(\s+(vendor|merchant|shop|store))?|tbd|tbc|placeholder|x{3,})\W*$/i;
-const NOT_REAL = new Set(["imaginary", "fictional", "fictitious", "fake", "bogus", "phony", "phoney", "sham", "counterfeit", "invented", "pretend", "nonexistent", "scam", "dummy", "placeholder"]);
+/** "Made up" counts as one word. "Sham" is left out: it is also Arabic for Damascus, and many real restaurants carry it. */
+const NOT_REAL = new Set(["imaginary", "fictional", "fictitious", "fake", "bogus", "phony", "phoney", "madeup", "counterfeit", "invented", "pretend", "nonexistent", "scam", "dummy", "placeholder"]);
 /** Real shops use these words too ("Test Kitchen", "Sample House"), so they count only beside a word for any business. */
 const TRYING_OUT = new Set(["test", "testing", "sample", "example", "demo"]);
 const ANY_BUSINESS = new Set(["vendor", "merchant", "supplier", "company", "business", "seller", "payee", "corp", "corporation", "inc", "incorporated", "ltd", "limited", "llc", "co", "gmbh"]);
 /** What a business is, not what it is called. */
 const TRADE = new Set([...ANY_BUSINESS, "restaurant", "cafe", "coffee", "bar", "grill", "diner", "bistro", "shop", "store", "stores", "market", "hotel", "inn", "taxi", "cab", "cabs", "airline", "airlines", "software", "supplies", "supply", "services", "service", "foods", "food", "office", "the", "a", "an", "and", "of", "my"]);
+/** "Totally Fake Restaurant" is no better a name than "Fake Restaurant". */
+const STRESS = ["totally", "definitely", "absolutely", "completely", "honestly", "obviously", "clearly", "certainly", "very"];
 
 /** A vendor name that says itself it is not a business. "Imaginary Friends Toys" has a name of its own and passes. */
 function saysItIsFake(v: string): boolean {
   if (PROTESTS.test(v) || PLACEHOLDER.test(v)) return true;
-  const words = v.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").match(/\p{L}+/gu) ?? [];
+  const words = v.toLowerCase().replace(/\bmade[\s-]+up\b/g, "madeup").normalize("NFKD").replace(/\p{M}/gu, "").match(/\p{L}+/gu) ?? [];
   const only = (own: Set<string>, rest: Set<string>) => words.some((w) => own.has(w)) && words.every((w) => own.has(w) || rest.has(w));
-  return only(NOT_REAL, TRADE) || only(TRYING_OUT, ANY_BUSINESS);
+  return only(NOT_REAL, new Set([...TRADE, ...STRESS])) || only(TRYING_OUT, ANY_BUSINESS);
 }
+
+/** Letters that make one sound, so that "Nordstrom" and "Lightspeed" don't count as five consonants in a row. */
+const ONE_SOUND = /sch|tch|ght|str|th|ch|sh|ck/g;
 
 /**
  * A narrow check for made-up vendor names: one that says so ("Imaginary Restaurant", "Your Company Name"), a word
  * typed along a keyboard row ("Asdfgh"), or random letters ("Xqvorr Bltzmk Qqf"): at least half of the Latin-script
- * words of three letters or more have no vowel (y counts) or a run of five consonants. Returns null when plausible.
+ * words of three letters or more have no vowel (y counts) or a run of five consonants ("th", "str" and the like are one).
+ * Returns null when plausible.
  */
 export function implausibleVendor(v: string): string | null {
   if (saysItIsFake(v)) return `the vendor name "${v}" says itself it isn't a real business`;
@@ -226,7 +241,7 @@ export function implausibleVendor(v: string): string | null {
   const considered = words.filter((w) => !NO_VOWEL_OK.has(w.toLowerCase()) && !(w.length <= 4 && w === w.toUpperCase()));
   const odd = considered.filter((w) => {
     const l = w.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-    return !/[aeiouy]/.test(l) || /[^aeiouy]{5}/.test(l);
+    return !/[aeiouy]/.test(l) || /[^aeiouy]{5}/.test(l.replace(ONE_SOUND, "s"));
   });
   return odd.length && odd.length * 2 >= considered.length ? `the vendor name "${v}" doesn't look like a real business (${odd.join(", ")})` : null;
 }
@@ -254,6 +269,13 @@ export function describeEdits(
   return out;
 }
 
+/** What is wrong with a day as the date of an expense, or null. */
+function dayProblem(day: string, today: string): "doesn't exist" | "in the future" | `older than ${number} days` | null {
+  const ageDays = Math.floor((Date.parse(today) - Date.parse(day)) / 86_400_000);
+  if (!Number.isFinite(ageDays) || !isCalendarDate(day)) return "doesn't exist";
+  return ageDays < -1 ? "in the future" : ageDays > MAX_AGE_DAYS ? `older than ${MAX_AGE_DAYS} days` : null;
+}
+
 export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v: bigint) => string = String): PolicyResult {
   const checks: PolicyCheck[] = [];
   const add = (rule: string, pass: boolean, severity: PolicyCheck["severity"], detail: string) =>
@@ -266,23 +288,28 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
     claim.refund ? "This is a refund or credit, not an expense" : claim.amount > 0n ? "amount is positive" : "amount must be greater than zero",
   );
   add("not_duplicate", !claim.duplicate, "hard", claim.duplicate ? "this receipt was already claimed" : "receipt not seen before");
+  // One that can't be told from an earlier receipt proves nothing new. Where none is needed, it counts as a claim without one.
+  const provesNothing = !!claim.similarClaim?.undated && !claim.similarClaim.rejectedByReviewer && !!ctx.policy && claim.amount <= ctx.policy.receiptRequiredOver;
   if (claim.similarClaim !== undefined) {
     const s = claim.similarClaim;
     add(
       "possible_duplicate",
-      !s,
+      !s || provesNothing,
       "soft",
       !s
         ? "no earlier claim with the same vendor, date and total"
-        : `Looks like a claim already submitted on ${s.submittedOn}${s.sameEmployee ? "" : " by another team member"} (${s.invoiceNo ? `same invoice number, ${s.invoiceNo}, with another date or total` : "same vendor, date and total"})${s.rejectedByReviewer ? "; a reviewer rejected that claim" : ""}`,
+        : provesNothing
+          ? `may be the receipt already claimed on ${s.submittedOn}, so it counts as a claim without one`
+          : `Looks like a claim already submitted on ${s.submittedOn}${s.sameEmployee ? "" : " by another team member"} (${s.invoiceNo ? `same invoice number, ${s.invoiceNo}, with another shop name, date or total` : s.undated ? "same vendor and total, and one of the receipts shows no date" : "same vendor, date and total"})${s.rejectedByReviewer ? "; a reviewer rejected that claim" : ""}`,
     );
   }
   if (claim.totalsIssue !== undefined) {
     add("line_items_sum", !claim.totalsIssue, "soft", claim.totalsIssue ? `Totals don't add up: ${claim.totalsIssue}` : "line items, tax and total agree");
   }
   if (claim.vendor !== undefined) {
-    const odd = implausibleVendor(claim.vendor);
-    add("vendor_plausible", !odd, "soft", odd ?? "vendor name looks like a business");
+    const typed = implausibleVendor(claim.vendor);
+    const printed = !typed && claim.printedVendor ? implausibleVendor(claim.printedVendor) : null;
+    add("vendor_plausible", !typed && !printed, "soft", typed ?? (printed ? `On the receipt, ${printed}` : "vendor name looks like a business"));
   }
   if (claim.ownersClaim) add("second_person", false, "soft", "An owner's own claim needs a manager, or another owner, to approve it");
   if (claim.vendorChangedFrom) add("vendor_matches_receipt", false, "soft", `The receipt is from "${claim.vendorChangedFrom}", but the claim names "${claim.vendor ?? "another vendor"}"`);
@@ -350,17 +377,23 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
     );
     // Two bills from one shop on one day are ordinary. Only a sum the limit would have refused is worth a look.
     const across = claim.sameVendorAnyCategory;
-    const highest = across && across.largestLimit > p.perClaimMax ? across.largestLimit : p.perClaimMax;
-    const [earlier, cap] = across && across.amount + claim.amount > highest && (claim.sameVendorSameDay ?? 0n) + claim.amount <= p.perClaimMax ? [across.amount, highest] : [claim.sameVendorSameDay ?? 0n, p.perClaimMax];
+    const before = claim.sameVendorSameDay ?? 0n;
+    const highest = across && across.largestLimit > 0n ? across.largestLimit : p.perClaimMax;
+    const [earlier, cap] = across && across.amount + claim.amount > highest && before + claim.amount <= p.perClaimMax ? [across.amount, highest] : [before, p.perClaimMax];
     if (earlier && !foreign && claim.amount <= p.perClaimMax) {
       const both = earlier + claim.amount;
+      const when = across?.undated ? "within a week, not every receipt showing its date," : "for the same day";
+      // Whoever wants to see every claim of 50 wants to see one sent as 30 and 30.
+      const seen = p.autoApproveUnder > 0n && p.autoApproveUnder < p.perClaimMax && claim.amount < p.autoApproveUnder && before > 0n && before + claim.amount >= p.autoApproveUnder;
       add(
         "split_bill",
-        both <= cap,
+        both <= cap && !seen,
         "soft",
-        both <= cap
-          ? `${fmt(both)} from this vendor that day, within the per-claim limit`
-          : `With ${fmt(earlier)} already claimed from this vendor for the same day this comes to ${fmt(both)}, over the per-claim limit of ${fmt(cap)}: it may be one bill in parts`,
+        both > cap
+          ? `With ${fmt(earlier)} already claimed from this vendor ${when} this comes to ${fmt(both)}, over the per-claim limit of ${fmt(cap)}: it may be one bill in parts`
+          : seen
+            ? `With ${fmt(before)} already claimed from this vendor ${when} this comes to ${fmt(before + claim.amount)}, and a claim of ${fmt(p.autoApproveUnder)} or more goes to a person: it may be one bill in parts`
+            : `${fmt(both)} from this vendor ${across?.undated ? "within a week" : "that day"}, within the per-claim limit`,
       );
     }
     const after = ctx.spentThisMonth + claim.amount;
@@ -397,7 +430,7 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
         : "receipt not required at this amount",
     );
     // Many small claims without a receipt would otherwise add up to a large one nobody checked.
-    const unreceipted = !claim.hasReceipt || !!claim.receiptUnread;
+    const unreceipted = !claim.hasReceipt || !!claim.receiptUnread || provesNothing;
     if (unreceipted && !needsReceipt && ctx.unreceiptedThisMonth) {
       const all = ctx.unreceiptedThisMonth + claim.amount;
       add(
@@ -420,14 +453,10 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
   }
 
   if (claim.date) {
-    const ageDays = Math.floor((Date.parse(ctx.today) - Date.parse(claim.date)) / 86_400_000);
-    const valid = Number.isFinite(ageDays) && isCalendarDate(claim.date);
-    add(
-      "date_reasonable",
-      valid && ageDays >= -1 && ageDays <= MAX_AGE_DAYS,
-      "soft",
-      !valid ? "that date doesn't exist" : ageDays < -1 ? "date is in the future" : ageDays > MAX_AGE_DAYS ? `older than ${MAX_AGE_DAYS} days` : "date within policy window",
-    );
+    const typed = dayProblem(claim.date, ctx.today);
+    const printed = claim.printedDate && claim.printedDate !== claim.date ? dayProblem(claim.printedDate, ctx.today) : null;
+    const said = typed === "doesn't exist" ? "that date doesn't exist" : typed === "in the future" ? "date is in the future" : typed;
+    add("date_reasonable", !typed && !printed, "soft", said ?? (printed ? `The receipt is dated ${claim.printedDate}, ${printed === "doesn't exist" ? "a day that doesn't exist" : printed}` : "date within policy window"));
   } else {
     add("date_reasonable", false, "soft", "no expense date");
   }

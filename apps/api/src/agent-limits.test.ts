@@ -350,19 +350,106 @@ test("in: lowering a limit stops claims that were already waiting", async () => 
 
 // ===== out ===============================================================================================
 
-/** One printed bill, uploaded and submitted as read, unless `edit` says otherwise. */
-async function bill(c: Company, who: Person, o: { shop: string; amount: string; date?: string; no?: string }, edit: Record<string, unknown> = {}): Promise<Reply> {
+/** One printed bill, uploaded and submitted as read, unless `edit` says otherwise. `date: null` prints none, and today is typed. */
+async function bill(c: Company, who: Person, o: { shop: string; amount: string; date?: string | null; no?: string }, edit: Record<string, unknown> = {}): Promise<Reply> {
   const form = new FormData();
-  const lines = [o.shop, ...(o.no ? [`Invoice no. ${o.no}`] : []), `Date: ${o.date ?? today}`, `Lunch ${o.amount}`, `Total ${o.amount}`, `Till slip ${++shops}`];
+  const lines = [o.shop, ...(o.no ? [`Invoice no. ${o.no}`] : []), ...(o.date === null ? [] : [`Date: ${o.date ?? today}`]), `Lunch ${o.amount}`, `Total ${o.amount}`, `Till slip ${++shops}`];
   form.append("file", new File([new Uint8Array(textPdf(lines))], "bill.pdf", { type: "application/pdf" }));
   const up = await call(who, `/workspaces/${c.id}/expenses/extract`, form);
   assert.equal(up.status, 200, up.json.error);
   const { vendor, amount, date } = up.json.extraction;
-  assert.deepEqual([amount, date], [o.amount, o.date ?? today]);
-  return call(who, `/workspaces/${c.id}/expenses`, { uploadId: up.json.uploadId, vendor, amount, date, category: "meals", ...edit });
+  assert.deepEqual([amount, date], [o.amount, o.date === undefined ? today : o.date]);
+  return call(who, `/workspaces/${c.id}/expenses`, { uploadId: up.json.uploadId, vendor, amount, date: date ?? today, category: "meals", ...edit });
 }
 const daysAgo = (n: number) => new Date(Date.parse(today) - n * 86_400_000).toISOString().slice(0, 10);
 const WHOLE_BUDGET = { perClaimMax: "100", monthlyMax: "2000", autoApproveUnder: "100" };
+
+test("in: meals filed as travel still use up the budget for meals, until a person lets them count as travel", async () => {
+  const c = await company(2, { perClaimMax: "100", monthlyMax: "150", autoApproveUnder: "100" });
+  await setLimits(c, "travel", { perClaimMax: "500", monthlyMax: "1000", autoApproveUnder: "500" });
+  const [ana, ben] = c.staff as [Person, Person];
+  assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "80.00" }, { category: "travel" })).json.status, "approved", "within the budget for meals too");
+  assert.equal((await bill(c, ana, { shop: "Marrowfield Deli", amount: "70.00" })).json.status, "approved", "150.00 exactly");
+  const next = await bill(c, ana, { shop: "Pennywort Cafe", amount: "0.01" });
+  assert.equal(next.json.status, "flagged", "a person decides; it isn't refused");
+  assert.ok(failed(next, "budget_moved"));
+  assert.match(next.json.summary, /Other receipts read as meals, \d{4}-\d\d, but were claimed as something else/);
+
+  // Once a manager has looked at the relabelled one and approved it, it is travel.
+  const moved = await bill(c, ben, { shop: "Thornwick Grill", amount: "80.00" }, { category: "travel", vendor: "Another Place" });
+  assert.equal(moved.json.status, "flagged");
+  assert.equal((await approve(c, moved.json.id)).status, 200);
+  assert.equal((await bill(c, ben, { shop: "Marrowfield Deli", amount: "90.00" })).json.status, "approved");
+});
+
+test("in: half a dinner filed as travel doesn't borrow travel's larger limit", async () => {
+  const c = await company(1, WHOLE_BUDGET);
+  await setLimits(c, "travel", { perClaimMax: "1000", monthlyMax: "4000", autoApproveUnder: "1000" });
+  const [ana] = c.staff as [Person];
+  assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "60.00" })).json.status, "approved");
+  const rest = await bill(c, ana, { shop: "Thornwick Grill", amount: "60.00" }, { category: "travel" });
+  assert.equal(rest.json.status, "flagged");
+  assert.ok(failed(rest, "split_bill"));
+  assert.match(rest.json.summary, /120\.00, over the per-claim limit of 100\.00/);
+});
+
+test("in: a receipt that shows no date is paid once; again under another day, or as the rest of a bill, it reaches a person", async () => {
+  const c = await company(3, { ...WHOLE_BUDGET, receiptRequiredOver: "25" });
+  const [ana, ben, cleo] = c.staff as [Person, Person, Person];
+  const slip = { shop: "Thornwick Grill", amount: "40.00", date: null };
+  assert.equal((await bill(c, ana, slip)).json.status, "approved", "within budget, and nothing like it before");
+  const again = await bill(c, ana, slip, { date: daysAgo(40) });
+  assert.equal(again.json.status, "flagged");
+  assert.ok(failed(again, "possible_duplicate"));
+  assert.match(again.json.summary, /same vendor and total, and one of the receipts shows no date/);
+  // The whole receipt after the one with its date cut off, too. Another price isn't the same receipt, nor is a colleague's lunch.
+  assert.equal((await bill(c, ana, { ...slip, date: daysAgo(30) })).json.status, "flagged");
+  assert.equal((await bill(c, ana, { ...slip, amount: "38.00" }, { date: daysAgo(20) })).json.status, "approved");
+  assert.equal((await bill(c, ben, slip, { date: daysAgo(2) })).json.status, "approved");
+
+  // Two halves of one bill, typed on different days.
+  assert.equal((await bill(c, ben, { shop: "Marrowfield Deli", amount: "60.00", date: null })).json.status, "approved");
+  const rest = await bill(c, ben, { shop: "Marrowfield Deli", amount: "55.00", date: null }, { date: daysAgo(5) });
+  assert.equal(rest.json.status, "flagged");
+  assert.ok(failed(rest, "split_bill"));
+  assert.match(rest.json.summary, /within a week, not every receipt showing its date, this comes to 115\.00/);
+
+  // Too small to need a receipt: again and again it counts like a claim without one. (Days of last month, so that all are in one month.)
+  const lastMonth = daysAgo(Number(today.slice(8)) + 10).slice(0, 8);
+  const coffee = { shop: "Pennywort Cafe", amount: "9.00", date: null };
+  const days: string[] = [];
+  for (const day of ["10", "11", "12", "13"]) days.push((await bill(c, cleo, coffee, { date: lastMonth + day })).json.status);
+  assert.deepEqual(days, ["approved", "approved", "approved", "flagged"], "the first is a receipt; the next two make 18.00 without one, the fourth 27.00");
+});
+
+test("in: an old receipt claimed as today's reaches a person", async () => {
+  const c = await company(1, { ...WHOLE_BUDGET, receiptRequiredOver: "25" });
+  const [ana] = c.staff as [Person];
+  const old = await bill(c, ana, { shop: "Marrowfield Deli", amount: "30.00", date: daysAgo(200) }, { date: today });
+  assert.equal(old.json.status, "flagged");
+  assert.ok(failed(old, "date_reasonable"));
+  assert.match(old.json.summary, new RegExp(`The receipt is dated ${daysAgo(200)}, older than`));
+});
+
+test("in: a bill cut up to stay under a lower automatic limit reaches a person", async () => {
+  const c = await company(1, { ...WHOLE_BUDGET, autoApproveUnder: "50" });
+  const [ana] = c.staff as [Person];
+  assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "30.00" })).json.status, "approved");
+  assert.equal((await bill(c, ana, { shop: "Marrowfield Deli", amount: "30.00" })).json.status, "approved", "another shop is another bill");
+  const second = await bill(c, ana, { shop: "Thornwick Grill", amount: "20.00" });
+  assert.equal(second.json.status, "flagged");
+  assert.ok(failed(second, "split_bill"));
+});
+
+test("in: two shops whose names aren't in Latin letters are two shops, and one shop is still itself", async () => {
+  const c = await company(1, WHOLE_BUDGET);
+  const [ana] = c.staff as [Person];
+  assert.equal((await typed(c, ana, { vendor: "北京烤鸭店", amount: "18.00" })).json.status, "approved");
+  assert.equal((await typed(c, ana, { vendor: "上海小吃店", amount: "18.00" })).json.status, "approved");
+  const again = await typed(c, ana, { vendor: "北京 烤鸭店", amount: "18.00" });
+  assert.equal(again.json.status, "flagged");
+  assert.ok(failed(again, "possible_duplicate"));
+});
 
 test("in: one bill in parts is held once the parts pass the per-claim limit, to the cent", async () => {
   const c = await company(3, WHOLE_BUDGET);

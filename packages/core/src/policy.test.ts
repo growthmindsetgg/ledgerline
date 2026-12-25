@@ -150,6 +150,13 @@ test("vendorKey ignores case, punctuation, accents and company suffixes", () => 
   assert.equal(vendorKey("Café Lyon"), vendorKey("Cafe Lyon"));
   assert.equal(vendorKey("Marlow & Finch Cafe"), vendorKey("Marlow and Finch Cafe"));
   assert.notEqual(vendorKey("Cafe Lyon"), vendorKey("Cafe Lyons"));
+  // In every alphabet: a name that isn't in Latin letters is still a name.
+  assert.notEqual(vendorKey("北京烤鸭店"), vendorKey("上海小吃店"));
+  assert.notEqual(vendorKey("مطعم الشام"), vendorKey("مطعم النيل"));
+  assert.equal(vendorKey("北京 烤鸭店"), vendorKey("北京烤鸭店"));
+  assert.equal(vendorKey("КАФЕ «Пушкинъ»"), vendorKey("Кафе Пушкинъ"));
+  assert.equal(vendorKey("The Company"), vendorKey("the company"));
+  for (const v of ["北京烤鸭店", "مطعم الشام", "The Company", "Co."]) assert.ok(vendorKey(v), v);
 });
 
 test("a claim naming another business than its receipt goes to a person; a tidied name doesn't", () => {
@@ -212,7 +219,7 @@ test("a vendor name that says it is made up, or was typed along the keyboard, go
   const held = [
     "Totally Real Imaginary Restaurant", "Definitely Not Fake Supplies", "Not A Real Shop Ltd", "The Fictional Hotel", "Fake Cafe", "Bogus Services Inc",
     "Your Company Name", "Vendor name here", "N/A", "unknown vendor", "Test Vendor", "Sample Company Ltd", "Lorem Ipsum Trading", "Made-Up Foods",
-    "Asdfgh Uiopas Cafe", "Qwertyuiop Ltd", "Zxcvbn", "hjkl foods",
+    "Asdfgh Uiopas Cafe", "Qwertyuiop Ltd", "Qwertzuiop", "Qwertasdf", "Zxcvbn", "hjkl foods", "Totally Made Up Cafe", "Definitely Made-Up Supplies", "Totally Fake Restaurant", "Completely Bogus Services Ltd",
   ];
   for (const vendor of held) {
     const r = evaluateExpense({ ...base, vendor }, ctx);
@@ -223,6 +230,8 @@ test("a vendor name that says it is made up, or was typed along the keyboard, go
     "Imaginary Friends Toys", "Test Kitchen", "Sample House Fabrics", "Bogus Creek Ski Hire", "Example Street Bakery", "The Real Food Shop", "Really Good Coffee",
     "Unknown Garden Records", "None Such Books", "Trewin & Sons", "Wertheimer Brillen", "Liberty Lane Cafe", "Property Services Ltd", "Qwerty Keyboards",
     "Pho 881", "QB", "K&V", "Łódź Bar Kowal", "NG Trading", "Tbd Collective Studio", "The Store", "Hotel", "Sham Shui Po Noodles", "Demo's Taverna",
+    "Qwertee", "Qwertykeys", "Made Up Studio", "Totally Bogus Skates", "Sham Cafe", "Al Sham Restaurant", "Nordstrom", "Lightspeed", "Northstar Cafe", "Windstream", "Hearthstone Grill",
+    "Backstreet Bar", "Knightsbridge Books", "Müller GmbH", "Kovács Kft", "DHL", "Tan Foods Sdn Bhd", "北京烤鸭店", "مطعم الشام", "Кафе Пушкинъ",
   ];
   for (const vendor of fine) assert.equal(evaluateExpense({ ...base, vendor }, ctx).decision, "auto_approve", vendor);
 });
@@ -230,7 +239,7 @@ test("a vendor name that says it is made up, or was typed along the keyboard, go
 test("an invoice number claimed before goes to a person, and the reason names it", () => {
   const r = evaluateExpense({ ...base, similarClaim: { submittedOn: "2026-12-10", sameEmployee: true, invoiceNo: "QL4471" } }, ctx);
   assert.equal(r.decision, "needs_approval");
-  assert.match(r.summary, /same invoice number, QL4471, with another date or total/);
+  assert.match(r.summary, /same invoice number, QL4471, with another shop name, date or total/);
 });
 
 test("bills from one vendor on one day are held only when together they pass the per-claim limit, to the cent", () => {
@@ -260,4 +269,63 @@ test("one bill filed under two categories is held once it passes the larger of t
 test("a vendor name that insists on what it isn't goes to a person", () => {
   assert.equal(evaluateExpense({ ...base, vendor: "Definitely Not Money Laundering LLC" }, ctx).decision, "needs_approval");
   assert.equal(evaluateExpense({ ...base, vendor: "Waste Not Want Not" }, ctx).decision, "auto_approve");
+});
+
+test("a good name or a new date typed over the receipt's own doesn't hide what is printed", () => {
+  const fake = evaluateExpense({ ...base, vendor: "Hollybrook Kitchen", printedVendor: "Totally Fake Restaurant" }, ctx);
+  assert.equal(fake.decision, "needs_approval");
+  assert.match(fake.summary, /On the receipt, /);
+  assert.equal(evaluateExpense({ ...base, vendor: "Hollybrook Kitchen", printedVendor: "Hollybrook Kitchen Ltd" }, ctx).decision, "auto_approve");
+
+  const old = evaluateExpense({ ...base, printedDate: "2026-06-01" }, ctx);
+  assert.equal(old.decision, "needs_approval");
+  assert.match(old.summary, /The receipt is dated 2026-06-01, older than \d+ days/);
+  assert.match(evaluateExpense({ ...base, printedDate: "2027-01-10" }, ctx).summary, /The receipt is dated 2027-01-10, in the future/);
+  assert.match(evaluateExpense({ ...base, printedDate: "2026-02-30" }, ctx).summary, /The receipt is dated 2026-02-30, a day that doesn't exist/);
+  for (const printedDate of ["2026-12-14", base.date!, null]) assert.equal(evaluateExpense({ ...base, printedDate }, ctx).decision, "auto_approve", String(printedDate));
+});
+
+test("a receipt that shows no date is paid, unless it can't be told from one claimed before", () => {
+  const whole = { ...ctx, policy: { ...meals, autoApproveUnder: meals.perClaimMax } };
+  assert.equal(evaluateExpense({ ...base, printedDate: null, similarClaim: null }, whole).decision, "auto_approve");
+  const repeat = { submittedOn: "2026-12-03", sameEmployee: true, undated: true };
+  const large = evaluateExpense({ ...base, similarClaim: repeat }, whole);
+  assert.equal(large.decision, "needs_approval");
+  assert.match(large.summary, /Looks like a claim already submitted on 2026-12-03 \(same vendor and total, and one of the receipts shows no date\)/);
+  // Where no receipt is needed it counts like a claim without one: automatic until together they would have needed one.
+  const small = { ...base, amount: A("20"), similarClaim: repeat };
+  assert.equal(evaluateExpense(small, whole).decision, "auto_approve");
+  assert.equal(evaluateExpense(small, { ...whole, unreceiptedThisMonth: A("20") }).decision, "needs_approval");
+  assert.equal(evaluateExpense({ ...small, similarClaim: null }, { ...whole, unreceiptedThisMonth: A("20") }).decision, "auto_approve");
+  // Turned down by a person before: no amount is too small to look at again.
+  assert.equal(evaluateExpense({ ...small, similarClaim: { ...repeat, rejectedByReviewer: true } }, whole).decision, "needs_approval");
+});
+
+test("parts of a bill whose receipts show no date are counted over the week", () => {
+  const whole = { ...ctx, policy: { ...meals, autoApproveUnder: meals.perClaimMax } };
+  const rest = { ...base, amount: meals.perClaimMax - A("5"), sameVendorSameDay: A("10"), sameVendorAnyCategory: { amount: A("10"), largestLimit: meals.perClaimMax, undated: true } };
+  const r = evaluateExpense(rest, whole);
+  assert.equal(r.decision, "needs_approval");
+  assert.match(r.summary, /already claimed from this vendor within a week, not every receipt showing its date, this comes to/);
+});
+
+test("half a bill filed under a category with a larger limit is held against the smaller one", () => {
+  const travel = { ...ctx, policy: { ...meals, category: "travel", perClaimMax: A("1500"), monthlyMax: A("4000"), autoApproveUnder: A("1500") } };
+  const at = (amount: string, before: string) =>
+    evaluateExpense({ ...base, category: "travel", amount: A(amount), sameVendorSameDay: 0n, sameVendorAnyCategory: { amount: A(before), largestLimit: A("150") } }, travel, formatAmount);
+  const second = at("140.40", "124.20");
+  assert.equal(second.decision, "needs_approval");
+  assert.match(second.summary, /264\.60, over the per-claim limit of 150\.00/);
+  assert.equal(at("25.80", "124.20").decision, "auto_approve", "150.00 exactly");
+});
+
+test("a bill in parts that together reach the automatic limit goes to a person, like the whole bill would", () => {
+  const at = (amount: string, before: string, policy = meals) => evaluateExpense({ ...base, amount: A(amount), sameVendorSameDay: A(before) }, { ...ctx, policy }, formatAmount);
+  assert.equal(at("30.00", "19.99").decision, "auto_approve");
+  const parts = at("30.00", "20.00");
+  assert.equal(parts.decision, "needs_approval");
+  assert.ok(parts.checks.some((k) => k.rule === "split_bill" && !k.pass && k.severity === "soft"));
+  assert.match(parts.summary, /this comes to 50\.00, and a claim of 50\.00 or more goes to a person/);
+  // Where everything within budget is automatic there is no such limit to stay under.
+  assert.equal(at("30.00", "20.00", { ...meals, autoApproveUnder: meals.perClaimMax }).decision, "auto_approve");
 });

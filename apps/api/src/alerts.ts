@@ -127,7 +127,7 @@ const RULE_WORDS: Record<string, string> = {
   per_claim_max: "over the per-claim limit",
   monthly_max: "over the monthly budget",
   receipt_present: "receipt missing",
-  receipt_read: "receipt could not be read",
+  receipt_read: "the receipt's amount could not be read",
   second_person: "an owner's own claim",
   vendor_matches_receipt: "vendor differs from the receipt",
   unreceipted_month: "several claims without a receipt this month",

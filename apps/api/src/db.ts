@@ -457,6 +457,8 @@ const MIGRATIONS = [
   "ALTER TABLE sealed_accounts ADD COLUMN code TEXT",
   // The invoice number printed on the receipt, letters and digits only: finds one invoice sent again with its date changed.
   "ALTER TABLE expenses ADD COLUMN read_invoice_no TEXT",
+  // The category the receipt itself reads as, when it says: its budget and its limit count, whatever the claim was filed under.
+  "ALTER TABLE expenses ADD COLUMN read_category TEXT",
 ];
 
 /**
