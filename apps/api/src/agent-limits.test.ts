@@ -552,7 +552,7 @@ test("out: a payment cut off by a restart after it landed is not sent again on r
   db.prepare("UPDATE expenses SET sent_json = ? WHERE id = ?").run(JSON.stringify({ hash: "ab".repeat(32), at: 1, until: 2 }), id); // noted before it was sent
   recoverInterruptedPayments(db);
   assert.equal(row(id).status, "failed");
-  assert.match(row(id).payment_error ?? "", /check the chain/);
+  assert.match(row(id).payment_error ?? "", /checks whether it went through/);
   await pay(c, id);
   await settled(c, id);
   assert.equal(c.allowance.sent.length, 1, `paid ${c.allowance.sent.length} times`);
