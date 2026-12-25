@@ -10,7 +10,7 @@ import { useSession } from "../lib/session";
  * The welcome tour: up to three short cards for the person's view (owner,
  * manager, employee or auditor), the last one always what is private and what
  * is not. It never opens by itself: the account menu and How it works open it,
- * and on a first visit to the Overview a small inline prompt offers it once. Admin's "Show welcome tour" calls resetTour, which
+ * and on a first visit to the Overview a small strip (TourPrompt) offers it once. Admin's "Show welcome tour" calls resetTour, which
  * also asks for the tour to open on the next load.
  */
 const key = (pk: string, ws: string) => `ledgerline.tour.${pk}.${ws}`;
@@ -26,6 +26,26 @@ export const resetTour = (pk: string, ws: string) => {
 /** Dispatch on window to open the tour from anywhere. */
 export const TOUR_EVENT = "ledgerline:tour";
 export const openTour = () => window.dispatchEvent(new Event(TOUR_EVENT));
+
+/** The strip on the Overview and the tour itself are mounted apart: this keeps the strip away while the tour is open and once it was seen. */
+const CHANGED = "ledgerline:tour-changed";
+let tourOpen = false;
+const tellPrompt = () => window.dispatchEvent(new Event(CHANGED));
+const wasSeen = (k: string | null) => {
+  try {
+    return !k || !!localStorage.getItem(k);
+  } catch {
+    return true;
+  }
+};
+const saveSeen = (k: string | null) => {
+  try {
+    if (k) localStorage.setItem(k, new Date().toISOString());
+  } catch {
+    /* storage unavailable */
+  }
+  tellPrompt();
+};
 
 interface Card {
   title: string;
@@ -139,14 +159,12 @@ function cardsFor(role: string, company: string): Card[] {
 
 /**
  * Mounted once by the app shell, so the account menu opens it on every page and
- * during the guided demo. Renders the first-visit prompt (Overview only) and the tour sheet.
+ * during the guided demo.
  */
 export function WelcomeTour() {
-  const { identity, workspace, walletLocked } = useSession();
-  const { pathname } = useLocation();
+  const { identity, workspace } = useSession();
   const [open, setOpen] = useState(false);
   const [i, setI] = useState(0);
-  const [, force] = useState(0);
   const k = identity && workspace ? key(identity.publicKey, workspace.id) : null;
 
   const show = useCallback(() => {
@@ -172,25 +190,15 @@ export function WelcomeTour() {
     }
   }, [identity, workspace, show]);
 
-  const guided = useGuided();
+  useEffect(() => {
+    tourOpen = open;
+    tellPrompt();
+    return () => {
+      tourOpen = false;
+    };
+  }, [open]);
 
   if (!identity) return null;
-
-  const seen = (() => {
-    try {
-      return !k || !!localStorage.getItem(k);
-    } catch {
-      return true;
-    }
-  })();
-  const markSeen = () => {
-    try {
-      if (k) localStorage.setItem(k, new Date().toISOString());
-    } catch {
-      /* storage unavailable */
-    }
-    force((n) => n + 1);
-  };
 
   const role = workspace?.me.role ?? (loadIntent() === "employee" ? "employee" : "owner");
   const cards = cardsFor(role, workspace?.name ?? "Ledgerline");
@@ -198,87 +206,98 @@ export function WelcomeTour() {
   const last = i >= cards.length - 1;
   const done = () => {
     setOpen(false);
-    markSeen();
+    saveSeen(k);
   };
 
-  // The prompt shows once, on the Overview, and not over the unlock, waiting or wallet setup screens
-  // or beside the guided demo, which already leads the way.
+  return (
+    <Sheet
+      open={open}
+      onClose={done}
+      title={card.title}
+      description={card.lede}
+      footer={
+        <div className="flex w-full flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5" aria-label={`Card ${i + 1} of ${cards.length}`} role="img">
+            {cards.map((_, n) => (
+              <span key={n} className={`tour-dot h-1.5 rounded-full transition-all duration-200 ${n === i ? "w-5 bg-ink" : "w-1.5 bg-ink/20"}`} />
+            ))}
+          </div>
+          <div className="flex gap-2">
+            {i === 0 ? (
+              <Button variant="ghost" onClick={done}>Skip tour</Button>
+            ) : (
+              <Button variant="ghost" onClick={() => setI(i - 1)}>Back</Button>
+            )}
+            <Button onClick={() => (last ? done() : setI(i + 1))} autoFocus>{last ? "Done" : "Next"}</Button>
+          </div>
+        </div>
+      }
+    >
+      <ul className="space-y-3.5">
+        {card.points.map((p, n) => (
+          <li key={n} className="flex gap-3 text-sm text-ink-soft [&_b]:font-medium [&_b]:text-ink">
+            <span className="key-tile grid size-8 shrink-0 place-items-center rounded-[9px] border bg-card text-ink" aria-hidden>
+              <p.icon className="size-4" strokeWidth={1.7} />
+            </span>
+            <span className="pt-1.5">{p.text}</span>
+          </li>
+        ))}
+      </ul>
+      {last ? (
+        <p className="mt-5 text-[13px]">
+          <Link
+            to="/docs#privacy"
+            onClick={done}
+            className="font-medium text-ink-soft underline decoration-ink/30 underline-offset-[3px] hover:text-ink hover:decoration-ink"
+          >
+            How it works
+          </Link>
+        </p>
+      ) : null}
+    </Sheet>
+  );
+}
+
+/** The one-time offer of the tour, a strip under the Overview's title. */
+export function TourPrompt() {
+  const { identity, workspace, walletLocked } = useSession();
+  const { pathname } = useLocation();
+  const guided = useGuided();
+  const [, force] = useState(0);
+  useEffect(() => {
+    const again = () => force((n) => n + 1);
+    window.addEventListener(CHANGED, again);
+    return () => window.removeEventListener(CHANGED, again);
+  }, []);
   const me = workspace?.me;
+  if (!identity || !workspace || !me) return null;
+  const k = key(identity.publicKey, workspace.id);
+  // Not over the unlock, waiting or wallet setup screens, or beside the guided demo, which already leads the way.
   const promptable =
-    !seen &&
-    !open &&
+    !wasSeen(k) &&
+    !tourOpen &&
     !guided &&
     pathname === "/" &&
-    !!me &&
     me.status === "active" &&
     !(walletLocked && me.role !== "auditor") &&
     !((me.role === "employee" || me.role === "manager") && me.onchain_status !== "registered");
-
+  if (!promptable) return null;
   return (
-    <>
-      {promptable ? (
-        <aside aria-label="Quick tour" className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[12px] border border-rule bg-card py-2 pr-2 pl-4 text-sm">
-          <p className="min-w-0 flex-1 text-ink-soft">
-            <span className="font-medium text-ink">New here?</span> Take a one-minute tour.
-          </p>
-          <div className="flex items-center gap-1">
-            <Button variant="quiet" size="sm" onClick={show}>Start the tour</Button>
-            <button
-              type="button"
-              onClick={markSeen}
-              aria-label="Dismiss the tour prompt"
-              className="grid size-9 place-items-center rounded-full text-ink-soft transition-colors duration-[120ms] hover:bg-veil hover:text-ink"
-            >
-              <X className="size-4" aria-hidden />
-            </button>
-          </div>
-        </aside>
-      ) : null}
-      <Sheet
-        open={open}
-        onClose={done}
-        title={card.title}
-        description={card.lede}
-        footer={
-          <div className="flex w-full flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-1.5" aria-label={`Card ${i + 1} of ${cards.length}`} role="img">
-              {cards.map((_, n) => (
-                <span key={n} className={`tour-dot h-1.5 rounded-full transition-all duration-200 ${n === i ? "w-5 bg-ink" : "w-1.5 bg-ink/20"}`} />
-              ))}
-            </div>
-            <div className="flex gap-2">
-              {i === 0 ? (
-                <Button variant="ghost" onClick={done}>Skip tour</Button>
-              ) : (
-                <Button variant="ghost" onClick={() => setI(i - 1)}>Back</Button>
-              )}
-              <Button onClick={() => (last ? done() : setI(i + 1))} autoFocus>{last ? "Done" : "Next"}</Button>
-            </div>
-          </div>
-        }
-      >
-        <ul className="space-y-3.5">
-          {card.points.map((p, n) => (
-            <li key={n} className="flex gap-3 text-sm text-ink-soft [&_b]:font-medium [&_b]:text-ink">
-              <span className="key-tile grid size-8 shrink-0 place-items-center rounded-[9px] border bg-card text-ink" aria-hidden>
-                <p.icon className="size-4" strokeWidth={1.7} />
-              </span>
-              <span className="pt-1.5">{p.text}</span>
-            </li>
-          ))}
-        </ul>
-        {last ? (
-          <p className="mt-5 text-[13px]">
-            <Link
-              to="/docs#privacy"
-              onClick={done}
-              className="font-medium text-ink-soft underline decoration-ink/30 underline-offset-[3px] hover:text-ink hover:decoration-ink"
-            >
-              How it works
-            </Link>
-          </p>
-        ) : null}
-      </Sheet>
-    </>
+    <aside aria-label="Quick tour" className="mb-4 flex min-h-12 flex-wrap items-center gap-x-4 gap-y-1 rounded-[12px] border border-rule bg-card py-1.5 pr-1.5 pl-5 text-sm sm:mb-6">
+      <p className="min-w-0 flex-1 text-ink-soft">
+        <span className="font-medium text-ink">New here?</span> Take a one-minute tour.
+      </p>
+      <div className="flex items-center gap-1">
+        <Button variant="quiet" size="sm" className="max-sm:min-h-11" onClick={openTour}>Start the tour</Button>
+        <button
+          type="button"
+          onClick={() => saveSeen(k)}
+          aria-label="Dismiss the tour prompt"
+          className="grid size-9 place-items-center rounded-full text-ink-soft transition-colors duration-[120ms] hover:bg-veil hover:text-ink max-sm:size-11"
+        >
+          <X className="size-4" aria-hidden />
+        </button>
+      </div>
+    </aside>
   );
 }

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, Check } from "lucide-react";
+import { Check } from "lucide-react";
 import type { Balances } from "@ledgerline/core";
-import { buttonCls, useLoad } from "./ui";
+import { Card, PanelTitle, useLoad } from "./ui";
 import { api } from "../lib/api";
 import { onLive } from "../lib/live";
 import type { PayRun } from "../lib/overview";
@@ -108,10 +108,10 @@ export function useSetupTasks(props: { balances?: Balances | null; runs: ReturnT
 
   const tasks: Task[] = [
     { key: "wallet", title: "Set up your private wallet", done: registered, to: "/setup", cta: "Set up wallet" },
-    { key: "fund", title: "Add funds", done: funded, to: "/treasury", cta: "Add funds" },
+    { key: "fund", title: "Add funds", done: funded, to: "/treasury?add=1", cta: "Add funds" },
     { key: "team", title: "Invite your team", done: teamJoined, to: "/people", cta: "Invite people" },
     { key: "pay", title: "Set pay for your team", done: payable, to: "/people", cta: "Set pay" },
-    { key: "payroll", title: "Run your first payroll", done: paidRun, to: "/payroll", cta: "Prepare pay run" },
+    { key: "payroll", title: "Run your first payroll", done: paidRun, to: "/payroll?prepare=1", cta: "Prepare pay run" },
   ];
 
   const doneCount = tasks.filter((t) => t.done === true).length;
@@ -140,32 +140,21 @@ const SHORT: Record<string, string> = {
 };
 
 /**
- * The setup progress, the hero of a new company's Overview: one segment per step
- * (done in ink, the next step in yellow, upcoming faint), "N of 5 done", and
- * one button for the next step. Every open step's name links to its page.
+ * The setup progress on a new company's Overview: one segment per step (done in
+ * ink, the next step in yellow, upcoming faint) and "N of 5 done". The page's
+ * yellow button is the next step; here every open step's name links to its page.
  */
 export function SetupProgress({ setup }: { setup: SetupState }) {
   const { workspace } = useSession();
   const { tasks, doneCount, next } = setup;
   if (!workspace) return null;
   return (
-    <section aria-labelledby="setup-title" className="surface rounded-[14px] p-5 sm:p-6 min-[1600px]:p-7">
-      <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-4">
-        <div className="min-w-0">
-          <h2 id="setup-title" className="text-lg leading-7 font-semibold tracking-[-0.015em] text-ink sm:text-xl">
-            Set up {workspace.name}
-          </h2>
-          <p className="mt-1 text-sm text-ink-soft">
-            <span className="tabular-nums">{doneCount} of {tasks.length} done</span>
-          </p>
-        </div>
-        {next?.to ? (
-          <Link to={next.to} className={`${buttonCls("primary")} min-h-11 w-full px-5 sm:min-h-10 sm:w-auto`}>
-            {next.cta}
-            <ArrowRight className="size-4" aria-hidden />
-          </Link>
-        ) : null}
-      </div>
+    <Card as="section" aria-labelledby="setup-title">
+      <PanelTitle
+        id="setup-title"
+        title={`Set up ${workspace.name}`}
+        aside={<span className="shrink-0 text-[13px] text-ink-soft tabular-nums">{doneCount} of {tasks.length} done</span>}
+      />
       <div
         role="progressbar"
         aria-label="Setup progress"
@@ -173,7 +162,7 @@ export function SetupProgress({ setup }: { setup: SetupState }) {
         aria-valuemax={tasks.length}
         aria-valuenow={doneCount}
         aria-valuetext={`${doneCount} of ${tasks.length} done`}
-        className="mt-6 grid grid-cols-5 gap-2"
+        className="mt-4 grid grid-cols-5 gap-2"
       >
         {tasks.map((t) => {
           const isNext = t.key === next?.key;
@@ -185,7 +174,9 @@ export function SetupProgress({ setup }: { setup: SetupState }) {
           );
         })}
       </div>
-      <ol className="m-0 mt-3 hidden list-none grid-cols-5 gap-2 p-0 md:grid">
+      {/* No room for five names on a phone: there the next one is written out. */}
+      {next ? <p className="mt-3 text-[13px] text-ink-soft md:hidden">Next: <span className="text-ink">{next.title}</span></p> : null}
+      <ol className="m-0 mt-2 hidden list-none grid-cols-5 gap-2 p-0 md:grid">
         {tasks.map((t) => {
           const isNext = t.key === next?.key;
           const state = t.done === true ? "Done" : isNext ? "Next" : t.done === undefined ? (setup.error ? "Couldn't check" : "Checking") : "To do";
@@ -193,11 +184,11 @@ export function SetupProgress({ setup }: { setup: SetupState }) {
           return (
             <li key={t.key} className="min-w-0">
               {t.done === false && t.to ? (
-                <Link to={t.to} className={`block truncate text-[13px] hover:underline ${isNext ? "font-medium text-ink" : "text-ink-soft"}`} title={t.title}>
+                <Link to={t.to} className={`block truncate py-1 text-[13px] hover:underline ${isNext ? "font-medium text-ink" : "text-ink-soft"}`} title={t.title}>
                   {label}
                 </Link>
               ) : (
-                <span className="flex items-center gap-1 text-[13px] text-ink-faint" title={t.title}>
+                <span className="flex items-center gap-1 py-1 text-[13px] text-ink-faint" title={t.title}>
                   <span className="truncate">{label}</span>
                   {t.done === true ? <Check className="size-3 shrink-0" aria-hidden /> : null}
                 </span>
@@ -207,6 +198,6 @@ export function SetupProgress({ setup }: { setup: SetupState }) {
           );
         })}
       </ol>
-    </section>
+    </Card>
   );
 }

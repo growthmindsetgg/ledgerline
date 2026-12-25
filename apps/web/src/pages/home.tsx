@@ -5,8 +5,28 @@ import { formatAmount, type Balances } from "@ledgerline/core";
 import { StackedBars } from "../components/charts";
 import { useGuided } from "../components/guide-mode";
 import { SetupProgress, usePayRuns, useSetupTasks } from "../components/setup-checklist";
-import { Amount, BalanceFigure, Button, Card, CardLink, Info, LoadError, LockIcon, PageHeader, buttonCls, cardCls, fmtDayMonth, useAction, useRise } from "../components/ui";
+import {
+  Amount,
+  BalanceFigure,
+  Button,
+  Card,
+  CardLink,
+  LoadError,
+  LockIcon,
+  PageHeader,
+  PanelTitle,
+  Skeleton,
+  TxLink,
+  buttonCls,
+  fmtDayMonth,
+  pageGrid,
+  useAction,
+  useLoad,
+  useRise,
+} from "../components/ui";
+import { TourPrompt } from "../components/welcome-tour";
 import { ApiError, api } from "../lib/api";
+import type { LogCheck, LogEntry } from "../lib/audit-stamp";
 import { balanceHelp } from "../lib/money";
 import { comingUp, runsToPay, waitingNeeds } from "../lib/overview";
 import { useSession, type WorkspaceInfo } from "../lib/session";
@@ -15,6 +35,15 @@ import { useSummaryLoad, type Summary } from "./reports";
 
 type Tone = "warn" | "alert" | "neutral";
 interface Need { key: string; text: string; meta?: string; to?: string; tone: Tone; action?: ReactNode; error?: string | null }
+
+/**
+ * The order of Needs you: what is broken, then people waiting for a wallet, claims, payday, and the rest. The list is
+ * never cut: an owner can have six of these at once, and a manager five.
+ */
+const ORDER = ["operators-failed", "setup", "wallets", "claims", "claims-pay", "payday-money", "runs", "payday", "operators", "autopay"];
+const byOrder = (a: Need, b: Need) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key);
+
+/** The company with its private balance beside what waits for the reader. An auditor has no balance: their plate is the tamper check. */
 
 export function Home() {
   const { workspace, user } = useSession();
@@ -29,8 +58,7 @@ export function Home() {
   if (!workspace || !user) return null;
   const role = workspace.me.role;
   const needsSetup = role !== "auditor" && workspace.me.onchain_status !== "registered";
-  // Employees never get the company summary; for everyone else null means it is loading or didn't load.
-  const expectsSummary = role !== "employee";
+  // No summary means it is loading or didn't load. (Employees never get one; they have an Overview of their own.)
   const summaryFailed = !summary && !!report.error;
   const runsFailed = !runs.data && !!runs.error;
   const setupOpen = role === "owner" && !!setup?.incomplete;
@@ -43,7 +71,7 @@ export function Home() {
     needs.push(
       failed
         ? {
-            key: "operators",
+            key: "operators-failed",
             tone: "alert",
             text: "Automatic payments couldn't be set up",
             meta: workspace.operatorsStatus.replace(/^failed:\s*/, "") || undefined,
@@ -74,81 +102,103 @@ export function Home() {
     needs.push(...waitingNeeds(summary?.waiting, runsToPay(runs.data ?? [], role === "owner", workspace.operatorsStatus === "ready"), role === "owner").map((n) => ({ ...n, tone: "warn" as const })));
   if ((role === "owner" || role === "manager") && workspace.nextPayrollAt && !workspace.payrollAuto) {
     const days = (new Date(workspace.nextPayrollAt).getTime() - Date.now()) / 86_400_000;
-    if (days <= 7) needs.push({ key: "payday", tone: "neutral", text: `Pay run due ${fmtDayMonth(workspace.nextPayrollAt)}`, to: "/payroll" });
+    if (days <= 7) needs.push({ key: "payday", tone: "neutral", text: `Pay run due ${fmtDayMonth(workspace.nextPayrollAt)}`, to: "/payroll?prepare=1" });
   }
-  if (role === "employee" && !needsSetup) needs.push({ key: "claim", tone: "neutral", text: "Claim an expense", to: "/expenses" });
-  if (role === "auditor") needs.push({ key: "audit", tone: "neutral", text: "Check payments against your records", to: "/audit" });
+  needs.sort(byOrder);
 
-  // While setup is open (or still being checked) the setup bar's button is the one action on the page.
+  // While setup is open the yellow button is its next step; while it is still being checked there is none.
   // A company that has paid payroll once is up and running: revoking or letting an allowance expire
   // later reopens that checklist step but doesn't take the page's actions away.
   const paidOnce = !!setup && setup.tasks.some((t) => t.key === "payroll" && t.done === true);
   // A step that couldn't be checked doesn't take them away either, as long as none is known to be open.
   const setupDone = !!setup && (paidOnce || (!setup.incomplete && (!!setup.error || setup.tasks.every((t) => t.done === true))));
   const showActions = role === "owner" && !needsSetup && setupDone;
+  const next = setupHero ? setup?.next : undefined;
+  const primary = showActions
+    ? { to: "/payroll?prepare=1", label: "Prepare pay run" }
+    : next?.to && next.cta
+      ? { to: next.to, label: next.cta }
+      : role === "auditor"
+        ? { to: "/audit", label: "Check payments" }
+        : role === "manager" && summary?.waiting?.claimsToReview
+          ? { to: "/expenses", label: "Review claims" }
+          : null;
+  const trend = <TrendBlock summary={summary} failed={summaryFailed} />;
+  const waits = role === "owner" || role === "manager";
+  // With one line or none in it, the auditor's Coming up goes beside the short tamper card, not the tall chart.
+  const littleAhead = !!summary && comingUp(workspace.nextPayrollAt, summary.upcomingRenewals).length < 2;
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader
         title="Overview"
-        actions={showActions ? <Link to="/treasury" className={buttonCls("quiet")}>Add funds</Link> : undefined}
-        primary={showActions ? <Link to="/payroll" className={buttonCls("primary")}>Prepare pay run</Link> : undefined}
+        actions={showActions ? <Link to="/treasury?add=1" className={buttonCls("quiet")}>Add funds</Link> : undefined}
+        primary={primary ? <Link to={primary.to} className={buttonCls("primary")}>{primary.label}</Link> : undefined}
       />
+      <TourPrompt />
 
       {/* One message for all of them, with one button: they usually fail together. The cards below say which part is missing. */}
       {summaryFailed || runsFailed || setupFailed ? (
-        <LoadError
-          what="everything on this page"
-          error={(summaryFailed ? report.error : runsFailed ? runs.error : setup?.error) ?? ""}
-          onRetry={() => {
-            if (summaryFailed) void report.reload();
-            // The owner's setup steps read the pay runs too, so their retry covers both.
-            if (setup) setup.retry();
-            else if (runsFailed) void runs.reload();
-          }}
-        />
+        <div className="mb-4 sm:mb-6">
+          <LoadError
+            what="everything on this page"
+            error={(summaryFailed ? report.error : runsFailed ? runs.error : setup?.error) ?? ""}
+            onRetry={() => {
+              if (summaryFailed) void report.reload();
+              // The owner's setup steps read the pay runs too, so their retry covers both.
+              if (setup) setup.retry();
+              else if (runsFailed) void runs.reload();
+            }}
+          />
+        </div>
       ) : null}
 
-      {setupHero && setup ? <SetupProgress setup={setup} /> : null}
+      {setupHero && setup ? <div className="mb-4 sm:mb-6"><SetupProgress setup={setup} /></div> : null}
 
-      {/* One grid. Wide: balance (8) beside Needs you and Coming up (4). Narrow: Needs you, balance, Coming up.
-          Totals by month and category are on Reports. */}
-      <div className="grid grid-cols-1 gap-3 sm:gap-6 lg:grid-cols-12 lg:grid-rows-[auto_1fr]">
-        <div className="order-2 min-w-0 lg:order-none lg:col-span-8 lg:row-span-2">
-          {role === "auditor" ? (
-            <section className={`${cardCls} h-full`} aria-labelledby="paid-title">
-              <CardHead id="paid-title" title="Paid out, last 6 months" />
-              <div className="mt-5">
-                <TrendBlock summary={summary} failed={summaryFailed} />
-              </div>
-            </section>
-          ) : (
+      {/* Wide: the main column (8) and the side column (4), ending on one line. Tablet: the plate, then the two lists side
+          by side, then the chart. Phone: Needs you, balance, Coming up, chart. Totals by month are on Reports. */}
+      {role === "auditor" ? (
+        <div className={pageGrid}>
+          <TamperCard workspace={workspace} className={littleAhead ? "xl:col-span-8" : "xl:col-span-12"} />
+          <ComingUp workspace={workspace} summary={summary} failed={summaryFailed} unfunded={false} canSchedule={false} className={`xl:col-span-4 ${littleAhead ? "" : "xl:order-last"}`} />
+          <TrendCard title="Paid out, last 6 months" className={littleAhead ? "xl:col-span-12" : "xl:col-span-8"}>{trend}</TrendCard>
+        </div>
+      ) : (
+        <div className={`${pageGrid} md:max-xl:grid-cols-2`}>
+          <div className="contents min-w-0 flex-col gap-6 xl:col-span-8 xl:flex">
             <BalanceCard
               role={role}
               balances={balances}
               error={balanceError}
               onRetry={() => void reloadBalance()}
               needsSetup={needsSetup}
-              summary={summary}
-              summaryFailed={summaryFailed}
-              expectsSummary={expectsSummary}
-            />
-          )}
-        </div>
-        <div className={`order-1 min-w-0 lg:order-none lg:col-span-4 ${expectsSummary ? "" : "lg:row-span-2"}`}>
-          <NeedsYou
-            needs={needs}
-            loading={(role === "owner" || role === "manager") && ((!summary && !summaryFailed) || (!runs.data && !runsFailed))}
-            failed={(role === "owner" || role === "manager") && (summaryFailed || runsFailed)}
-            setupFirst={setupOpen && !paidOnce}
-          />
-        </div>
-        {expectsSummary ? (
-          <div className="order-3 min-w-0 lg:order-none lg:col-span-4 lg:self-start">
-            <ComingUp workspace={workspace} summary={summary} failed={summaryFailed} unfunded={paydayUnfunded} canSchedule={role === "owner"} />
+              className={`max-md:order-2 md:max-xl:order-1 md:max-xl:col-span-2 ${role === "owner" ? "xl:grow" : ""}`}
+            >
+              {role === "owner" ? trend : null}
+            </BalanceCard>
+            {role === "manager" ? (
+              <TrendCard title="Company payroll and expenses, last 6 months" className="order-4 md:max-xl:col-span-2 xl:order-none xl:grow">{trend}</TrendCard>
+            ) : null}
           </div>
-        ) : null}
-      </div>
+          <div className="contents min-w-0 flex-col gap-6 xl:col-span-4 xl:flex">
+            <NeedsYou
+              needs={needs}
+              loading={waits && ((!summary && !summaryFailed) || (!runs.data && !runsFailed))}
+              failed={waits && (summaryFailed || runsFailed)}
+              setupFirst={setupOpen && !paidOnce}
+              className="max-md:order-1 md:max-xl:order-2"
+            />
+            <ComingUp
+              workspace={workspace}
+              summary={summary}
+              failed={summaryFailed}
+              unfunded={paydayUnfunded}
+              canSchedule={role === "owner"}
+              className="order-3 xl:order-none xl:grow"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -182,45 +232,23 @@ function useOperatorSetup() {
   });
 }
 
-function CardHead({ id, title, meta, info, icon, action }: { id: string; title: string; meta?: ReactNode; info?: ReactNode; icon?: ReactNode; action?: ReactNode }) {
-  return (
-    <div className="flex min-h-7 items-center justify-between gap-3">
-      <div className="flex items-center gap-1">
-        <h2 id={id} className="flex items-center gap-1.5 text-sm font-medium text-ink">
-          {title}
-          {icon}
-        </h2>
-        {info}
-      </div>
-      {meta ? <span className="text-xs text-ink-faint">{meta}</span> : null}
-      {action}
-    </div>
-  );
-}
-
-function Skeleton({ className = "" }: { className?: string }) {
-  return <span className={`skeleton block ${className}`} aria-hidden />;
-}
-
-/** The balance, hero figure first, then six months of payroll and expenses. */
+/** The balance: the figure and, on the owner's, six months of payroll and expenses under it. */
 function BalanceCard({
   role,
   balances,
   error,
   onRetry,
   needsSetup,
-  summary,
-  summaryFailed,
-  expectsSummary,
+  className = "",
+  children,
 }: {
   role: string;
   balances: Balances | null;
   error: string | null;
   onRetry: () => void;
   needsSetup: boolean;
-  summary: Summary | null;
-  summaryFailed: boolean;
-  expectsSummary: boolean;
+  className?: string;
+  children?: ReactNode;
 }) {
   const owner = role === "owner";
   // The network can say there is no private wallet even when the company's records say there is one.
@@ -247,13 +275,13 @@ function BalanceCard({
   }, [total, reveal, revealKey]);
   const rises = useRise(total);
   return (
-    <Card as="section" raised shine={rises} className="h-full" aria-labelledby="balance-title">
-      <CardHead
+    <Card as="section" raised shine={rises} className={className} aria-labelledby="balance-title">
+      <PanelTitle
         id="balance-title"
-        title={owner ? "Treasury" : "My balance"}
+        title={owner ? "Private balance" : "My balance"}
         icon={<LockIcon className="size-3.5 text-seal" />}
-        info={<Info label="About this balance">{balanceHelp(owner)}</Info>}
-        action={<CardLink to={owner ? "/treasury" : "/wallet"}>{owner ? "Open treasury" : "Open my wallet"}</CardLink>}
+        help={balanceHelp(owner)}
+        aside={<CardLink to={owner ? "/treasury" : "/wallet"}>{owner ? "Open treasury" : "Open my wallet"}</CardLink>}
       />
       <div className="mt-3 min-h-11">
         <BalanceFigure units={total} reveal={reveal} state={noWallet ? "Sealed: wallet not set up" : error ? "Sealed: couldn't be read" : "Sealed: decrypting"} />
@@ -261,10 +289,10 @@ function BalanceCard({
       {total === null && !noWallet && error ? (
         <div className="mt-2"><LoadError what="your balance" error={error} onRetry={onRetry} /></div>
       ) : null}
-      <p className="mt-2 text-xs text-ink-faint empty:hidden">
+      <p className="mt-1.5 text-sm text-ink-soft empty:hidden">
         {noWallet ? (
           <>
-            <Link to="/setup" className="text-ink-soft underline decoration-ink-faint/50 underline-offset-[3px] hover:text-ink">
+            <Link to="/setup" className="text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink">
               Set up your private wallet
             </Link>{" "}
             to see it.
@@ -275,10 +303,10 @@ function BalanceCard({
           <BalanceContext balances={balances!} owner={owner} />
         )}
       </p>
-      {expectsSummary ? (
+      {children ? (
         <div className="mt-6 border-t border-rule pt-5">
-          <div className="mb-4 text-[13px] font-medium text-ink-soft">{owner ? "Paid out, last 6 months" : "Company payroll and expenses, last 6 months"}</div>
-          <TrendBlock summary={summary} failed={summaryFailed} />
+          <h3 className="mb-4 text-[13px] font-medium text-ink-soft">Paid out, last 6 months</h3>
+          {children}
         </div>
       ) : null}
     </Card>
@@ -292,6 +320,16 @@ function BalanceContext({ balances, owner }: { balances: Balances; owner: boolea
   if (parts.length === 0 && balances.spendable + balances.receiving === 0n) parts.push(<span key="z">{owner ? "Add funds on Treasury to pay people." : "Nothing received yet."}</span>);
   if (parts.length === 0) return null;
   return <span className="inline-flex flex-wrap gap-x-2">{parts}</span>;
+}
+
+/** The chart in a card of its own, for the people whose plate isn't the treasury. */
+function TrendCard({ title, className, children }: { title: string; className?: string; children: ReactNode }) {
+  return (
+    <Card as="section" className={className} aria-labelledby="trend-title">
+      <PanelTitle id="trend-title" title={title} />
+      <div className="mt-4">{children}</div>
+    </Card>
+  );
 }
 
 function TrendBlock({ summary, failed }: { summary: Summary | null; failed: boolean }) {
@@ -311,14 +349,100 @@ function TrendBlock({ summary, failed }: { summary: Summary | null; failed: bool
   );
 }
 
+interface StampedLog { lastAnchored: { seq: number; tx: string } | null; rows: LogEntry[] }
+
+/** What the check found, and no more than that. Audit says the same at more length. */
+function checked(c: LogCheck): { dot: string; text: string; alert?: boolean } {
+  const bad = (text: string) => ({ dot: "bg-alert", text: `${text}. Don't rely on this log until you know why.`, alert: true });
+  switch (c.state) {
+    case "matches":
+      return { dot: "bg-ok", text: "Your browser compared these entries with the stamp, and they match." };
+    case "stamp-differs":
+      return bad(`Entry ${c.seq} doesn't match its stamp on Stellar`);
+    case "stamped-missing":
+      return bad(`Entry ${c.seq} was stamped on Stellar but is missing here`);
+    case "changed":
+      return bad(`Entry ${c.seq} was changed after it was written`);
+    case "missing":
+      return bad(`Entry ${c.seq} is missing from the log`);
+    case "no-stamp":
+      return { dot: "bg-warn", text: "Nothing outside Ledgerline confirms the entries yet." };
+    case "stamp-gone":
+      return { dot: "bg-warn", text: "No stamp found on Stellar, so only the log itself was checked." };
+    case "unreachable":
+      return { dot: "bg-warn", text: "Couldn't read the stamp on Stellar, so only the log itself was checked." };
+  }
+}
+
+/** The auditor's plate: how far the log is stamped, and what this browser found when it compared the two. */
+function TamperCard({ workspace, className }: { workspace: WorkspaceInfo; className?: string }) {
+  const fetchLog = () => api<StampedLog>(`/api/workspaces/${workspace.id}/audit`);
+  const log = useLoad(fetchLog, [workspace.id]);
+  const rows = log.data?.rows;
+  const newest = rows?.[0]?.seq ?? 0;
+  const check = useLoad(
+    async () => {
+      if (!rows) return null;
+      const { checkWithStellar, readStamp } = await import("../lib/audit-stamp");
+      return checkWithStellar(workspace.id, rows, () => readStamp(workspace.deployments.auditAnchor, workspace.id), async () => (await fetchLog()).rows);
+    },
+    [workspace.id, rows],
+    { live: false },
+  );
+  const again = useAction(check.reload);
+  const stamp = log.data?.lastAnchored ?? null;
+  const found = check.data ? checked(check.data) : null;
+  // The stamp the browser read counts; the server's own note of it only until then.
+  const upTo = check.data?.state === "matches" ? check.data.seq : check.data?.state === "stamp-gone" ? 0 : (stamp?.seq ?? 0);
+  return (
+    <Card as="section" raised className={className} aria-labelledby="tamper-title">
+      <PanelTitle
+        id="tamper-title"
+        title="Tamper check"
+        help="A fingerprint of the log is saved on Stellar every few minutes. Your browser reads the last one there and compares it with this log."
+        aside={stamp ? <span className="text-[13px]"><TxLink hash={stamp.tx} label="View" /></span> : undefined}
+      />
+      {log.error && !log.data ? (
+        <div className="mt-3"><LoadError what="the log" error={log.error} onRetry={() => void log.reload()} /></div>
+      ) : !log.data ? (
+        <div className="mt-3 space-y-3">
+          <Skeleton className="h-7 w-3/4 max-w-md" />
+          <Skeleton className="h-4 w-1/2 max-w-xs" />
+        </div>
+      ) : (
+        <>
+          <p className="mt-3 text-xl leading-7 font-medium tracking-[-0.015em] text-ink tabular-nums sm:text-2xl sm:leading-8">
+            {upTo ? `Stamped on Stellar up to entry ${upTo} of ${Math.max(newest, upTo)}` : "Not stamped on Stellar yet"}
+          </p>
+          <div className="mt-2 flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2 text-sm text-ink-soft" role="status">
+            {found ? (
+              <span className="flex min-w-0 items-start gap-2">
+                <span className={`mt-1.5 size-2 shrink-0 rounded-full ${found.dot}`} aria-hidden />
+                <span className={found.alert ? "text-alert" : undefined}>{found.text}</span>
+              </span>
+            ) : check.error ? (
+              <span>Couldn't check the log. {check.error}</span>
+            ) : (
+              <span>Comparing the log with Stellar…</span>
+            )}
+            {check.error || check.data?.state === "unreachable" ? (
+              <Button variant="quiet" size="sm" className="max-sm:min-h-11" busy={again.busy} onClick={() => void again.run()}>Check again</Button>
+            ) : null}
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
 const DOT: Record<Tone, string> = { warn: "bg-warn", alert: "bg-alert", neutral: "bg-ink-faint" };
 
-function NeedsYou({ needs, loading, failed, setupFirst }: { needs: Need[]; loading: boolean; failed: boolean; setupFirst: boolean }) {
+function NeedsYou({ needs, loading, failed, setupFirst, className }: { needs: Need[]; loading: boolean; failed: boolean; setupFirst: boolean; className?: string }) {
   return (
-    <section className={`${cardCls} h-full`} aria-labelledby="needs-title">
-      <CardHead id="needs-title" title="Needs you" meta={needs.length > 0 ? <span className="tabular-nums">{needs.length}</span> : undefined} />
+    <Card as="section" className={className} aria-labelledby="needs-title">
+      <PanelTitle id="needs-title" title="Needs you" aside={needs.length > 0 ? <span className="text-[13px] text-ink-soft tabular-nums">{needs.length}</span> : undefined} />
       {needs.length > 0 ? (
-        <ul className="m-0 mt-3 list-none p-0">
+        <ul className="m-0 mt-2 list-none p-0">
           {needs.map((n) => {
             const body = (
               <>
@@ -333,7 +457,7 @@ function NeedsYou({ needs, loading, failed, setupFirst }: { needs: Need[]; loadi
               </>
             );
             return (
-              <li key={n.key} className="border-t border-rule first:border-t-0">
+              <li key={n.key} className="border-b border-rule last:border-b-0">
                 {n.to ? (
                   <Link to={n.to} className="group -mx-2 flex min-h-11 items-center gap-3 rounded-lg px-2 py-2 transition-colors duration-[120ms] hover:bg-veil">
                     {body}
@@ -351,41 +475,54 @@ function NeedsYou({ needs, loading, failed, setupFirst }: { needs: Need[]; loadi
           <Skeleton className="h-4 w-1/2" />
         </div>
       ) : failed ? null : (
-        <div className="mt-3 flex items-start gap-3 py-2">
-          <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />
-          <p className="text-sm text-ink">{setupFirst ? "Nothing besides setup." : "Nothing right now."}</p>
+        <div className="mt-2 flex min-h-11 items-center gap-3">
+          <CircleCheck className="size-4 shrink-0 text-ok" aria-hidden />
+          <p className="text-sm text-ink-soft">{setupFirst ? "Nothing besides setup." : "Nothing right now."}</p>
         </div>
       )}
       {failed ? <p className="mt-3 text-sm text-ink-soft">Some of this list didn't load, so more may be waiting.</p> : null}
-    </section>
+    </Card>
   );
 }
 
 /** `unfunded`: the owner's automatic payday has no money set aside, so nobody is paid by itself. */
-function ComingUp({ workspace, summary, failed, unfunded, canSchedule }: { workspace: WorkspaceInfo; summary: Summary | null; failed: boolean; unfunded: boolean; canSchedule: boolean }) {
+function ComingUp({
+  workspace,
+  summary,
+  failed,
+  unfunded,
+  canSchedule,
+  className,
+}: {
+  workspace: WorkspaceInfo;
+  summary: Summary | null;
+  failed: boolean;
+  unfunded: boolean;
+  canSchedule: boolean;
+  className?: string;
+}) {
   const items = comingUp(workspace.nextPayrollAt, summary?.upcomingRenewals ?? []);
   const how = !workspace.payrollAuto ? "Manual pay run" : !unfunded ? "Automatic" : workspace.sealed?.payroll ? "You approve, then it's paid" : "Automatic, but no money is set aside";
   return (
-    <section className={`${cardCls} h-full`} aria-labelledby="coming-title">
-      <CardHead id="coming-title" title="Coming up" />
+    <Card as="section" className={`xl:flex xl:flex-col ${className ?? ""}`} aria-labelledby="coming-title">
+      <PanelTitle id="coming-title" title="Coming up" />
       {!summary && !failed ? (
         <div className="mt-4 space-y-3">
           <Skeleton className="h-4 w-2/3" />
           <Skeleton className="h-4 w-1/2" />
         </div>
       ) : items.length === 0 ? (
-        failed ? null : <div className="mt-3">
-          <p className="text-sm text-ink-soft">No payday or renewals scheduled.</p>
-          {canSchedule ? (
-            <Link to="/payroll" className={`${buttonCls("quiet")} mt-3 min-h-8 text-[13px]`}>
-              Set a payday
-            </Link>
-          ) : null}
-        </div>
+        failed ? null : (
+          // Beside a taller card it sits in the middle, like the empty chart's line.
+          <div className="mt-2 flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-2 xl:grow xl:flex-col xl:justify-center xl:gap-y-3">
+            <p className="text-sm text-ink-soft">No payday or renewals scheduled.</p>
+            {canSchedule ? <Link to="/payroll?payday=1" className={`${buttonCls("quiet", "sm")} max-sm:min-h-11`}>Set a payday</Link> : null}
+          </div>
+        )
       ) : (
-        <ul className="m-0 mt-3 list-none p-0">
+        <ul className="m-0 mt-2 list-none p-0">
           {items.map((i) => (
-            <li key={i.kind === "payday" ? "payday" : i.vendor + i.date} className="flex min-h-12 items-center gap-3 border-t border-rule py-2 first:border-t-0">
+            <li key={i.kind === "payday" ? "payday" : i.vendor + i.date} className="flex min-h-12 items-center gap-3 border-b border-rule py-2 last:border-b-0">
               <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-lift text-ink-soft" aria-hidden>
                 {i.kind === "payday" ? <CalendarClock className="size-4" /> : <Repeat className="size-4" />}
               </span>
@@ -399,6 +536,6 @@ function ComingUp({ workspace, summary, failed, unfunded, canSchedule }: { works
         </ul>
       )}
       {failed ? <p className="mt-3 text-sm text-ink-soft">Upcoming renewals didn't load.</p> : null}
-    </section>
+    </Card>
   );
 }
