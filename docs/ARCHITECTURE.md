@@ -114,8 +114,9 @@ SQLite tables (see `apps/api/src/db.ts`):
 
 | Failure | Behaviour |
 | --- | --- |
-| Operator allowance missing, short or expired | Refused before anything is sent. Expense stays approved; payroll stops and notifies the owner. Message says what to do. |
-| Contract refusal (replay, revoked allowance, not allowlisted) | Simulation fails, nothing lands, the item is marked failed with the reason. |
+| Operator allowance missing, short or expired | Refused before anything is sent. Expense stays approved and is paid by itself once enough money is set aside; payroll stops and notifies the owner. Message says what to do. |
+| Contract refusal (replay, revoked allowance, not allowlisted) | Simulation fails, nothing lands, the item is marked failed with the reason. An expense is tried once more a minute later, in case the allowance changed while its proof was being made. |
+| The network doesn't answer while an expense is being paid | If nothing was sent, it stays approved and is tried again after 1, 5, 15, 60 and 240 minutes; then it is marked failed and the owner is told. If something may have been sent, it is marked failed at once, and the transaction noted before it was sent settles it. A sealed claim is tried again in both cases, because its contract pays it only once. |
 | API restart mid-payment | Local server: on start, items left "paying" are marked for review; a retry looks up the transaction noted before it was sent, and pays again only if that one can no longer land. Vercel: the payroll cron marks only items claimed more than 20 minutes ago, longer than any function can run. |
 | Two server instances acting for one account (Vercel) | A lease row per Stellar account in `locks`; the second waits up to 2 minutes, then reports the account busy. Audit appends retry on a sequence conflict; transactions start with `BEGIN IMMEDIATE`. |
 | Duplicate receipt | SHA-256 per workspace; hard reject. |
