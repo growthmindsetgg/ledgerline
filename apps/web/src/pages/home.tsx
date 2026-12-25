@@ -4,12 +4,13 @@ import { CalendarClock, ChevronRight, CircleCheck, Repeat } from "lucide-react";
 import { formatAmount, type Balances } from "@ledgerline/core";
 import { StackedBars } from "../components/charts";
 import { useGuided } from "../components/guide-mode";
-import { SetupProgress, useSetupTasks } from "../components/setup-checklist";
-import { Amount, Button, FigureText, Info, LockIcon, PageHeader, Scramble, buttonCls, fmtDayMonth, useAction } from "../components/ui";
+import { SetupProgress, usePayRuns, useSetupTasks } from "../components/setup-checklist";
+import { Amount, Button, FigureText, Info, LoadError, LockIcon, PageHeader, Scramble, buttonCls, fmtDayMonth, useAction } from "../components/ui";
 import { ApiError, api } from "../lib/api";
+import { comingUp, runsToPay, waitingNeeds } from "../lib/overview";
 import { useSession, type WorkspaceInfo } from "../lib/session";
 import { useBalances } from "./money";
-import { useSummary, type Summary } from "./reports";
+import { useSummaryLoad, type Summary } from "./reports";
 
 type Tone = "warn" | "alert" | "neutral";
 interface Need { key: string; text: string; meta?: string; to?: string; tone: Tone; action?: ReactNode; error?: string | null }
@@ -18,19 +19,24 @@ const cardCls = "surface rounded-[14px] p-5 min-[1600px]:p-6";
 
 export function Home() {
   const { workspace, user } = useSession();
-  const summary = useSummary();
-  const { balances } = useBalances();
-  const setup = useSetupTasks({ balances });
+  const report = useSummaryLoad();
+  const summary = report.data ?? null;
+  const { balances, error: balanceError, reload: reloadBalance } = useBalances();
+  const runs = usePayRuns();
+  const setup = useSetupTasks({ balances, runs });
   // During the guided demo the guide is the one progress tracker, so the setup bar stays hidden.
   const guided = useGuided();
   const operators = useOperatorSetup();
   if (!workspace || !user) return null;
   const role = workspace.me.role;
   const needsSetup = role !== "auditor" && workspace.me.onchain_status !== "registered";
-  // Employees never get the company summary; for everyone else null means it is still loading.
+  // Employees never get the company summary; for everyone else null means it is loading or didn't load.
   const expectsSummary = role !== "employee";
+  const summaryFailed = !summary && !!report.error;
+  const runsFailed = !runs.data && !!runs.error;
   const setupOpen = role === "owner" && !!setup?.incomplete;
   const setupHero = setupOpen && !guided;
+  const setupFailed = setupHero && !!setup?.error && setup.tasks.some((t) => t.done === undefined);
 
   const needs: Need[] = [];
   if (role === "owner" && workspace.operatorsStatus !== "ready") {
@@ -57,17 +63,16 @@ export function Home() {
           },
     );
   }
+  // An automatic payday with nothing set aside pays nobody. With sealed pay the owner approves each run instead.
+  const paydayUnfunded = role === "owner" && workspace.payrollAuto && setup?.paydayFunded === false;
+  if (paydayUnfunded && !workspace.sealed?.payroll && workspace.operatorsStatus === "ready")
+    needs.push({ key: "payday-money", tone: "warn", text: "Set money aside for payday", meta: "Automatic pay has nothing to pay from.", to: "/treasury" });
   // Offered once setup is done: claims work without it, but someone has to pay each one.
   if (role === "owner" && setup && !setup.incomplete && setup.autoPay === false && workspace.operatorsStatus === "ready")
     needs.push({ key: "autopay", tone: "neutral", text: "Turn on automatic expense payments", to: "/treasury" });
   if (needsSetup && role !== "owner") needs.push({ key: "setup", tone: "warn", text: "Set up your private wallet", to: "/setup" });
-  if ((role === "owner" || role === "manager") && summary && summary.expensesPendingCount > 0)
-    needs.push({
-      key: "claims",
-      tone: "warn",
-      text: `Review ${summary.expensesPendingCount} expense ${summary.expensesPendingCount === 1 ? "claim" : "claims"}`,
-      to: "/expenses",
-    });
+  if (role === "owner" || role === "manager")
+    needs.push(...waitingNeeds(summary?.waiting, runsToPay(runs.data ?? [], role === "owner", workspace.operatorsStatus === "ready"), role === "owner").map((n) => ({ ...n, tone: "warn" as const })));
   if ((role === "owner" || role === "manager") && workspace.nextPayrollAt && !workspace.payrollAuto) {
     const days = (new Date(workspace.nextPayrollAt).getTime() - Date.now()) / 86_400_000;
     if (days <= 7) needs.push({ key: "payday", tone: "neutral", text: `Pay run due ${fmtDayMonth(workspace.nextPayrollAt)}`, to: "/payroll" });
@@ -79,7 +84,8 @@ export function Home() {
   // A company that has paid payroll once is up and running: revoking or letting an allowance expire
   // later reopens that checklist step but doesn't take the page's actions away.
   const paidOnce = !!setup && setup.tasks.some((t) => t.key === "payroll" && t.done === true);
-  const setupDone = !!setup && (paidOnce || setup.tasks.every((t) => t.done === true));
+  // A step that couldn't be checked doesn't take them away either, as long as none is known to be open.
+  const setupDone = !!setup && (paidOnce || (!setup.incomplete && (!!setup.error || setup.tasks.every((t) => t.done === true))));
   const showActions = role === "owner" && !needsSetup && setupDone;
 
   return (
@@ -89,6 +95,20 @@ export function Home() {
         actions={showActions ? <Link to="/treasury" className={buttonCls("quiet")}>Add funds</Link> : undefined}
         primary={showActions ? <Link to="/payroll" className={buttonCls("primary")}>Prepare pay run</Link> : undefined}
       />
+
+      {/* One message for all of them, with one button: they usually fail together. The cards below say which part is missing. */}
+      {summaryFailed || runsFailed || setupFailed ? (
+        <LoadError
+          what="everything on this page"
+          error={(summaryFailed ? report.error : runsFailed ? runs.error : setup?.error) ?? ""}
+          onRetry={() => {
+            if (summaryFailed) void report.reload();
+            // The owner's setup steps read the pay runs too, so their retry covers both.
+            if (setup) setup.retry();
+            else if (runsFailed) void runs.reload();
+          }}
+        />
+      ) : null}
 
       {setupHero && setup ? <SetupProgress setup={setup} /> : null}
 
@@ -100,19 +120,33 @@ export function Home() {
             <section className={`${cardCls} h-full`} aria-labelledby="paid-title">
               <CardHead id="paid-title" title="Paid out, last 6 months" />
               <div className="mt-5">
-                <TrendBlock summary={summary} />
+                <TrendBlock summary={summary} failed={summaryFailed} />
               </div>
             </section>
           ) : (
-            <BalanceCard role={role} balances={balances} needsSetup={needsSetup} summary={summary} expectsSummary={expectsSummary} />
+            <BalanceCard
+              role={role}
+              balances={balances}
+              error={balanceError}
+              onRetry={() => void reloadBalance()}
+              needsSetup={needsSetup}
+              summary={summary}
+              summaryFailed={summaryFailed}
+              expectsSummary={expectsSummary}
+            />
           )}
         </div>
         <div className={`order-1 min-w-0 lg:order-none lg:col-span-4 ${expectsSummary ? "" : "lg:row-span-2"}`}>
-          <NeedsYou needs={needs} loading={expectsSummary && !summary && role !== "auditor"} setupFirst={setupOpen && !paidOnce} />
+          <NeedsYou
+            needs={needs}
+            loading={(role === "owner" || role === "manager") && ((!summary && !summaryFailed) || (!runs.data && !runsFailed))}
+            failed={(role === "owner" || role === "manager") && (summaryFailed || runsFailed)}
+            setupFirst={setupOpen && !paidOnce}
+          />
         </div>
         {expectsSummary ? (
           <div className="order-3 min-w-0 lg:order-none lg:col-span-4 lg:self-start">
-            <ComingUp workspace={workspace} summary={summary} canSchedule={role === "owner" || role === "manager"} />
+            <ComingUp workspace={workspace} summary={summary} failed={summaryFailed} unfunded={paydayUnfunded} canSchedule={role === "owner"} />
           </div>
         ) : null}
       </div>
@@ -182,18 +216,26 @@ function ViewLink({ to, children }: { to: string; children: ReactNode }) {
 function BalanceCard({
   role,
   balances,
+  error,
+  onRetry,
   needsSetup,
   summary,
+  summaryFailed,
   expectsSummary,
 }: {
   role: string;
   balances: Balances | null;
+  error: string | null;
+  onRetry: () => void;
   needsSetup: boolean;
   summary: Summary | null;
+  summaryFailed: boolean;
   expectsSummary: boolean;
 }) {
   const owner = role === "owner";
-  const ready = !!balances?.registered && !needsSetup;
+  // The network can say there is no private wallet even when the company's records say there is one.
+  const noWallet = needsSetup || (!!balances && !balances.registered);
+  const ready = !!balances && !noWallet;
   const total = ready ? balances!.spendable + balances!.receiving : null;
   // The decrypt reveal plays once per workspace per browser session, not on every visit to Overview.
   const { workspace } = useSession();
@@ -235,12 +277,15 @@ function BalanceCard({
             <LockIcon className="size-6 sm:size-7" />
             <span aria-hidden className="tracking-[0.08em]">••••</span>
             <span className="text-[0.4em] tracking-normal">tUSDC</span>
-            <span className="sr-only">{needsSetup ? "Sealed: wallet not set up" : "Sealed: decrypting"}</span>
+            <span className="sr-only">{noWallet ? "Sealed: wallet not set up" : error ? "Sealed: couldn't be read" : "Sealed: decrypting"}</span>
           </span>
         )}
       </div>
+      {total === null && !noWallet && error ? (
+        <div className="mt-2"><LoadError what="your balance" error={error} onRetry={onRetry} /></div>
+      ) : null}
       <p className="mt-2 text-xs text-ink-faint empty:hidden">
-        {needsSetup ? (
+        {noWallet ? (
           <>
             <Link to="/setup" className="text-ink-soft underline decoration-ink-faint/50 underline-offset-[3px] hover:text-ink">
               Set up your private wallet
@@ -248,7 +293,7 @@ function BalanceCard({
             to see it.
           </>
         ) : total === null ? (
-          "Reading your balance…"
+          error ? null : "Reading your balance…"
         ) : (
           <BalanceContext balances={balances!} owner={owner} />
         )}
@@ -256,7 +301,7 @@ function BalanceCard({
       {expectsSummary ? (
         <div className="mt-6 border-t border-rule pt-5">
           <div className="mb-4 text-[13px] font-medium text-ink-soft">{owner ? "Paid out, last 6 months" : "Company payroll and expenses, last 6 months"}</div>
-          <TrendBlock summary={summary} />
+          <TrendBlock summary={summary} failed={summaryFailed} />
         </div>
       ) : null}
     </section>
@@ -272,7 +317,8 @@ function BalanceContext({ balances, owner }: { balances: Balances; owner: boolea
   return <span className="inline-flex flex-wrap gap-x-2">{parts}</span>;
 }
 
-function TrendBlock({ summary }: { summary: Summary | null }) {
+function TrendBlock({ summary, failed }: { summary: Summary | null; failed: boolean }) {
+  if (failed) return <p className="text-sm text-ink-soft">These figures didn't load.</p>;
   if (!summary) return <Skeleton className="h-[208px] w-full" />;
   const months = summary.trend.map((t) => t.month);
   return (
@@ -290,13 +336,13 @@ function TrendBlock({ summary }: { summary: Summary | null }) {
 
 const DOT: Record<Tone, string> = { warn: "bg-warn", alert: "bg-alert", neutral: "bg-ink-faint" };
 
-function NeedsYou({ needs, loading, setupFirst }: { needs: Need[]; loading: boolean; setupFirst: boolean }) {
+function NeedsYou({ needs, loading, failed, setupFirst }: { needs: Need[]; loading: boolean; failed: boolean; setupFirst: boolean }) {
   return (
     <section className={`${cardCls} h-full`} aria-labelledby="needs-title">
       <CardHead id="needs-title" title="Needs you" meta={needs.length > 0 ? <span className="tabular-nums">{needs.length}</span> : undefined} />
       {needs.length > 0 ? (
         <ul className="m-0 mt-3 list-none p-0">
-          {needs.slice(0, 5).map((n) => {
+          {needs.map((n) => {
             const body = (
               <>
                 <span className={`size-1.5 shrink-0 rounded-full ${DOT[n.tone]}`} aria-hidden />
@@ -327,30 +373,31 @@ function NeedsYou({ needs, loading, setupFirst }: { needs: Need[]; loading: bool
           <Skeleton className="h-4 w-3/4" />
           <Skeleton className="h-4 w-1/2" />
         </div>
-      ) : (
+      ) : failed ? null : (
         <div className="mt-3 flex items-start gap-3 py-2">
           <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />
           <p className="text-sm text-ink">{setupFirst ? "Nothing besides setup." : "Nothing right now."}</p>
         </div>
       )}
+      {failed ? <p className="mt-3 text-sm text-ink-soft">Some of this list didn't load, so more may be waiting.</p> : null}
     </section>
   );
 }
 
-function ComingUp({ workspace, summary, canSchedule }: { workspace: WorkspaceInfo; summary: Summary | null; canSchedule: boolean }) {
-  const renewals = summary?.upcomingRenewals.slice(0, 3) ?? [];
-  const payday = workspace.nextPayrollAt;
-  const empty = summary && !payday && renewals.length === 0;
+/** `unfunded`: the owner's automatic payday has no money set aside, so nobody is paid by itself. */
+function ComingUp({ workspace, summary, failed, unfunded, canSchedule }: { workspace: WorkspaceInfo; summary: Summary | null; failed: boolean; unfunded: boolean; canSchedule: boolean }) {
+  const items = comingUp(workspace.nextPayrollAt, summary?.upcomingRenewals ?? []);
+  const how = !workspace.payrollAuto ? "Manual pay run" : !unfunded ? "Automatic" : workspace.sealed?.payroll ? "You approve, then it's paid" : "Automatic, but no money is set aside";
   return (
     <section className={`${cardCls} h-full`} aria-labelledby="coming-title">
       <CardHead id="coming-title" title="Coming up" />
-      {!summary ? (
+      {!summary && !failed ? (
         <div className="mt-4 space-y-3">
           <Skeleton className="h-4 w-2/3" />
           <Skeleton className="h-4 w-1/2" />
         </div>
-      ) : empty ? (
-        <div className="mt-3">
+      ) : items.length === 0 ? (
+        failed ? null : <div className="mt-3">
           <p className="text-sm text-ink-soft">No payday or renewals scheduled.</p>
           {canSchedule ? (
             <Link to="/payroll" className={`${buttonCls("quiet")} mt-3 min-h-8 text-[13px]`}>
@@ -360,32 +407,21 @@ function ComingUp({ workspace, summary, canSchedule }: { workspace: WorkspaceInf
         </div>
       ) : (
         <ul className="m-0 mt-3 list-none p-0">
-          {payday ? (
-            <li className="flex min-h-12 items-center gap-3 py-2">
+          {items.map((i) => (
+            <li key={i.kind === "payday" ? "payday" : i.vendor + i.date} className="flex min-h-12 items-center gap-3 border-t border-rule py-2 first:border-t-0">
               <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-lift text-ink-soft" aria-hidden>
-                <CalendarClock className="size-4" />
+                {i.kind === "payday" ? <CalendarClock className="size-4" /> : <Repeat className="size-4" />}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-sm text-ink">Payday</span>
-                <span className="block text-xs text-ink-faint">{workspace.payrollAuto ? "Automatic" : "Manual pay run"}</span>
+                <span className="block truncate text-sm text-ink">{i.kind === "payday" ? "Payday" : i.vendor}</span>
+                <span className="block text-xs text-ink-faint">{i.kind === "payday" ? how : `Renews ${fmtDayMonth(i.date)}`}</span>
               </span>
-              <span className="text-sm text-ink tabular-nums">{fmtDayMonth(payday)}</span>
-            </li>
-          ) : null}
-          {renewals.map((r) => (
-            <li key={r.vendor + r.date} className="flex min-h-12 items-center gap-3 border-t border-rule py-2 first:border-t-0">
-              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-lift text-ink-soft" aria-hidden>
-                <Repeat className="size-4" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm text-ink">{r.vendor}</span>
-                <span className="block text-xs text-ink-faint">Renews {fmtDayMonth(r.date)}</span>
-              </span>
-              <Amount units={r.amount} className="text-sm text-ink" />
+              {i.kind === "payday" ? <span className="text-sm text-ink tabular-nums">{fmtDayMonth(i.date)}</span> : <Amount units={i.amount} className="text-sm text-ink" />}
             </li>
           ))}
         </ul>
       )}
+      {failed ? <p className="mt-3 text-sm text-ink-soft">Upcoming renewals didn't load.</p> : null}
     </section>
   );
 }

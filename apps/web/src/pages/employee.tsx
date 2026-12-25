@@ -9,6 +9,7 @@ import { Link } from "react-router-dom";
 import { Amount, Button, LoadError, PageHeader, PanelTitle, Sheet, SkeletonRows, StatusPill, TxIcon, buttonCls, claimStatus, fmtDate, plainReason, useLoad, useToast } from "../components/ui";
 import { formatAmount, sipReason } from "@ledgerline/core";
 import { api } from "../lib/api";
+import { moneyRows, type MoneyRow } from "../lib/overview";
 import { useSession } from "../lib/session";
 import { SubmitExpense } from "./expenses";
 import { BalanceHero, TransferForm, WithdrawForm, useBalances, type Payslip } from "./money";
@@ -20,6 +21,8 @@ interface Claim {
   category: string;
   expense_date: string;
   created_at?: string;
+  /** When the payment was made (also the time of an attempt that failed). */
+  paying_since?: string | null;
   amount: string;
   status: string;
   decision_reason: string | null;
@@ -67,17 +70,13 @@ export function EmployeeHome() {
   const registered = workspace.me.onchain_status === "registered";
   const offboarding = workspace.me.status === "offboarding";
   const canClaim = registered && !offboarding;
+  // Everyone who is leaving gets this page, managers and auditors too. With a private wallet they can still cash out;
+  // without one (an auditor never has one) there is no balance here, and nothing to set up any more.
+  const hasBalance = !offboarding || registered;
   const first = identity.name.trim().split(/\s+/)[0] ?? identity.name;
   const slips = pay.data;
   const pending = (claims.data ?? []).filter((c) => PENDING.includes(c.status));
-  const history: { key: string; kind: string; title: string; date: string; amount: string; status: string; tx?: string | null; reason?: string | null }[] = [
-    ...(slips ?? []).map((p) => ({ key: `p-${p.id}`, kind: "Pay", title: p.period_label, date: p.created_at, amount: p.amount, status: p.status, tx: p.tx_hash })),
-    ...(claims.data ?? [])
-      .filter((c) => c.status === "paid" || c.status === "rejected")
-      .map((c) => ({ key: `c-${c.id}`, kind: "Reimbursement", title: c.vendor, date: c.created_at ?? c.expense_date, amount: c.amount, status: c.status, tx: c.tx_hash, reason: c.status === "rejected" ? c.decision_reason : null })),
-  ]
-    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
-    .slice(0, 8);
+  const { paid, unpaid } = moneyRows(slips ?? [], claims.data ?? []);
   // Each sheet closes only itself: going from Transfer straight to Withdraw fires Transfer's close event after Withdraw opens.
   const closeOnly = (p: Panel) => () => {
     if (!busy) setSheet((s) => (s === p ? null : s));
@@ -89,22 +88,26 @@ export function EmployeeHome() {
       <PageHeader
         title="Overview"
         lede={`Hi ${first}.`}
-        primary={canClaim ? newClaim : !registered ? <Link to="/setup" className={buttonCls("primary")}>Set up your private wallet</Link> : undefined}
+        primary={canClaim ? newClaim : !registered && !offboarding ? <Link to="/setup" className={buttonCls("primary")}>Set up your private wallet</Link> : undefined}
         actions={
-          <>
-            <Button variant="quiet" disabled={!registered} onClick={() => setSheet("send")}>Transfer</Button>
-            <Button variant="quiet" disabled={!registered} onClick={() => setSheet("withdraw")}>Withdraw</Button>
-          </>
+          hasBalance ? (
+            <>
+              <Button variant="quiet" disabled={!registered} onClick={() => setSheet("send")}>Transfer</Button>
+              <Button variant="quiet" disabled={!registered} onClick={() => setSheet("withdraw")}>Withdraw</Button>
+            </>
+          ) : undefined
         }
       />
 
-      <BalanceHero
-        title="My balance"
-        balances={balances}
-        error={error}
-        emptyText="Nothing here yet. Your pay and reimbursements land here."
-        unregisteredText="Set up your private wallet to get paid here."
-      />
+      {hasBalance ? (
+        <BalanceHero
+          title="My balance"
+          balances={balances}
+          error={error}
+          emptyText="Nothing here yet. Your pay and reimbursements land here."
+          unregisteredText="Set up your private wallet to get paid here."
+        />
+      ) : null}
 
       <div className="grid grid-cols-1 gap-3 sm:gap-6 lg:grid-cols-12">
         <section className={`${cardCls} min-w-0 lg:col-span-6`} aria-labelledby="pending-title">
@@ -141,33 +144,25 @@ export function EmployeeHome() {
 
         <section className={`${cardCls} min-w-0 lg:col-span-6`} aria-labelledby="history-title">
           <PanelTitle id="history-title" title="Paid to you" aside={slips && slips.length > 0 ? <Link to="/wallet" className={linkCls}>All pay</Link> : undefined} />
-          {!slips && !claims.data ? (
+          {pay.error && !slips ? (
+            <div className="mt-3"><LoadError what="your pay" error={pay.error} onRetry={() => void pay.reload()} /></div>
+          ) : null}
+          {paid.length > 0 ? (
+            <MoneyList rows={paid} />
+          ) : (!slips && !pay.error) || (!claims.data && !claims.error) ? (
             <div className="mt-3"><SkeletonRows rows={3} label="Loading your history" /></div>
-          ) : history.length === 0 ? (
+          ) : slips && claims.data ? (
             <p className="mt-3 text-sm text-ink-soft">No pay or reimbursements yet.</p>
-          ) : (
-            <ul className="m-0 mt-2 list-none p-0">
-              {history.map((h) => (
-                <li key={h.key} className="flex min-h-14 items-center gap-3 border-b border-rule py-2.5 text-sm last:border-b-0">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium text-ink">{h.title}</span>
-                    <span className="block text-xs text-ink-soft">
-                      {h.kind}, {fmtDate(h.date)}
-                      {h.tx ? <TxIcon hash={h.tx} what={h.title} /> : null}
-                    </span>
-                    {h.status === "rejected" && <span className="mt-0.5 block text-[13px] leading-snug text-alert">{h.reason ? plainReason(h.reason) : "Ask your manager why."}</span>}
-                  </span>
-                  <span className="flex shrink-0 flex-col items-end gap-1">
-                    <span className={`font-medium tabular-nums ${h.status === "rejected" ? "text-ink-soft line-through decoration-ink-faint" : ""}`}>
-                      <Amount units={h.amount} />
-                    </span>
-                    <StatusPill status={h.status} />
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+          ) : null}
+          {claims.error && !claims.data ? <p className="mt-3 text-sm text-ink-soft">Your reimbursements didn't load.</p> : null}
         </section>
+
+        {unpaid.length > 0 ? (
+          <section className={`${cardCls} min-w-0 lg:col-span-12`} aria-labelledby="unpaid-title">
+            <PanelTitle id="unpaid-title" title="Not paid" />
+            <MoneyList rows={unpaid} />
+          </section>
+        ) : null}
       </div>
 
       <InvestCard />
@@ -207,6 +202,33 @@ export function EmployeeHome() {
         />
       </Sheet>
     </div>
+  );
+}
+
+/** Pay and reimbursements, one row each. */
+function MoneyList({ rows }: { rows: MoneyRow[] }) {
+  return (
+    <ul className="m-0 mt-2 list-none p-0">
+      {rows.map((h) => (
+        <li key={h.key} className="flex min-h-14 items-center gap-3 border-b border-rule py-2.5 text-sm last:border-b-0">
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium text-ink">{h.title}</span>
+            <span className="block text-xs text-ink-soft">
+              {h.kind}, {fmtDate(h.date)}
+              {h.tx ? <TxIcon hash={h.tx} what={h.title} /> : null}
+            </span>
+            {h.status === "failed" && <span className="mt-0.5 block text-[13px] leading-snug text-ink-soft">Payment didn't go through. The owner can try again.</span>}
+            {h.status === "rejected" && <span className="mt-0.5 block text-[13px] leading-snug text-alert">{h.reason ? plainReason(h.reason) : "Ask your manager why."}</span>}
+          </span>
+          <span className="flex shrink-0 flex-col items-end gap-1">
+            <span className={`font-medium tabular-nums ${h.status === "rejected" ? "text-ink-soft line-through decoration-ink-faint" : ""}`}>
+              <Amount units={h.amount} />
+            </span>
+            <StatusPill status={h.status} />
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
