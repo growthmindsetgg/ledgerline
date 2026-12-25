@@ -172,6 +172,8 @@ export function WelcomeTour() {
     }
   }, [identity, workspace, show]);
 
+  const guided = useGuided();
+
   if (!identity) return null;
 
   const seen = (() => {
@@ -193,7 +195,6 @@ export function WelcomeTour() {
   const role = workspace?.me.role ?? (loadIntent() === "employee" ? "employee" : "owner");
   const cards = cardsFor(role, workspace?.name ?? "Ledgerline");
   const card = cards[Math.min(i, cards.length - 1)]!;
-  const guided = useGuided();
   const last = i >= cards.length - 1;
   const done = () => {
     setOpen(false);
