@@ -647,7 +647,10 @@ function ExpenseRow({
     onUnrecorded({ tx, confirmed: true });
     await record.run(tx);
   });
-  const failed = [sign, retry, payDirect, record].find((a) => a.error);
+  const steps = [sign, retry, payDirect, record];
+  const failed = steps.find((a) => a.error);
+  /** What an earlier button said went wrong is out of date once another is pressed. */
+  const forgetErrors = () => steps.forEach((a) => a.setError(null));
   const receipt = e.file_name === "pasted-text.txt" ? "Receipt pasted as text." : e.file_name ? `Receipt: ${e.file_name}.` : "No receipt attached.";
   const detailsId = `claim-${e.id}`;
   // While the payment is being recorded this is a normal step, not a problem to warn about.
@@ -787,7 +790,7 @@ function ExpenseRow({
                           </p>
                           {workspace!.me.role === "owner" && (
                             <div className="mt-2 flex flex-wrap gap-2">
-                              <Button size="sm" variant="quiet" busy={record.busy} onClick={() => void record.run(kept.tx)}>Record again</Button>
+                              <Button size="sm" variant="quiet" busy={record.busy} onClick={() => { forgetErrors(); void record.run(kept.tx); }}>Record again</Button>
                               {!kept.confirmed && notFound && (
                                 <Button size="sm" variant="ghost" onClick={dismiss}>Not on the explorer? Clear it</Button>
                               )}
@@ -802,7 +805,7 @@ function ExpenseRow({
                       {mine ? "Not sent yet. Sign it with your wallet to send it for review." : `Waiting for ${e.employee_name} to sign this claim.`}
                     </p>
                   )}
-                  {unsigned && mine && <Button onClick={() => sign.run()} busy={sign.busy}>Sign and send</Button>}
+                  {unsigned && mine && <Button onClick={() => { forgetErrors(); void sign.run(); }} busy={sign.busy}>Sign and send</Button>}
                   {reviewer && sealed && !unsigned && e.status === "flagged" && (
                     <p className="text-xs leading-relaxed text-ink-soft">
                       Sealed claim: you'll see the exact amount and address before you sign.
@@ -816,8 +819,8 @@ function ExpenseRow({
                   )}
                   {reviewer && canPay && (
                     <div className="flex flex-wrap gap-2 max-sm:[&>*]:min-h-11">
-                      <Button variant="quiet" onClick={() => retry.run()} busy={retry.busy} disabled={payDirect.busy}>{sealed ? "Pay approved claim" : "Pay from set-aside money"}</Button>
-                      {workspace!.me.role === "owner" && !sealed && <Button variant="quiet" onClick={() => payDirect.run()} busy={payDirect.busy} disabled={retry.busy}>Pay from treasury now</Button>}
+                      <Button variant="quiet" onClick={() => { forgetErrors(); void retry.run(); }} busy={retry.busy} disabled={payDirect.busy}>{sealed ? "Pay approved claim" : "Pay from set-aside money"}</Button>
+                      {workspace!.me.role === "owner" && !sealed && <Button variant="quiet" onClick={() => { forgetErrors(); void payDirect.run(); }} busy={payDirect.busy} disabled={retry.busy}>Pay from treasury now</Button>}
                       <Button variant="danger" onClick={onReject} disabled={retry.busy || payDirect.busy}>Reject</Button>
                     </div>
                   )}

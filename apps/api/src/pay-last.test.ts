@@ -436,6 +436,36 @@ test("payday also pays what was prepared before it, once, and puts only the newc
   assert.deepEqual(notes(c, c.owner, /could not start/), []);
 });
 
+test("payday pays nobody twice from runs made before one regular payslip a month was the rule", async () => {
+  const copy = async (c: Company, paidFirst: boolean) => {
+    const [first, second] = [await newRun(c, "May", "2026-05"), await newRun(c, "May again", "2026-04")];
+    if (paidFirst) {
+      await pressPay(c, first, c.owner);
+      await finished(first);
+      assert.deepEqual(statuses(first), ["paid", "paid"]);
+    }
+    db.prepare("UPDATE payroll_runs SET period = NULL, kind = NULL, created_at = '2026-05-02T09:00:00.000Z' WHERE id IN (?, ?)").run(first.id, second.id);
+    due(c, "2026-05-31T09:00:00.000Z");
+    await round();
+    await round();
+    eachOnce(c);
+    assert.deepEqual(statuses(second), ["pending", "pending"], "left to a person");
+    assert.equal(notes(c, c.owner, /already had another payslip/).length, 1);
+  };
+  await copy(await company(2), true);
+  await copy(await company(2), false);
+});
+
+test("the owner hears on payday that somebody leaving still waits for their final pay", async () => {
+  const c = await company(2);
+  await newRun(c, "May", "2026-05");
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/members/${c.staff[1]!.id}/offboard`, {})).status, 200);
+  due(c, "2026-05-31T09:00:00.000Z");
+  await round();
+  assert.deepEqual(timesPaid(c), [1, 0]);
+  assert.equal(notes(c, c.owner, /Final pay for Ana 2/).length, 1);
+});
+
 test("payday pays a run prepared for everybody instead of saying nothing", async () => {
   const c = await company(2);
   const early = await newRun(c, "June", "2026-06");

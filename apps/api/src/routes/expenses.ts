@@ -389,6 +389,7 @@ interface ListedClaim {
 expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) => {
   const m = c.get("member");
   const own = m.role === "employee";
+  const whose = [c.req.param("ws"), ...(own ? [m.user_id] : [])];
   // Everything still open, however old, and the newest 200 finished ones.
   const rows = c
     .get("db")
@@ -398,10 +399,11 @@ expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) 
        JOIN users u ON u.id = e.employee_user_id LEFT JOIN users d ON d.id = e.decided_by LEFT JOIN expense_payees p ON p.expense_id = e.id
        LEFT JOIN sealed_claims s ON s.expense_id = e.id
        WHERE e.workspace_id = ? ${own ? "AND e.employee_user_id = ?" : ""} AND (e.status NOT IN ('paid','rejected') OR e.id IN
-         (SELECT f.id FROM expenses f WHERE f.workspace_id = e.workspace_id ${own ? "AND f.employee_user_id = e.employee_user_id" : ""} AND f.status IN ('paid','rejected') ORDER BY f.created_at DESC LIMIT 200))
+         (SELECT f.id FROM expenses f WHERE f.workspace_id = ? ${own ? "AND f.employee_user_id = ?" : ""} AND f.status IN ('paid','rejected') ORDER BY f.created_at DESC LIMIT 200))
        ORDER BY e.created_at DESC`,
     )
-    .all(...[c.req.param("ws"), ...(own ? [m.user_id] : [])]) as (ListedClaim & Record<string, unknown>)[];
+    // Bound twice rather than taken from the row outside, which would run the inner query again for every claim.
+    .all(...[whose, whose].flat()) as (ListedClaim & Record<string, unknown>)[];
   return c.json(
     rows.map(({ amount_enc, policy_json, policy_enc, description_enc, decision_reason_enc, ...r }) => ({
       ...r,

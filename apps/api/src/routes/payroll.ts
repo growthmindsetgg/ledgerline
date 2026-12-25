@@ -133,8 +133,11 @@ payrollRoutes.patch("/workspaces/:ws/employees/:id", requireUser, requireMember(
   appendAudit(db, c.req.param("ws"), actorOf(c), "employee.updated", c.req.param("id"), {
     fields: Object.keys(b).filter((k) => (b as Record<string, unknown>)[k] !== undefined),
   });
-  if (b.salary || b.active !== undefined) tellOwner(c, `changed pay for ${nameOf(db, c.req.param("ws"), row.user_id)}`, "/people");
-  return c.json({ ok: true, stale: b.salary ? oldPay(db, row, parseAmount(b.salary)) : null });
+  const stale = b.salary ? oldPay(db, row, parseAmount(b.salary)) : null;
+  // Payday pays a run prepared earlier as it is, so the owner hears that it still holds the old pay.
+  const old = stale && !stale.paid ? `. The ${monthName(stale.period)} pay run prepared earlier still has the old pay` : "";
+  if (b.salary || b.active !== undefined) tellOwner(c, `changed pay for ${nameOf(db, c.req.param("ws"), row.user_id)}${old}`, "/people");
+  return c.json({ ok: true, stale });
 });
 
 /**
@@ -834,8 +837,11 @@ const couldNotStart = (db: DB, wsId: string, e: unknown) =>
   notify(db, wsId, membersWithRole(db, wsId, "owner"), "payroll", `Scheduled payroll could not start: ${errMsg(e)}`, "/payroll");
 
 /**
- * This month's regular runs with people still to be paid, oldest first; someone who has left isn't one of them. `signed`:
- * the owner approved it on chain, so only the contract pays it.
+ * This month's regular runs with people still to be paid, oldest first; someone who has left isn't one of them, and the
+ * owner is told about somebody leaving. `signed`: the owner approved it on chain, so only the contract pays it.
+ *
+ * A run with somebody who has another payslip for the month is left to a person, and said so: runs made before one
+ * regular payslip a month was the rule (24 December 2026) can hold the same people twice.
  */
 function unpaidRuns(db: DB, wsId: string, month: string): { id: string; signed: boolean }[] {
   const rows = db
@@ -845,8 +851,33 @@ function unpaidRuns(db: DB, wsId: string, month: string): { id: string; signed: 
        ORDER BY r.created_at, r.rowid`,
     )
     .all(wsId, month) as { id: string; employee_id: string; approval: string | null }[];
+  const names = (employees: string[]) =>
+    nameList([...new Set(employees)].map((id) => nameOf(db, wsId, (db.prepare("SELECT user_id FROM employees WHERE id = ?").get(id) as { user_id: string }).user_id)));
+  const tell = (text: string) => notify(db, wsId, membersWithRole(db, wsId, "owner"), "payroll", text, "/payroll");
+  const taken = new Set(
+    (
+      db
+        .prepare(
+          `SELECT i.employee_id FROM payroll_runs r JOIN payroll_items i ON i.run_id = r.id
+           WHERE r.workspace_id = ? AND COALESCE(r.period, substr(r.created_at, 1, 7)) = ? AND COALESCE(r.kind, 'regular') = 'regular' AND i.status IN ('paying','paid')`,
+        )
+        .all(wsId, month) as { employee_id: string }[]
+    ).map((r) => r.employee_id),
+  );
   const waiting = rows.filter((r) => onPayroll(db, r.employee_id));
-  return [...new Set(waiting.map((r) => r.id))].map((id) => ({ id, signed: rows.some((r) => r.id === id && r.approval === "approved") }));
+  const runs: { id: string; signed: boolean }[] = [];
+  const twice: string[] = [];
+  for (const id of new Set(waiting.map((r) => r.id))) {
+    const people = waiting.filter((r) => r.id === id).map((r) => r.employee_id);
+    const again = people.filter((e) => taken.has(e));
+    for (const e of people) taken.add(e);
+    if (again.length) twice.push(...again);
+    else runs.push({ id, signed: rows.some((r) => r.id === id && r.approval === "approved") });
+  }
+  if (twice.length) tell(`A pay run for ${monthName(month)} wasn't paid: ${names(twice)} already had another payslip for that month. Pay it or close it on Payroll.`);
+  const leaving = rows.filter((r) => !onPayroll(db, r.employee_id) && payableByHand(db, r.employee_id)).map((r) => r.employee_id);
+  if (leaving.length) tell(`Final pay for ${names(leaving)} is still waiting. It isn't paid automatically: pay it on Payroll.`);
+  return runs;
 }
 
 /** Pay a payday's runs from the money set aside or, once approved on chain, from the contract. What needs the owner first is said once. */
