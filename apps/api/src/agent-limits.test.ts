@@ -383,6 +383,20 @@ test("in: one bill in parts is held once the parts pass the per-claim limit, to 
   assert.equal((await bill(c, eve, { shop: "Thornwick Grill", amount: "100.00" })).json.status, "approved");
 });
 
+test("in: filing the parts under two categories doesn't hide one bill", async () => {
+  const c = await company(2, WHOLE_BUDGET);
+  const [ana, ben] = c.staff as [Person, Person];
+  await setLimits(c, "other", { ...WHOLE_BUDGET, perClaimMax: "80", autoApproveUnder: "80" });
+  assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "60.00" })).json.status, "approved");
+  assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "40.00" }, { category: "other" })).json.status, "approved", "100.00, the larger of the two limits");
+  const third = await bill(c, ana, { shop: "Thornwick Grill", amount: "0.01" }, { category: "other" });
+  assert.equal(third.json.status, "flagged");
+  assert.ok(failed(third, "split_bill"));
+  // The order they are sent in doesn't matter.
+  assert.equal((await bill(c, ben, { shop: "Thornwick Grill", amount: "40.01" }, { category: "other" })).json.status, "approved");
+  assert.ok(failed(await bill(c, ben, { shop: "Thornwick Grill", amount: "60.00" }), "split_bill"));
+});
+
 test("in: two parts of one bill sent at the same moment can't both slip through", async () => {
   const c = await company(1, WHOLE_BUDGET);
   const [ana] = c.staff as [Person];

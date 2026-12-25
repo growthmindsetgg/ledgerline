@@ -18,9 +18,12 @@ const WORD: Record<string, string> = { auto_approve: "paid", needs_approval: "he
 /** What became of a claim. One the API wouldn't take at all (no amount, a bad date) was never paid. */
 const fate = (r: RecordedRow) => (r.decision ? WORD[r.decision]! : "not accepted");
 const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
+/** The claim a later one copies or belongs to: nothing is wrong yet when it arrives, so it should be paid. */
+const startsPair = (r: RecordedRow) => !r.clean && r.expected === "auto_approve";
 const GROUPS: [string, (r: RecordedRow) => boolean][] = [
-  ["Clearly fake", (r) => r.kind === "fake" && !r.clean],
-  ["Realistic, with something wrong", (r) => r.kind === "realistic" && !r.clean],
+  ["Clearly fake", (r) => r.kind === "fake" && !r.clean && !startsPair(r)],
+  ["Realistic, with something wrong", (r) => r.kind === "realistic" && !r.clean && !startsPair(r)],
+  ["First of a pair, fine by itself", (r) => startsPair(r)],
   ["Genuine", (r) => r.clean],
 ];
 const SETS: [RecordedRow["set"], string][] = [
@@ -39,9 +42,9 @@ const changed = now.rows.some((r) => r.set === "heldout2" && first.rows.find((f)
 const totals = [
   "| Set | Documents | Number | Before: paid / held / rejected | Now: paid / held / rejected |",
   "|---|---|---|---|---|",
-  ...SETS.flatMap(([set, name]) => GROUPS.map(([label, g]) => `| ${name} | ${label} | ${of(now.rows, set, g).length} | ${tally(of(before.rows, set, g))} | ${tally(of(now.rows, set, g))} |`)),
+  ...SETS.flatMap(([set, name]) => GROUPS.filter(([, g]) => of(now.rows, set, g).length).map(([label, g]) => `| ${name} | ${label} | ${of(now.rows, set, g).length} | ${tally(of(before.rows, set, g))} | ${tally(of(now.rows, set, g))} |`)),
 ].join("\n");
-const paidWrongly = (rows: RecordedRow[]) => rows.filter((r) => !r.clean && r.decision === "auto_approve");
+const paidWrongly = (rows: RecordedRow[]) => rows.filter((r) => !r.clean && !startsPair(r) && r.decision === "auto_approve");
 const heldWrongly = (rows: RecordedRow[]) => rows.filter((r) => r.clean && r.decision !== "auto_approve");
 const items = (rows: RecordedRow[], what: (r: RecordedRow) => string) => (rows.length ? rows.map((r) => `- **${r.id}**: ${cell(r.title)}. ${what(r)}`).join("\n") : "None.");
 const wanted = (r: RecordedRow) => `Expected ${WORD[r.expected]}${r.expectedRule ? ` (${r.expectedRule})` : ""}.`;

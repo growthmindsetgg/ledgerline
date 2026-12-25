@@ -218,19 +218,22 @@ function findSimilarClaim(db: DB, wsId: string, userId: string, typed: Facts, re
 }
 
 /**
- * What this person already claimed from this vendor for this day, in this category: the other parts of a bill that was
- * cut up to stay under the per-claim limit. Amounts still in another currency are left out; a person sees those anyway.
+ * What this person already claimed from this vendor for this day, in this category and in all of them: the other parts
+ * of a bill that was cut up to stay under the per-claim limit. Amounts still in another currency are left out; a person sees those anyway.
  * So are claims waiting as a likely copy of another: that is the same part twice, until a person says it isn't.
  */
-function sameVendorSameDay(db: DB, wsId: string, userId: string, category: string, vendors: (string | null | undefined)[], dates: string[]): bigint {
+function sameVendorSameDay(db: DB, wsId: string, userId: string, category: string, vendors: (string | null | undefined)[], dates: string[]): Pick<ExpenseClaim, "sameVendorSameDay" | "sameVendorAnyCategory"> {
   const rows = db
     .prepare(
-      `SELECT id, employee_user_id, vendor, read_vendor, amount_enc, status, policy_json FROM expenses
-       WHERE workspace_id = ? AND employee_user_id = ? AND category = ? AND (expense_date IN (?, ?) OR read_date IN (?, ?)) AND status != 'rejected' AND foreign_currency IS NULL`,
+      `SELECT id, employee_user_id, category, vendor, read_vendor, amount_enc, status, policy_json FROM expenses
+       WHERE workspace_id = ? AND employee_user_id = ? AND (expense_date IN (?, ?) OR read_date IN (?, ?)) AND status != 'rejected' AND foreign_currency IS NULL`,
     )
-    .all(wsId, userId, category, dates[0]!, dates.at(-1)!, dates[0]!, dates.at(-1)!) as { id: string; employee_user_id: string; vendor: string | null; read_vendor: string | null; amount_enc: string; status: string; policy_json: string }[];
+    .all(wsId, userId, dates[0]!, dates.at(-1)!, dates[0]!, dates.at(-1)!) as { id: string; employee_user_id: string; category: string; vendor: string | null; read_vendor: string | null; amount_enc: string; status: string; policy_json: string }[];
   const copy = (r: (typeof rows)[number]) => r.status === "flagged" && (JSON.parse(r.policy_json) as { rule: string; pass: boolean }[]).some((k) => k.rule === "possible_duplicate" && !k.pass);
-  return rows.filter((r) => sameVendor(vendors, [r.vendor, r.read_vendor]) && !copy(r)).reduce((s, r) => s + decAmount(r.amount_enc, of.claim(r)), 0n);
+  const parts = rows.filter((r) => sameVendor(vendors, [r.vendor, r.read_vendor]) && !copy(r)).map((r) => ({ category: r.category, amount: decAmount(r.amount_enc, of.claim(r)) }));
+  const total = (some: typeof parts) => some.reduce((s, r) => s + r.amount, 0n);
+  const largest = (limits: bigint[]) => limits.reduce((m, v) => (v > m ? v : m), 0n);
+  return { sameVendorSameDay: total(parts.filter((r) => r.category === category)), sameVendorAnyCategory: { amount: total(parts), largestLimit: largest(parts.map((r) => loadPolicy(db, wsId, r.category)?.perClaimMax ?? 0n)) } };
 }
 
 expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.submit, "user"), requireMember("owner", "manager", "employee"), async (c) => {
@@ -302,7 +305,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         duplicate,
         date: b.date,
         similarClaim,
-        sameVendorSameDay: sameVendorSameDay(db, wsId, user.id, b.category, [b.vendor, read?.vendor], [b.date, readFacts?.date ?? b.date]),
+        ...sameVendorSameDay(db, wsId, user.id, b.category, [b.vendor, read?.vendor], [b.date, readFacts?.date ?? b.date]),
         // Receipt flags come only from the server's stored extraction, never from the request body.
         totalsIssue: risk?.totalsIssue ?? null,
         receiptInstructions: !!risk?.instructions?.length,

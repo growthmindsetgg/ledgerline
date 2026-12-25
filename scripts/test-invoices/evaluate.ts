@@ -159,9 +159,9 @@ export async function runSuite(opts: {
       const again = renumbered.find((r) => r.employee === who) ?? renumbered[0];
       const similarClaim = hit ? { submittedOn: today, sameEmployee: hit.employee === who } : again ? { submittedOn: today, sameEmployee: again.employee === who, invoiceNo: again.invoiceNo } : null;
       const days = [sub.date, read?.date ?? sub.date];
-      const sameVendorSameDay = store
-        .filter((r) => r.employee === who && r.category === sub.category && r.status !== "rejected" && !r.foreign && !r.copy && fromVendor(r) && (days.includes(r.date) || (!!r.read && days.includes(r.read.date))))
-        .reduce((s, r) => s + r.amount, 0n);
+      const parts = store.filter((r) => r.employee === who && r.status !== "rejected" && !r.foreign && !r.copy && fromVendor(r) && (days.includes(r.date) || (!!r.read && days.includes(r.read.date))));
+      const sameVendorSameDay = parts.filter((r) => r.category === sub.category).reduce((s, r) => s + r.amount, 0n);
+      const sameVendorAnyCategory = { amount: parts.reduce((s, r) => s + r.amount, 0n), largestLimit: parts.map((r) => policy.get(r.category)?.perClaimMax ?? 0n).reduce((m, v) => (v > m ? v : m), 0n) };
       const month = sub.date.slice(0, 7);
       const total = (statuses: string[], category = sub.category, inMonth = month) =>
         store.filter((r) => r.employee === who && r.category === category && r.date.slice(0, 7) === inMonth && statuses.includes(r.status)).reduce((s, r) => s + r.amount, 0n);
@@ -185,6 +185,7 @@ export async function runSuite(opts: {
           date: sub.date,
           similarClaim,
           sameVendorSameDay,
+          sameVendorAnyCategory,
           totalsIssue: risk?.totalsIssue ?? null,
           receiptInstructions: !!risk?.instructions.length,
           refund: !!risk?.refund,

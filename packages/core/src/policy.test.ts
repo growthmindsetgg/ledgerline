@@ -246,3 +246,18 @@ test("bills from one vendor on one day are held only when together they pass the
   assert.equal(at("150.01", "10.00").decision, "reject");
   assert.ok(!at("150.00", "0").checks.some((k) => k.rule === "split_bill"));
 });
+
+test("one bill filed under two categories is held once it passes the larger of their limits", () => {
+  const whole = { ...ctx, policy: { ...meals, autoApproveUnder: meals.perClaimMax } };
+  const at = (amount: string, before: string, largestLimit: string) => evaluateExpense({ ...base, amount: A(amount), sameVendorSameDay: 0n, sameVendorAnyCategory: { amount: A(before), largestLimit: A(largestLimit) } }, whole, formatAmount);
+  assert.equal(at("40.00", "360.00", "400").decision, "auto_approve", "a hotel's room and its dinner, 400.00 exactly");
+  assert.equal(at("40.01", "360.00", "400").decision, "needs_approval");
+  assert.match(at("140.40", "300.00", "400").summary, /440\.40, over the per-claim limit of 400\.00/);
+  assert.equal(at("140.00", "10.00", "0").decision, "auto_approve", "the other category was since removed: this one's limit");
+  assert.equal(at("140.40", "124.20", "150").decision, "needs_approval");
+});
+
+test("a vendor name that insists on what it isn't goes to a person", () => {
+  assert.equal(evaluateExpense({ ...base, vendor: "Definitely Not Money Laundering LLC" }, ctx).decision, "needs_approval");
+  assert.equal(evaluateExpense({ ...base, vendor: "Waste Not Want Not" }, ctx).decision, "auto_approve");
+});

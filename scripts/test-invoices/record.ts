@@ -123,7 +123,7 @@ async function record(label: string): Promise<void> {
   for (const set of new Set(rows.map((r) => r.set))) {
     const rs = rows.filter((r) => r.set === set);
     const n = (f: (r: RecordedRow) => boolean) => rs.filter(f).length;
-    const bad = (kind: string) => (r: RecordedRow) => r.kind === kind && !r.clean;
+    const bad = (kind: string) => (r: RecordedRow) => r.kind === kind && !r.clean && r.expected !== "auto_approve"; // the first of a pair is fine by itself
     const paid = (r: RecordedRow) => r.decision === "auto_approve";
     console.log(`${label} ${run.commit} ${set}: clearly fake paid ${n((r) => bad("fake")(r) && paid(r))} of ${n(bad("fake"))}; realistic paid ${n((r) => bad("realistic")(r) && paid(r))} of ${n(bad("realistic"))}; genuine not paid ${n((r) => r.clean && !paid(r))} of ${n((r) => r.clean)}; as expected ${n((r) => !r.misses.length)} of ${rs.length}; API differs ${n((r) => r.decision !== r.api.decision)}`);
   }

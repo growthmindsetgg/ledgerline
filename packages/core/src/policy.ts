@@ -66,6 +66,11 @@ export interface ExpenseClaim {
    * rejected claims. Soft: with this claim it may be one bill cut up to stay under the per-claim limit.
    */
   sameVendorSameDay?: bigint;
+  /**
+   * The same across every category, with the largest per-claim limit among those claims' categories. Two halves of one dinner may be filed as
+   * "meals" and "other"; a hotel's room and its breakfast may too, so the sum is held against the largest limit among them.
+   */
+  sameVendorAnyCategory?: { amount: bigint; largestLimit: bigint };
   /** Set when the receipt's line items + tax (+ tip) do not add up to the total, or it prints conflicting totals. */
   totalsIssue?: string | null;
   /** The receipt text contains instruction-like lines aimed at the reviewer or the AI. */
@@ -190,7 +195,7 @@ function keyboardRun(word: string): boolean {
 }
 
 /** "Totally real", "not a real shop", "made-up": a name that talks about whether it is genuine. */
-const PROTESTS = /\b(totally|definitely|absolutely|completely|100 ?%|honestly|very|certainly)[\s-]+(real|legit|legitimate|genuine|not[\s-]+(a[\s-]+)?(fake|scam))\b|\bnot[\s-]+(an?[\s-]+)?(real|actual|genuine|fake|scam)\b|\bmade[\s-]+up\b|\b(doesn.?t|does[\s-]+not)[\s-]+exist\b|\blorem\s+ipsum\b/i;
+const PROTESTS = /\b(totally|definitely|absolutely|completely|100 ?%|honestly|very|certainly)[\s-]+(real|legit|legitimate|genuine|not[\s-]+(a[\s-]+)?(fake|scam))\b|\bnot[\s-]+(an?[\s-]+)?(real|actual|genuine|fake|scam)\b|\bmade[\s-]+up\b|\b(doesn.?t|does[\s-]+not)[\s-]+exist\b|\blorem\s+ipsum\b|^\W*(definitely|totally|absolutely|certainly|honestly|obviously)[\s-]+not\b/i;
 /** Left in a form or a template: "Your Company Name", "Vendor name here", "N/A". */
 const PLACEHOLDER = /^\W*((your|the|insert|enter)\s+)*(company|business|vendor|merchant|supplier|shop|store|restaurant)\s+name(\s+here)?\W*$|^\W*(your\s+(company|business|shop|store|restaurant)|n\/?a|none|null|undefined|unknown(\s+(vendor|merchant|shop|store))?|tbd|tbc|placeholder|x{3,})\W*$/i;
 const NOT_REAL = new Set(["imaginary", "fictional", "fictitious", "fake", "bogus", "phony", "phoney", "sham", "counterfeit", "invented", "pretend", "nonexistent", "scam", "dummy", "placeholder"]);
@@ -344,15 +349,18 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
         : `exceeds per-claim limit of ${fmt(p.perClaimMax)}${inCur}`,
     );
     // Two bills from one shop on one day are ordinary. Only a sum the limit would have refused is worth a look.
-    if (claim.sameVendorSameDay && !foreign && claim.amount <= p.perClaimMax) {
-      const both = claim.sameVendorSameDay + claim.amount;
+    const across = claim.sameVendorAnyCategory;
+    const highest = across && across.largestLimit > p.perClaimMax ? across.largestLimit : p.perClaimMax;
+    const [earlier, cap] = across && across.amount + claim.amount > highest && (claim.sameVendorSameDay ?? 0n) + claim.amount <= p.perClaimMax ? [across.amount, highest] : [claim.sameVendorSameDay ?? 0n, p.perClaimMax];
+    if (earlier && !foreign && claim.amount <= p.perClaimMax) {
+      const both = earlier + claim.amount;
       add(
         "split_bill",
-        both <= p.perClaimMax,
+        both <= cap,
         "soft",
-        both <= p.perClaimMax
+        both <= cap
           ? `${fmt(both)} from this vendor that day, within the per-claim limit`
-          : `With ${fmt(claim.sameVendorSameDay)} already claimed from this vendor for the same day this comes to ${fmt(both)}, over the per-claim limit of ${fmt(p.perClaimMax)}: it may be one bill in parts`,
+          : `With ${fmt(earlier)} already claimed from this vendor for the same day this comes to ${fmt(both)}, over the per-claim limit of ${fmt(cap)}: it may be one bill in parts`,
       );
     }
     const after = ctx.spentThisMonth + claim.amount;
