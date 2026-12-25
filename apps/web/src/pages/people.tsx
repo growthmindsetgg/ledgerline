@@ -646,6 +646,13 @@ function ApproveSheet({
   );
 }
 
+/** The run a pay change came too late for, as the server reports it. */
+type OldPay = { period: string; paid: boolean };
+const oldPayText = ({ period, paid }: OldPay) => {
+  const month = new Date(`${period}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "long", timeZone: "UTC" });
+  return paid ? `${month} was already paid with the old pay.` : `The ${month} run still has the old pay: discard it on Payroll and prepare it again.`;
+};
+
 /** Sets or changes someone's pay and job title. A change starts from what is saved, and only what differs is sent. */
 function PaySheet({ open, ws, member, existing, onDone, onClose }: { open: boolean; ws: string; member: Member; existing?: Employee; onDone: () => Promise<void>; onClose: () => void }) {
   const toast = useToast();
@@ -659,13 +666,14 @@ function PaySheet({ open, ws, member, existing, onDone, onClose }: { open: boole
   const newTitle = title.trim() !== oldTitle ? title.trim() || roleName(member.role) : undefined;
   const newSalary = !salary.error && salary.value && !(change && parseAmount(salary.value) === BigInt(existing.salary)) ? salary.value : undefined;
   const a = useAction(async () => {
-    if (existing) await api(`/api/workspaces/${ws}/employees/${existing.id}`, { method: "PATCH", body: { title: newTitle, salary: newSalary, ...(returning ? { active: true } : {}) } });
+    let stale: OldPay | null | undefined;
+    if (existing) ({ stale } = await api<{ stale?: OldPay | null }>(`/api/workspaces/${ws}/employees/${existing.id}`, { method: "PATCH", body: { title: newTitle, salary: newSalary, ...(returning ? { active: true } : {}) } }));
     else await api(`/api/workspaces/${ws}/employees`, { body: { userId: member.user_id, title: title.trim() || roleName(member.role), salary: salary.value, payFrequency: "monthly" } });
     const amount = newSalary ? payText(newSalary) : null;
     toast({
       text: change
         ? amount
-          ? `Changed ${member.display_name}'s pay to ${amount}.`
+          ? `Changed ${member.display_name}'s pay to ${amount}.${stale ? ` ${oldPayText(stale)}` : ""}`
           : `Updated ${member.display_name}'s details. Pay stays the same.`
         : `Added ${member.display_name} to payroll at ${amount}.`,
     });

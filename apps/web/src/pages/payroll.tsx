@@ -166,6 +166,8 @@ function useOperatorAllowance(spender: string | undefined) {
   return { read, reload };
 }
 type OperatorAllowance = ReturnType<typeof useOperatorAllowance>;
+/** Told when the owner starts and stops signing a run's payments in this browser. */
+type OnSigning = (run: string, on: boolean) => void;
 
 export function Payroll() {
   const { workspace, wallet } = useSession();
@@ -201,7 +203,10 @@ export function Payroll() {
 
   const list = runs ?? [];
   // A run still being prepared or paid blocks a new one: finishing it is the next step.
-  const moving = list.find((r) => r.status === "draft" || r.status === "in_progress");
+  // So does one whose payments the owner is signing here: another run on the plate would take away its progress.
+  const [signing, setSigning] = useState<string | null>(null);
+  const onSigning = useCallback((id: string, on: boolean) => setSigning((was) => (on ? id : was === id ? null : was)), []);
+  const moving = list.find((r) => r.id === signing) ?? list.find((r) => r.status === "draft" || r.status === "in_progress");
   // The unfinished run is on the plate, the newest first. One that gets finished here stays until the page is left.
   const unfinished = list.filter((r) => r.status !== "completed");
   const [plate, setPlate] = useState<string | null>(null);
@@ -249,7 +254,7 @@ export function Payroll() {
         help="Others can see who was paid, never how much. Your auditor can."
         lede={
           moving
-            ? moving.status === "in_progress"
+            ? moving.status === "in_progress" || moving.id === signing
               ? `${moving.period_label} is being paid. Prepare the next run once it's done.`
               : `Pay ${moving.period_label} before preparing another run.`
             : undefined
@@ -272,7 +277,7 @@ export function Payroll() {
       <div className={pageGrid}>
         <div className={colMain}>
           {current ? (
-            <CurrentRun key={current.id} run={current} isOwner={isOwner} reload={reloadRuns} allowance={allowance} />
+            <CurrentRun key={current.id} run={current} isOwner={isOwner} reload={reloadRuns} allowance={allowance} onSigning={onSigning} />
           ) : (
             <Card as="section" className="flex-1" aria-labelledby="run-title">
               <PanelTitle id="run-title" title="Pay runs" />
@@ -304,7 +309,7 @@ export function Payroll() {
       )}
 
       {others.map((r, i) => (
-        <RunBlock key={r.id} run={r} main={i === 0 && current?.status === "completed"} isOwner={isOwner} reload={reloadRuns} allowance={allowance} />
+        <RunBlock key={r.id} run={r} main={i === 0 && current?.status === "completed"} isOwner={isOwner} reload={reloadRuns} allowance={allowance} onSigning={onSigning} />
       ))}
 
       {earlier.length > 0 && (
@@ -411,13 +416,15 @@ function CurrentRun({
   isOwner,
   reload,
   allowance,
+  onSigning,
 }: {
   run: Run;
   isOwner: boolean;
   reload: () => Promise<Run[] | undefined>;
   allowance: OperatorAllowance;
+  onSigning: OnSigning;
 }) {
-  const pay = useRunPayment(run, isOwner, reload, allowance);
+  const pay = useRunPayment(run, isOwner, reload, allowance, onSigning);
   const completed = run.status === "completed";
   // The light crosses the plate once when everyone gets paid while the page is open: not for a finished run that is
   // opened, nor for one closed with people left out.
@@ -703,7 +710,7 @@ type Method = "treasury" | "operator";
  * Paying a run: the owner signs each payslip here, or the payroll operator pays from its allowance.
  * Both start from a review of who gets paid, the total and what it is paid from.
  */
-function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] | undefined>, allowance: OperatorAllowance, main = true) {
+function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] | undefined>, allowance: OperatorAllowance, onSigning: OnSigning, main = true) {
   const { workspace, wallet } = useSession();
   const toast = useToast();
   const [progress, setProgress] = useState<string | null>(null);
@@ -713,6 +720,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
   const unpaid = unpaidOf(run);
   const approves = isOwner && !!workspace?.sealed?.payroll;
   const [approving, setApproving] = useState(false);
+  const [approvals, setApprovals] = useState(0);
   const signedFor = unpaid.filter((i) => i.approval === "approved");
   const unrecorded = run.items.flatMap((item) => {
     const tx = item.status === "paid" ? null : savedHash(run.id, item.id);
@@ -890,6 +898,11 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
     await reload();
   });
 
+  useEffect(() => {
+    if (!paySigned.busy) return;
+    onSigning(run.id, true);
+    return () => onSigning(run.id, false);
+  }, [paySigned.busy, run.id, onSigning]);
   const busy = paySigned.busy || payOperator.busy || payApproved.busy || recordAgain.busy || closeRun.busy || !!watch;
   const watched = watch ? run.items.filter((i) => watch.ids.includes(i.id)) : [];
   const failed = [paySigned, payOperator, payApproved, recordAgain, closeRun].find((a) => a.error);
@@ -913,7 +926,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
       )}
       {unpaid.length > 0 && (
         <div className="mt-5 flex flex-wrap items-center gap-2 max-sm:*:min-h-11">
-          {approves && signedFor.length < unpaid.length && <Button variant={lead} onClick={() => setApproving(true)} disabled={busy}>Approve and pay {people(unpaid.length)}</Button>}
+          {approves && signedFor.length < unpaid.length && <Button variant={lead} onClick={() => (setApprovals((n) => n + 1), setApproving(true))} disabled={busy}>Approve and pay {people(unpaid.length)}</Button>}
           {approves && signedFor.length === unpaid.length && <Button variant={lead} onClick={() => void payApproved.run()} busy={payApproved.busy || !!watch} disabled={busy}>Pay {people(unpaid.length)}</Button>}
           {isOwner && !approves && <Button variant={lead} onClick={() => setReview("treasury")} busy={paySigned.busy} disabled={busy}>Pay {people(unpaid.length)}</Button>}
           {approves && !signedFor.length && <Button variant="quiet" onClick={() => setReview("treasury")} busy={paySigned.busy} disabled={busy}>Pay from the treasury</Button>}
@@ -960,6 +973,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
       {dialog}
       {approves && (
         <ApprovePay
+          key={`approve-${approvals}`} // a new check per opening, even while an earlier one is still going
           open={approving}
           run={run}
           onClose={() => setApproving(false)}
@@ -1191,8 +1205,8 @@ function ApprovePay({ open, run, onClose, onApproved }: { open: boolean; run: Ru
 }
 
 /** Another unfinished run: its payslips and, while anything is unpaid, the ways to pay it. */
-function RunBlock({ run, main, isOwner, reload, allowance }: { run: Run; main: boolean; isOwner: boolean; reload: () => Promise<Run[] | undefined>; allowance: OperatorAllowance }) {
-  const pay = useRunPayment(run, isOwner, reload, allowance, main);
+function RunBlock({ run, main, isOwner, reload, allowance, onSigning }: { run: Run; main: boolean; isOwner: boolean; reload: () => Promise<Run[] | undefined>; allowance: OperatorAllowance; onSigning: OnSigning }) {
+  const pay = useRunPayment(run, isOwner, reload, allowance, onSigning, main);
   return (
     <Card as="section" className="mt-4 sm:mt-6" aria-labelledby={`run-${run.id}`}>
       <PanelTitle

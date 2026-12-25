@@ -1203,7 +1203,8 @@ export function humanError(e: unknown): string {
 }
 
 /** The tx hash an error message carries, if any, so a failure can still link to the explorer. */
-export const txHashIn = (e: unknown) => /\b[0-9a-f]{64}\b/.exec(errorText(e))?.[0] ?? null;
+export const txHashIn = (e: unknown): string | null =>
+  /\b[0-9a-f]{64}\b/.exec(errorText(e))?.[0] ?? (e instanceof Error && e.cause ? txHashIn(e.cause) : null);
 
 /**
  * Load data for a page. `data` stays undefined until the first load finishes, so pages can show a

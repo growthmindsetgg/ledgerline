@@ -829,6 +829,7 @@ export function Treasury() {
               blocked={faucetBusy || finish.busy}
               fill={toMove}
               action={async (u) => {
+                finish.setError(null); // about the last amount, not this one
                 const before = await wallet.balances().catch(() => balances);
                 try {
                   const r = await wallet.deposit(u);
@@ -839,8 +840,8 @@ export function Treasury() {
                   // Two transactions: the first moves the money, the second makes it ready to pay with. Say how far it got.
                   setChecking(true);
                   const moved = await whereDeposit(wallet, before, u).finally(() => setChecking(false));
-                  if (moved === "no") throw new Error(`${humanError(e)} The money is still in your public balance.`);
-                  if (moved === "unknown") throw new Error("This didn't finish, and we can't tell yet whether the money left your public balance. It is safe in one of your two balances. Wait a minute, then reload the page and check both before you add it again.");
+                  if (moved === "no") throw new Error(`${humanError(e)} The money is still in your public balance.`, { cause: e });
+                  if (moved === "unknown") throw new Error("This didn't finish, and we can't tell yet whether the money left your public balance. It is safe in one of your two balances. Wait a minute, then reload the page and check both before you add it again.", { cause: e });
                   await reload();
                   setUnfinished(u);
                   return;
@@ -1134,7 +1135,9 @@ function AllowanceRow({
   });
   const revoke = useAction(async () => {
     if (!wallet) return;
-    const left = allowance ? allowance.v : null;
+    // Read now: an automatic payment may have gone out since the question was asked.
+    const now = await read();
+    const left = now === undefined ? null : now ? now.v : null;
     changing.current = true;
     const tx = await inTurn(wallet, () => wallet.revokeSpender(spender), setWaiting).catch((e: unknown) => {
       changing.current = false;
@@ -1197,7 +1200,7 @@ function AllowanceRow({
           </Button>
         )}
       </div>
-      {revoke.busy && <p role="status" className="mt-1 text-xs text-ink-soft">{waiting ? WAITING_TEXT : identity?.kind === "wallet" ? "Approve this once in your wallet…" : "Turning off…"}</p>}
+      {revoke.busy && allowance && <p role="status" className="mt-1 text-xs text-ink-soft">{waiting ? WAITING_TEXT : identity?.kind === "wallet" ? "Approve this once in your wallet…" : "Turning off…"}</p>}
       {revoke.error && <div className="mt-3"><Notice tone="error" tx={revoke.tx}>{revoke.error}</Notice></div>}
       {readError && allowance !== undefined && <p role="alert" className="mt-2 text-xs text-alert">Couldn't refresh this. {readError}</p>}
       <Sheet
