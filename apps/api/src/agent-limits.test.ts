@@ -43,7 +43,7 @@ const { decAmount, encAmount, encrypt, of } = await import("./crypto.ts");
 const { textPdf } = await import("./pdf.ts");
 const { verifyAudit } = await import("./audit.ts");
 const { payExpense } = await import("./routes/expenses.ts");
-const { executeRunWithOperator, nextPayday, payrollTick, recoverInterruptedPayments, settleLostPayments } = await import("./routes/payroll.ts");
+const { executeRunWithOperator, nextPayday, payrollTick, recoverInterruptedPayments, settleLostPayments, startPayrollScheduler } = await import("./routes/payroll.ts");
 const { setTxFate } = await import("./sent-payments.ts");
 const { setSealedChain } = await import("./sealed-service.ts");
 
@@ -2025,6 +2025,26 @@ for (const [after, start] of [
     assert.equal(c.allowance.sent.length, 1);
   });
 }
+
+test("waiting: the scheduler's own round pays a claim whose pause is over, without any request, and leaves one that is still pausing", async (t) => {
+  const [due, resting] = [await company(1), await company(1)];
+  const ids: string[] = [];
+  for (const c of [due, resting]) {
+    c.allowance.left = $("100");
+    c.allowance.faults.push("fetch failed");
+    const id = (await claim(c, c.staff[0]!, "40.00")).json.id as string;
+    assert.equal((await settled(c, id)).payment_error, "trying again (1): fetch failed");
+    ids.push(id);
+  }
+  const [dueId, restingId] = ids as [string, string];
+  onlyThese(due, resting);
+  triedAgo(dueId, MINUTE + 1000);
+
+  t.after(startPayrollScheduler(db, 10)); // stops the timer, whether or not what follows holds
+  assert.equal((await becomesPaid(due, dueId)).status, "paid");
+  assert.equal(due.allowance.sent.length, 1);
+  assert.deepEqual([row(restingId).status, row(restingId).payment_error, resting.allowance.sent.length], ["approved", "trying again (1): fetch failed", 0]);
+});
 
 test("waiting: whoever has just set money aside doesn't wait for the next try", async () => {
   const c = await company(1);
