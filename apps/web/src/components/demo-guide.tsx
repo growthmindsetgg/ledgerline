@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Check } from "lucide-react";
+import { DEMO_RECEIPTS } from "../lib/demo-receipts";
 import { listIdentities } from "../lib/identity";
 import { useSession } from "../lib/session";
 import { stepProgress, useGuideSignals, type MemberRow, type StepKey } from "./guide-progress";
@@ -144,6 +145,18 @@ const STEPS: {
     ),
   },
   {
+    key: "oneSignature",
+    title: "Pay everyone with one signature",
+    who: "owner",
+    link: () => ({ to: "/treasury", go: "Open Treasury" }),
+    body: () => (
+      <>
+        On Treasury, open <b>Advanced</b>, turn on <b>Sealed claims and pay</b>, choose <b>Sign 1 change</b>, then set aside <b>1,500</b>. On Payroll, choose <b>Prepare pay run</b> for the next
+        month, then <b>Approve and pay 1 person</b>. The contract pays only the people and amounts you signed for.
+      </>
+    ),
+  },
+  {
     key: "audit",
     title: "Check every payment",
     who: "auditor",
@@ -179,25 +192,20 @@ function stepNo(key: StepKey) {
   return STEPS.findIndex((x) => x.key === key) + 1;
 }
 
-const RECEIPTS = [
-  { label: "coffee receipt", text: "Blue Bottle Coffee\nDate: 2026-12-15\n2x Latte 11.00\nTOTAL $18.40" },
-  {
-    label: "hotel folio",
-    text: "Hilton Garden Inn Austin Downtown\nArrival 2026-12-09  Departure 2026-12-11\nRoom 2 nights @ 179.00\nTaxes and fees 42.96\nDate: 2026-12-11\nTOTAL DUE $400.96",
-  },
-];
-
-/** Saved as "v2:<index>". A bare number is from the earlier eight-step guide: map it onto the same step here. */
+/**
+ * Saved as "v3:<step key>", so adding a step moves nobody. Earlier guides saved a position: "v2:<index>" in the
+ * eleven-step guide, a bare number in the eight-step one. Both are mapped onto the same step here.
+ */
 const KEY = "ledgerline.demoStep";
 const FROM_V1: StepKey[] = ["company", "fund", "invite", "claims", "review", "payroll", "audit", "offboard"];
+const FROM_V2: StepKey[] = ["company", "fund", "invite", "accept", "approve", "employeeWallet", "claims", "review", "payroll", "audit", "offboard"];
 const clamp = (n: number) => Math.min(STEPS.length - 1, Math.max(0, Number.isFinite(n) ? Math.trunc(n) : 0));
 function readStep(): number {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return 0;
-    if (raw.startsWith("v2:")) return clamp(Number(raw.slice(3)));
-    const old = FROM_V1[Math.trunc(Number(raw))];
-    return old ? clamp(stepNo(old) - 1) : 0;
+    const key = raw.startsWith("v3:") ? (raw.slice(3) as StepKey) : raw.startsWith("v2:") ? FROM_V2[Number(raw.slice(3))] : FROM_V1[Math.trunc(Number(raw))];
+    return key ? clamp(stepNo(key) - 1) : 0;
   } catch {
     return 0;
   }
@@ -308,11 +316,11 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(KEY, `v2:${step}`);
+      localStorage.setItem(KEY, `v3:${s.key}`);
     } catch {
       /* storage unavailable: the step lives only in memory */
     }
-  }, [step]);
+  }, [s.key]);
 
   useEffect(() => {
     if (!copied) return;
@@ -498,7 +506,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
 
         {s.receipts && (
           <div className="mt-3 space-y-2">
-            {RECEIPTS.map((r) => (
+            {DEMO_RECEIPTS.map((r) => (
               <details key={r.label} className="rounded-[10px] border border-rule bg-card">
                 <summary className="flex min-h-[44px] cursor-pointer items-center px-3 text-sm text-ink">Show the {r.label}</summary>
                 <pre className="m-0 overflow-x-auto px-3 pb-2 font-mono text-[13px] leading-relaxed text-ink-soft">{r.text}</pre>

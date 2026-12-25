@@ -4,7 +4,7 @@ About 10 minutes on Stellar testnet. Open the demo at https://ledgerline-stellar
 
 Proofs are made in the browser tab. A registration proof takes about 10 seconds and a payment about 15; the whole wallet setup takes under a minute.
 
-**Two-minute version:** on /demo choose **Set up a test company for me**. It runs the same calls as the steps below with three demo people (Olivia the owner, Ana the employee, Avery the auditor): it creates the company, funds the treasury with 1,000 test dollars, sets up Ana, pays her 250 privately and sets aside a 100 tUSDC expense allowance for 30 days. Then **Open Test company · … as Olivia** and continue from section 4, or switch to Avery and open **Audit** to see the payment decrypted. To watch the money flow without any account, open **/proof** and choose **Run a live test on Stellar testnet**.
+**Two-minute version:** on /demo choose **Set up a test company for me**. It runs the same calls as the steps below with three demo people (Olivia the owner, Ana the employee, Avery the auditor): it creates the company, funds the treasury with 1,000 test dollars, sets up Ana, pays her 250 privately and sets aside a 100 tUSDC expense allowance for 30 days. Then **Open Test company · … as Olivia** and continue from section 4, switch to Avery and open **Audit** to see the payment decrypted, or pay the next month with one signature (section 6, step 4; set aside 300 instead of 1,500). To watch the money flow without any account, open **/proof** and choose **Run a live test on Stellar testnet**.
 
 ## 1. Owner: create the company (2 min)
 
@@ -44,6 +44,7 @@ As Ana, on her **Overview** choose **New claim** (also on **Expenses**), then **
 Blue Bottle Coffee
 Date: 2026-12-15
 2x Latte 11.00
+Croissant 7.40
 TOTAL $18.40
 ```
 
@@ -71,12 +72,12 @@ Switch to Olivia with **Acting as**, under **Business** (or the guide's **Switch
 1. **Review** the hotel claim, then **Approve and pay**. The expense operator has only 381.60 left, so the payment is refused before anything is sent. The claim shows **Not paid yet**, stays under **Needs review** and says why.
 2. **Pay from treasury now.** Your browser makes the proof, and the server checks the transaction on chain before marking the claim paid.
 
-## 6. Owner: payroll, two ways (2 min)
+## 6. Owner: payroll, two ways (3 min)
 
 1. On **Team**, choose **Set pay** on Ana's row and add her to payroll at 1,200 per month. (The Overview's setup steps link here too.)
 2. On **Payroll**, choose **Prepare pay run** for "December 2026".
 3. Choose **Pay 1 person**. A review lists who gets paid, the total and your private balance; confirm with **Pay 1,200.00 tUSDC**.
-4. On **Treasury**, under **Automatic payments**, turn on **Payroll** with 1,500. On **Payroll**, prepare "January 2027", choose **Pay from set-aside money** and confirm. It pays without your signature.
+4. **One signature for the whole run.** On **Treasury**, under **Automatic payments**, open **Advanced** and choose **Turn on** beside **Sealed claims and pay**. After about half a minute it lists who may approve: choose **Sign 1 change**, then **Set money aside** and enter 1,500. On **Payroll**, prepare "January 2027" and choose **Approve and pay 1 person**. The list shows each person, their full address and the amount; **Approve 1,200.00 tUSDC** signs it once, however many people are in it (up to 50 per signature), and the SealedPay contract pays exactly those people those amounts. Not audited yet.
 
 ## 7. Auditor: check the books against the chain (1 min)
 
