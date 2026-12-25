@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { formatAmount } from "@ledgerline/core";
 import { CategoryBar, StackedBars } from "../components/charts";
 import {
@@ -30,12 +31,20 @@ import {
   useToast,
 } from "../components/ui";
 import { api, getSessionToken } from "../lib/api";
+import { monthOf, ownZone, shiftMonth } from "../lib/month";
 import { can, useSession } from "../lib/session";
 
 export interface Summary {
-  month: string; payrollPaid: string; payrollPeople: number; expensesPaid: string; expensesPending: string; expensesPendingCount: number;
+  month: string;
+  /** The time zone the days were counted in. */
+  zone: string;
+  payrollPaid: string; payrollPeople: number; expensesPaid: string;
+  /** Claims to review, and claims approved but not paid yet. */
+  expensesPending: string; expensesPendingCount: number; expensesToPay: string; expensesToPayCount: number;
   expensesByCategory: Record<string, string>; subscriptionsMonthly: string; subscriptionsActive: number;
   upcomingRenewals: { vendor: string; date: string; amount: string }[]; trend: { month: string; payroll: string; expenses: string }[];
+  /** What waits for the person reading, whichever month is open. */
+  waiting: { claimsToReview: number; claimsToPay: number; walletsToApprove: { userId: string; name: string }[] };
 }
 
 /**
@@ -47,14 +56,9 @@ export function useSummaryLoad(month?: string) {
   const allowed = !!workspace && can(workspace, "owner", "manager", "auditor");
   const ws = workspace?.id;
   return useLoad<Summary | null>(
-    () => (ws && allowed ? api<Summary>(`/api/workspaces/${ws}/reports/summary${month ? `?month=${month}` : ""}`) : Promise.resolve(null)),
+    () => (ws && allowed ? api<Summary>(`/api/workspaces/${ws}/reports/summary?zone=${encodeURIComponent(ownZone())}${month ? `&month=${month}` : ""}`) : Promise.resolve(null)),
     [ws, allowed, month],
   );
-}
-
-/** The month summary, or null while loading, on failure, or for roles that can't read it. */
-export function useSummary(month?: string) {
-  return useSummaryLoad(month).data ?? null;
 }
 
 const MONTH_LONG = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" });
@@ -66,6 +70,21 @@ function monthLabel(ym: string, long = false) {
   return Number.isNaN(d.getTime()) ? ym : (long ? MONTH_LONG : MONTH_SHORT).format(d);
 }
 
+/** The month on show, with a button either side. Not the browser's month field: Firefox and Safari on a Mac have none. */
+function MonthPicker({ month, onChange }: { month: string; onChange: (month: string) => void }) {
+  return (
+    <div role="group" aria-label="Month" className="flex items-center gap-1">
+      <Button variant="ghost" className="px-2" aria-label="Previous month" onClick={() => onChange(shiftMonth(month, -1))}>
+        <ChevronLeft className="size-4" aria-hidden />
+      </Button>
+      <span aria-live="polite" className="min-w-32 text-center text-sm font-medium">{monthLabel(month, true)}</span>
+      <Button variant="ghost" className="px-2" aria-label="Next month" disabled={month >= monthOf(new Date())} onClick={() => onChange(shiftMonth(month, 1))}>
+        <ChevronRight className="size-4" aria-hidden />
+      </Button>
+    </div>
+  );
+}
+
 function Stat({ label, units, meta }: { label: string; units: string; meta?: string }) {
   return (
     <div className="surface rounded-[14px] p-4 sm:p-5 min-[1600px]:p-6">
@@ -74,6 +93,15 @@ function Stat({ label, units, meta }: { label: string; units: string; meta?: str
       {meta ? <dd className="mt-1 text-xs text-ink-faint">{meta}</dd> : null}
     </div>
   );
+}
+
+/** "1 to review (100.00), 2 to pay (400.00)": what the waiting amount is made of. */
+function waitingMeta(s: Summary) {
+  const parts = [
+    s.expensesPendingCount > 0 && `${s.expensesPendingCount} to review (${formatAmount(BigInt(s.expensesPending))})`,
+    s.expensesToPayCount > 0 && `${s.expensesToPayCount} to pay (${formatAmount(BigInt(s.expensesToPay))})`,
+  ];
+  return parts.filter(Boolean).join(", ") || undefined;
 }
 
 function StatSkeleton() {
@@ -88,10 +116,9 @@ function StatSkeleton() {
 
 export function Reports() {
   const { workspace } = useSession();
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
-  const { data: s, error, reload } = useSummaryLoad(month);
+  const [month, setMonth] = useState(() => monthOf(new Date()));
   const download = useAction(async () => {
-    const res = await fetch(`/api/workspaces/${workspace!.id}/reports/ledger.csv`, { headers: { authorization: `Bearer ${getSessionToken()}` } });
+    const res = await fetch(`/api/workspaces/${workspace!.id}/reports/ledger.csv?zone=${encodeURIComponent(ownZone())}`, { headers: { authorization: `Bearer ${getSessionToken()}` } });
     if (!res.ok) throw new Error(`The server couldn't build the ledger file (${res.status}). Try again.`);
     const url = URL.createObjectURL(await res.blob());
     const a = Object.assign(document.createElement("a"), { href: url, download: `ledgerline-${workspace!.name}.csv` });
@@ -99,17 +126,26 @@ export function Reports() {
     URL.revokeObjectURL(url);
   });
   if (!workspace) return null;
-  // Changing the month keeps the last figures on screen, dimmed, until the new ones arrive.
-  const stale = !!s && !!month && s.month !== month && !error;
   return (
     <div>
       <PageHeader
         title="Reports"
-        actions={<Input type="month" aria-label="Month" className="w-44" value={month} onChange={(e) => setMonth(e.target.value)} />}
+        actions={<MonthPicker month={month} onChange={setMonth} />}
         primary={<Button busy={download.busy} onClick={() => void download.run()}>Export ledger CSV</Button>}
       />
       {download.error && <div className="mb-4"><Notice tone="error">{download.error}</Notice></div>}
-      {error && <div className="mb-4"><LoadError what={month ? `the report for ${monthLabel(month, true)}` : "the report"} error={error} onRetry={() => void reload()} /></div>}
+      {/* A new month starts empty, so another month's figures or error never show under its name. */}
+      <MonthReport key={`${workspace.id} ${month}`} month={month} />
+      {can(workspace, "owner", "manager") && <Subscriptions />}
+    </div>
+  );
+}
+
+function MonthReport({ month }: { month: string }) {
+  const { data: s, error, reload } = useSummaryLoad(month);
+  return (
+    <>
+      {error && <div className="mb-4"><LoadError what={`the report for ${monthLabel(month, true)}`} error={error} onRetry={() => void reload()} /></div>}
       {s === undefined && !error ? (
         <div role="status" aria-label="Loading the report">
           <div className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-4">
@@ -124,15 +160,18 @@ export function Reports() {
           </div>
         </div>
       ) : s ? (
-        <div className={`transition-opacity duration-150 ${stale ? "opacity-60" : ""}`} aria-busy={stale || undefined}>
+        <div>
           <section aria-labelledby="month-title">
             <h2 id="month-title" className="sr-only">{monthLabel(s.month, true)}</h2>
             <dl className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-4">
               <Stat label="Payroll paid" units={s.payrollPaid} meta={s.payrollPeople > 0 ? `${s.payrollPeople} ${s.payrollPeople === 1 ? "person" : "people"}` : undefined} />
               <Stat label="Expenses reimbursed" units={s.expensesPaid} />
-              <Stat label="Expenses waiting" units={s.expensesPending} meta={s.expensesPendingCount > 0 ? `${s.expensesPendingCount} to review` : undefined} />
+              <Stat label="Expenses waiting" units={(BigInt(s.expensesPending) + BigInt(s.expensesToPay)).toString()} meta={waitingMeta(s)} />
               <Stat label="Subscriptions per month" units={s.subscriptionsMonthly} meta={s.subscriptionsActive > 0 ? `${s.subscriptionsActive} active` : undefined} />
             </dl>
+            <p className="mt-3 text-xs text-ink-faint">
+              Payments count on the day they were paid, here and in the ledger CSV (time zone: {s.zone.replaceAll("_", " ")}). Claims not paid yet count on their receipt date.
+            </p>
           </section>
           <div className="mt-4 grid grid-cols-1 gap-4 sm:mt-6 sm:gap-6 xl:grid-cols-12">
             <section className="surface min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-8" aria-labelledby="trend-title">
@@ -158,8 +197,7 @@ export function Reports() {
           </div>
         </div>
       ) : null}
-      {can(workspace, "owner", "manager") && <Subscriptions />}
-    </div>
+    </>
   );
 }
 
@@ -192,13 +230,17 @@ function Subscriptions() {
     await reload();
     return true;
   });
+  // The row being changed: only its button spins, and the others wait their turn.
+  const [changing, setChanging] = useState<string | null>(null);
   const cancel = useAction(async (s: Sub) => {
+    setChanging(s.id);
     await api(`/api/workspaces/${ws}/subscriptions/${s.id}/cancel`, { method: "POST" });
     toast({ text: `${s.vendor} marked as cancelled.` });
     await reload();
   });
   const [ask, dialog] = useConfirm();
   const remove = useAction(async (s: Sub) => {
+    setChanging(s.id);
     await api(`/api/workspaces/${ws}/subscriptions/${s.id}`, { method: "DELETE" });
     toast({ text: `${s.vendor} removed.` });
     await reload();
@@ -241,14 +283,15 @@ function Subscriptions() {
                   const actions = (
                     <span className="inline-flex gap-2">
                       {s.status === "active" && (
-                        <Button size="sm" variant="quiet" busy={cancel.busy} onClick={() => void cancel.run(s)}>
+                        <Button size="sm" variant="quiet" busy={cancel.busy && changing === s.id} disabled={cancel.busy || remove.busy} onClick={() => void cancel.run(s)}>
                           Mark cancelled
                         </Button>
                       )}
                       <Button
                         size="sm"
                         variant="quiet"
-                        busy={remove.busy}
+                        busy={remove.busy && changing === s.id}
+                        disabled={cancel.busy || remove.busy}
                         aria-label={`Remove ${s.vendor}`}
                         onClick={() =>
                           ask({
@@ -271,14 +314,14 @@ function Subscriptions() {
                           <span className="min-w-0">
                             <span className="block font-medium">{s.vendor}</span>
                             <span className="block text-xs text-ink-faint sm:hidden">
-                              <span className="capitalize">{s.cycle}</span>, renews <span className="tabular-nums">{fmtDate(s.next_renewal)}</span>
+                              <span className="capitalize">{s.cycle}</span>{s.status === "active" ? <>, renews <span className="tabular-nums">{fmtDate(s.next_renewal)}</span></> : null}
                             </span>
                           </span>
                         </span>
                         <div className="mt-2 pl-10 sm:hidden">{actions}</div>
                       </td>
                       <td className={`${td} hidden capitalize text-ink-soft sm:table-cell`}>{s.cycle}</td>
-                      <td className={`${td} hidden whitespace-nowrap text-ink-soft tabular-nums sm:table-cell`}>{fmtDate(s.next_renewal)}</td>
+                      <td className={`${td} hidden whitespace-nowrap text-ink-soft tabular-nums sm:table-cell`}>{s.status === "active" ? fmtDate(s.next_renewal) : "—"}</td>
                       <td className={`${td} text-right`}>
                         <div className="font-medium tabular-nums"><Amount units={s.amount} /></div>
                         <div className="mt-1 sm:hidden"><StatusPill status={s.status} /></div>

@@ -10,21 +10,22 @@ import { sentence } from "./ui";
 
 const UNIT = 10_000_000; // token base units per tUSDC
 
-/** "2026-07" -> "Jul" (or "Jul 2026" with `year`). */
+/** "2026-07" -> "Jul" (or "Jul 2026" with `year`), in English like the rest of the app. */
 export function monthShort(ym: string, year = false) {
   const d = new Date(`${ym}-01T00:00:00`);
-  return Number.isNaN(d.getTime()) ? ym : d.toLocaleString(undefined, year ? { month: "short", year: "numeric" } : { month: "short" });
+  return Number.isNaN(d.getTime()) ? ym : d.toLocaleString("en-GB", year ? { month: "short", year: "numeric" } : { month: "short" });
 }
 
-/** Compact axis label: 950, 1.2K, 40K, 1.5M. */
-function compact(n: number) {
+/** Compact axis label: 950, 1.2K, 40K, 1.5M, and 2.5 or 0.25 where the steps are that small. */
+export function compact(n: number) {
   if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${+(n / 1_000).toFixed(n >= 10_000 ? 0 : 1)}K`;
-  return `${Math.round(n)}`;
+  // Seven decimals is the smallest amount there is; it also drops the noise of 3 * 0.1.
+  return `${+n.toFixed(7)}`;
 }
 
 /** A round step so 4 ticks cover the maximum. */
-function niceStep(max: number) {
+export function niceStep(max: number) {
   const raw = max / 4;
   const pow = 10 ** Math.floor(Math.log10(raw));
   const f = raw / pow;
