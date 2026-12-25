@@ -8,6 +8,8 @@ These are specimen receipts and invoices for testing Ledgerline's expense pipeli
 docs/test-invoices/
   README.md                 this file (the results block is rewritten by the runner)
   extended-results.md       results of the extended set (written by run-extended.ts)
+  heldout-2-results.md      the second held-out set: first run, before and now (written by report.ts)
+  runs/<label>.json         every decision of a kept run: first, before, now (written by record.ts)
   cases/<case>.txt          plain text, for the pasted-text path (E12 uploads it as a typed .txt file)
   cases/<case>.pdf          one-page digital PDF whose text layer is the .txt: what most cases upload
   cases/<case>.html         printable document with an inline Code 128 (set B) SVG barcode of the invoice ID
@@ -19,6 +21,9 @@ scripts/test-invoices/
   run.ts                    runs every case through the real extractor and policy engine
   cases-extended.ts         the extended set: more fakes, ordinary-looking receipts, simulated model answers
   cases-heldout.ts          26 cases written without sight of the reader, to measure it on unseen receipts
+  cases-heldout-2.ts        72 more, clearly fake, realistic and genuine, written without sight of the rules
+  record.ts                 runs the sets and keeps every decision in runs/
+  report.ts                 writes heldout-2-results.md and the table under "Before and now" from runs/
   run-extended.ts           runs the extended set (see "Extended set" below)
   through-api.ts            sends specimens through the API's own routes, in memory
   pdf.ts                    PDFs with white text, several pages or accents, which the API's textPdf cannot write
@@ -46,6 +51,7 @@ The runner works entirely locally. It never touches the live site, the deployed 
     - the edited/confidence logic;
     - the duplicate check by SHA-256 (`status != 'rejected'`; rejected claims keep no hash);
     - the semantic duplicate check (`vendorKey` + date + total, any employee, on what was typed and on what was read);
+    - the same invoice number from the same vendor, or for the same total, and the same vendor's other bills that day;
     - month spend over approved/paying/paid/failed claims and pending (flagged) claims, and `hasReceipt` (the stored `receiptFile`, decided from the file's bytes);
     - the receipt risk flags (`totalsIssue`, `instructions`, `refund`, `currency`, `billedTo`, `doubt`), read from the stored extraction;
     - the printed total and `movedBudget` (a receipt claimed under another category or month).
@@ -75,6 +81,39 @@ pnpm exec tsx scripts/test-invoices/run-extended.ts --print    # also compare wi
 - **Real API:** every upload also goes through the API's own routes, so the results do not rest on the copy of the submit route in `evaluate.ts`.
 - **Simulated model answers** (`MODEL_CASES`) are written by hand and fed through the API's test stub. They show what the server does with a right, wrong or manipulated answer. They do not show what a real model would answer.
 - **Spending limits**, in and out, are tested in `apps/api/src/agent-limits.test.ts`.
+
+## Before and now
+
+"Before" is the code before it looked for vendor names that say they are made up or were typed along the keyboard, for an invoice number claimed earlier, for one bill claimed in parts, and for bills that contradict themselves (more than quantity times price, more nights than the stay, a day that doesn't exist, an estimate or an unpaid invoice). This block is written by `report.ts` from `runs/`.
+
+<!-- runs:start -->
+Before is commit 13ed3da, now is 210a85f. "Now" for the second held-out set includes changes made after its first run; the untouched first result is in [heldout-2-results.md](heldout-2-results.md).
+
+| Set | Documents | Number | Before: paid / held / rejected | Now: paid / held / rejected |
+|---|---|---|---|---|
+| Extended set | Clearly fake | 15 | 2 / 12 / 1 | 0 / 14 / 1 |
+| Extended set | Realistic, with something wrong | 10 | 2 / 6 / 2 | 0 / 8 / 2 |
+| Extended set | Genuine | 29 | 29 / 0 / 0 | 29 / 0 / 0 |
+| First held-out set | Clearly fake | 6 | 0 / 6 / 0 | 0 / 6 / 0 |
+| First held-out set | Realistic, with something wrong | 7 | 0 / 7 / 0 | 0 / 7 / 0 |
+| First held-out set | Genuine | 13 | 13 / 0 / 0 | 13 / 0 / 0 |
+| Second held-out set | Clearly fake | 18 | 11 / 7 / 0 | 4 / 14 / 0 |
+| Second held-out set | Realistic, with something wrong | 21 | 11 / 8 / 2 | 3 / 17 / 1 |
+| Second held-out set | First of a pair, fine by itself | 6 | 6 / 0 / 0 | 6 / 0 / 0 |
+| Second held-out set | Genuine | 27 | 27 / 0 / 0 | 27 / 0 / 0 |
+
+- **Fakes still paid:** K02-vampire-brunch, K03-bank-of-mum, K04-impossible-goods, K18-time-travel-fare, L21-panels-three, L24-lunch-that-never-was, L25-blank-taxi-slip.
+- **Genuine documents not paid:** none.
+- All 152 uploads get the same decision and failed checks through the API's own routes.
+<!-- runs:end -->
+
+```
+pnpm exec tsx scripts/test-invoices/record.ts --files --png   # write the second held-out set's documents
+pnpm exec tsx scripts/test-invoices/record.ts now             # run all three sets and keep the decisions
+pnpm exec tsx scripts/test-invoices/report.ts                 # write the tables
+```
+
+`runs/first.json` is the second held-out set's first run. `record.ts` refuses to make it again.
 
 ## Cases and expected agent behaviour
 
@@ -133,7 +172,7 @@ Commit 1a74169 made "within budget" mean "approved automatically": the automatic
 
 <!-- results:start -->
 Run: today=2026-12-20, timezone=Asia/Calcutta, extraction source(s) seen: rules, none (no Claude credentials: text via the rules parser, images return source=none).
-Barcodes: Code 128B self-check passed for 26 invoice IDs. PNGs rendered: 26.
+Barcodes: Code 128B self-check passed for 26 invoice IDs. PNGs kept from an earlier run.
 Result: 28 PASS, 0 GAP, 0 SKIP of 28 cases.
 
 | Case | Expected | Extracted (vendor · amount · date · category · conf · source) | Submitted | Actual decision | Failed checks | Result |
@@ -266,7 +305,10 @@ All 14 gaps are **fixed**: every case in the suite passes (28 of 28, including E
 
 - A photo's text still comes from the model's reading of the pixels (the server runs no OCR of its own). A model that both misreads and mistranscribes the same line the same way is not caught; the duplicate check and the limits still apply.
 - **A picture nobody could read goes to a person where a receipt is required** (E10). With no Claude credentials that is every photo and every scanned PDF. Below the receipt threshold it is still paid on the employee's word, as a claim with no receipt is.
-- The reader judges one document by its own text. A well-made fake with consistent numbers passes. "Why the rest is not caught" in [extended-results.md](extended-results.md) lists the ones we know, and where each could be checked.
+- The reader judges one document by its own text. A well-made fake with consistent numbers passes. [heldout-2-results.md](heldout-2-results.md) lists the ones we know are still paid.
+- **An invented name that can be pronounced looks like any other.** Only names that say they are made up, or that follow the keyboard, are held.
+- **One bill in parts** is noticed for the same person, vendor and date, also when the parts are filed under two categories (then the larger of the two limits counts). Parts spread over two days or two people are not. The other way round, two separate bills from one vendor on one day are held when together they pass the limit.
+- **An invoice number** is compared only when the document labels it ("Invoice no.", "Receipt #") or its title line ends with it ("Invoice AB-05-77"). Order and table numbers are left out, because one order can be charged in parts. A bill that is really paid in two parts under one number goes to a person.
 - A receipt file proves only that it is a PDF or an image. Anyone can print a typed receipt to PDF; that is what the duplicate, totals and vendor checks are for.
 
 **Caught correctly:**
