@@ -60,8 +60,8 @@ export function comingUp(payday: string | null, renewals: Renewal[]): Upcoming[]
 
 /** The fields of a payslip and of a claim the employee's list reads. The payment's time is `paid_at` on one and `paying_since` on the other. */
 export interface SlipLite { id: string; period_label: string; amount: string; status: string; tx_hash: string | null; created_at: string; paid_at?: string | null }
-export interface ClaimLite { id: string; vendor: string; amount: string; status: string; tx_hash: string | null; expense_date: string; created_at?: string; paying_since?: string | null; decision_reason: string | null }
-export interface MoneyRow { key: string; kind: "Pay" | "Reimbursement"; title: string; date: string; amount: string; status: string; tx: string | null; reason: string | null }
+export interface ClaimLite { id: string; vendor: string; amount: string; status: string; tx_hash: string | null; expense_date: string; created_at?: string; paying_since?: string | null; decision_reason: string | null; withdrawn_at?: string | null; can_ask?: boolean }
+export interface MoneyRow { /** The claim to ask a manager about, when its sender still can. */ ask?: string; key: string; kind: "Pay" | "Reimbursement"; title: string; date: string; amount: string; status: string; tx: string | null; reason: string | null }
 
 const newestFirst = (a: MoneyRow, b: MoneyRow) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
 
@@ -73,7 +73,8 @@ export function moneyRows(slips: SlipLite[], claims: ClaimLite[]): { paid: Money
   // Only a paid row is dated by its payment: a failed attempt has a time too, but nothing arrived then.
   const dated = (status: string, payment: string | null | undefined, otherwise: string) => (status === "paid" && payment) || otherwise;
   const pay: MoneyRow[] = slips.map((p) => ({ key: `p-${p.id}`, kind: "Pay", title: p.period_label, date: dated(p.status, p.paid_at, p.created_at), amount: p.amount, status: p.status, tx: p.tx_hash, reason: null }));
-  const back: MoneyRow[] = claims.map((c) => ({ key: `c-${c.id}`, kind: "Reimbursement", title: c.vendor, date: dated(c.status, c.paying_since, c.created_at ?? c.expense_date), amount: c.amount, status: c.status, tx: c.tx_hash, reason: c.decision_reason }));
+  // One they took back is nothing they are owed.
+  const back: MoneyRow[] = claims.filter((c) => !c.withdrawn_at).map((c) => ({ key: `c-${c.id}`, kind: "Reimbursement", title: c.vendor, date: dated(c.status, c.paying_since, c.created_at ?? c.expense_date), amount: c.amount, status: c.status, tx: c.tx_hash, reason: c.decision_reason, ...(c.can_ask ? { ask: c.id } : {}) }));
   return {
     paid: [...pay, ...back].filter((r) => r.status === "paid").sort(newestFirst).slice(0, 8),
     unpaid: [

@@ -19,7 +19,9 @@
  *   person's bills from one vendor on one day over the per-claim limit.
  * - A claim over a limit is never paid by itself, however small: a person decides. The audit log says which limits an
  *   approval went over. A claim that was rejected as personal or against the policy goes to a person when it is sent again.
- * - Nobody approves their own claim.
+ * - Nobody approves their own claim. Above an amount the owner sets, only the owner approves (claim-review.ts).
+ * - The person who sent a claim can take it back until somebody decides, and can have a manager look at one the check
+ *   for personal spending turned down. Neither gets a claim paid without a person: one taken back and sent again waits for one.
  * - Payment goes through the expense operator's confidential allowance, which
  *   the owner sets on chain; the contract refuses anything beyond it. An approved claim it
  *   doesn't cover waits, and is paid by itself once it does (payWaitingClaims).
@@ -32,14 +34,15 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { billedToMatches, defaultAutoApprove, describeEdits, evaluateExpense, formatAmount, isCalendarDate, isHeic, isOwnVendor, newClaimId, parseAmount, vendorKey, vendorChange, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
+import { billedToMatches, defaultAutoApprove, describeEdits, evaluateExpense, formatAmount, isCalendarDate, isHeic, isOwnVendor, newClaimId, parseAmount, similarText, vendorKey, vendorChange, withoutAskHint, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
 import { aiMeter } from "../ai-usage.ts";
 import { appendAudit } from "../audit.ts";
 import { payeeFor, pinPayee } from "../approvals.ts";
-import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
+import { actorOf, memberName, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { withLock } from "../chain.ts";
+import { approversOf, needsOwner, ownerOnly, ownerOnlyText, ownerOver, setOwnerOver, tellApprovers, type Waiting } from "../claim-review.ts";
 import { MAX_POLICY, checkCompanyPolicy, cleanPolicy, companyPolicy, saveCompanyPolicy } from "../company-policy.ts";
-import { oneLine, signed } from "../confirm.ts";
+import { oneLine, personIn, signed } from "../confirm.ts";
 import { decAmount, decrypt, encAmount, encText, of, scrubAmounts } from "../crypto.ts";
 import { MAX_FILE_NAME, NO_CHECKS, NO_READING, now, textOf, tx, type DB } from "../db.ts";
 import { CATEGORIES, extractReceipt, type Extraction } from "../extract.ts";
@@ -97,10 +100,10 @@ function autoApprovedThisMonth(db: DB, wsId: string, userId: string): bigint {
   return rows.reduce((s, r) => s + decAmount(r.amount_enc, of.claim(r)), 0n);
 }
 
-/** The monthly total (null: none), and how much of it the caller has used: the claim form says when a manager will look. */
+/** The monthly total (null: none), how much of it the caller has used, and the amount above which the owner approves: the claim form says who will look. */
 expenseRoutes.get("/workspaces/:ws/auto-approval", requireUser, requireMember(), (c) => {
   const db = c.get("db");
-  return c.json({ monthMax: autoMonthMax(db, c.req.param("ws"))?.toString() ?? null, used: autoApprovedThisMonth(db, c.req.param("ws"), c.get("user").id).toString() });
+  return c.json({ monthMax: autoMonthMax(db, c.req.param("ws"))?.toString() ?? null, used: autoApprovedThisMonth(db, c.req.param("ws"), c.get("user").id).toString(), ownerOver: ownerOver(db, c.req.param("ws"))?.toString() ?? null });
 });
 
 /** The most one person can be paid back in a month without anybody looking. Null: no total. */
@@ -143,15 +146,20 @@ const signedLimits = signed((c, b) => {
   const parts = b.categories && typeof b.categories === "object" ? Object.entries(b.categories as Record<string, Record<string, unknown> | null>).slice(0, CATEGORIES.length) : [];
   const said = parts.map(([cat, l]) => `${oneLine(cat, 12)} ${oneLine(l?.perClaimMax, 14)} a claim, ${oneLine(l?.monthlyMax, 14)} a month, automatic under ${oneLine(l?.autoApproveUnder, 14)}`);
   if (b.monthMax !== undefined) said.push(`approved automatically per person each month: ${b.monthMax === null ? "no total" : oneLine(b.monthMax, 14)}`);
+  if (b.ownerOver !== undefined) said.push(b.ownerOver === null ? "managers can approve any amount" : `only the owner approves claims over ${oneLine(b.ownerOver, 14)}`);
   return `Change spending limits. ${said.join("; ")}`;
 });
 
 /** Every limit that changed, together: all of them are saved or none is, and the owner signs once. */
 expenseRoutes.put("/workspaces/:ws/spending-limits", requireUser, requireMember("owner"), signedLimits, async (c) => {
-  const b = await body(c, z.object({ categories: z.record(z.string(), LimitsSchema).default({}), monthMax: amountStr.nullable().optional() }));
+  const b = await body(c, z.object({ categories: z.record(z.string(), LimitsSchema).default({}), monthMax: amountStr.nullable().optional(), ownerOver: amountStr.nullable().optional() }));
   for (const cat of Object.keys(b.categories)) if (!(CATEGORIES as readonly string[]).includes(cat)) throw new HTTPException(400, { message: "unknown category" });
   tx(c.get("db"), () => {
     if (b.monthMax !== undefined) setAutoMonth(c, b.monthMax);
+    if (b.ownerOver !== undefined) {
+      setOwnerOver(c.get("db"), c.req.param("ws"), b.ownerOver === null ? null : parseAmount(b.ownerOver));
+      appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "policy.updated", "owner approval", { onlyOwnerApprovesOver: b.ownerOver ?? "no amount" });
+    }
     for (const [cat, limits] of Object.entries(b.categories)) setLimits(c, cat, limits);
   });
   return c.json({ ok: true });
@@ -307,30 +315,35 @@ function findSimilarClaim(db: DB, wsId: string, userId: string, typed: Facts, re
 }
 
 /**
- * The day a claim like this one was turned down as personal or against the policy, or null. Somebody could otherwise word
- * the same evening out in new ways until one gets through. For the same person two of shop, day and total are enough;
- * for somebody else it has to be the same receipt.
+ * The day a claim like this one was turned down as personal or against the policy, and the day one was taken back while it
+ * waited for a person. Somebody could otherwise word the same evening out in new ways, or take claims back and change them,
+ * until one gets through. For the same person two of shop, day and total are enough; for somebody else it has to be the
+ * same receipt. After one taken back the day has to be one of the two, or the same lunch would need a manager ever after.
  */
-function rejectedBefore(db: DB, wsId: string, userId: string, typed: Facts, read: ReadFacts | null, sha256: string | null): string | null {
+function triedBefore(db: DB, wsId: string, userId: string, typed: Facts, read: ReadFacts | null, sha256: string | null): Pick<ExpenseClaim, "rejectedBefore" | "withdrawnBefore"> {
   const rows = db
     .prepare(
-      `SELECT e.id, e.employee_user_id, e.vendor, e.expense_date, e.amount_enc, e.read_vendor, e.read_date, e.read_amount_enc, e.policy_json, e.policy_enc, e.created_at, u.sha256
+      `SELECT e.id, e.employee_user_id, e.vendor, e.expense_date, e.amount_enc, e.read_vendor, e.read_date, e.read_amount_enc, e.policy_json, e.policy_enc, e.created_at, e.withdrawn_at, u.sha256
        FROM expenses e LEFT JOIN uploads u ON u.id = e.upload_id
        WHERE e.workspace_id = ? AND e.status = 'rejected' AND e.decided_by IS NULL ORDER BY e.created_at DESC`,
     )
-    .all(wsId) as { id: string; employee_user_id: string; vendor: string | null; expense_date: string; amount_enc: string; read_vendor: string | null; read_date: string | null; read_amount_enc: string | null; policy_json: string; policy_enc: string | null; created_at: string; sha256: string | null }[];
-  const hit = rows.find((r) => {
+    .all(wsId) as { id: string; employee_user_id: string; vendor: string | null; expense_date: string; amount_enc: string; read_vendor: string | null; read_date: string | null; read_amount_enc: string | null; policy_json: string; policy_enc: string | null; created_at: string; withdrawn_at: string | null; sha256: string | null }[];
+  const alike = rows.flatMap((r) => {
     const amounts = [decAmount(r.amount_enc, of.claim(r)), ...(r.read_amount_enc ? [decAmount(r.read_amount_enc, of.reading(r))] : [])];
-    const same = [
-      sameVendor([typed.vendor, read?.vendor], [r.vendor, r.read_vendor]),
-      [r.expense_date, r.read_date].some((d) => !!d && (d === typed.date || d === read?.date)),
-      amounts.some((a) => a === typed.amount || a === read?.amount),
-    ].filter(Boolean).length;
-    if (!(sha256 && r.sha256 === sha256) && same < (r.employee_user_id === userId ? 2 : 3)) return false;
-    return (JSON.parse(textOf(r.policy_json, NO_CHECKS, r.policy_enc, of.claimText(r, "checks"))) as { rule: string; pass: boolean; severity: string }[]).some((k) => k.rule === "company_policy" && !k.pass && k.severity === "hard");
+    const day = [r.expense_date, r.read_date].some((d) => !!d && (d === typed.date || d === read?.date));
+    const same = [day, sameVendor([typed.vendor, read?.vendor], [r.vendor, r.read_vendor]), amounts.some((a) => a === typed.amount || a === read?.amount)].filter(Boolean).length;
+    const receipt = !!sha256 && r.sha256 === sha256;
+    return receipt || same >= (r.employee_user_id === userId ? 2 : 3) ? [{ ...r, day: receipt || day }] : [];
   });
-  return hit?.created_at.slice(0, 10) ?? null;
+  const personal = (r: (typeof rows)[number]) => checksOf(r).some((k) => k.rule === "company_policy" && !k.pass && k.severity === "hard");
+  return {
+    rejectedBefore: alike.find((r) => !r.withdrawn_at && personal(r))?.created_at.slice(0, 10) ?? null,
+    withdrawnBefore: alike.find((r) => r.withdrawn_at && r.day)?.withdrawn_at?.slice(0, 10) ?? null,
+  };
 }
+
+type Checks = ReturnType<typeof evaluateExpense>["checks"];
+const checksOf = (r: { id: string; policy_json: string; policy_enc: string | null }) => JSON.parse(textOf(r.policy_json, NO_CHECKS, r.policy_enc, of.claimText(r, "checks"))) as Checks;
 
 /**
  * What this person already claimed from this vendor for this day, in this category and in all of them: the other parts
@@ -349,7 +362,7 @@ function sameVendorSameDay(db: DB, wsId: string, userId: string, category: { fil
        AND status != 'rejected' AND foreign_currency IS NULL`,
     )
     .all(wsId, userId, ...dates, ...dates, dates[1]!, dates[1]!) as { id: string; employee_user_id: string; expense_date: string; read_date: string | null; undated: number; category: string; read_category: string | null; vendor: string | null; read_vendor: string | null; amount_enc: string; status: string; policy_json: string; policy_enc: string | null }[];
-  const copy = (r: (typeof rows)[number]) => r.status === "flagged" && (JSON.parse(textOf(r.policy_json, NO_CHECKS, r.policy_enc, of.claimText(r, "checks"))) as { rule: string; pass: boolean }[]).some((k) => k.rule === "possible_duplicate" && !k.pass);
+  const copy = (r: (typeof rows)[number]) => r.status === "flagged" && checksOf(r).some((k) => k.rule === "possible_duplicate" && !k.pass);
   const claims = rows
     .filter((r) => sameVendor(vendors, [r.vendor, r.read_vendor]) && !copy(r))
     .map((r) => ({ category: r.category, reads: r.read_category ?? r.category, amount: decAmount(r.amount_enc, of.claim(r)), days: [r.expense_date, r.read_date ?? r.expense_date], undated: !!r.undated }));
@@ -446,6 +459,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
 
     const monthMax = autoMonthMax(db, wsId);
     const sentAt = now();
+    const asWaiting: Waiting = { id, employee_user_id: user.id, vendor: b.vendor, expense_date: b.date, read_vendor: read?.vendor ?? null, read_date: read?.date ?? null, amount: foreign ? null : amount };
     const caps = capBalances(db, wsId, user.id, sentAt) ?? undefined;
     const result = evaluateExpense(
       {
@@ -463,7 +477,8 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         totalsIssue: risk?.totalsIssue ?? null,
         receiptInstructions: !!risk?.instructions?.length,
         companyPolicy: verdict,
-        rejectedBefore: rejectedBefore(db, wsId, user.id, { vendor: b.vendor, date: b.date, amount }, readFacts, upload?.sha256 ?? null),
+        ...triedBefore(db, wsId, user.id, { vendor: b.vendor, date: b.date, amount }, readFacts, upload?.sha256 ?? null),
+        ownerOver: needsOwner(db, wsId, asWaiting) ? ownerOver(db, wsId) : null,
         refund: !!risk?.refund,
         vendor: b.vendor,
         printedVendor: read?.vendor ?? null,
@@ -536,15 +551,16 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
     // A sealed claim reaches the reviewers once its claimant has signed it on chain.
     const sealed = status === "flagged" && sealedAccount(db, wsId)?.status === "ready";
     if (sealed) db.prepare("INSERT INTO sealed_claims (expense_id, claim_id, status) VALUES (?, ?, 'offered')").run(id, newClaimId(user.stellar_address));
-    const reviewers = membersWithRole(db, wsId, "owner", "manager").filter((u) => u !== user.id);
-    if (status === "flagged" && !sealed) notify(db, wsId, reviewers, "expense", `${joinedName} submitted an expense for review`, "/expenses");
+    if (status === "flagged" && !sealed) tellApprovers(db, wsId, asWaiting, joinedName, "submitted");
     if (status === "approved") notify(db, wsId, membersWithRole(db, wsId, "owner").filter((u) => u !== user.id), "expense", `${joinedName}'s ${b.category} claim was within budget and was approved automatically`, "/expenses");
-    if (status === "flagged" && !reviewers.length) result.summary += ". Nobody else here can approve it yet: invite a manager on the Team page";
+    if (status === "flagged" && !approversOf(db, wsId, asWaiting).length) result.summary += `. ${NOBODY}`;
     return { result, status, sealed, again: false };
   });
   if (status === "approved" && !again) background(payExpense(db, wsId, id, "expense-agent (policy auto-approval)"));
   return c.json({ id, status, decision: result.decision, summary: result.summary, checks: result.checks, sealed });
 });
+
+const NOBODY = "Nobody else here can approve it yet: invite a manager on the Team page";
 
 /** A claim that is already here, answered as it was the first time. Nothing is decided, told or paid again. */
 function sentBefore(db: DB, wsId: string, userId: string, id: string) {
@@ -553,7 +569,7 @@ function sentBefore(db: DB, wsId: string, userId: string, id: string) {
   const result = {
     decision: e.policy_decision,
     summary: textOf(e.decision_reason, null, e.decision_reason_enc, of.claimText(e, "reason")) ?? "",
-    checks: JSON.parse(textOf(e.policy_json, NO_CHECKS, e.policy_enc, of.claimText(e, "checks"))) as ReturnType<typeof evaluateExpense>["checks"],
+    checks: checksOf(e),
   };
   return { result, status: e.status, sealed: sealedClaim(db, id)?.status === "offered" };
 }
@@ -591,12 +607,17 @@ expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) 
        ORDER BY e.created_at DESC`,
     )
     // Bound twice rather than taken from the row outside, which would run the inner query again for every claim.
-    .all(...[whose, whose].flat()) as (ListedClaim & Record<string, unknown>)[];
+    .all(...[whose, whose].flat()) as (ListedClaim & Pick<OwnClaim, "status" | "vendor" | "expense_date" | "read_vendor" | "read_date" | "foreign_currency" | "policy_decision" | "decided_by" | "withdrawn_at"> & Record<string, unknown>)[];
+  const forOwner = ownerOnly(c.get("db"), c.req.param("ws"), rows.filter((r) => r.status === "flagged").map(waiting));
   return c.json(
     rows.map(({ amount_enc, policy_json, policy_enc, description_enc, decision_reason_enc, ...r }) => ({
       ...r,
       amount: decAmount(amount_enc, of.claim(r)).toString(),
-      checks: JSON.parse(textOf(policy_json, NO_CHECKS, policy_enc, of.claimText(r, "checks"))),
+      checks: checksOf({ id: r.id, policy_json, policy_enc }),
+      // Only the owner can approve it, by the amount they have set now.
+      owner_only: forOwner.has(r.id),
+      // Its sender can have a manager look at it (POST /ask).
+      can_ask: r.employee_user_id === m.user_id && canAsk({ ...r, checks: checksOf({ id: r.id, policy_json, policy_enc }) }),
       description: textOf(r.description, null, description_enc, of.claimText(r, "description")),
       decision_reason: textOf(r.decision_reason, null, decision_reason_enc, of.claimText(r, "reason")),
       // Why a payment waits is between the owner and the company's money. Who claimed it only learns that it does.
@@ -679,7 +700,12 @@ function monthTotal(db: DB, wsId: string, userId: string, category: string, date
   return rows.reduce((s, r) => s + decAmount(r.amount_enc, of.claim(r)), 0n);
 }
 
-interface ExpenseRow { id: string; status: string; employee_user_id: string; policy_decision: string; amount_enc: string; category: string; expense_date: string; paid_via: string | null; foreign_currency: string | null; created_at: string }
+interface ExpenseRow { id: string; status: string; employee_user_id: string; vendor: string | null; read_vendor: string | null; read_date: string | null; withdrawn_at: string | null; asked_at: string | null; policy_decision: string; amount_enc: string; category: string; expense_date: string; paid_via: string | null; foreign_currency: string | null; created_at: string }
+
+/** What claim-review.ts needs of a claim. */
+export const waiting = (e: Pick<ExpenseRow, "id" | "employee_user_id" | "vendor" | "expense_date" | "read_vendor" | "read_date" | "foreign_currency" | "amount_enc">): Waiting => ({
+  id: e.id, employee_user_id: e.employee_user_id, vendor: e.vendor, expense_date: e.expense_date, read_vendor: e.read_vendor, read_date: e.read_date, amount: e.foreign_currency ? null : decAmount(e.amount_enc, of.claim(e)),
+});
 
 export function loadExpense(db: DB, wsId: string, id: string): ExpenseRow {
   const e = db.prepare("SELECT * FROM expenses WHERE id = ? AND workspace_id = ?").get(id, wsId) as ExpenseRow | undefined;
@@ -707,11 +733,29 @@ export function refuseClosed(db: DB, wsId: string, e: ExpenseRow): void {
   if (m?.status === "offboarded") throw new HTTPException(409, { message: "Reopen their account to pay this." });
 }
 
-expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireMember("owner", "manager"), async (c) => {
+/** The claim as approving it would leave it: in dollars, at the amount the approver typed. */
+const pricedAt = (e: ExpenseRow, amount: string): ExpenseRow => ({ ...e, amount_enc: encAmount(parseAmount(amount), of.claim(e)), foreign_currency: null });
+
+/**
+ * A claim above the owner's amount takes their wallet, not only their session: a copied session would otherwise be all
+ * it takes to pay a large one. A sealed claim is signed for on chain instead.
+ */
+const signedLarge = signed((c, b) => {
+  const db = c.get("db");
+  const wsId = c.req.param("ws")!;
+  const e = db.prepare("SELECT * FROM expenses WHERE id = ? AND workspace_id = ? AND status = 'flagged'").get(c.req.param("id")!, wsId) as ExpenseRow | undefined;
+  if (!e || c.get("member").role !== "owner" || sealedClaim(db, e.id)) return null;
+  const priced = e.foreign_currency ? (amountStr.safeParse(b.amount).success ? pricedAt(e, b.amount as string) : null) : e;
+  if (!priced || !needsOwner(db, wsId, waiting(priced))) return null;
+  return `Approve and pay ${personIn(c, e.employee_user_id)?.name ?? "a member"} ${formatAmount(waiting(priced).amount!)} tUSDC for ${oneLine(e.vendor, 60)}`;
+});
+
+expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireMember("owner", "manager"), signedLarge, async (c) => {
   const db = c.get("db");
   const e = loadExpense(db, c.req.param("ws"), c.req.param("id"));
   if (e.employee_user_id === c.get("user").id) throw new HTTPException(403, { message: "you cannot approve your own expense" });
-  if (e.policy_decision === "reject") throw new HTTPException(409, { message: "this claim was rejected when it was sent; ask them to claim it again and say what it was for" });
+  if (e.withdrawn_at) throw new HTTPException(409, { message: "this claim was withdrawn by the person who sent it" });
+  if (e.policy_decision === "reject") throw new HTTPException(409, { message: "this claim was rejected when it was sent; the person who sent it can ask for a manager to look at it" });
   if (e.status !== "flagged") throw new HTTPException(409, { message: `expense is ${e.status}` });
   refuseClosed(db, c.req.param("ws"), e);
   const { note, amount } = await body(c, z.object({ note: z.string().max(200).optional(), amount: amountStr.optional() }));
@@ -721,14 +765,23 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireM
   if (e.foreign_currency && !amount) throw new HTTPException(400, { message: `this receipt is in ${e.foreign_currency}; enter the amount in USD to approve it` });
   if (e.foreign_currency && parseAmount(amount!) <= 0n) throw new HTTPException(400, { message: "enter an amount above zero" });
   if (!e.foreign_currency && amount) throw new HTTPException(400, { message: "only a claim in another currency can have its amount changed" });
+  const refuseManager = (r: ExpenseRow) => {
+    if (c.get("member").role !== "owner" && needsOwner(db, wsId, waiting(r))) throw new HTTPException(403, { message: ownerOnlyText(db, wsId) });
+  };
+  refuseManager(amount ? pricedAt(e, amount) : e);
   await requireChainApproval(db, wsId, e.id);
   // What the approval goes over is worked out on the number that will be paid and what is approved by now, in the
   // same write transaction, so the log is right for claims that waited together too.
   tx(db, () => {
     const cur = loadExpense(db, wsId, e.id);
     if (cur.status !== "flagged") throw new HTTPException(409, { message: `expense is ${cur.status}` });
-    if (amount) cur.amount_enc = encAmount(parseAmount(amount), of.claim(cur));
+    if (amount) {
+      cur.amount_enc = encAmount(parseAmount(amount), of.claim(cur));
+      cur.foreign_currency = null;
+    }
     refuseClosed(db, wsId, cur);
+    // Again on what is approved by now: another part of the same bill may have been, a moment ago.
+    refuseManager(cur);
     const overLimits = limitsPassed(db, wsId, cur);
     const overCaps = capsPassed(db, wsId, cur, decAmount(cur.amount_enc, of.claim(cur)));
     if (amount) db.prepare("UPDATE expenses SET amount_enc = ?, foreign_currency = NULL WHERE id = ?").run(cur.amount_enc, e.id);
@@ -756,6 +809,93 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/reject", requireUser, requireMe
   notify(db, c.req.param("ws"), [e.employee_user_id], "expense", "Your expense was rejected. Open it to see why.", "/expenses");
   return c.json({ ok: true });
 });
+
+/**
+ * The person who sent a claim takes it back, until somebody decides on it. It is kept, as withdrawn, and its receipt is
+ * free to be claimed again; that claim then waits for a person (triedBefore).
+ */
+expenseRoutes.post("/workspaces/:ws/expenses/:id/withdraw", requireUser, rateLimit(LIMITS.submit, "user"), requireMember("owner", "manager", "employee"), async (c) => {
+  const db = c.get("db");
+  const wsId = c.req.param("ws");
+  const e = ownClaim(c);
+  const decided = () => new HTTPException(409, { message: "somebody has already decided on this claim, so it can't be withdrawn" });
+  if (e.withdrawn_at) return c.json({ ok: true });
+  if (e.status !== "flagged") throw decided();
+  // With sealed claims on, the approval is signed on chain a moment before it is recorded here.
+  await requireNoChainApproval(db, wsId, e.id).catch((err) => {
+    throw err instanceof HTTPException ? decided() : err;
+  });
+  tx(db, () => {
+    const r = db
+      .prepare("UPDATE expenses SET status = 'rejected', withdrawn_at = ?, decided_by = NULL, file_sha256 = NULL, decision_reason = NULL, decision_reason_enc = ? WHERE id = ? AND status = 'flagged'")
+      .run(now(), encText("Withdrawn by the person who sent it", of.claimText(e, "reason")), e.id);
+    if (r.changes === 0) throw decided();
+    appendAudit(db, wsId, actorOf(c), "expense.withdrawn", e.id, {});
+  });
+  return c.json({ ok: true });
+});
+
+/**
+ * The person whose claim was turned down as personal or against the policy has a manager look at it. Nothing about the
+ * claim changes but who decides: it can't be paid without that person. A claim turned down for anything else (a receipt
+ * claimed already, a refund) stays turned down.
+ */
+expenseRoutes.post("/workspaces/:ws/expenses/:id/ask", requireUser, rateLimit(LIMITS.submit, "user"), requireMember("owner", "manager", "employee"), async (c) => {
+  const db = c.get("db");
+  const wsId = c.req.param("ws");
+  const user = c.get("user");
+  const { note } = await body(c, z.object({ note: z.string().trim().max(200).optional() }));
+  if (c.get("member").onchain_status !== "registered") throw new HTTPException(409, { message: "finish wallet setup before claiming expenses" });
+  const answer = tx(db, () => {
+    const e = ownClaim(c);
+    const before = checksOf(e);
+    if (e.asked_at && e.status === "flagged") return { sealed: sealedClaim(db, e.id)?.status === "offered", summary: "A manager will look at it" };
+    if (!canAsk({ ...e, checks: before })) throw new HTTPException(409, { message: e.status === "rejected" ? "this claim can't be sent to a manager; send a new one" : `expense is ${e.status}` });
+    // It may have been claimed again since, by anyone: this must not become a second way to be paid for one receipt.
+    const upload = e.upload_id ? (db.prepare("SELECT sha256 FROM uploads WHERE id = ?").get(e.upload_id) as { sha256: string } | undefined) : undefined;
+    const holder = upload && (db.prepare("SELECT status FROM expenses WHERE workspace_id = ? AND file_sha256 = ?").get(wsId, upload.sha256) as { status: string } | undefined);
+    if (holder && holder.status !== "rejected") throw new HTTPException(409, { message: "this receipt has been claimed again since" });
+    const read = e.read_amount_enc ? { vendor: e.read_vendor, date: e.read_date, amount: decAmount(e.read_amount_enc, of.reading(e)) } : null;
+    const typed = { vendor: e.vendor ?? "", date: e.expense_date, amount: decAmount(e.amount_enc, of.claim(e)) };
+    const similar = findSimilarClaim(db, wsId, user.id, typed, read, upload?.sha256 ?? null, { invoiceNo: e.read_invoice_no ?? undefined, vendor: e.read_vendor });
+    const over = needsOwner(db, wsId, waiting(e)) ? ownerOver(db, wsId) : null;
+    const checks: Checks = [
+      ...(note ? [{ rule: "asked", pass: false, severity: "soft" as const, detail: `Asked for a second look: "${note}"` }] : []),
+      ...before
+        .filter((k) => !(similar && k.rule === "possible_duplicate") && k.rule !== "owner_over")
+        .map((k) => (k.rule === "company_policy" ? { ...k, severity: "soft" as const, detail: withoutAskHint(k.detail) } : k)),
+      ...(similar ? [{ rule: "possible_duplicate", pass: false, severity: "soft" as const, detail: similarText(similar) }] : []),
+      ...(over !== null ? [{ rule: "owner_over", pass: false, severity: "soft" as const, detail: ownerOnlyText(db, wsId).replace(/\.$/, "") }] : []),
+    ];
+    const summary = `Needs approval: ${checks.filter((k) => !k.pass && k.severity === "soft" && k.rule !== "auto_approve_threshold").map((k) => k.detail).join("; ")}`;
+    db.prepare("UPDATE expenses SET status = 'flagged', policy_decision = 'needs_approval', asked_at = ?, file_sha256 = ?, policy_json = ?, policy_enc = ?, decision_reason = NULL, decision_reason_enc = ? WHERE id = ?").run(
+      now(), upload && !holder ? upload.sha256 : null, NO_CHECKS, encText(JSON.stringify(checks), of.claimText(e, "checks")), encText(summary, of.claimText(e, "reason")), e.id,
+    );
+    appendAudit(db, wsId, actorOf(c), "expense.asked", e.id, {});
+    const sealed = sealedAccount(db, wsId)?.status === "ready";
+    if (sealed) db.prepare("INSERT INTO sealed_claims (expense_id, claim_id, status) VALUES (?, ?, 'offered')").run(e.id, newClaimId(user.stellar_address));
+    else tellApprovers(db, wsId, waiting(e), memberName(c), "asked");
+    return { sealed, summary: approversOf(db, wsId, waiting(e)).length ? "A manager will look at it" : NOBODY };
+  });
+  return c.json({ id: c.req.param("id"), ...answer });
+});
+
+/** Turned down by the check for personal spending and the policy, and by nothing else. */
+function canAsk(e: { status: string; policy_decision: string; decided_by: string | null; withdrawn_at: string | null; checks: Checks }): boolean {
+  const against = e.checks.filter((k) => !k.pass && k.severity === "hard");
+  return e.status === "rejected" && e.policy_decision === "reject" && !e.decided_by && !e.withdrawn_at && against.length > 0 && against.every((k) => k.rule === "company_policy");
+}
+
+/** One of the caller's own claims; anybody else's is not found. */
+function ownClaim(c: Context<AppEnv>): OwnClaim {
+  const e = loadExpense(c.get("db"), c.req.param("ws")!, c.req.param("id")!) as OwnClaim;
+  if (e.employee_user_id !== c.get("user").id) throw new HTTPException(404, { message: "expense not found" });
+  return e;
+}
+interface OwnClaim extends ExpenseRow {
+  policy_json: string; policy_enc: string | null; decided_by: string | null; upload_id: string | null;
+  read_amount_enc: string | null; read_invoice_no: string | null;
+}
 
 const SEALED_NOT_DIRECT = "a sealed claim is paid through its contract; paying it from the treasury too would pay it twice";
 

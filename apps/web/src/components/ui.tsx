@@ -382,7 +382,7 @@ export const sentence = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const STATUS_LABEL: Record<string, string> = { needs_approval: "wallet to approve", to_confirm: "to confirm", not_paid: "not paid yet", flagged: "needs review", completed: "paid" };
 export const statusText = (status: string) => sentence(STATUS_LABEL[status] ?? status.replace(/_/g, " "));
 
-const SETTLED = new Set(["paid", "active", "completed", "cancelled", "offboarded"]);
+const SETTLED = new Set(["paid", "active", "completed", "cancelled", "offboarded", "withdrawn"]);
 /** A status in a list: plain words when nothing is left to do, a coloured pill only where someone has to look. */
 export const Status = ({ status }: { status: string }) => (SETTLED.has(status) ? <span className="text-[13px] whitespace-nowrap text-ink-soft">{statusText(status)}</span> : <StatusPill status={status} />);
 
@@ -417,7 +417,7 @@ export function StatusPill({ status }: { status: string }) {
 }
 
 /** A claim's status for its pill: approved but not paid is unfinished business, so it doesn't read as a plain "Approved". */
-export const claimStatus = (c: { status: string; payment_error?: string | null }) => (c.status === "approved" && c.payment_error ? "not_paid" : c.status);
+export const claimStatus = (c: { status: string; payment_error?: string | null; withdrawn_at?: string | null }) => (c.withdrawn_at ? "withdrawn" : c.status === "approved" && c.payment_error ? "not_paid" : c.status);
 
 /** The server's reason for a decision, without the prefix the status pill already says, starting with a capital. */
 export const plainReason = (reason: string) => sentence(reason.replace(/^(Needs approval|Rejected): /i, ""));

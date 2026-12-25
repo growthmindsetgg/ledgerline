@@ -275,6 +275,7 @@ function MoneyList({ rows, all = rows, currencies }: { rows: MoneyRow[]; all?: M
             <span className="block text-xs text-ink-soft">{h.kind}, {fmtDate(h.date)}</span>
             {h.status === "failed" && <span className="mt-0.5 block text-[13px] leading-snug text-ink-soft">Payment didn't go through. The owner can try again.</span>}
             {h.status === "rejected" && <span className="mt-0.5 block text-[13px] leading-snug text-alert [overflow-wrap:anywhere]">{h.reason ? plainReason(h.reason) : "Ask your manager why."}</span>}
+            {h.ask && <Link to={`/expenses?ask=${h.ask}`} className={`mt-2 ${buttonCls("quiet", "sm")} max-sm:min-h-11`}>Ask a manager</Link>}
           </span>
           <span className="flex shrink-0 flex-col items-end gap-1">
             <span className={`font-medium tabular-nums ${h.status === "rejected" ? "text-ink-soft line-through decoration-ink-faint" : ""}`}>

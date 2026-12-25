@@ -139,6 +139,8 @@ const RULE_WORDS: Record<string, string> = {
   fields_edited: "fields changed from the receipt",
   company_policy: "it may be personal, or outside the company policy",
   rejected_before: "a claim like it was rejected before",
+  withdrawn_before: "a claim like it was withdrawn before",
+  owner_over: "only the owner can approve this amount",
   miscellaneous: "miscellaneous",
 };
 const OVER_BUDGET = new Set(["per_claim_max", "monthly_max", "monthly_max_incl_pending"]);
@@ -287,6 +289,14 @@ export function messageFor(
     case "expense.rejected": {
       const x = expenseInfo(db, ev.subject);
       return { subject: "Expense claim rejected", body: `${who} rejected ${x.who}'s expense claim (${x.category}).`, path: "/expenses" };
+    }
+    case "expense.asked": {
+      const x = expenseInfo(db, ev.subject);
+      return { subject: "Rejected claim needs a second look", body: `${x.who} asked a manager to look at a claim the AI rejected (${x.category}${x.vendor ? `, ${x.vendor}` : ""}).`, path: "/expenses" };
+    }
+    case "expense.withdrawn": {
+      const x = expenseInfo(db, ev.subject);
+      return { subject: "Expense claim withdrawn", body: `${x.who} withdrew an expense claim (${x.category}) before anyone decided on it.`, path: "/expenses" };
     }
     case "expense.paid": {
       const x = expenseInfo(db, ev.subject);

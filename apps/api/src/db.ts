@@ -537,6 +537,12 @@ const MIGRATIONS = [
   "ALTER TABLE memberships ADD COLUMN awaiting_owner INTEGER NOT NULL DEFAULT 0",
   // What the hourly check of the company's contracts found wrong, so the owner is told once (ownership.ts).
   "ALTER TABLE workspaces ADD COLUMN ownership_alert TEXT",
+  // A claim above this needs the owner's own approval (claim-review.ts). NULL: a manager can approve any.
+  "ALTER TABLE workspaces ADD COLUMN owner_over_enc TEXT",
+  // When the claimant took a waiting claim back. Its status is 'rejected' as well, so that nothing pays or counts it.
+  "ALTER TABLE expenses ADD COLUMN withdrawn_at TEXT",
+  // When the claimant asked a person to look at a claim the AI had rejected.
+  "ALTER TABLE expenses ADD COLUMN asked_at TEXT",
 ];
 
 /**

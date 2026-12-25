@@ -76,7 +76,8 @@ Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what m
    - Soft rules send the claim to a human: over the category's per-claim or monthly limit, over the person's weekly or monthly cap, no receipt file where required, a likely duplicate, an amount above the printed total, totals that don't add up, another currency, a date outside the policy window, an invoice number already claimed, one bill claimed in parts, a shop name that looks made up, no category policy.
    - A claim above the automatic amount for its category, or past the person's monthly automatic total, goes to a human. By default the automatic amount is the category's whole per-claim limit and there is no monthly total, so a claim within budget that passes the checks is approved without a manager. The owner can lower the one and set the other.
    - Anything else is approved. Edited or hand-entered details are recorded on the claim as a note.
-   - Nobody approves their own claim.
+   - Nobody approves their own claim. Above the owner's amount (`owner_over_enc`), only the owner approves (`claim-review.ts`).
+   - The claimant can withdraw a claim nobody has decided on (`POST …/expenses/:id/withdraw`: status `rejected` with `withdrawn_at`), or have a manager look at one turned down only by the work and policy check (`POST …/expenses/:id/ask`).
 2. An auto-approved claim is paid by the expense operator, which can only spend its on-chain allowance.
 3. A shortfall leaves the claim approved and unpaid, with the reason shown. It is never partly paid.
 
@@ -136,7 +137,7 @@ SQLite tables (see `apps/api/src/db.ts`):
 | Confidential payroll: salaries, runs, owner-signed and operator payments, monthly schedule | Built, on chain |
 | Expenses: extraction, policy, review queue, confidential reimbursement | Built, on chain |
 | Audit log with on-chain anchor; auditor decryption | Built, on chain |
-| Reports, CSV export (`GET /api/workspaces/:ws/reports/ledger.csv`; `?month=YYYY-MM` for one month), subscriptions tracker | Built (off chain) |
+| Reports, CSV export (`GET /api/workspaces/:ws/reports/ledger.csv`; `?month=YYYY-MM` for one month; new columns are only ever added at the end), subscriptions tracker | Built (off chain) |
 | Adjustable SIP (recurring buys) | Built, on testnet, with test assets and simulated prices. Section 10. |
 | Buy, sell, lend, borrow (Invest) | Built, on testnet, with test assets and simulated prices. Lend and Borrow need the pool from `pnpm sip:setup`, which the live site has. |
 | Partner lending or yield | **Not integrated.** `GET /api/modules` returns each interface; no partner protocol is called. |

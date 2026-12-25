@@ -63,7 +63,7 @@ TOTAL DUE $400.96
 
 Submit it. It goes to review, and shows under **Claims in progress** on her Overview: lodging always needs a receipt file, and pasted text isn't one. With the same receipt as a PDF it would be approved automatically: it is within the 800 limit. The expanded claim lists each check.
 
-To see a limit, submit a claim of 5,000 in "equipment". It isn't paid by itself: a manager has to approve it, and the review says which limit it goes over. To see a rejection (with AI on), claim 10 for beers at a pub with "Friday night out" as the reason.
+To see a limit, submit a claim of 5,000 in "equipment". It isn't paid by itself: it is over the 2,000 a new company lets managers approve, so only the owner can, and the review says which limit it goes over. She can take it back with **Withdraw claim**. To see a rejection (with AI on), claim 10 for beers at a pub with "Friday night out" as the reason. **Ask a manager** on that claim sends it to a person.
 
 ## 5. Owner: review, and watch the on-chain cap hold (2 min)
 

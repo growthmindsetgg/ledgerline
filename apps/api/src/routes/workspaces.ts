@@ -20,6 +20,7 @@ import { allowlistGate, checkApprovedWallet, recordApproval, walletApproved } fr
 import { actorOf, issueChallenge, requireMember, requireUser, verifyChallenge, type AppEnv, type Role } from "../auth.ts";
 import { chainContext, withLock } from "../chain.ts";
 import { oneLine, personIn, signed } from "../confirm.ts";
+import { setOwnerOver } from "../claim-review.ts";
 import { decAmount, encAmount, encrypt, of, sessionKey } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
@@ -194,7 +195,11 @@ workspaceRoutes.post("/workspaces/:ws/operators/retry", requireUser, requireMemb
   return c.json({ operatorsStatus: "pending" });
 });
 
-function seedDefaultPolicies(db: import("../db.ts").DB, wsId: string) {
+/** In tUSDC, as much as the largest default limit for one claim. The owner can change it or take it away. */
+const DEFAULT_OWNER_OVER = "2000";
+
+export function seedDefaultPolicies(db: import("../db.ts").DB, wsId: string) {
+  setOwnerOver(db, wsId, parseAmount(DEFAULT_OWNER_OVER));
   // Defaults the owner can edit: [category, per-claim max, monthly max, receipt over] in tUSDC. Claims within them
   // are approved automatically unless something looks wrong (policy.ts, defaultAutoApprove).
   const defaults: [string, string, string, string][] = [

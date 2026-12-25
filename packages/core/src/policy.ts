@@ -83,6 +83,10 @@ export interface ExpenseClaim {
   companyPolicy?: { verdict: "allowed" | "ask" | "reject"; detail: string };
   /** The day a claim like this one was rejected by the check above. A person decides then: rewording a claim can't get it paid, and a wrong rejection can't stand unseen. */
   rejectedBefore?: string | null;
+  /** The day a claim like this one was taken back by its sender while it waited for a person. Sent again, it still needs one. */
+  withdrawnBefore?: string | null;
+  /** The amount above which only the owner approves, when this claim is over it: alone, or with other bills from the same shop that day. */
+  ownerOver?: bigint | null;
   /** The receipt text contains instruction-like lines aimed at the reviewer or the AI. */
   receiptInstructions?: boolean;
   /** The receipt is a refund, credit note or has a negative total: money received, not spent. */
@@ -147,6 +151,15 @@ export interface PolicyResult {
 }
 
 export const MIN_AUTO_CONFIDENCE = 0.8;
+
+/** Ends the reason of a claim turned down as personal or against the policy. Its sender can have a person look (POST /expenses/:id/ask). */
+export const ASK_HINT = " If it was for work, ask a manager to look.";
+/** The reason without that ending, or the one it had before: for everybody but the claim's sender, and once they asked. */
+export const withoutAskHint = (reason: string): string => reason.replace(/ If it was for work, (ask a manager to look|claim it again and say what for)\./, "");
+
+/** What a reviewer reads about an earlier claim that looks like this one. */
+export const similarText = (s: NonNullable<ExpenseClaim["similarClaim"]>): string =>
+  `Looks like a claim already submitted on ${s.submittedOn}${s.sameEmployee ? "" : " by another team member"} (${s.invoiceNo ? `same invoice number, ${s.invoiceNo}, with another shop name, date or total` : s.undated ? "same vendor and total, and one of the receipts shows no date" : "same vendor, date and total"})${s.rejectedByReviewer ? "; a reviewer rejected that claim" : ""}`;
 
 /** Vendor key for duplicate matching, in any alphabet: case, accents, punctuation, spacing, "and" for "&" and company suffixes ignored. */
 export function vendorKey(v: string): string {
@@ -307,7 +320,7 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
         ? "no earlier claim with the same vendor, date and total"
         : provesNothing
           ? `may be the receipt already claimed on ${s.submittedOn}, so it counts as a claim without one`
-          : `Looks like a claim already submitted on ${s.submittedOn}${s.sameEmployee ? "" : " by another team member"} (${s.invoiceNo ? `same invoice number, ${s.invoiceNo}, with another shop name, date or total` : s.undated ? "same vendor and total, and one of the receipts shows no date" : "same vendor, date and total"})${s.rejectedByReviewer ? "; a reviewer rejected that claim" : ""}`,
+          : similarText(s),
     );
   }
   if (claim.totalsIssue !== undefined) {
@@ -368,9 +381,11 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
   if (claim.companyPolicy) {
     const { verdict, detail } = claim.companyPolicy;
     const final = verdict === "reject" && !claim.rejectedBefore;
-    add("company_policy", verdict === "allowed", final ? "hard" : "soft", final ? `${detail} If it was for work, claim it again and say what for.` : detail);
+    add("company_policy", verdict === "allowed", final ? "hard" : "soft", final ? detail + ASK_HINT : detail);
   }
   if (claim.rejectedBefore) add("rejected_before", false, "soft", `A claim like this was rejected on ${claim.rejectedBefore}, so a manager must check this one`);
+  if (claim.withdrawnBefore) add("withdrawn_before", false, "soft", `A claim like this was withdrawn on ${claim.withdrawnBefore} before anyone decided, so a manager must check this one`);
+  if (claim.ownerOver !== undefined && claim.ownerOver !== null) add("owner_over", false, "soft", `Claims over ${fmt(claim.ownerOver)} need the owner's approval`);
   // Nobody has said what belongs here, so somebody has to look.
   if (claim.category === "other") add("miscellaneous", false, "soft", "Miscellaneous claims go to a manager");
 
