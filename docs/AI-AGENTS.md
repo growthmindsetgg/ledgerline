@@ -1,25 +1,29 @@
 # Automated agents: what they can do and how they are limited
 
-Ledgerline has one AI component and four automated actors. None of them can move money beyond a limit the owner set, and the AI cannot decide anything. This page lists exactly what each one can do, every limit that applies today, and the operating model we recommend before real money is involved.
+Ledgerline has one AI component and the automated actors below. None of them can move the company's money beyond a limit the owner set, or an employee's beyond what that employee signed, and the AI cannot decide anything. This page lists exactly what each one can do, every limit that applies today, and the operating model we recommend before real money is involved.
 
 ## The actors
 
 | Actor | What it is | What it can do | What it cannot do |
 |---|---|---|---|
 | **Receipt reader** (AI) | Claude (`claude-opus-5-5`, effort low, structured output) when credentials are set; otherwise a rule-based text parser. Code: `apps/api/src/extract.ts` | Propose vendor, amount, date, category and description for a receipt | Approve, reject or pay anything. Its output only pre-fills a form the employee confirms |
-| **Expense policy** | Deterministic code, no model calls. Code: `packages/core/src/policy.ts` (28 tests) | Decide reject, needs approval, or auto-approve, from the owner's numbers | Be influenced by receipt text: it only sees amounts, dates, flags and confidence |
+| **Expense policy** | Deterministic code, no model calls. Code: `packages/core/src/policy.ts` | Decide reject, needs approval, or auto-approve, from the owner's numbers | Be influenced by receipt text: it only sees amounts, dates, flags and confidence |
 | **Expense operator** | A server-held Stellar key per company | Pay approved claims from the confidential allowance the owner granted it on chain | Spend past the allowance, after it expires or is revoked, or to anyone off the company allowlist. The token contract enforces all of this |
 | **Payroll operator** | A second server-held key per company | Pay payroll runs (manually triggered, or on the schedule when the owner turns auto-pay on) from its own allowance | Same on-chain limits as the expense operator |
 | **Workspace agent** | A third server-held key per company | Add and remove people on the company allowlist; write audit-log anchors | Move funds of any kind |
+| **Fee account** | A server-held key per company, holding only XLM. Code: `apps/api/src/sponsor.ts` | Pay network fees and open accounts for managers and employees, within the daily limits in [SECURITY.md](SECURITY.md) | Move tUSDC or change the allowlist: it has no role on any contract |
+| **Recurring-buy keeper** | One key for the whole site, holding only XLM, and two price-feed keys. Code: `apps/api/src/sip.ts` | Run an employee's buy when it is due, on the terms they signed; write the simulated prices | Buy early, more, or anything else: the contract refuses |
+| **Liquidity account** | One server-held key for the whole site. Code: `apps/api/src/sip.ts`, `loans.ts` | Trade the test pools back to the simulated prices; close unsafe loans | Spend anything but its own test money, or close a safe loan |
+| **Contract upkeep** | An hourly job that uses the deployer key. Code: `apps/api/src/keepalive.ts` | Pay to restore contracts and extend their storage | The job does nothing else on chain. The key itself has the roles listed in [SECURITY.md](SECURITY.md) |
 
-Two schedulers drive the automatic paths: the payroll tick (every minute) and the audit anchor (every 5 minutes). On Vercel they are crons that must present `CRON_SECRET`.
+Five schedules drive the automatic paths: payroll (every minute), the audit anchor (every 5 minutes, which also saves each company's chain events), recurring buys and unsafe loans (every 2 minutes each) and contract upkeep (every hour). On Vercel they are crons that must present `CRON_SECRET`.
 
 ## Limits in force today
 
 **AI scope**
 - The model returns only the fields in a fixed schema. Receipt content is treated as untrusted data; the system prompt tells it to ignore instructions written on receipts.
 - A non-USD currency, a total the reader couldn't confirm, a refund hint, or a claim above the printed total goes to a person. A field the employee typed or corrected is noted on the claim and doesn't hold it.
-- Turn the AI off entirely with `LEDGERLINE_AI=off`; the rule parser takes over. The live demo runs without Claude.
+- Turn the AI off entirely with `LEDGERLINE_AI=off`; the rule parser takes over. The live site has used Claude since 24 December 2026, so receipts there, photos and text, are sent to Anthropic.
 - Uploads are capped at 4 MB, because Vercel refuses requests over 4.5 MB. The web app shrinks larger photos before sending them.
 
 **AI spend cap**
@@ -40,6 +44,9 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 | Cover a network fee (`POST /sponsor/cover`) | user | 60 per 10 minutes, and the daily XLM limits in SECURITY.md |
 | Open an account (`POST /sponsor/setup`) | user | 20 per hour |
 | Test-dollar faucet | IP | 30 per hour |
+| Auditor key | IP | 30 per hour |
+| Read saved chain events | IP | 300 per 10 minutes |
+| Look up a teammate's address | user | 20 per hour |
 
 - Why these numbers: the one-click "Set up a test company for me" flow signs in 3 people and makes 1 draft and 1 workspace, so a room of judges on one network can run it ten times in 10 minutes. The public live test on `/proof` signs nobody in and only uses the faucet, and `pnpm judge` does not call the API. The API test suite, which runs from one address, uses about 35 sign-ins.
 
@@ -50,7 +57,7 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 
 **Spending caps**
 - Each operator can spend only from a confidential allowance the owner grants with an expiry (default 30 days). Revoking returns the unspent balance at once.
-- A compromised server can at most spend what remains of the two allowances, and only to allowlisted accounts. A company that approves its pay runs on chain (sealed claims and pay) needs no payroll allowance at all. With sealed claims on, claims that a person approves use a third allowance it cannot spend by itself: once a claim is filed and signed, the server cannot change its amount or payee. It could still try to substitute a different claim or approver, which the approver's and owner's full-address checks are there to catch. The SealedPay contract is not audited ([SECURITY.md](SECURITY.md#sealed-claims-what-a-hacked-server-can-and-cannot-do)).
+- A compromised server can at most spend what remains of the two allowances, and only to allowlisted accounts (the server's own key manages that list, so it is no second limit). A company that approves its pay runs on chain (sealed claims and pay) needs no payroll allowance at all. With sealed claims on, claims that a person approves use a third allowance it cannot spend by itself: once a claim is filed and signed, the server cannot change its amount or payee. It could still try to substitute a different claim or approver, which the approver's and owner's full-address checks are there to catch. The SealedPay contract is not audited ([SECURITY.md](SECURITY.md#sealed-claims-what-a-hacked-server-can-and-cannot-do)).
 - If an allowance is short or expired, nothing is sent: the claim stays approved and the owner can pay it from the treasury.
 
 **What can still happen without a person**
@@ -67,10 +74,10 @@ Done:
 1. **Rate limits.** Per IP on sign-in (60 per 10 minutes each for challenge and verify), per user on receipt reading and claim submission (30 per 10 minutes each), per user and IP on workspace creation (10 per hour per user, drafts also 30 per hour per IP), and the faucet (30 per hour per IP). See "Rate limits" above. Still worth adding in production: a limit at the edge (Vercel Firewall or a WAF) in front of these, since the per-route counts cost a database write each.
 2. **AI spend cap.** `AI_DAILY_TOKEN_CAP` tokens per company per UTC day (default 200,000); past it the rule parser takes over. See "AI spend cap" above.
 3. **AI usage log.** One `ai_usage` row per Claude call with model, tokens, latency and outcome, no receipt content; the owner reads it at `GET /api/workspaces/:ws/admin/ai-usage`.
+4. **Alerts.** Email and Telegram alerts are built (docs/ALERTS.md), never with amounts. Failed payroll and expense payments alert. Not yet alerted: an allowance nearly used up, or a spike in auto-approvals.
 
 Not built yet:
 
-4. **Alerts.** Email and Telegram alerts are built (docs/ALERTS.md), never with amounts. Failed payroll and expense payments alert. Not yet alerted: an allowance nearly used up, or a spike in auto-approvals.
 5. **Key custody.** Operator keys are encrypted with one server data key. In production, move them to a KMS or HSM and rotate them.
 
 ## Recommended operating model

@@ -10,16 +10,16 @@ Built for Stellar Hacks: Full Orbit, 14 to 29 Dec 2026. This document describes 
   ├─ confidential keys derived from it (SEP-53)     ├─ OZ confidential suite v0.8.0 (ddc327e):
   ├─ Proofs made in the tab (bb.js 0.87, COOP/COEP)   │    verifier · auditor registry · factory
   ├─ owner: deploys company token, pays, grants      │    → per company: compliant token + allowlist
-  │   operator allowances                            └─ AuditAnchor (ours, Rust)
+  │   operator allowances                            └─ AuditAnchor, SealedPay, SIP, Lend (ours, Rust)
   ├─ auditor: decrypts every amount locally                ▲
   └─ REST + Bearer session (SEP-53 sign-in)                │ server keys: agent, two operators
           ▼                                                │
- API (Node 24, Hono, node:sqlite) ─────────────────────────┘
+ API (Hono; Node 24 locally, 22 on Vercel) ────────────────┘
   ├─ auth (challenge signed with the Stellar key), RBAC per workspace
   ├─ payroll runs, scheduler, operator payments (capped on chain)
   ├─ expenses: extraction (Claude or rules) → deterministic policy → queue → payment
   ├─ hash-chained audit log, anchored on chain
-  └─ SQLite file in data/ (amounts encrypted at rest, AES-256-GCM)
+  └─ SQLite file in data/, Turso on Vercel (amounts encrypted at rest, AES-256-GCM)
 ```
 
 Packages:
@@ -29,9 +29,9 @@ Packages:
 | `packages/core` | Browser-safe library: network config, amounts, `ConfidentialWallet` (wraps the SDK), workspace helpers, expense policy engine, audit-chain hashing. `core/node` adds deployment and circuit loading. |
 | `apps/api` | Hono API, scheduler, operator payments, audit anchoring. |
 | `apps/web` | React app: onboarding, treasury, payroll, expenses, people, reports, audit. `/admin` (owner only) holds the testing tools: the specimen invoice checks and the browser self-test. |
-| `contracts/audit-anchor` | Soroban contract, 8 tests. |
-| `contracts/sip` | Adjustable SIP contract (no admin, no upgrade), 38 tests. `contracts/sip-mock-feed` and `contracts/sip-mock-venue` are test-only mocks: a SEP-40 feed with simulated prices and a venue that can lie. See section 10. |
-| `contracts/lend` | Lending pool behind Lend and Borrow on Invest (no admin, no upgrade), 42 tests. Spec: [LEND-SPEC.md](LEND-SPEC.md). |
+| `contracts/audit-anchor` | Soroban contract. |
+| `contracts/sip` | Adjustable SIP contract (no admin, no upgrade). `contracts/sip-mock-feed` and `contracts/sip-mock-venue` are test-only mocks: a SEP-40 feed with simulated prices and a venue that can lie. See section 10. |
+| `contracts/lend` | Lending pool behind Lend and Borrow on Invest (no admin, no upgrade). Spec: [LEND-SPEC.md](LEND-SPEC.md). |
 | `contracts/wasm` | Prebuilt wasm for every contract, with SHA-256 sums, so nobody needs Rust to run the project. |
 | `scripts/judge.ts` | Headless end-to-end run on testnet. |
 | `scripts/deploy-testnet.ts` | Deploys the shared contracts (into `.local/` by default). |
@@ -95,7 +95,7 @@ Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what m
 
 - **Hidden:** confidential balances and transfer amounts (payroll, reimbursements, operator payments).
 - **Public:** sender and receiver addresses, timing, and the amounts of wraps (deposits) and unwraps (withdrawals).
-- **Readable by the auditor:** every amount on the company token. The public RPC keeps events for about 7 days, so the server copies each company's events to its own database every 5 minutes. They hold what is already public on chain, and each browser still checks the balance it rebuilds against the chain. Events the network had already dropped before a company's copy began can't be recovered.
+- **Readable by the auditor:** every amount on the company token. The public RPC keeps events for about 7 days, so the server copies each company's events to its own database about every half hour. They hold what is already public on chain, and each browser still checks the balance it rebuilds against the chain. Events the network had already dropped before a company's copy began can't be recovered.
 
 ## 5. Data model
 
@@ -104,7 +104,7 @@ SQLite tables (see `apps/api/src/db.ts`):
 - users, user_sessions (a keyed hash of each token, never the token), sign_in_challenges (several pending per address)
 - workspaces (encrypted agent and operator keys, schedule), memberships (role, status, on-chain status), invites
 - employees (salary encrypted), payroll_runs, payroll_items (tx hash per payslip)
-- expense_policies (limits encrypted), uploads (SHA-256 per receipt), receipt_files (the receipt itself, encrypted; deleted after a day if never claimed), expenses (policy checks, decision, payment error, tx hash)
+- expense_policies (limits encrypted), uploads (SHA-256 per receipt), receipt_files (the receipt itself, encrypted; if never claimed, deleted at the next upload once a day old), expenses (policy checks, decision, payment error, tx hash)
 - Every encrypted amount is sealed to its own row (`of` in `apps/api/src/crypto.ts`): a salary to its person and wallet, a payslip to its payee. Copied elsewhere, it doesn't open. Databases from before this are sealed once when opened (`seal-amounts.ts`), and older code can't read them afterwards.
 - subscriptions, audit_events (hash chain, anchor tx), notifications
 - lend_borrowers, lend_scans: who has borrowed from the lending pool (addresses only) and how far its events were read. What they owe is read from the chain every time.
@@ -121,7 +121,7 @@ SQLite tables (see `apps/api/src/db.ts`):
 | Duplicate receipt | SHA-256 per workspace; hard reject. |
 | Background task failure | Logged and recorded in the database. A process-level handler keeps one failed payment from taking the server down. |
 | Claude unavailable or refuses | Falls back to the rule-based parser. Images then need manual entry and go to a human. |
-| Owner-signed payment reported by the browser | The API fetches the tx from the chain and checks that it succeeded, was sent by the owner, and called the workspace token. Recipient and amount are encrypted, so the auditor view cross-checks those. |
+| Owner-signed payment reported by the browser | The API fetches the tx from the chain and checks that it succeeded, was sent by the owner, called the workspace token and paid that person. The amount is encrypted, so the auditor view checks it. |
 
 ## 7. Integrated vs stubbed
 

@@ -61,7 +61,7 @@ The runner works entirely locally. It never touches the live site, the deployed 
 
 ## Extended set
 
-`cases-extended.ts` adds specimens of two kinds: clearly fake ones, and ones laid out the way ordinary shops, taxis, hotels, airlines and web services print them. It is separate because the Admin page and an API test count the 28 cases below exactly.
+`cases-extended.ts` adds specimens of two kinds: clearly fake ones, and ones laid out the way ordinary shops, taxis, hotels, airlines and web services print them. It is separate because the Testing tools page and an API test count the 28 cases below exactly.
 
 ```
 pnpm exec tsx scripts/test-invoices/run-extended.ts            # generate and run; writes extended-results.md

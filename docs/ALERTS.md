@@ -82,8 +82,11 @@ after the response -> flushAlerts -> Resend  POST https://api.resend.com/emails
 | `expense.submitted` | Claim uploaded: auto-approved, flagged for review, or rejected by policy; over-budget claims say so in the subject |
 | `expense.approved` / `rejected` / `paid` / `payment_failed` | Claim decision, reimbursement, or reimbursement waiting |
 | `expense.approval_cancelled` | Claim needs approval again: its approver was removed before it was paid |
+| `workspace.created` | Workspace created |
 | `invite.accepted` | Member joined as _role_ |
+| `member.approved` | Wallet approved to receive payments |
 | `member.offboarded` / `member.closed` | Member offboarded / account closed |
+| `member.reopened` | Closed account reopened so the person can cash out |
 | `report.exported` | Ledger report exported |
 | any kind matching `*.address_*`, `*.wallet_*`, `*.payout_*`, `*address_change*` | Security: payout address change requested / changed |
 

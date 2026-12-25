@@ -9,27 +9,27 @@ Milled graphite and brass on a night desk: bevelled plates and keys that press d
 - **Bottom edge:** shaded; drop shadows fall straight down.
 - **Rim light:** a 1px 160deg edge gradient.
 - **Specular sheen:** a radial highlight in the hero slab's border box. The fill inside rises at most 2% white, so text contrast holds.
-- **Pressed:** the key sinks 1px. Its drop shadow collapses, an inner top shadow appears, and the gradient inverts (concave).
+- **Pressed:** the key sinks 2px. Its drop shadow collapses, an inner top shadow appears, and the gradient inverts (concave).
 
 ## Tokens
 - paper `#0b0c0f`, sheet `#121318`, card `#16181d`
-- card gradient `#1a1c22 → #15171c`
+- card gradient `#1b1d24 → #14161b`, with a white 4%→0 top sheen
 - input well `#0f1015`
 - primary `#ffe14d → #f5cd17`, with a white 30%→0 top sheen; pressed `#e3c210 → #f2d02a`
 - quiet `#2b2e37 → #1f2128`
 - danger `#3d2124 → #2b1719`, with text `#f2726b`
-- seal capsule: seal at 12% plus a black 18% bottom shade
+- seal capsule: seal at 12% plus a black 20% bottom shade
 
 Elevation tokens (`:root` in `index.css`):
-- `--lift-plate` for cards: `inset 0 1px 0 #ffffff08, 0 1px 2px #00000059, 0 12px 28px -14px #000000a6`
-- `--lift-key` for buttons: `0 1px 1px #00000080, 0 6px 14px -6px #000000b3`
+- `--surface-shadow` for cards: `inset 0 1px 0 #ffffff0d, 0 1px 2px #00000066, 0 18px 36px -18px #000000c0`
+- `--lift-key` for icon tiles and the theme switch (buttons have their own `--btn-*-shadow`): `0 1px 1px #00000080, 0 6px 14px -6px #000000b3`
 - `--lift-slab` for the hero: a deep drop plus a faint warm yellow bounce
 
 ## Buttons
 Recipes are `.btn` plus `.btn-{primary,quiet,danger,ghost}`. sm/md sizes are unchanged.
-- **Rest:** gradient fill, 1px bevel border, `--lift-key`.
-- **Hover:** brighter fill, deeper shadow, no movement.
-- **Pressed (`:active`):** `translateY(1px)`, an inner `inset 0 2px 3px` shadow, an inverted gradient. 90ms in, 140ms out.
+- **Rest:** gradient fill, 1px bevel border, a skirt and a drop shadow (`--btn-*-shadow`), and a gloss on the upper half of the cap. Ghost has none of these.
+- **Hover:** brighter fill, deeper shadow, a 1px lift, and one reflection that sweeps across in 700ms. Ghost doesn't lift or sweep.
+- **Pressed (`:active`):** `translateY(2px)`, an inner `inset 0 2px 3px` shadow, an inverted gradient. 90ms in, 140ms out.
 - **Focus-visible:** the existing 2px yellow outline, not a shadow.
 - **Disabled:** flat; gradient, shadow and transform reset. Primary becomes `veil-2` with `ink-faint` text.
 - **Primary:** brass yellow with dark `#0b0c0f` text, at least 11:1 on fill stops (7.3:1 pressed), and a faint warm glow beneath.
@@ -38,14 +38,14 @@ Recipes are `.btn` plus `.btn-{primary,quiet,danger,ghost}`. sm/md sizes are unc
 ## Surfaces
 `.surface` is a plate:
 - the card gradient
-- border `#ffffff1f` on top, `#ffffff12` on the sides, `#00000059` at the bottom
-- `--lift-plate`
+- border `#ffffff2b` on top, `#ffffff12` on the sides, `#00000066` at the bottom
+- `--surface-shadow`
 
 Segmented controls are a recessed `.seg-track` holding one raised `.seg-key`. The active nav item is the same key. The hero headline (`.text-lit`) is lit white to steel `#b4b8c3` (9.9:1).
 
 ## Sealed amount pill
 A violet glass capsule:
-- a lit top line, `inset 0 1px 0 white/14%`
+- a lit top line, `inset 0 1px 0 white/20%`
 - a violet rim, `inset 0 0 0 1px seal/30%`
 - a shaded bottom
 
@@ -56,7 +56,7 @@ Recessed wells: `#0f1015` fill, inner top shadow; the `field` border is at least
 
 ## Motion
 - **Hero sheen:** one `pointermove` listener on the slab writes `--sx`/`--sy` once per rAF, with no React state. Fine hover pointers only; off under reduced motion, where the light rests top-left. `@property` eases it back on leave.
-- **Buttons:** press only.
+- **Buttons:** lift on hover with one sweep, and press down. Under reduced motion they only press.
 
 ## Line engraving
 The landing and the sign-in frame borrow from banknote printing: fine repeated lines that are hard to forge and pleasant to look at. The print never stops moving. `components/landing/engraving.tsx` draws it, and there are no image files, video or WebGL.
@@ -74,10 +74,10 @@ The landing and the sign-in frame borrow from banknote printing: fine repeated l
 Buttons get a `ButtonText` border (disabled: `GrayText`); the selected segment and active nav item get a `Highlight` outline.
 
 ## Not done, on purpose
-- No glossy 50% split highlights, embossed text, neon glows, pointer tilt or parallax, and no WebGL.
-- No backdrop blur on large areas. The hero's old `.glass` blur is gone; the one exception is the light-mode slab (a single element, `--slab-blur`).
+- No embossed text, neon glows, pointer tilt or parallax, and no WebGL.
+- No backdrop blur on large areas. The hero's old `.glass` blur is gone; the exceptions are the light-mode slab (a single element, `--slab-blur`), the two sticky top bars (app and landing) and the backdrop behind dialogs.
 - No new text tokens. Contrast was checked at the lightest and darkest stop of every gradient.
-- No pseudo-elements in shared recipes (pages already use `::before`).
+- No pseudo-elements in shared recipes, because pages already use `::before`. The exception is the button's gloss and sweep (`.btn::before`, `.btn::after`).
 - No changes to routes. The engraving pass did change the landing's layout and added one statement under the hero; the 3D pass changed neither copy nor layout.
 
 ## Light mode: "Porcelain and aluminium"

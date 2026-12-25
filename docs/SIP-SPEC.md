@@ -57,7 +57,7 @@ Any `sip_plans` table is a cache for the screens. The chain is the record; AGENT
 - **Employee:** new plan, next buy, what was bought, and Edit, Skip next, Pause and Stop within one tap. Show the reason when a buy was skipped.
 - **Always visible:** one line saying these are test assets with simulated prices, not real shares, and that everything here is public; and the remaining allowance with its expiry.
 - **Employer:** nothing.
-- Update the `sip` entry in `/api/modules` (`apps/api/src/routes/misc.ts`). It describes confidential transfers to a savings account, which is not this design.
+- The `sip` entry in `/api/modules` (`apps/api/src/routes/misc.ts`) describes this design.
 
 ## Test setup
 

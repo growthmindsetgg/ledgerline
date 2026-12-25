@@ -8,7 +8,7 @@ Requirements: Node 24 (tested; 22.13 minimum, for built-in `node:sqlite`), pnpm 
 
 ```sh
 pnpm install
-pnpm judge          # headless end-to-end run on testnet with real ZK proofs, 4 to 6 minutes
+pnpm judge          # headless end-to-end run on testnet with real proofs, 4 to 6 minutes
 ```
 
 `pnpm install` may warn about an ignored build script for `msgpackr-extract`. It is an optional native speed-up with a JavaScript fallback, so nothing needs approving.
@@ -32,16 +32,16 @@ pnpm dev:web        # http://localhost:5173, open this one
 
 ```sh
 pnpm typecheck      # core, api, web, scripts
-pnpm test           # policy engine (13) and API (auth, RBAC, offboarding, audit chain, extraction, leases)
-pnpm test:contracts # AuditAnchor, SealedPay and the SIP (needs Rust; optional)
-pnpm judge:sealed   # SealedPay on testnet with real proofs, and 19 attacks it must refuse
+pnpm test           # policy engine and API (auth, RBAC, offboarding, audit chain, extraction, leases)
+pnpm test:contracts # AuditAnchor, SealedPay, the SIP and the lending pool (needs Rust; optional)
+pnpm judge:sealed   # SealedPay on testnet with real proofs, and attacks it must refuse
 pnpm judge:sip      # the SIP on testnet: one Soroswap buy and every refusal in docs/SIP-SPEC.md
 pnpm keep:contracts # restore archived testnet contracts and pay to keep them 90 days
 pnpm judge:sponsor  # people holding 0 XLM join, are paid, invest, cash out and leave; then misuse of the fee account; add --hosted to run it with the live site's contracts, recurring buys included
 pnpm judge:invest   # buy, sell, lend, borrow, repay and liquidate on testnet: docs/LEND-SPEC.md
 ```
 
-GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `pnpm typecheck`, `pnpm test` and `cargo test --workspace` on every pull request and on pushes to `main`. The testnet runs are not in CI: they need network time and funded accounts, so run them by hand.
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `pnpm typecheck`, `pnpm test`, the site build and `cargo test --workspace` on every pull request and on pushes to `main` and `overnight`. The testnet runs are not in CI: they need network time and funded accounts, so run them by hand.
 
 `pnpm test` runs offline: `packages/core/test/offline.mjs` refuses every outside connection. A new package's test script should load it too, and an API test that needs a deployment imports `made-up-deployment.ts`.
 
@@ -70,7 +70,7 @@ None are required. None hold secrets that ship with the repo.
 
 ## Hosting on Vercel
 
-The live site (https://ledgerline-stellar.vercel.app) is built locally and uploaded with Vercel's Build Output API:
+The live site (https://ledgerline-stellar.vercel.app) is built locally from the branch `overnight` and uploaded with Vercel's Build Output API:
 
 ```sh
 pnpm build:vercel        # .vercel/output: web app, the API as one Node function, routes, crons
@@ -99,8 +99,8 @@ How the hosted API differs from `pnpm dev:api` (details in [docs/ARCHITECTURE.md
 - `contracts/audit-anchor`, `contracts/sealed-pay`: Rust contracts. The app sends pay runs in parts of `PAYROLL_PART`; the contract's tests check that many fit the network's limits. Rebuilding sealed-pay changes its hash: update `contracts/wasm/`, `SHA256SUMS` and `SEALED_PAY_WASM_SHA256` in `packages/core/src/sealed.ts` together. If the old build was ever live, add its hash to `SEALED_PAY_EARLIER_SHA256`, or companies already using it are locked out.
 - `contracts/lend`: the lending pool behind Lend and Borrow on the Invest screen ([docs/LEND-SPEC.md](docs/LEND-SPEC.md)). `packages/core/src/invest.ts` is its client, plus one-off buys and sells; the screens are in `apps/web/src/components/invest/`.
 - `contracts/sip`: the adjustable SIP contract; `contracts/sip-mock-feed` and `contracts/sip-mock-venue` are its test mocks.
-- `scripts/`: judge, SealedPay judge, contract deploy, SIP setup and judge, and the Vercel build.
-- `docs/`: `ARCHITECTURE.md`, `SECURITY.md`, `DEMO.md`.
+- `scripts/`: the judges (main, SealedPay, SIP, investing, covered fees), contract deploy, SIP setup, contract upkeep, the Vercel build and the test invoices.
+- `docs/`: `ARCHITECTURE.md`, `SECURITY.md`, `DEMO.md`, `AI-AGENTS.md`, `ALERTS.md`, `FINDINGS.md`, `SIP-SPEC.md`, `LEND-SPEC.md`, `INVESTING-PLAN.md`, `CHANGES-2026-12-22.md` and `test-invoices/`.
 
 ## Rules for changes
 
