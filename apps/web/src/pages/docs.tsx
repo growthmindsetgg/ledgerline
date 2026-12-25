@@ -764,7 +764,7 @@ function Testing() {
           Every proof made in the browser; about 2 minutes measured. Uses throwaway keys; open on /proof without an account.
         </Box>
         <Box title="Guides">
-          Tour per role, opened on request; guided demo with 11 steps checked against live data, copyable specimen receipts and identity switching between demo accounts.
+          Tour per role, opened on request; guided demo with 12 steps checked against live data, copyable specimen receipts and identity switching between demo accounts.
         </Box>
       </div>
       <p className="text-sm text-ink-soft">
