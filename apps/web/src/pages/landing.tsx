@@ -233,7 +233,7 @@ export function TwoViews({ sheen = false }: { sheen?: boolean }) {
               type="button"
               aria-pressed={auditor === o.on}
               onClick={() => setAuditor(o.on)}
-              className={`min-h-9 rounded-lg px-3 text-[13px] font-medium transition-colors duration-[120ms] ${
+              className={`min-h-11 rounded-lg px-3 text-[13px] font-medium sm:min-h-9 transition-colors duration-[120ms] ${
                 auditor === o.on ? "seg-key bg-lift-2 text-ink" : "text-ink-soft hover:text-ink"
               }`}
             >

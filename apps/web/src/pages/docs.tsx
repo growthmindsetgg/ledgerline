@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { DOCS, Ext, REPO } from "../components/landing/evidence";
 import { HeroLedger } from "../components/landing/hero-ledger";
 import { Site } from "../components/landing/site";
-import { usePageTitle } from "../components/ui";
+import { Button, PageHeader, Tabs, tabPanel, usePageTitle } from "../components/ui";
 import { openTour } from "../components/welcome-tour";
 import { useSession } from "../lib/session";
 
@@ -11,11 +11,17 @@ import { useSession } from "../lib/session";
  * /docs: how the app works, in two versions. "Simply" is one short page for the people using it;
  * "Technically" names the contracts, keys and code. Facts come from README.md,
  * docs/ARCHITECTURE.md, docs/SECURITY.md and the route permissions in apps/api.
- * Signed out it sits in the public frame; signed in, inside the app shell.
+ * Signed out it sits in the public frame; signed in, inside the app shell, with that shell's header and type sizes.
  */
 
 type Level = "plain" | "tech";
 const KEY = "ledgerline.docs.level";
+
+const LEVELS: { id: Level; label: string }[] = [
+  { id: "plain", label: "Simply" },
+  { id: "tech", label: "Technically" },
+];
+const LEDE = "Pay salaries and expenses on Stellar. Others can see who was paid, never how much.";
 
 const TECH_SECTIONS = [
   { id: "overview", title: "What Ledgerline is" },
@@ -60,32 +66,54 @@ export function Docs({ inApp = false }: { inApp?: boolean }) {
 
   const sections = level === "plain" ? SIMPLE_SECTIONS : TECH_SECTIONS;
   const body = (
-      <div className={inApp ? "mx-auto max-w-[1100px] pb-16" : "mx-auto max-w-[1200px] px-5 pt-12 pb-20 sm:px-6 lg:pt-16"}>
-        <header className="max-w-[46rem]">
-          <h1 className="text-[clamp(2rem,4vw,2.75rem)] leading-[1.08] font-medium tracking-[-0.03em]">How Ledgerline works</h1>
-          <p className="mt-3 text-ink-soft">Pay salaries and expenses on Stellar. Others can see who was paid, never how much.</p>
-          <LevelSwitch level={level} onChange={setLevel} />
-          {inApp && workspace ? (
-            <button type="button" onClick={openTour} className="mt-4 min-h-10 text-sm font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink">
-              Take the quick tour
-            </button>
-          ) : null}
-        </header>
+      <div className={inApp ? "max-w-[1100px] pb-16" : "mx-auto max-w-[1200px] px-5 pt-12 pb-20 sm:px-6 lg:pt-16"}>
+        {inApp ? (
+          <PageHeader
+            title="How Ledgerline works"
+            lede={LEDE}
+            actions={workspace ? <Button variant="quiet" onClick={openTour}>Take the quick tour</Button> : undefined}
+          />
+        ) : (
+          <header className="max-w-[46rem]">
+            <h1 className="text-[clamp(2rem,4vw,2.75rem)] leading-[1.08] font-medium tracking-[-0.03em]">How Ledgerline works</h1>
+            <p className="mt-3 text-ink-soft">{LEDE}</p>
+          </header>
+        )}
+        <div className={`flex flex-wrap items-center gap-3 max-sm:[&_[role=tab]]:min-h-11 ${inApp ? "" : "mt-6"}`}>
+          <span className="text-sm text-ink-soft" aria-hidden>Explain it</span>
+          <Tabs value={level} onChange={setLevel} label="Explain it" panel="docs-level" items={LEVELS} />
+        </div>
 
-        <div className={inApp ? "mt-10" : "mt-10 xl:grid xl:grid-cols-[12rem_minmax(0,1fr)] xl:gap-12"}>
-          <nav aria-label="On this page" className={inApp ? "hidden" : "hidden xl:block"}>
-            <ol className="sticky top-24 m-0 list-none space-y-0.5 border-l border-rule p-0 text-sm">
-              {sections.map((s) => (
-                <li key={s.id}>
-                  <a href={`#${s.id}`} className="-ml-px block border-l border-transparent py-1.5 pl-4 text-ink-soft hover:border-ink-faint hover:text-ink">
-                    {s.title}
-                  </a>
-                </li>
-              ))}
-            </ol>
-          </nav>
+        <div className={inApp ? "mt-4" : "mt-10 xl:grid xl:grid-cols-[12rem_minmax(0,1fr)] xl:gap-12"}>
+          {inApp ? (
+            <nav aria-label="On this page" className="mb-6 border-b border-rule">
+              {/* One line that scrolls sideways where the links don't fit. */}
+              <ol className="-mx-1 my-0 flex list-none gap-x-5 overflow-x-auto px-1 text-sm whitespace-nowrap [scrollbar-width:none]">
+                {sections.map((s) => (
+                  <li key={s.id}>
+                    <a href={`#${s.id}`} className="inline-flex min-h-11 items-center text-ink-soft -outline-offset-2 hover:text-ink">{s.title}</a>
+                  </li>
+                ))}
+              </ol>
+            </nav>
+          ) : (
+            <nav aria-label="On this page" className="hidden xl:block">
+              <ol className="sticky top-24 m-0 flex list-none flex-col gap-0.5 border-l border-rule p-0 text-sm">
+                {sections.map((s) => (
+                  <li key={s.id}>
+                    <a href={`#${s.id}`} className="-ml-px block border-l border-transparent py-1.5 pl-4 text-ink-soft hover:border-ink-faint hover:text-ink">
+                      {s.title}
+                    </a>
+                  </li>
+                ))}
+              </ol>
+            </nav>
+          )}
 
-          <div className={`@container min-w-0 ${level === "plain" ? "space-y-12" : "space-y-16"}`}>
+          <div
+            {...tabPanel("docs-level", level)}
+            className={`@container flex min-w-0 flex-col ${inApp ? "gap-10 text-sm [&_table]:text-sm [&>section>h2]:text-[15px] [&>section>h2]:tracking-normal" : level === "plain" ? "gap-12" : "gap-16"}`}
+          >
             {level === "plain" ? <Simple inApp={inApp} /> : <Technical />}
           </div>
         </div>
@@ -209,32 +237,6 @@ function Technical() {
   );
 }
 
-function LevelSwitch({ level, onChange }: { level: Level; onChange: (l: Level) => void }) {
-  const opt = (l: Level, label: string) => (
-    <button
-      type="button"
-      aria-pressed={level === l}
-      onClick={() => onChange(l)}
-      className={`inline-flex min-h-10 items-center rounded-full px-4 text-sm font-medium transition-colors duration-[120ms] ${
-        level === l ? "bg-ink text-paper" : "text-ink-soft hover:text-ink"
-      }`}
-    >
-      {label}
-    </button>
-  );
-  return (
-    <div className="mt-6 flex flex-wrap items-center gap-3">
-      <span id="level-label" className="text-sm text-ink-soft">
-        Explain it
-      </span>
-      <div role="group" aria-labelledby="level-label" className="inline-flex rounded-full border border-edge bg-card p-1">
-        {opt("plain", "Simply")}
-        {opt("tech", "Technically")}
-      </div>
-    </div>
-  );
-}
-
 // ----- layout pieces ------------------------------------------------------------------
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
@@ -243,7 +245,7 @@ function Section({ id, title, children }: { id: string; title: string; children:
       <h2 id={`${id}-h`} className="text-[1.5rem] leading-tight font-medium tracking-[-0.02em]">
         {title}
       </h2>
-      <div className="mt-4 space-y-4">{children}</div>
+      <div className="mt-4 flex flex-col gap-4">{children}</div>
     </section>
   );
 }
@@ -806,7 +808,7 @@ function Stack() {
         ))}
       </dl>
       <p className="text-sm text-ink-soft">
-        <Ext href={REPO}>Source on GitHub</Ext> · <Ext href={DOCS.architecture}>Architecture</Ext> · <Ext href={DOCS.security}>Security and keys</Ext>
+        Read more: <Ext href={REPO}>the source on GitHub</Ext>, <Ext href={DOCS.architecture}>the architecture</Ext>, and <Ext href={DOCS.security}>security and keys</Ext>.
       </p>
     </Section>
   );

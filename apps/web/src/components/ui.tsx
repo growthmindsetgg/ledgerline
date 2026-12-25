@@ -91,7 +91,7 @@ export function Field({ label, hint, error, optional, children }: { label: strin
 }
 
 export const inputCls =
-  "well min-h-9 w-full rounded-[10px] border border-field bg-well px-3 py-1.5 text-base text-ink transition-colors sm:text-sm duration-[120ms] hover:border-ink-faint focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-intaglio aria-invalid:border-alert disabled:opacity-60";
+  "well min-h-11 w-full sm:min-h-9 rounded-[10px] border border-field bg-well px-3 py-1.5 text-base text-ink transition-colors sm:text-sm duration-[120ms] hover:border-ink-faint focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-intaglio aria-invalid:border-alert disabled:opacity-60";
 export const Input = (p: InputHTMLAttributes<HTMLInputElement>) => <input {...p} className={`${inputCls} ${p.className ?? ""}`} />;
 export const Select = (p: SelectHTMLAttributes<HTMLSelectElement>) => <select {...p} className={`${inputCls} ${p.className ?? ""}`} />;
 

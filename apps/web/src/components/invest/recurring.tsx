@@ -28,7 +28,7 @@ import {
 import { signingText } from "../../pages/money";
 import { api } from "../../lib/api";
 import { useSession } from "../../lib/session";
-import { Amount, Button, Field, Input, LoadError, Notice, PanelTitle, Select, Sheet, SkeletonRows, StatusPill, TxLink, fmtDate, fmtDateTime, humanError, tableCls, tableWrap, td, th, useAction, useConfirm, useLoad, useToast } from "../ui";
+import { Amount, Button, Card, Empty, Field, Input, LoadError, MoreMenu, Notice, PanelTitle, Select, Sheet, SkeletonRows, StatusPill, TxLink, cardCls, colMain, colSide, cols, fmtDate, fmtDateTime, humanError, pageGrid, rowHover, tableCls, tableWrap, td, th, useAction, useConfirm, useLoad, useToast } from "../ui";
 import { Advanced, editable, readAmount } from "./parts";
 import { addToAccount, shortName, type SipAssetView, type SipConfig, type Wallet } from "./types";
 
@@ -97,8 +97,6 @@ async function sendPlan(wallet: Wallet, sip: string, method: string, args: Param
   }
 }
 
-const cardCls = "surface rounded-[14px] p-5 min-[1600px]:p-6";
-
 export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: SipConfig; balances: Balances | null; onChanged: () => Promise<unknown>; onWithdraw: (amount?: bigint) => void }) {
   const { wallet } = useSession();
   const toast = useToast();
@@ -138,106 +136,108 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
   const funded = !!mine.data && (mine.data.plans.some((p) => p.plan.status !== "cancelled") || allowanceLeft > 0n);
 
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        <section className={`min-w-0 ${funded ? "xl:col-span-7" : "xl:col-span-12"}`} aria-labelledby="plans-title">
-          <PanelTitle
-            id="plans-title"
-            title="Recurring buys"
-            help="Buys a test asset for you on a schedule. Only you can change or stop it."
-            aside={
-              wallet ? (
-                <Button size="sm" variant="quiet" onClick={() => setSheet({ kind: "new" })} disabled={!assets.length}>
-                  New plan
-                </Button>
-              ) : undefined
-            }
-          />
-          {cfg.keeperConfigured === false ? <div className="mt-2"><Notice>Automatic buys are paused right now. Your plans stay as they are.</Notice></div> : null}
-          {act.error ? <div className="mt-2"><Notice tone="error">{act.error}</Notice></div> : null}
-          {mine.error && !mine.data ? (
-            <div className="mt-3"><LoadError what="your plans" error={mine.error} onRetry={() => void mine.reload()} /></div>
-          ) : !mine.data ? (
-            <div className="mt-3"><SkeletonRows rows={3} label="Loading your plans" /></div>
-          ) : mine.data.plans.length === 0 ? (
-            <div className={`${cardCls} mt-3`}>
-              <p className="text-sm text-ink-soft">No plans yet. Pick an asset, an amount and how often to buy.</p>
-            </div>
-          ) : (
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:gap-4">
-              {mine.data.plans.map(({ plan, quote, lastSkip }) => (
-                <PlanCard
-                  key={plan.id}
-                  plan={plan}
-                  quote={quote}
-                  lastSkip={lastSkip}
-                  asset={assetOf(plan.terms.asset)}
-                  busy={act.busy || !wallet}
-                  onEdit={() => setSheet({ kind: "edit", plan })}
-                  onAction={(label, method, terms) => void act.run(label, method, plan.id, terms)}
-                />
-              ))}
-            </div>
-          )}
-        </section>
+    <>
+      <section className="mt-10" aria-labelledby="plans-title">
+        <PanelTitle
+          id="plans-title"
+          title="Recurring buys"
+          help="Buys a test asset for you on a schedule. Only you can change or stop it."
+          aside={
+            wallet ? (
+              <Button size="sm" variant="quiet" className="max-sm:min-h-11" onClick={() => setSheet({ kind: "new" })} disabled={!assets.length}>
+                New plan
+              </Button>
+            ) : undefined
+          }
+        />
+        {cfg.keeperConfigured === false ? <div className="mt-3"><Notice tone="warn">Automatic buys are paused right now. Your plans stay as they are.</Notice></div> : null}
+        {act.error ? <div className="mt-3"><Notice tone="error" tx={act.tx}>{act.error}</Notice></div> : null}
+        <div className={`mt-3 ${funded ? pageGrid : ""}`}>
+          <div className={funded ? colMain : "min-w-0"}>
+            {mine.error && !mine.data ? (
+              <LoadError what="your plans" error={mine.error} onRetry={() => void mine.reload()} />
+            ) : !mine.data ? (
+              <SkeletonRows rows={3} label="Loading your plans" />
+            ) : mine.data.plans.length === 0 ? (
+              <Empty>No plans yet. Pick an asset, an amount and how often to buy.</Empty>
+            ) : (
+              <>
+                {mine.data.plans.map(({ plan, quote, lastSkip }) => (
+                  <PlanCard
+                    key={plan.id}
+                    plan={plan}
+                    quote={quote}
+                    lastSkip={lastSkip}
+                    asset={assetOf(plan.terms.asset)}
+                    busy={act.busy || !wallet}
+                    onEdit={() => setSheet({ kind: "edit", plan })}
+                    onAction={(label, method, terms) => void act.run(label, method, plan.id, terms)}
+                  />
+                ))}
+              </>
+            )}
+          </div>
 
-        {funded ? (
-        <section className={`${cardCls} min-w-0 self-start xl:col-span-5`} aria-labelledby="funds-title">
-          <PanelTitle
-            id="funds-title"
-            title="Money for buys"
-            help="The most your plans may spend. When it runs out or ends, buying stops."
-          />
-          <dl className="mt-3 text-sm">
-            <Row label="Public tUSDC">{balances ? <Amount units={balances.publicBalance} /> : <span className="text-ink-faint">–</span>}</Row>
-            <Row label={`Needed in the next ${AHEAD_DAYS} days`}>
-              {mine.data ? <span className="tabular-nums">{formatAmount(need)} tUSDC</span> : <span className="text-ink-faint">–</span>}
-            </Row>
-            <Row label="Plans may still spend">
-              {mine.data ? <span className="tabular-nums">{formatAmount(allowanceLeft)} tUSDC</span> : <span className="text-ink-faint">–</span>}
-            </Row>
-            <Row label="Limit ends" last>
-              {allowance?.expiresAt && !allowance.expired ? `about ${fmtDate(allowance.expiresAt)}` : allowance?.expired ? <span className="text-alert">Ended</span> : <span className="text-ink-faint">Not set</span>}
-            </Row>
-          </dl>
-          {short > 0n || limitShort ? (
-            <div className="mt-3 space-y-2">
-              {short > 0n ? <Notice>Your public tUSDC is {formatAmount(short)} short of the buys planned for the next {AHEAD_DAYS} days. A buy it can't cover has to wait.</Notice> : null}
-              {limitShort ? (
-                <Notice>
-                  {allowanceLeft === 0n
-                    ? "Your plans have no spending limit left, so nothing will be bought."
-                    : need > allowanceLeft
-                      ? `Your spending limit runs out within ${AHEAD_DAYS} days. Buying stops then.`
-                      : `Your spending limit ends about ${fmtDate(allowance!.expiresAt!)}. Buying stops then.`}
-                </Notice>
-              ) : null}
+          {funded ? (
+            <div className={colSide}>
+              <Card as="section" aria-labelledby="funds-title">
+                <PanelTitle
+                  id="funds-title"
+                  title="Money for buys"
+                  help="The most your plans may spend. When it runs out or ends, buying stops."
+                />
+                <dl className="mt-3 text-sm">
+                  <Row label="Public tUSDC">{balances ? <Amount units={balances.publicBalance} /> : <span className="text-ink-faint">–</span>}</Row>
+                  <Row label={`Needed in the next ${AHEAD_DAYS} days`}>
+                    {mine.data ? <span className="tabular-nums">{formatAmount(need)} tUSDC</span> : <span className="text-ink-faint">–</span>}
+                  </Row>
+                  <Row label="Plans may still spend">
+                    {mine.data ? <span className="tabular-nums">{formatAmount(allowanceLeft)} tUSDC</span> : <span className="text-ink-faint">–</span>}
+                  </Row>
+                  <Row label="Limit ends" last>
+                    {allowance?.expiresAt && !allowance.expired ? `about ${fmtDate(allowance.expiresAt)}` : allowance?.expired ? <span className="text-alert">Ended</span> : <span className="text-ink-faint">Not set</span>}
+                  </Row>
+                </dl>
+                {short > 0n || limitShort ? (
+                  <div className="mt-3 space-y-2">
+                    {short > 0n ? <Notice tone="warn">Your public tUSDC is {formatAmount(short)} short of the buys planned for the next {AHEAD_DAYS} days. A buy it can't cover has to wait.</Notice> : null}
+                    {limitShort ? (
+                      <Notice tone="warn">
+                        {allowanceLeft === 0n
+                          ? "Your plans have no spending limit left, so nothing will be bought."
+                          : need > allowanceLeft
+                            ? `Your spending limit runs out within ${AHEAD_DAYS} days. Buying stops then.`
+                            : `Your spending limit ends about ${fmtDate(allowance!.expiresAt!)}. Buying stops then.`}
+                      </Notice>
+                    ) : null}
+                  </div>
+                ) : null}
+                <div className="mt-4 flex flex-wrap gap-2 max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
+                  <Button variant="quiet" size="sm" disabled={!wallet || !balances?.registered} onClick={() => onWithdraw(short || undefined)}>
+                    {short > 0n ? `Add ${formatAmount(short)} tUSDC` : "Add public tUSDC"}
+                  </Button>
+                  <Button variant="quiet" size="sm" disabled={!wallet} onClick={() => setSheet({ kind: "allowance", amount: limitShort ? needWithin(MAX_ALLOWANCE_DAYS) : undefined })}>
+                    {limitShort ? "Renew limit" : "Change limit"}
+                  </Button>
+                </div>
+              </Card>
             </div>
           ) : null}
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button variant="quiet" size="sm" disabled={!wallet || !balances?.registered} onClick={() => onWithdraw(short || undefined)}>
-              {short > 0n ? `Add ${formatAmount(short)} tUSDC` : "Add public tUSDC"}
-            </Button>
-            <Button variant="quiet" size="sm" disabled={!wallet} onClick={() => setSheet({ kind: "allowance", amount: limitShort ? needWithin(MAX_ALLOWANCE_DAYS) : undefined })}>
-              {limitShort ? "Renew limit" : "Change limit"}
-            </Button>
-          </div>
-        </section>
-        ) : null}
-      </div>
+        </div>
+      </section>
 
       {!mine.data || mine.data.runs.length === 0 ? null : (
-        <section aria-labelledby="buys-title">
+        <section className="mt-10" aria-labelledby="buys-title">
           <PanelTitle id="buys-title" title="What your plans bought" />
-          <div className={`${tableWrap} mt-2`}>
-            <table className={tableCls}>
+          <div className={`${tableWrap} mt-1`}>
+            <table className={tableCls} aria-labelledby="buys-title">
               <thead>
                 <tr>
-                  <th className={th}>Date</th>
-                  <th className={th}>Asset</th>
-                  <th className={`${th} text-right`}>Spent</th>
-                  <th className={`${th} text-right`}>Received</th>
-                  <th className={`${th} hidden sm:table-cell`}>Transaction</th>
+                  <th scope="col" className={`${th} ${cols.name} text-left`}>Asset</th>
+                  <th scope="col" className={`${th} hidden w-44 text-left lg:table-cell`}>Date</th>
+                  <th scope="col" className={`${th} hidden w-36 text-right sm:table-cell`}>Spent</th>
+                  <th scope="col" className={`${th} ${cols.amount}`}>Received</th>
+                  <th scope="col" className={`${th} w-16 text-right`}><span className="sr-only">Transaction</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -245,15 +245,16 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
                   const p = mine.data!.plans.find((x) => x.plan.id === r.plan_id)?.plan;
                   const a = p ? assetOf(p.terms.asset) : undefined;
                   return (
-                    <tr key={r.tx_hash}>
-                      <td className={`${td} tabular-nums`}>{fmtDateTime(r.ran_at)}</td>
-                      <td className={td}>
-                        {a?.name ?? "Test asset"}
-                        <div className="text-xs sm:hidden"><TxLink hash={r.tx_hash} label="View transaction" /></div>
+                    <tr key={r.tx_hash} className={rowHover}>
+                      <td className={`${td} ${cols.name}`}>
+                        <span className="line-clamp-2 font-medium text-ink">{a?.name ?? "Test asset"}</span>
+                        <span className="mt-0.5 block text-xs text-ink-soft tabular-nums sm:hidden">{formatAmount(BigInt(r.amount_in))} tUSDC spent</span>
+                        <span className="mt-0.5 block text-xs text-ink-soft tabular-nums lg:hidden">{fmtDateTime(r.ran_at)}</span>
                       </td>
-                      <td className={`${td} text-right tabular-nums`}>{formatAmount(BigInt(r.amount_in))} tUSDC</td>
-                      <td className={`${td} text-right tabular-nums`}>{sipUnits(BigInt(r.amount_out))}</td>
-                      <td className={`${td} hidden sm:table-cell`}><TxLink hash={r.tx_hash} /></td>
+                      <td className={`${td} hidden w-44 text-ink-soft tabular-nums lg:table-cell`}>{fmtDateTime(r.ran_at)}</td>
+                      <td className={`${td} hidden w-36 text-right tabular-nums sm:table-cell`}>{formatAmount(BigInt(r.amount_in))} tUSDC</td>
+                      <td className={`${td} ${cols.amount} tabular-nums`}>{sipUnits(BigInt(r.amount_out))}</td>
+                      <td className={`${td} w-16 text-right`}><TxLink hash={r.tx_hash} label="View" /></td>
                     </tr>
                   );
                 })}
@@ -315,7 +316,7 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
           </Sheet>
         </>
       ) : null}
-    </div>
+    </>
   );
 }
 
@@ -376,17 +377,15 @@ function PlanCard({
   const yearOn = Math.max(nowSecs, t.endAt) + 365 * DAY;
   const skipShown = lastSkip && lastSkip.reason !== 0 && lastSkip.reason !== 6 && lastSkip.reason !== 4 ? lastSkip : null;
   return (
-    <article className={`${cardCls} min-w-0`} aria-label={`Plan for ${shortName(asset)}`}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
-            {asset?.name ?? "Unknown asset"}
-          </h3>
+    <article className={cardCls} aria-label={`Plan for ${shortName(asset)}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="text-sm font-medium break-words text-ink">{asset?.name ?? "Unknown asset"}</h3>
           <p className="mt-0.5 text-xs text-ink-soft">
             {formatAmount(BigInt(t.amount))} tUSDC {periodLabel(t.periodSecs).toLowerCase()}, until {fmtDate(t.endAt * 1000)}
           </p>
         </div>
-        <StatusPill status={status} />
+        <span className="shrink-0"><StatusPill status={status} /></span>
       </div>
       <dl className="mt-3 text-sm">
         <Row label="Next buy">{next}</Row>
@@ -405,27 +404,26 @@ function PlanCard({
         </p>
       ) : null}
       {!stopped ? (
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="mt-4 flex items-center gap-2">
           {endsSoon ? (
-            <Button size="sm" disabled={busy} onClick={() => onAction(`Plan extended to ${fmtDate(yearOn * 1000)}`, "update", { ...termsOf(t), endAt: yearOn })}>Extend a year</Button>
+            <Button size="sm" variant="quiet" className="max-sm:min-h-11 max-sm:flex-1" disabled={busy} onClick={() => onAction(`Plan extended to ${fmtDate(yearOn * 1000)}`, "update", { ...termsOf(t), endAt: yearOn })}>Extend a year</Button>
           ) : null}
-          <Button size="sm" variant="quiet" disabled={busy} onClick={onEdit}>Edit</Button>
-          <Button size="sm" variant="quiet" disabled={busy || plan.status !== "active" || ended || nextSkipped} onClick={() => onAction("Next buy skipped", "skip_next")}>Skip next</Button>
-          {plan.status === "paused" ? (
-            <Button size="sm" variant="quiet" disabled={busy} onClick={() => onAction("Plan resumed", "resume")}>Resume</Button>
-          ) : (
-            <Button size="sm" variant="quiet" disabled={busy || ended} onClick={() => onAction("Plan paused", "pause")}>Pause</Button>
-          )}
-          <Button
-            size="sm"
-            variant="danger"
-            disabled={busy}
-            onClick={() => {
-              ask({ title: "Stop this plan for good?", body: "It won't buy again, and it can't be restarted. What you bought stays yours.", yes: "Stop plan", onYes: () => onAction("Plan stopped", "cancel") });
-            }}
-          >
-            Stop
-          </Button>
+          <Button size="sm" variant="quiet" className="max-sm:min-h-11 max-sm:flex-1" disabled={busy} onClick={onEdit}>Edit</Button>
+          <MoreMenu
+            name={`the plan for ${shortName(asset) || "an unknown asset"}`}
+            items={[
+              { label: "Skip next", disabled: busy || plan.status !== "active" || ended || nextSkipped, onSelect: () => onAction("Next buy skipped", "skip_next") },
+              plan.status === "paused"
+                ? { label: "Resume", disabled: busy, onSelect: () => onAction("Plan resumed", "resume") }
+                : { label: "Pause", disabled: busy || ended, onSelect: () => onAction("Plan paused", "pause") },
+              {
+                label: "Stop plan",
+                danger: true,
+                disabled: busy,
+                onSelect: () => ask({ title: "Stop this plan for good?", body: "It won't buy again, and it can't be restarted. What you bought stays yours.", yes: "Stop plan", onYes: () => onAction("Plan stopped", "cancel") }),
+              },
+            ]}
+          />
         </div>
       ) : null}
       {dialog}
@@ -669,14 +667,14 @@ function PlanForm({
         </Field>
       </Advanced>
       {missing > 0n ? (
-        <Notice>
+        <Notice tone="warn">
           The first buy happens right away. Your public tUSDC is {formatAmount(missing)} short of it.{" "}
           <button type="button" className="underline" onClick={() => onAddMoney(missing)}>Add {formatAmount(missing)} tUSDC</button>
         </Notice>
       ) : null}
       {step ? <Notice>{step} {signingText(identity?.kind, { proof: false, n: plan ? 2 : 3, upTo: true, steps: plan ? "the spending limit if it changed, the plan" : "adding the asset if needed, the spending limit, the plan" })}</Notice> : null}
       {error || (tried && invalid) ? <Notice tone="error">{error ?? "Fix the fields marked above."}</Notice> : null}
-      <div className="flex justify-end gap-2">
+      <div className="flex justify-end gap-2 max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
         <Button type="submit" busy={busy} disabled={missing > 0n}>{plan ? "Save changes" : "Create plan"}</Button>
       </div>
     </form>
@@ -718,8 +716,8 @@ function AllowanceForm({ sip, tusdc, current, suggested, onBusy, onDone }: { sip
         <Input inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} disabled={save.busy} />
       </Field>
       {save.busy ? <Notice>{signingText(identity?.kind, { proof: false, n: 1, upTo: false, steps: "the spending limit" })}</Notice> : null}
-      {save.error ? <Notice tone="error">{save.error}</Notice> : null}
-      <div className="flex justify-end">
+      {save.error ? <Notice tone="error" tx={save.tx}>{save.error}</Notice> : null}
+      <div className="flex justify-end max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
         <Button type="submit" busy={save.busy} disabled={!!amountError || !!daysError}>Save limit</Button>
       </div>
     </form>

@@ -1,5 +1,5 @@
-import { Suspense, lazy, useEffect, useId, useRef, useState } from "react";
-import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Suspense, lazy, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { Bell, Check, ChevronsUpDown, Menu, Plus, X } from "lucide-react";
 import { Mark, Wordmark } from "./components/brand";
 import { DemoGuide } from "./components/demo-guide";
@@ -8,7 +8,7 @@ import { GuidedContext } from "./components/guide-mode";
 import { Icon } from "./components/icons";
 import { ThemeToggle } from "./components/theme-toggle";
 import { WelcomeTour, openTour } from "./components/welcome-tour";
-import { Button, Info, Notice, PageHeader, Skeleton, buttonCls, dialogOpened, fmtDateTime, humanError, LoadError, sentence, useAction, useToast } from "./components/ui";
+import { Button, Notice, PageHeader, Skeleton, buttonCls, dialogOpened, fmtDateTime, humanError, LoadError, menuKeys, sentence, useAction, useDismiss, useToast } from "./components/ui";
 import { api } from "./lib/api";
 import { onLive, sameData } from "./lib/live";
 import { activeKey, endSession, listIdentities, loadIntent, saveIntent, type Identity } from "./lib/identity";
@@ -191,10 +191,11 @@ function WorkspaceRoutes() {
 const APP_PATHS = ["/setup", "/treasury", "/payroll", "/expenses", "/company", "/people", "/wallet", "/invest", "/reports", "/audit", "/new"];
 
 function NotFound() {
+  const { workspace } = useSession();
   return (
     <div>
       <PageHeader title="Page not found" lede="There's nothing at this address. The link may be old or mistyped." />
-      <Link to="/" className={buttonCls("primary")}>Go to the start page</Link>
+      <Link to="/" className={buttonCls("primary")}>{workspace ? "Go to Overview" : "Go to the start page"}</Link>
     </div>
   );
 }
@@ -216,24 +217,21 @@ function RoleRoute({ path, children }: { path: string; children: React.ReactNode
   if (workspace.me.status === "offboarding") {
     const has = workspace.me.onchain_status === "registered";
     return (
-      <div className="mx-auto max-w-lg py-16 text-center">
-        <h1 className="text-2xl font-semibold tracking-tight">Your account at {workspace.name} is being closed</h1>
-        <p className="mt-2 text-ink-soft">
-          {item.label} is no longer open to you.{has ? " Your balance is still yours: withdraw it from My wallet." : ""}
-        </p>
-        {has && <Link to="/wallet" className={`${buttonCls("quiet")} mt-6`}>Go to My wallet</Link>}
+      <div>
+        <PageHeader
+          title={`Your account at ${workspace.name} is being closed`}
+          lede={`${item.label} is no longer open to you.${has ? " Your balance is still yours: withdraw it from My wallet." : ""}`}
+        />
+        {has ? <Link to="/wallet" className={buttonCls("primary")}>Go to My wallet</Link> : <Link to="/" className={buttonCls("primary")}>Go to Overview</Link>}
       </div>
     );
   }
   const who = item.roles.map((r) => ROLE_WORDS[r]);
   const list = who.length > 1 ? `${who.slice(0, -1).join(", ")} and ${who[who.length - 1]}` : who[0];
   return (
-    <div className="mx-auto max-w-lg py-16 text-center">
-      <h1 className="text-2xl font-semibold tracking-tight">{item.label} isn't part of your view</h1>
-      <p className="mt-2 text-ink-soft">
-        {item.label} is for {list}. You're in {workspace.name} as {ROLE_ONE[workspace.me.role]}.
-      </p>
-      <Link to="/" className={`${buttonCls("quiet")} mt-6`}>Go to Overview</Link>
+    <div>
+      <PageHeader title={`${item.label} isn't part of your view`} lede={`${item.label} is for ${list}. You're in ${workspace.name} as ${ROLE_ONE[workspace.me.role]}.`} />
+      <Link to="/" className={buttonCls("primary")}>Go to Overview</Link>
     </div>
   );
 }
@@ -279,40 +277,44 @@ function useMedia(query: string) {
   return match;
 }
 
-/** Close a popover on outside press and Escape; Escape hands focus back to its trigger. */
-function useDismiss(open: boolean, close: () => void, ref: React.RefObject<HTMLElement | null>, trigger?: React.RefObject<HTMLElement | null>) {
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && close();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        close();
-        trigger?.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
+/**
+ * After a page change the panel starts at the top and focus moves to the new page's title, so the
+ * keyboard and a screen reader start where the page does. The page's code may still be loading, so
+ * this waits for the title. A page or sheet that took the focus itself keeps it, and so does the guide.
+ */
+function useTitleFocus() {
+  const { pathname, hash } = useLocation();
+  const how = useNavigationType();
+  const last = useRef(pathname);
+  const moved = useRef(false);
+  // Before the page's own effects, so one that scrolls to a row still ends up there.
+  useLayoutEffect(() => {
+    moved.current = last.current !== pathname;
+    last.current = pathname;
+    if (!moved.current || hash) return;
+    document.getElementById("panel")?.scrollTo(0, 0);
+    if (how !== "POP") window.scrollTo(0, 0); // going back, the browser restores the window itself
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-}
-
-/** Arrow keys, Home and End move focus between a menu's items. */
-function menuKeys(e: React.KeyboardEvent<HTMLElement>) {
-  const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
-  const i = items.indexOf(document.activeElement as HTMLElement);
-  let next = -1;
-  if (e.key === "ArrowDown") next = (i + 1) % items.length;
-  else if (e.key === "ArrowUp") next = (i - 1 + items.length) % items.length;
-  else if (e.key === "Home") next = 0;
-  else if (e.key === "End") next = items.length - 1;
-  if (next >= 0) {
-    e.preventDefault();
-    items[next]?.focus();
-  }
+  }, [pathname]);
+  useEffect(() => {
+    const main = document.getElementById("main");
+    if (!moved.current || hash || !main) return;
+    moved.current = false;
+    const go = () => {
+      const h1 = main.querySelector("h1");
+      if (!h1) return false;
+      const at = document.activeElement;
+      if (at && at !== document.body && (main.contains(at) || at.closest('dialog, [role="dialog"], input, textarea, select'))) return true;
+      h1.setAttribute("tabindex", "-1");
+      h1.focus({ preventScroll: true });
+      return true;
+    };
+    if (go()) return;
+    const wait = new MutationObserver(() => go() && wait.disconnect());
+    wait.observe(main, { childList: true, subtree: true });
+    return () => wait.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
 }
 
 /** The session ran out while the app was open and can't be renewed without the person (a wallet has to sign), so this waits for them. */
@@ -342,6 +344,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const wide = useMedia("(min-width: 1024px)");
   const tablet = useMedia("(min-width: 768px)");
   const [navOpen, setNavOpen] = useState(false);
+  useTitleFocus();
   // Every sign-in ends on one of these three addresses. If a link was waiting for it, open that instead, once.
   // It waits until the company is open, and it is dropped when they went somewhere else or have no company.
   useEffect(() => {
@@ -364,8 +367,10 @@ function Shell({ children }: { children: React.ReactNode }) {
   };
   const closeNav = () => {
     setNavOpen(false);
-    // Focus goes back to the button that opened the menu.
-    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-menu-button]")?.focus());
+    // Focus goes back to the button that opened the menu, unless the page it opened already has it.
+    requestAnimationFrame(() => {
+      if (!document.activeElement || document.activeElement === document.body) document.querySelector<HTMLButtonElement>("[data-menu-button]")?.focus();
+    });
   };
   return (
     <GuidedContext.Provider value={guided}>
@@ -385,11 +390,10 @@ function Shell({ children }: { children: React.ReactNode }) {
             // The rule is the edge the menu scrolls under when the window is short.
             <div className="mx-3 border-t border-rule pt-2.5 pb-3">
               <div aria-hidden className="mb-1.5 px-2.5 text-xs font-medium text-ink-faint">Acting as</div>
-              <AccountMenu {...accountProps} placement="up" trailing={<ThemeToggle className="shell-press shell-icon-key justify-center shrink-0" />} />
+              <AccountMenu {...accountProps} placement="up" />
             </div>
           ) : (
-            <div className="mx-3 flex flex-col items-center gap-1.5 border-t border-rule pt-3 pb-3">
-              <ThemeToggle className="shell-press shell-icon-key justify-center" />
+            <div className="mx-3 flex justify-center border-t border-rule pt-3 pb-3">
               <AccountMenu {...accountProps} placement="side" compact />
             </div>
           )}
@@ -411,16 +415,9 @@ function Shell({ children }: { children: React.ReactNode }) {
           <TopBar
             onMenu={() => setNavOpen(true)}
             menuOpen={navOpen}
-            account={
-              tablet ? null : (
-                <>
-                  <ThemeToggle className="shell-press shell-icon-key justify-center" />
-                  <AccountMenu {...accountProps} placement="down" compact />
-                </>
-              )
-            }
+            account={tablet ? null : <AccountMenu {...accountProps} placement="down" compact />}
           />
-          <main id="main" tabIndex={-1} className={`page-in outline-none mx-auto w-full max-w-[1440px] flex-1 px-4 pt-5 md:px-6 md:pt-6 lg:px-8 lg:pt-7 min-[1600px]:px-10 ${guided ? "pb-28" : "pb-10"}`}>
+          <main id="main" tabIndex={-1} className={`page-in outline-none [&_h1]:outline-none! mx-auto w-full max-w-[1440px] flex-1 px-4 pt-5 md:px-6 md:pt-6 lg:px-8 lg:pt-7 min-[1600px]:px-10 ${guided ? "pb-28" : "pb-10"}`}>
             {ended && <SessionEnded />}
             {workspace?.me.status === "offboarding" && (
               <div className="mb-6">
@@ -622,7 +619,7 @@ function WorkspaceSwitcher({ compact, onPick }: { compact: boolean; onPick?: () 
             menuKeys(e);
             if (e.key === "Tab") setOpen(false);
           }}
-          className="pop shell-menu absolute top-full left-0 z-50 mt-2 w-[17rem] rounded-xl border border-edge bg-lift-2 p-1.5"
+          className="pop shell-menu absolute top-full left-0 z-50 mt-2 w-[17rem] rounded-xl border border-edge bg-lift-2 p-1.5 max-h-[min(34rem,calc(100dvh-6rem))] overflow-y-auto"
         >
           <div className="px-2.5 pt-1 pb-1.5 text-xs font-medium text-ink-soft">Companies</div>
           {memberships.map((m) => {
@@ -635,11 +632,11 @@ function WorkspaceSwitcher({ compact, onPick }: { compact: boolean; onPick?: () 
                 aria-checked={on}
                 tabIndex={-1}
                 onClick={() => void pick(m.workspace_id, m.name)}
-                className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm text-ink outline-none hover:bg-veil focus-visible:bg-veil focus-visible:outline-2 focus-visible:-outline-offset-2"
+                className={menuItemCls}
               >
                 <KeyInitials name={m.name} size={24} shape="tile" />
-                <span className="min-w-0 flex-1 truncate">{m.name}</span>
-                <span className="rounded-full bg-veil px-2 py-px text-[11px] font-medium text-ink-soft">{sentence(m.role)}</span>
+                <span className="line-clamp-2 min-w-0 flex-1 leading-tight break-words">{m.name}</span>
+                <span className="shrink-0 rounded-full bg-veil px-2 py-px text-[11px] font-medium text-ink-soft">{sentence(m.role)}</span>
                 <Check className={`size-3.5 shrink-0 ${on ? "text-ink" : "invisible"}`} aria-hidden />
               </button>
             );
@@ -654,7 +651,7 @@ function WorkspaceSwitcher({ compact, onPick }: { compact: boolean; onPick?: () 
               onPick?.();
               nav("/new"); // the open company stays open until the new one is there
             }}
-            className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm text-ink-soft outline-none hover:bg-veil hover:text-ink focus-visible:bg-veil focus-visible:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2"
+            className={`${menuItemCls} text-ink-soft hover:text-ink focus-visible:text-ink`}
           >
             <span className="grid size-6 place-items-center rounded-lg border border-dashed border-edge" aria-hidden>
               <Plus className="size-3.5" />
@@ -669,7 +666,7 @@ function WorkspaceSwitcher({ compact, onPick }: { compact: boolean; onPick?: () 
 
 interface Notification { id: string; kind: string; message: string; link: string | null; read_at: string | null; created_at: string }
 
-/** The top bar: where you are, the network, updates, and (on phones, where the sidebar is a sheet) the theme switch and person menu. */
+/** The top bar: where you are, the network, updates, the theme switch, and (on phones, where the sidebar is a sheet) the person menu. */
 function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: boolean; account: React.ReactNode }) {
   const { workspace, switching } = useSession();
   const { pathname } = useLocation();
@@ -690,7 +687,7 @@ function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: b
         aria-label="Open menu"
         data-menu-button
         aria-expanded={menuOpen}
-        className="shell-press shell-icon-key grid place-items-center text-ink-soft hover:text-ink md:hidden"
+        className="shell-press shell-icon-key grid place-items-center text-ink-soft hover:text-ink max-md:size-11! md:hidden"
       >
         <Menu className="size-5" aria-hidden />
       </button>
@@ -701,9 +698,10 @@ function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: b
         {workspace && page ? <span className="text-ink-faint/60" aria-hidden>/</span> : null}
         {page ? <span className="truncate text-ink" aria-current="page">{page}</span> : null}
       </nav>
-      <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+      <div className="ml-auto flex items-center gap-1 sm:gap-2">
         <NetworkBadge />
         {workspace ? <Updates key={workspace.id} workspaceId={workspace.id} /> : null}
+        <ThemeToggle className="shell-press shell-icon-key max-md:size-11!" />
         {account}
       </div>
     </header>
@@ -727,7 +725,8 @@ function NetworkBadge() {
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label="Testnet: what this means"
-        className={`shell-pill inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium hover:text-ink ${open ? "text-ink" : "text-ink-soft"}`}
+        // The pill stays small; its touch area is a full 44px.
+        className={`shell-pill relative inline-flex h-7 before:absolute before:inset-x-0 before:-inset-y-2 before:content-[''] md:before:hidden items-center gap-1.5 rounded-full px-2.5 text-xs font-medium hover:text-ink ${open ? "text-ink" : "text-ink-soft"}`}
       >
         <span className="shell-pill-dot size-1.5 rounded-full" aria-hidden />
         Testnet
@@ -757,6 +756,9 @@ function Updates({ workspaceId }: { workspaceId: string }) {
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(false);
   const [fetchTick, setFetchTick] = useState(0);
+  // What was new when the list was opened stays marked until it closes, though it is read from then on.
+  const [fresh, setFresh] = useState<Set<string>>(new Set());
+  const shown = useRef(new Set<string>());
   const root = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const panelId = useId();
@@ -795,13 +797,34 @@ function Updates({ workspaceId }: { workspaceId: string }) {
   );
   const unread = !seen && !!notes?.some((n) => !n.read_at);
   const toggle = () => {
-    if (!open) setFetchTick((t) => t + 1);
+    if (!open) {
+      setFetchTick((t) => t + 1);
+      const now = (notes ?? []).filter((n) => !n.read_at && !shown.current.has(n.id)).map((n) => n.id);
+      setFresh(new Set(now));
+      now.forEach((id) => shown.current.add(id));
+    }
     setOpen((o) => !o);
     if (!open && notes?.some((n) => !n.read_at)) {
       setSeen(true);
       void api(`/api/workspaces/${workspaceId}/notifications/read`, { method: "POST" }).catch(() => {});
     }
   };
+  const isNew = (n: Notification) => fresh.has(n.id) || (!n.read_at && !shown.current.has(n.id));
+  // Room for the mark only while some row has one, so the text lines up with the title.
+  const marks = !!notes?.slice(0, 20).some(isNew);
+  const row = "flex gap-2.5 rounded-lg px-3 py-2.5 text-sm";
+  const body = (n: Notification) => (
+    <>
+      {marks && <span className={`mt-[0.45rem] size-1.5 shrink-0 rounded-full ${isNew(n) ? "bg-ink" : "bg-transparent"}`} aria-hidden />}
+      <span className="min-w-0">
+        <span className={`block ${isNew(n) ? "text-ink" : "text-ink-soft"}`}>
+          {n.message}
+          {isNew(n) ? <span className="sr-only"> (new)</span> : null}
+        </span>
+        <span className="mt-0.5 block text-xs text-ink-soft tabular-nums">{fmtDateTime(n.created_at)}</span>
+      </span>
+    </>
+  );
   return (
     <div ref={root} className="relative">
       <button
@@ -811,10 +834,10 @@ function Updates({ workspaceId }: { workspaceId: string }) {
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={unread ? "Updates, new" : "Updates"}
-        className={`shell-press shell-icon-key relative grid place-items-center hover:text-ink ${open ? "text-ink" : "text-ink-soft"}`}
+        className={`shell-press shell-icon-key relative grid place-items-center hover:text-ink max-md:size-11! ${open ? "text-ink" : "text-ink-soft"}`}
       >
         <Bell className="size-[18px]" aria-hidden />
-        {unread ? <span className="absolute top-[7px] right-[7px] size-2 rounded-full bg-intaglio ring-2 ring-sheet" aria-hidden /> : null}
+        {unread ? <span className="absolute top-[7px] right-[7px] size-2 max-md:top-[11px] max-md:right-[11px] rounded-full bg-intaglio ring-2 ring-sheet" aria-hidden /> : null}
       </button>
       {open && (
         <section
@@ -842,22 +865,13 @@ function Updates({ workspaceId }: { workspaceId: string }) {
             <ul className="m-0 max-h-[min(26rem,70vh)] list-none overflow-y-auto p-1">
               {notes.slice(0, 20).map((n) => (
                 <li key={n.id}>
-                  <div className="flex gap-2.5 rounded-lg px-3 py-2.5 text-sm hover:bg-veil">
-                    <span className={`mt-[0.45rem] size-1.5 shrink-0 rounded-full ${n.read_at ? "bg-transparent" : "bg-ink"}`} aria-hidden />
-                    <div className="min-w-0">
-                      <div className={n.read_at ? "text-ink-soft" : "text-ink"}>
-                        {n.link ? (
-                          <Link to={n.link} onClick={() => setOpen(false)} className="hover:underline">
-                            {n.message}
-                          </Link>
-                        ) : (
-                          n.message
-                        )}
-                        {n.read_at ? null : <span className="sr-only"> (new)</span>}
-                      </div>
-                      <div className="mt-0.5 text-xs text-ink-soft tabular-nums">{fmtDateTime(n.created_at)}</div>
-                    </div>
-                  </div>
+                  {n.link ? (
+                    <Link to={n.link} onClick={() => setOpen(false)} className={`${row} outline-none hover:bg-veil focus-visible:bg-veil focus-visible:outline-2 focus-visible:-outline-offset-2`}>
+                      {body(n)}
+                    </Link>
+                  ) : (
+                    <div className={row}>{body(n)}</div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -899,16 +913,12 @@ function WalletGate({ children }: { children: React.ReactNode }) {
   const registered = workspace.me.onchain_status === "registered";
   return (
     <div className="max-w-xl">
-      <h1 className="flex items-center gap-1.5">
-        Unlock your private balance
-        <Info label="Why sign?">Amounts here are private. Your signature unlocks them in this tab and is never sent anywhere.</Info>
-      </h1>
-      <p className="mt-1 text-sm text-ink-soft">
-        {registered
-          ? "Approve one message in your wallet. It doesn't move any money."
-          : "Approve the same message twice in your wallet. It doesn't move any money."}
-      </p>
-      <Button className="mt-6 min-h-11" busy={unlock.busy} onClick={() => unlock.run()}>Sign with your wallet</Button>
+      <PageHeader
+        title="Unlock your private balance"
+        help="Amounts here are private. Your signature unlocks them in this tab and is never sent anywhere."
+        lede={registered ? "Approve one message in your wallet. It doesn't move any money." : "Approve the same message twice in your wallet. It doesn't move any money."}
+      />
+      <Button className="min-h-11" busy={unlock.busy} onClick={() => unlock.run()}>Sign with your wallet</Button>
       {unlock.error && <div className="mt-4"><Notice tone="error">{unlock.error}</Notice></div>}
     </div>
   );
@@ -946,33 +956,29 @@ function KeyInitials({ name, size, shape }: { name: string; size: number; shape:
 interface ViewRow { key: string; pk: string; person: string; wsId: string; company: string; role: Role }
 
 const menuItemCls =
-  "flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm text-ink outline-none hover:bg-veil focus-visible:bg-veil focus-visible:outline-2 focus-visible:-outline-offset-2";
+  "flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 py-1.5 md:min-h-10 text-left text-sm text-ink outline-none hover:bg-veil focus-visible:bg-veil focus-visible:outline-2 focus-visible:-outline-offset-2";
 const menuHeadCls = "px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-soft";
 
 /**
- * The person menu ("Acting as"). Wide screens: a plate at the foot of the sidebar, the theme
- * switch beside it. The compact rail (768–1023px): the avatar disc at the rail's foot, opening
+ * The person menu ("Acting as"). Wide screens: a plate at the foot of the sidebar. The compact rail (768–1023px): the avatar disc at the rail's foot, opening
  * sideways. Phones: the avatar in the top bar.
  *
  * It is also the Business/Employee switcher: every company each person on this device belongs to,
- * grouped by side (Business = owner or manager, Employee = employee), one click to open it as that
- * person. Other people's companies come from sessions already saved here; nobody is asked to sign.
- * Auditor seats stay in the company switcher above.
+ * grouped by side (Business = owner or manager, Employee = employee, and Auditor when someone here is
+ * one), one click to open it as that person. Other people's companies come from sessions already
+ * saved here; nobody is asked to sign.
  */
 function AccountMenu({
   onSwitch,
   onAdd,
   placement,
   compact = false,
-  trailing,
 }: {
   onSwitch: (pk: string) => Promise<void>;
   onAdd: () => Promise<void>;
   /** up: above the sidebar plate; side: right of the compact rail; down: below the top-bar avatar. */
   placement: "up" | "side" | "down";
   compact?: boolean;
-  /** Shown inside the plate after the person (the theme switch); wide variant only. */
-  trailing?: React.ReactNode;
 }) {
   const { identity, workspace, memberships, opening, switchIdentity, openWorkspace } = useSession();
   const nav = useNavigate();
@@ -1013,6 +1019,7 @@ function AccountMenu({
   }
   const business = rows.filter((r) => r.role === "owner" || r.role === "manager");
   const employee = rows.filter((r) => r.role === "employee");
+  const auditor = rows.filter((r) => r.role === "auditor");
   const isOn = (r: ViewRow) => r.pk === identity.publicKey && r.wsId === workspace?.id;
 
   const openView = async (r: ViewRow) => {
@@ -1050,7 +1057,7 @@ function AccountMenu({
     >
       <KeyInitials name={r.company} size={24} shape="tile" />
       <span className="min-w-0 flex-1" aria-hidden>
-        <span className="block truncate leading-tight">{r.company}</span>
+        <span className="line-clamp-2 leading-tight break-words">{r.company}</span>
         <span className="mt-0.5 block truncate text-xs leading-tight text-ink-soft">
           {r.person}, {r.role}
         </span>
@@ -1089,6 +1096,12 @@ function AccountMenu({
             <div id={`${menuId}-emp`} className={menuHeadCls}>Employee</div>
             {employee.length ? employee.map(viewItem) : emptyItem("Join with an invite…", () => goTo("/join", "employee"))}
           </div>
+          {auditor.length ? (
+            <div role="group" aria-labelledby={`${menuId}-aud`} className="mt-1">
+              <div id={`${menuId}-aud`} className={menuHeadCls}>Auditor</div>
+              {auditor.map(viewItem)}
+            </div>
+          ) : null}
           <div className="mx-1 my-1.5 border-t border-rule" />
           <div role="group" aria-labelledby={`${menuId}-ppl`}>
             <div id={`${menuId}-ppl`} className={menuHeadCls}>People on this device</div>
@@ -1170,7 +1183,7 @@ function AccountMenu({
             setOpen(true);
           }
         }}
-        className={`shell-press group/acct flex items-center text-left ${compact ? "size-10 justify-center rounded-full" : "min-h-11 min-w-0 flex-1 gap-2.5 rounded-lg px-1.5 py-1"}`}
+        className={`shell-press group/acct flex items-center text-left ${compact ? "size-11 justify-center rounded-full md:size-10" : "min-h-11 min-w-0 flex-1 gap-2.5 rounded-lg px-1.5 py-1"}`}
       >
         <KeyInitials name={identity.name} size={compact ? 30 : 32} shape="disc" />
         <span className="sr-only">Acting as {identity.name}, switch person</span>
@@ -1183,7 +1196,6 @@ function AccountMenu({
           </span>
         )}
       </button>
-      {compact ? null : trailing}
     </div>
   );
 }

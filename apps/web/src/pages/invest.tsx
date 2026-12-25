@@ -12,11 +12,11 @@ import { useEffect, useRef, useState } from "react";
 import { readFeeds, readHoldings, readLendAccount, readLendPool, summarisePositions, type FeedPair, type SwapSide } from "@ledgerline/core";
 import { BorrowForm, type BorrowSide } from "../components/invest/borrow-form";
 import { LendForm, type LendSide } from "../components/invest/lend-form";
-import { AssetsCard, LendingCard, PositionsCard } from "../components/invest/positions";
+import { AssetsTable, LendingCard, PositionsCard } from "../components/invest/positions";
 import { RecurringBuys } from "../components/invest/recurring";
 import { TradeForm } from "../components/invest/trade-form";
 import type { Positions, SipConfig } from "../components/invest/types";
-import { Button, LoadError, Notice, PageHeader, Sheet, SkeletonRows, useLoad } from "../components/ui";
+import { Button, LoadError, Notice, PageHeader, Sheet, SkeletonRows, colMain, colSide, pageGrid, useLoad } from "../components/ui";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 import { WithdrawForm, useBalances } from "./money";
@@ -136,7 +136,7 @@ export function Invest() {
       : null;
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader
         title="Invest"
         lede="Simulated prices. Amounts here are public."
@@ -165,30 +165,33 @@ export function Invest() {
         <Notice>Investing isn't available here yet.</Notice>
       ) : (
         <>
-          {!wallet ? <Notice>Unlock your wallet to buy, sell, lend or borrow.</Notice> : null}
-          {stale && pos ? <Notice>Can't update right now, so these figures may be a minute or more old. Still trying.</Notice> : null}
-          {positions.error && !pos ? <LoadError what="your position" error={positions.error} onRetry={() => void positions.reload()} /> : null}
+          {!wallet || (stale && pos) || (positions.error && !pos) ? (
+            <div className="mb-4 flex flex-col gap-2 sm:mb-6">
+              {!wallet ? <Notice>Unlock your wallet to buy, sell, lend or borrow.</Notice> : null}
+              {stale && pos ? <Notice tone="warn">Can't update right now, so these figures may be a minute or more old. Still trying.</Notice> : null}
+              {positions.error && !pos ? <LoadError what="your position" error={positions.error} onRetry={() => void positions.reload()} /> : null}
+            </div>
+          ) : null}
 
-          <div className="grid grid-cols-1 gap-3 sm:gap-6 xl:grid-cols-12">
-            <div className={`min-w-0 ${canLend ? "xl:col-span-8" : "xl:col-span-12"}`}>
+          <div className={pageGrid}>
+            <div className={canLend ? colMain : "min-w-0 xl:col-span-12"}>
               <PositionsCard assets={cfg.assets ?? []} positions={pos} canLend={canLend} />
             </div>
             {canLend ? (
-              <div className="grid min-w-0 xl:col-span-4">
+              <div className={colSide}>
                 <LendingCard pool={pos?.pool ?? undefined} supplied={pos?.account?.supplied} disabled={!ready} onLend={(side) => setSheet({ kind: "lend", side })} />
               </div>
             ) : null}
-            <div className="min-w-0 xl:col-span-12">
-              <AssetsCard
-                assets={cfg.assets ?? []}
-                positions={pos}
-                canTrade={ready}
-                canLend={canLend}
-                onTrade={(side, asset) => setSheet({ kind: "trade", side, asset })}
-                onBorrow={(side, asset) => setSheet({ kind: "borrow", side, asset })}
-              />
-            </div>
           </div>
+
+          <AssetsTable
+            assets={cfg.assets ?? []}
+            positions={pos}
+            canTrade={ready}
+            canLend={canLend}
+            onTrade={(side, asset) => setSheet({ kind: "trade", side, asset })}
+            onBorrow={(side, asset) => setSheet({ kind: "borrow", side, asset })}
+          />
 
           <RecurringBuys cfg={cfg} balances={balances} onChanged={refresh} onWithdraw={(amount) => setWithdraw({ amount })} />
         </>

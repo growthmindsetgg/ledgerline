@@ -220,6 +220,10 @@
   .shell .shell-press:is(:hover, [aria-expanded="true"]) {
     border-color: Highlight;
   }
+  /* An svg keeps a colour set on it, so the current page's icon would stay in the app's ink. Match its label. */
+  .shell .nav-link[aria-current="page"] .nav-icon {
+    color: LinkText;
+  }
   .entry-card:has(input:checked),
   .choice-key:has(input:checked) {
     outline: 2px solid Highlight;

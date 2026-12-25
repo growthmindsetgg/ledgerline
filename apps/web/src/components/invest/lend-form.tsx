@@ -91,8 +91,8 @@ export function LendForm({ wallet, cfg, positions, onBusy, onDone, onWithdraw, s
           <Summary label="Lending terms" lines={[{ label: "You can take back now", strong: true, value: `${formatAmount(free)} tUSDC` }]} />
         ) : null}
         {go.busy ? <Notice>{signingText(identity?.kind, { proof: false, n: 1, upTo: false, steps: side === "lend" ? "the deposit" : "the withdrawal" })}</Notice> : null}
-        {go.error ? <Notice tone="error">{go.error}</Notice> : null}
-        <div className="flex justify-end">
+        {go.error ? <Notice tone="error" tx={go.tx}>{go.error}</Notice> : null}
+        <div className="flex justify-end max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
           <Button type="submit" busy={go.busy} disabled={units <= 0n || short}>
             {side === "lend" ? "Lend" : "Take back"}
           </Button>

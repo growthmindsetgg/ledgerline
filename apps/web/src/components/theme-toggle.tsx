@@ -46,7 +46,7 @@ export function ThemeToggle({ labelled = false, className = "" }: { labelled?: b
       }}
       aria-label={labelled ? undefined : `Switch to ${label.toLowerCase()}`}
       title={labelled ? undefined : `Switch to ${label.toLowerCase()}`}
-      className={`theme-toggle inline-flex min-h-9 min-w-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full text-sm text-ink-soft hover:text-ink ${labelled ? "px-3" : "px-0"} ${className}`}
+      className={`theme-toggle inline-flex min-h-11 min-w-11 shrink-0 sm:min-h-9 sm:min-w-9 cursor-pointer items-center justify-center gap-2 rounded-full text-sm text-ink-soft hover:text-ink ${labelled ? "px-3" : "px-0"} ${className}`}
     >
       {next === "light" ? <Sun /> : <Moon />}
       {labelled ? <span>{label}</span> : null}

@@ -9,7 +9,7 @@ import { AuditorKeyCopies, KEY_WARNING } from "../components/auditor-key";
 import { DemoAccountForm, WalletPicker, isUnnamed, walletSignIn } from "../components/connect";
 import { GetTestDollars } from "../components/get-test-dollars";
 import { SetupSteps, phaseOf, stepRunner, stepsOf, todo, useSteps, type Phase, type Step, type StepDef } from "../components/setup-steps";
-import { Button, Field, Initials, Input, LoadError, Notice, PageHeader, Skeleton, buttonCls, humanError, sentence, shortAddr, useAction, useConfirm } from "../components/ui";
+import { Address, Button, Card, Field, Initials, Input, LoadError, Notice, PageHeader, Skeleton, buttonCls, cardCls, humanError, sentence, shortAddr, useAction, useConfirm } from "../components/ui";
 import { ApiError, api, getSessionToken } from "../lib/api";
 import { EngravedGround } from "../components/landing/engraving";
 import { MotionToggle } from "../components/landing/engraving-motion";
@@ -22,7 +22,7 @@ import { feesCovered } from "../lib/sponsor";
 import { demoPerson } from "../lib/starting";
 
 const linkCls = "font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink";
-const textBtnCls = "min-h-10 text-sm text-ink-soft hover:text-ink";
+const textBtnCls = "min-h-10 text-sm text-ink-soft hover:text-ink max-sm:min-h-11";
 
 /** Saved people shown before the rest fold away, so the choice below stays on a phone's first screen. */
 const SAVED_SHOWN = 3;
@@ -90,36 +90,38 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
       {mine.length > 0 && (
         <section className="mt-6" aria-labelledby="continue-h">
           <h2 id="continue-h" className="text-sm font-medium text-ink-soft">Continue as</h2>
-          <ul className="surface mt-2 divide-y divide-rule overflow-hidden rounded-[14px]">
-            {(folded && !showAll ? mine.slice(-SAVED_SHOWN) : mine).map((i) => (
-              <li key={i.publicKey} className="flex items-center justify-between gap-3 px-3 transition-colors duration-[120ms] hover:bg-lift">
-                <button className="flex min-h-14 min-w-0 flex-1 items-center gap-3 text-left" onClick={() => void pick.run(i.publicKey)} disabled={pick.busy}>
-                  <Initials name={i.name} size={32} />
-                  <span className="truncate font-medium">{i.name}</span>
-                  {/* Only to tell two people with the same name apart. */}
-                  {mine.some((o) => o.name === i.name && o.publicKey !== i.publicKey) && <span className="text-sm text-ink-faint tabular-nums">{shortAddr(i.publicKey)}</span>}
-                </button>
-                <button
-                  className="min-h-11 px-2 text-xs text-ink-faint hover:text-alert"
-                  aria-label={`Forget ${i.name}`}
-                  onClick={() => {
-                    const warn = i.kind === "demo" ? `This deletes the demo key from this device. Any testnet funds it holds become unreachable.` : `This removes the wallet connection from this device. The wallet keeps its key.`;
-                    ask({
-                      title: `Forget ${i.name}?`,
-                      body: warn,
-                      yes: "Forget",
-                      onYes: () => {
-                        removeIdentity(i.publicKey);
-                        setIds(listIdentities());
-                      },
-                    });
-                  }}
-                >
-                  Forget
-                </button>
-              </li>
-            ))}
-          </ul>
+          <Card flush className="mt-2 overflow-hidden">
+            <ul className="divide-y divide-rule">
+              {(folded && !showAll ? mine.slice(-SAVED_SHOWN) : mine).map((i) => (
+                <li key={i.publicKey} className="flex items-center justify-between gap-3 px-3 transition-colors duration-[120ms] hover:bg-lift">
+                  <button className="flex min-h-14 min-w-0 flex-1 items-center gap-3 text-left" onClick={() => void pick.run(i.publicKey)} disabled={pick.busy}>
+                    <Initials name={i.name} size={32} />
+                    <span className="truncate font-medium">{i.name}</span>
+                    {/* Only to tell two people with the same name apart. */}
+                    {mine.some((o) => o.name === i.name && o.publicKey !== i.publicKey) && <span className="text-sm text-ink-faint tabular-nums">{shortAddr(i.publicKey)}</span>}
+                  </button>
+                  <button
+                    className="min-h-11 px-2 text-xs text-ink-faint hover:text-alert"
+                    aria-label={`Forget ${i.name}`}
+                    onClick={() => {
+                      const warn = i.kind === "demo" ? `This deletes the demo key from this device. Any testnet funds it holds become unreachable.` : `This removes the wallet connection from this device. The wallet keeps its key.`;
+                      ask({
+                        title: `Forget ${i.name}?`,
+                        body: warn,
+                        yes: "Forget",
+                        onYes: () => {
+                          removeIdentity(i.publicKey);
+                          setIds(listIdentities());
+                        },
+                      });
+                    }}
+                  >
+                    Forget
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Card>
           {folded && (
             <button type="button" className={`mt-1.5 ${textBtnCls}`} aria-expanded={showAll} onClick={() => setShowAll((s) => !s)}>
               {showAll ? "Show fewer" : `Show all ${mine.length}`}
@@ -141,7 +143,7 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
       <div className="mt-4">
         {intent === "employee" ? (
           <>
-            <InviteForm state={demo ? { demo: true } : undefined} />
+            <InviteForm quiet state={demo ? { demo: true } : undefined} />
             {demo ? (
               <p className="mt-4 text-sm text-ink-soft">No invite? Choose Login as Company to try both sides on your own.</p>
             ) : (
@@ -152,8 +154,9 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
             )}
           </>
         ) : demo ? (
-          <div className="surface rounded-[14px] p-5">
+          <Card>
             <DemoAccountForm
+              quiet
               onCreate={async (n) => {
                 if (guided) {
                   // A new demo starts the guide from step 1, also when an earlier one was left half way.
@@ -165,7 +168,7 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
                 await signIn(pk);
               }}
             />
-          </div>
+          </Card>
         ) : (
           <>
             <div ref={nameRef} className="mb-4">
@@ -451,14 +454,16 @@ function CreateCompany({ identity }: { identity: Identity }) {
           e.preventDefault();
           if (name.trim().length >= 2) void createCompany(identity, name, session);
         }}
-        className="flex flex-wrap items-end gap-3"
+        className={cardCls}
       >
-        <div className="min-w-48 flex-1">
-          <Field label="Company name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Northwind Studio" autoComplete="organization" maxLength={60} disabled={busy} autoFocus />
-          </Field>
+        <Field label="Company name">
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Northwind Studio" autoComplete="organization" maxLength={60} disabled={busy} autoFocus />
+        </Field>
+        <div className="mt-4 flex justify-end gap-2 max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
+          {/* Only with a company to go back to. A company being made isn't stopped by leaving, so no Cancel then. */}
+          {session.workspace && !busy && <Link to="/" className={buttonCls("quiet")}>Cancel</Link>}
+          <Button busy={busy} disabled={name.trim().length < 2}>{error ? retryLabel(CREATE_PHASES, steps) : "Create company"}</Button>
         </div>
-        <Button className="max-sm:min-h-11 max-sm:w-full" busy={busy} disabled={name.trim().length < 2}>{error ? retryLabel(CREATE_PHASES, steps) : "Create company"}</Button>
       </form>
       {started && <SetupSteps phases={CREATE_PHASES} steps={steps} walletAsks={wallet} gone="If you closed it, choose Try again once this step stops. If it never stops, reload this page and start again. The company isn't saved yet, so there won't be two." />}
       {error && <SetupError error={error} steps={steps} />}
@@ -500,8 +505,8 @@ export function parseInvite(text: string): { code: string; hash: string } | null
  */
 type InviteState = { accept?: boolean; demo?: boolean };
 
-/** Paste an invite link (or its code), check it exists, and go to the invite page. */
-function InviteForm({ state }: { state?: InviteState }) {
+/** Paste an invite link (or its code), check it exists, and go to the invite page. `quiet` where the page has a yellow button already. */
+function InviteForm({ state, quiet = false }: { state?: InviteState; quiet?: boolean }) {
   const nav = useNavigate();
   const [text, setText] = useState("");
   const [tried, setTried] = useState(false);
@@ -525,12 +530,12 @@ function InviteForm({ state }: { state?: InviteState }) {
         setTried(true);
         if (parsed) void go.run();
       }}
-      className="surface rounded-[14px] p-5"
+      className={cardCls}
     >
       <Field label="Invite link or code" error={fieldError}>
         <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste the link your company sent" autoComplete="off" spellCheck={false} disabled={go.busy} />
       </Field>
-      <Button className="mt-4 min-h-11 w-full" busy={go.busy}>Continue</Button>
+      <Button variant={quiet ? "quiet" : "primary"} className="mt-4 min-h-11 w-full" busy={go.busy}>Continue</Button>
       {go.error && <div className="mt-3"><Notice tone="error">{go.error}</Notice></div>}
     </form>
   );
@@ -553,22 +558,24 @@ export function JoinWithCode() {
       {memberships.length > 0 && (
         <section className="mt-8" aria-labelledby="your-companies-h">
           <h2 id="your-companies-h" className="text-sm font-medium text-ink-soft">Or open a company you're in</h2>
-          <ul className="surface mt-2 divide-y divide-rule overflow-hidden rounded-[14px]">
-            {memberships.map((m) => (
-              <li key={m.workspace_id}>
-                <button
-                  type="button"
-                  disabled={open.busy}
-                  onClick={() => void open.run(m.workspace_id)}
-                  className="flex min-h-14 w-full items-center gap-3 px-3 text-left transition-colors duration-[120ms] hover:bg-lift"
-                >
-                  <Initials name={m.name} size={32} square />
-                  <span className="min-w-0 flex-1 truncate font-medium">{m.name}</span>
-                  <span className="text-sm text-ink-soft">{m.workspace_id === workspace?.id ? `${sentence(m.role)}, open now` : sentence(m.role)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <Card flush className="mt-2 overflow-hidden">
+            <ul className="divide-y divide-rule">
+              {memberships.map((m) => (
+                <li key={m.workspace_id}>
+                  <button
+                    type="button"
+                    disabled={open.busy}
+                    onClick={() => void open.run(m.workspace_id)}
+                    className="flex min-h-14 w-full items-center gap-3 px-3 text-left transition-colors duration-[120ms] hover:bg-lift"
+                  >
+                    <Initials name={m.name} size={32} square />
+                    <span className="min-w-0 flex-1 truncate font-medium">{m.name}</span>
+                    <span className="text-sm text-ink-soft">{m.workspace_id === workspace?.id ? `${sentence(m.role)}, open now` : sentence(m.role)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Card>
           {open.error && <div className="mt-3"><Notice tone="error">{open.error}</Notice></div>}
         </section>
       )}
@@ -731,20 +738,20 @@ function WaitingForApproval({ identity, workspace }: { identity: Identity; works
         title="Your wallet is connected"
         lede={`Now the owner of ${workspace.name} has to approve it. They have a notification, and there is nothing more to do in your wallet yet.`}
       />
-      <div className="surface rounded-[14px] p-5">
-        <p className="text-[13px] font-medium text-ink-soft">Your wallet address</p>
-        <div className="well mt-1.5 rounded-[10px] px-3 py-2.5 font-mono text-xs leading-relaxed break-all text-ink">{identity.publicKey}</div>
+      <Card>
+        <p className="mb-1.5 text-[13px] font-medium text-ink-soft">Your wallet address</p>
+        <Address value={identity.publicKey} />
         <p role="status" className="mt-4 flex items-center gap-2.5 text-sm text-ink-soft">
           <span className="size-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />
           Waiting for the owner. This page moves on by itself once they approve.
         </p>
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="mt-4 flex flex-wrap gap-2 max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
           {owner && <Button busy={goOwner.busy} onClick={() => void goOwner.run(owner.publicKey)}>Switch to {owner.name}</Button>}
           <Button variant="quiet" onClick={() => void copy.run()}>{copied ? "Copied" : "Copy approval link"}</Button>
         </div>
         <p className="mt-2 text-[13px] text-ink-soft">Send the link to the owner. It opens your approval on their Team page.</p>
         {(goOwner.error || copy.error) && <div className="mt-3"><Notice tone="error">{goOwner.error ?? copy.error}</Notice></div>}
-      </div>
+      </Card>
     </div>
   );
 }
@@ -775,17 +782,18 @@ function SetupDone({ identity, workspace, fresh }: { identity: Identity; workspa
         onSent={() => setSent(true)}
         after={owner ? <>Next, open Treasury and choose <span className="font-medium text-ink">Add funds</span> to move them into the private balance.</> : null}
       />
+      {/* Above the way out, so nobody leaves without passing it. */}
+      {auditorKey && (
+        <Card as="section" className="mt-4 sm:mt-6" aria-labelledby="auditor-key-h">
+          <h2 id="auditor-key-h" className="text-[15px] font-medium text-ink">Save your auditor key</h2>
+          <p className="mt-1 mb-4 text-sm text-ink-soft">{KEY_WARNING}</p>
+          <AuditorKeyCopies company={workspace.name} secret={auditorKey} />
+        </Card>
+      )}
       <div className="mt-5 flex flex-wrap items-center gap-3">
         {sent && owner && <Link to="/treasury" className={`${buttonCls("primary")} min-h-11 px-5`}>Open Treasury</Link>}
         <Link to="/" className={`${buttonCls(sent && !owner ? "primary" : "quiet")} min-h-11 px-5`}>{sent ? "Go to Overview" : "Skip to Overview"}</Link>
       </div>
-      {auditorKey && (
-        <section className="surface mt-8 rounded-[14px] p-5" aria-labelledby="auditor-key-h">
-          <h2 id="auditor-key-h" className="text-[15px] font-medium text-ink">Save your auditor key</h2>
-          <p className="mt-1 mb-4 text-sm text-ink-soft">{KEY_WARNING}</p>
-          <AuditorKeyCopies company={workspace.name} secret={auditorKey} />
-        </section>
-      )}
     </div>
   );
 }
@@ -866,7 +874,11 @@ export function Join() {
     return (
       <AuthFrame>
         {status === 404 || status === 410 ? (
-          <Notice tone="error">{status === 404 ? "This invite link doesn't work. Ask your company for a new one." : humanError(err)}</Notice>
+          <div role="alert">
+            <h1 className="text-[2rem] leading-10 font-semibold tracking-[-0.025em]">This invite link doesn't work</h1>
+            <p className="mt-1 text-ink-soft">{status === 404 ? "Check that you have the whole link, or ask your company for a new one." : humanError(err)}</p>
+            <Link to={identity ? "/" : "/start?as=employee"} className={`${buttonCls("quiet")} mt-6 min-h-11`}>{identity ? "Go to Overview" : "Sign in"}</Link>
+          </div>
         ) : (
           <LoadError what="this invite" error={humanError(err)} onRetry={load} />
         )}
@@ -912,9 +924,9 @@ export function Join() {
         <div className="mt-6">
           {identity && member && !joining && <p className="mb-4 text-sm text-ink-soft">{identity.name} is already in. Join as the person you invited:</p>}
           {demoFirst !== other ? (
-            <div className="surface rounded-[14px] p-5">
+            <Card>
               <DemoAccountForm cta="Accept invite" defaultName={invite.label ?? ""} onCreate={async (n) => joinNew((made.current = demoPerson(made.current, n)))} />
-            </div>
+            </Card>
           ) : (
             <>
               {!invite.label && (

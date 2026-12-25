@@ -103,13 +103,13 @@ export function QuickDemo() {
       )}
 
       {phase === "idle" && (
-        <Button variant="quiet" className="mt-4 w-full" onClick={() => void start()}>
+        <Button className="mt-4 min-h-11 w-full" onClick={() => void start()}>
           Set up a test company for me
         </Button>
       )}
       {phase === "paused" && (
         <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <Button variant="quiet" onClick={() => void start()}>Continue the setup</Button>
+          <Button className="max-sm:min-h-11" onClick={() => void start()}>Continue the setup</Button>
           <button type="button" className="min-h-10 text-sm text-ink-soft hover:text-ink" onClick={startOver}>Start over</button>
           <p className="w-full text-[13px] text-ink-soft">Your last setup stopped after {doneCount} of {steps.length} steps. Continuing keeps what's done.</p>
         </div>
@@ -135,7 +135,7 @@ export function QuickDemo() {
             “{error.label}” didn't finish: {error.message} Finished steps are kept. The test network can be slow, so waiting a minute before Retry often helps.
           </Notice>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <Button variant="quiet" onClick={() => void start()}>Retry</Button>
+            <Button className="max-sm:min-h-11" onClick={() => void start()}>Retry</Button>
             <button type="button" className="min-h-10 text-sm text-ink-soft hover:text-ink" onClick={startOver}>Start over</button>
           </div>
         </div>
@@ -147,7 +147,7 @@ export function QuickDemo() {
           <p className="text-[13px] leading-snug text-ink-soft">
             You'll be Olivia, the owner. Use <span className="font-medium text-ink">Acting as</span> to switch to Ana, the employee, or Avery, the auditor.
           </p>
-          <Button variant="quiet" className="w-full" busy={opening} onClick={() => void open()}>
+          <Button className="min-h-11 w-full" busy={opening} onClick={() => void open()}>
             Open {companyName ?? "the test company"} as Olivia
           </Button>
           {openError && <Notice tone="error">{openError} Try again, or pick Olivia under Continue as.</Notice>}

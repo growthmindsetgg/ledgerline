@@ -31,8 +31,8 @@ export function AuditorKeyCopies({ company, secret }: { company: string; secret:
   return (
     <>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="quiet" onClick={() => void copy.run()}>{copied ? "Copied" : "Copy key"}</Button>
-        <Button type="button" variant="quiet" onClick={download}>Download</Button>
+        <Button type="button" variant="quiet" className="max-sm:min-h-11" onClick={() => void copy.run()}>{copied ? "Copied" : "Copy key"}</Button>
+        <Button type="button" variant="quiet" className="max-sm:min-h-11" onClick={download}>Download</Button>
       </div>
       {copy.error && <div className="mt-3"><Notice tone="error">{copy.error}</Notice></div>}
     </>

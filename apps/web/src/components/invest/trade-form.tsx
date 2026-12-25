@@ -152,8 +152,8 @@ export function TradeForm({ wallet, cfg, positions, onBusy, onDone, onWithdraw, 
         {q?.problem ? <Notice tone="error">{q.problem}</Notice> : null}
         {quoteError && ready ? <Notice tone="error">Couldn't get a price: {quoteError}</Notice> : null}
         {step ? <Notice>{step} {signingText(identity?.kind, { proof: false, n: needsTrust ? 2 : 1, upTo: false, steps: needsTrust ? "adding the asset, the trade" : "the trade" })}</Notice> : null}
-        {go.error ? <Notice tone="error">{go.error}</Notice> : null}
-        <div className="flex justify-end">
+        {go.error ? <Notice tone="error" tx={go.tx}>{go.error}</Notice> : null}
+        <div className="flex justify-end max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
           <Button type="submit" busy={go.busy} disabled={!q || !!q.problem || short}>
             {side === "buy" ? "Buy" : "Sell"} {name}
           </Button>
