@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Asset, Operation, StrKey } from "@stellar/stellar-sdk";
-import { InsufficientBalanceError, formatAmount, horizonUrl, parseAmount, submitOperations, unitsToDecimal, type Allowance, type Balances } from "@ledgerline/core";
+import { InsufficientBalanceError, formatAmount, horizonUrl, parseAmount, submitOperations, unitsToDecimal, type Allowance, type Balances, type ConfidentialWallet } from "@ledgerline/core";
 import { StackedBars } from "../components/charts";
 import {
   Amount,
@@ -33,6 +33,8 @@ import {
 } from "../components/ui";
 import { api } from "../lib/api";
 import { onLive, sameData } from "../lib/live";
+import { WAITING_TEXT, depositMoved, inTurn, paidOn, untilPublic } from "../lib/money";
+import { monthOf } from "../lib/month";
 import { applyApprovers, approverChanges, finishSealedSetup, startSealedSetup, type ApproverChange } from "../lib/sealed";
 import { useSession } from "../lib/session";
 import { feesCovered } from "../lib/sponsor";
@@ -221,6 +223,9 @@ function AmountForm({
   onBusy,
   blocked = false,
   fill,
+  wallet,
+  text,
+  onText,
 }: {
   label: string;
   action: (units: bigint) => Promise<unknown>;
@@ -235,26 +240,35 @@ function AmountForm({
   blocked?: boolean;
   /** An amount to put in the field, each time a new object is passed (e.g. what the step before made available). */
   fill?: { units: bigint } | null;
+  /** The wallet that signs this: the action waits for whatever that wallet is still doing. */
+  wallet?: ConfidentialWallet;
+  /** The typed text, when the page keeps it (to carry it over to another form). */
+  text?: string;
+  onText?: (text: string) => void;
 }) {
   const id = useId();
-  const [v, setV] = useState("");
+  const [own, setOwn] = useState("");
+  const v = text ?? own;
+  const setV = onText ?? setOwn;
   useEffect(() => {
     if (fill) setV(unitsToDecimal(fill.units).replace(/\.?0+$/, ""));
-  }, [fill]);
+  }, [fill]); // eslint-disable-line react-hooks/exhaustive-deps
   const [tried, setTried] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   const typed = parseAmountInput(v).error;
   const units = typed ? null : unitsOf(v);
-  const fieldError = typed ?? (units ? (check?.(units) ?? null) : tried ? "Enter an amount above 0." : null);
   const a = useAction(async (u: bigint) => {
     onBusy?.(true);
     try {
-      await action(u);
+      await (wallet ? inTurn(wallet, () => action(u), setWaiting) : action(u));
       setV("");
       setTried(false);
     } finally {
       onBusy?.(false);
     }
   });
+  // Not while it runs: the money has left the balance by then, so a payment that worked would look like a mistake.
+  const fieldError = a.busy ? null : (typed ?? (units ? (check?.(units) ?? null) : tried ? "Enter an amount above 0." : null));
   const describedBy = [fieldError ? `${id}-err` : null, hint ? `${id}-hint` : null].filter(Boolean).join(" ") || undefined;
   return (
     <form
@@ -282,7 +296,7 @@ function AmountForm({
       </div>
       {fieldError && <p id={`${id}-err`} role="alert" className="mt-1 text-xs text-alert">{fieldError}</p>}
       {hint && <p id={`${id}-hint`} className="mt-1 text-xs text-ink-faint">{hint}</p>}
-      {a.busy && busyText ? <p role="status" className="mt-2 text-xs text-ink-soft">{busyText}</p> : null}
+      {a.busy && (waiting || busyText) ? <p role="status" className="mt-2 text-xs text-ink-soft">{waiting ? WAITING_TEXT : busyText}</p> : null}
       {a.error && <p role="alert" className="mt-1 text-sm text-alert">{a.error}</p>}
     </form>
   );
@@ -295,21 +309,36 @@ export function WithdrawForm({ balances, onDone, onBusy, hint, start }: { balanc
   const { wallet, identity } = useSession();
   const toast = useToast();
   const [fill] = useState(() => (start ? { units: start } : null));
+  const [updating, setUpdating] = useState(false);
   const avail = privateTotal(balances);
+  if (balances && !balances.registered)
+    return (
+      <Notice>
+        You don't have a private wallet yet, so there is nothing to withdraw. <Link to="/setup" className="text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink">Set up wallet</Link>
+      </Notice>
+    );
   return (
     <AmountForm
+      wallet={wallet ?? undefined}
       label="Amount"
       cta="Withdraw"
       primary
       hint={<>Available: <Amount units={avail} />. {hint}</>}
-      check={(u) => (avail !== null && u > avail ? `You have ${fmt(avail)} tUSDC in the private balance. Enter that or less.` : null)}
-      busyText={signingText(identity?.kind, { proof: "withdrawal", n: 3, upTo: true, steps: "a one-time setup if needed, collecting money you received, the withdrawal" })}
+      check={(u) => (avail === null ? "Still reading your balance. Try again in a moment." : u > avail ? `You have ${fmt(avail)} tUSDC in the private balance. Enter that or less.` : null)}
+      busyText={updating ? "Withdrawn. Updating your public balance…" : signingText(identity?.kind, { proof: "withdrawal", n: 3, upTo: true, steps: "a one-time setup if needed, collecting money you received, the withdrawal" })}
       onBusy={onBusy}
       fill={fill}
       action={async (u) => {
+        const before = (await wallet!.publicBalance().catch(() => null)) ?? balances?.publicBalance ?? 0n;
         const tx = await wallet!.withdraw(u);
         toast({ text: `Withdrew ${fmt(u)} tUSDC to your public balance. That amount is now public.`, tx });
-        await onDone();
+        setUpdating(true);
+        try {
+          await untilPublic(wallet!, (now) => now >= before + u);
+          await onDone();
+        } finally {
+          setUpdating(false);
+        }
       }}
     />
   );
@@ -352,6 +381,9 @@ export function TransferForm({
   const toast = useToast();
   const modeName = useId();
   const [mode, setMode] = useState<SendMode>("teammate");
+  const [amount, setAmount] = useState(""); // kept when switching between the two ways
+  /** They typed an amount for a private payment, then switched to a public one. */
+  const [madePublic, setMadePublic] = useState(false);
   // While a send runs, nothing else in this form may start another transaction from the same account.
   const [busy, setBusy] = useState(false);
   const busyNow = (b: boolean) => {
@@ -406,7 +438,7 @@ export function TransferForm({
                 mode === m.id ? "seg-key bg-lift-2 text-ink" : "text-ink-soft hover:text-ink"
               }`}
             >
-              <input type="radio" name={modeName} className="sr-only" checked={mode === m.id} disabled={busy} onChange={() => setMode(m.id)} />
+              <input type="radio" name={modeName} className="sr-only" checked={mode === m.id} disabled={busy} onChange={() => { setMode(m.id); setMadePublic(m.id === "address" && amount.trim() !== ""); }} />
               {m.label}
             </label>
           ))}
@@ -436,7 +468,12 @@ export function TransferForm({
           </Field>
           {team.error && <LoadError what="the team" error={team.error} onRetry={() => void team.reload()} />}
           {mate && wanted.error && <LoadError what="their wallet" error={wanted.error} onRetry={() => void wanted.reload()} />}
+          {/* The keys keep the two forms apart: an error of a private payment must not show under the public one. */}
           <AmountForm
+            key="teammate"
+            wallet={wallet}
+            text={amount}
+            onText={setAmount}
             label="Amount"
             cta="Send privately"
             primary
@@ -470,7 +507,12 @@ export function TransferForm({
           >
             <Input value={memo} onChange={(e) => setMemo(e.target.value)} autoComplete="off" spellCheck={false} disabled={busy} />
           </Field>
+          {madePublic && <Notice>This is a public payment now. Anyone can see the amount and both addresses. To keep the amount private, choose Teammate (private).</Notice>}
           <AmountForm
+            key="address"
+            wallet={wallet}
+            text={amount}
+            onText={setAmount}
             label="Amount"
             cta="Send publicly"
             primary
@@ -509,9 +551,11 @@ export function TransferForm({
               if (!line.authorized) throw new Error("That account isn't allowed to receive tUSDC, so nothing was sent.");
               const r = await submitOperations(wallet.signer, [Operation.payment({ destination: addr, asset, amount: unitsToDecimal(u) })], wallet.net, memo.trim());
               toast({ text: `Sent ${fmt(u)} tUSDC to ${addr.slice(0, 4)}…${addr.slice(-4)}. Anyone can see this payment.`, tx: r.hash });
+              if (pub !== null) await untilPublic(wallet, (now) => now <= pub - u);
+              await onDone();
               setAddress("");
               setMemo("");
-              await onDone();
+              setMadePublic(false);
             }}
           />
         </>
@@ -560,6 +604,18 @@ export function NetworkFees({ wsId, onlyLow = false }: { wsId: string; onlyLow?:
   );
 }
 
+/** After Add funds failed: did the money move? Asked a few times, because the balances trail the network. */
+async function whereDeposit(wallet: ConfidentialWallet, before: Balances | null, units: bigint) {
+  let moved: ReturnType<typeof depositMoved> = "unknown";
+  for (let i = 0; before && i < 4; i++) {
+    await sleep(2000);
+    const now = await wallet.balances().catch(() => null);
+    moved = now ? depositMoved(before, now, units) : "unknown";
+    if (moved === "yes") break;
+  }
+  return moved;
+}
+
 /** Owner: company balance, faucet, wrap/unwrap, and the money set aside for automatic payments. */
 export function Treasury() {
   const { workspace, wallet, identity } = useSession();
@@ -570,7 +626,23 @@ export function Treasury() {
   const [toMove, setToMove] = useState<{ units: bigint } | null>(null);
   const [faucetBusy, setFaucetBusy] = useState(false);
   const [wrapBusy, setWrapBusy] = useState(false);
-  const fundBusy = faucetBusy || wrapBusy;
+  /** Add funds stopped between its two transactions: this much is in the private balance, still to be collected. */
+  const [unfinished, setUnfinished] = useState<bigint | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [finishWaiting, setFinishWaiting] = useState(false);
+  const closeFund = () => {
+    setToMove(null);
+    setUnfinished(null);
+    finish.setError(null);
+    setFundOpen(false);
+  };
+  const finish = useAction(async (u: bigint) => {
+    const tx = await inTurn(wallet!, () => wallet!.merge(), setFinishWaiting);
+    toast({ text: `Added ${fmt(u)} tUSDC to the private balance.`, tx: tx ?? undefined });
+    await reload();
+    closeFund();
+  });
+  const fundBusy = faucetBusy || wrapBusy || finish.busy;
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [withdrawBusy, setWithdrawBusy] = useState(false);
   const [allow, setAllow] = useState<Record<string, { a: Allowance | null | undefined; failed: boolean }>>({});
@@ -596,7 +668,7 @@ export function Treasury() {
         title="Treasury"
         actions={
           <>
-            <Button variant="quiet" onClick={() => setWithdrawOpen(true)}>Withdraw</Button>
+            <Button variant="quiet" onClick={() => setWithdrawOpen(true)} disabled={balances?.registered === false}>Withdraw</Button>
           </>
         }
         primary={<Button onClick={() => setFundOpen(true)}>Add funds</Button>}
@@ -636,11 +708,7 @@ export function Treasury() {
 
       <Sheet
         open={fundOpen}
-        onClose={() => {
-          if (fundBusy) return;
-          setToMove(null);
-          setFundOpen(false);
-        }}
+        onClose={() => !fundBusy && closeFund()}
         title="Add funds"
         description={fundBusy ? "Working… keep this open until it finishes." : undefined}
       >
@@ -652,7 +720,7 @@ export function Treasury() {
             check={(u) => (u > FAUCET_MAX ? "Request at most 10,000 tUSDC at a time." : null)}
             busyText="This can take up to a minute."
             onBusy={setFaucetBusy}
-            blocked={wrapBusy}
+            blocked={wrapBusy || finish.busy}
             action={async (u) => {
               const before = balances?.publicBalance ?? null;
               const r = await api<{ tx: string }>("/api/chain/faucet", { body: { address: identity.publicKey, amount: unitsToDecimal(u) } });
@@ -668,8 +736,21 @@ export function Treasury() {
               if (now) setToMove({ units: now });
             }}
           />
-          <div className="border-t border-rule pt-5">
+          <div className="space-y-4 border-t border-rule pt-5">
+            {unfinished !== null && (
+              <Notice>
+                <p>
+                  {fmt(unfinished)} tUSDC left your public balance and is safe in your private balance. One step is left before you can pay with it. Don't add it again: finish here, or your next payment does it for you.
+                </p>
+                <div className="mt-2.5">
+                  <Button size="sm" busy={finish.busy} disabled={faucetBusy || wrapBusy} onClick={() => void finish.run(unfinished)}>Finish</Button>
+                </div>
+                {finish.busy && <p className="mt-2 text-xs">{finishWaiting ? WAITING_TEXT : signingText(identity.kind, { proof: false, n: 1, upTo: false, steps: "adding the money to the private balance" })}</p>}
+              </Notice>
+            )}
+            {finish.error && <Notice tone="error">{finish.error} The money is still safe in your private balance.</Notice>}
             <AmountForm
+              wallet={wallet}
               label="2. Move into your private balance"
               cta="Add to private balance"
               primary
@@ -677,22 +758,29 @@ export function Treasury() {
               check={(u) =>
                 pub !== null && u > pub ? (pub > 0n ? `You have ${fmt(pub)} public tUSDC. Enter that or less.` : "You have no public tUSDC yet. Request some above first.") : null
               }
-              busyText={signingText(identity.kind, { proof: false, n: 2, upTo: false, steps: "moving the money, then adding it to the private balance" })}
+              busyText={checking ? "That didn't finish. Checking where the money is…" : signingText(identity.kind, { proof: false, n: 2, upTo: false, steps: "moving the money, then adding it to the private balance" })}
               onBusy={setWrapBusy}
-              blocked={faucetBusy}
+              blocked={faucetBusy || finish.busy}
               fill={toMove}
               action={async (u) => {
+                const before = await wallet.balances().catch(() => balances);
                 try {
                   const r = await wallet.deposit(u);
                   toast({ text: `Added ${fmt(u)} tUSDC to the private balance.`, tx: r.depositTx });
                 } catch (e) {
                   // deposit() checks the public balance, not the private one.
                   if (e instanceof InsufficientBalanceError) throw new Error(`You have ${fmt(e.available)} public tUSDC. Enter that or less.`);
-                  throw e;
+                  // Two transactions: the first moves the money, the second makes it ready to pay with. Say how far it got.
+                  setChecking(true);
+                  const moved = await whereDeposit(wallet, before, u).finally(() => setChecking(false));
+                  if (moved === "no") throw new Error(`${humanError(e)} The money is still in your public balance.`);
+                  if (moved === "unknown") throw new Error("This didn't finish, and we can't tell yet whether the money left your public balance. It is safe in one of your two balances. Wait a minute, then reload the page and check both before you add it again.");
+                  await reload();
+                  setUnfinished(u);
+                  return;
                 }
                 await reload();
-                setToMove(null);
-                setFundOpen(false);
+                closeFund();
               }}
             />
           </div>
@@ -730,6 +818,7 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
   const [changes, setChanges] = useState<ApproverChange[]>([]);
   /** What the owner is reviewing: exactly these changes are signed if they confirm. */
   const [review, setReview] = useState<{ contract: string; changes: ApproverChange[]; setup: boolean } | null>(null);
+  const [waiting, setWaiting] = useState(false);
   const contract = workspace?.sealed?.status === "ready" ? workspace.sealed.contract : null;
   const check = useCallback(async () => {
     if (wallet && workspace && contract) setChanges(await approverChanges(wallet, workspace, contract));
@@ -738,20 +827,20 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
     check().catch((e) => console.error(e)); // only an update offer: the contract enforces its own list
   }, [check]);
   const finish = async (c: string, reviewed: ApproverChange[]) => {
-    await finishSealedSetup(wallet!, workspace!, c, reviewed);
+    await inTurn(wallet!, () => finishSealedSetup(wallet!, workspace!, c, reviewed), setWaiting);
     setReview(null);
     toast({ text: "Sealed claims and pay are on. Next, set money aside for them." });
     await refresh();
   };
   const setup = useAction(async () => {
-    const started = await startSealedSetup(wallet!, workspace!);
+    const started = await inTurn(wallet!, () => startSealedSetup(wallet!, workspace!), setWaiting);
     if (started.changes.length === 0) await finish(started.contract, []);
     else setReview({ contract: started.contract, changes: started.changes, setup: true });
   });
   const confirm = useAction(async () => {
     if (!review) return;
     if (review.setup) return finish(review.contract, review.changes);
-    await applyApprovers(wallet!, workspace!, review.contract, review.changes);
+    await inTurn(wallet!, () => applyApprovers(wallet!, workspace!, review.contract, review.changes), setWaiting);
     setReview(null);
     toast({ text: "Approvers updated." });
     await check();
@@ -768,6 +857,7 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
         <div className="space-y-4">
           <ApproverChangeList changes={review.changes} />
           {review.setup && <p className="text-xs leading-relaxed text-ink-soft">Sealed claims turn on once you sign.</p>}
+          {confirm.busy && waiting && <p role="status" className="text-xs text-ink-soft">{WAITING_TEXT}</p>}
           {confirm.error && <Notice tone="error">{confirm.error}</Notice>}
           <div className="flex flex-wrap gap-2">
             <Button busy={confirm.busy} onClick={() => void confirm.run()}>
@@ -788,7 +878,9 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
         </div>
         <p className="mt-1 text-sm text-ink-soft">
           {setup.busy
-            ? identity?.kind === "wallet"
+            ? waiting
+              ? WAITING_TEXT
+              : identity?.kind === "wallet"
               ? "Approve the setup in your wallet. Then you check who can approve claims."
               : "This takes about a minute."
             : "You approve each claim and pay run once. Then only those people can be paid, and only those amounts. Not audited yet."}
@@ -869,6 +961,7 @@ function AllowanceRow({
   const [tried, setTried] = useState(false);
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   /** One read of the allowance; undefined when the read failed (never shown as "Off"). */
   const read = useCallback(async (): Promise<Allowance | null | undefined> => {
     if (!wallet) return undefined;
@@ -930,12 +1023,18 @@ function AllowanceRow({
     changing.current = true;
     try {
       // One allowance per operator, so the old one is revoked first. Read it fresh: the page may be behind.
-      if (await wallet.delegation(spender)) {
-        await wallet.revokeSpender(spender);
-        revoked = true;
-      }
-      const latest = await wallet.client.latestLedger();
-      const tx = await wallet.setSpender(spender, u, latest + Math.round(d * LEDGERS_PER_DAY));
+      const tx = await inTurn(
+        wallet,
+        async () => {
+          if (await wallet.delegation(spender)) {
+            await wallet.revokeSpender(spender);
+            revoked = true;
+          }
+          const latest = await wallet.client.latestLedger();
+          return wallet.setSpender(spender, u, latest + Math.round(d * LEDGERS_PER_DAY));
+        },
+        setWaiting,
+      );
       granted = true;
       setAmount("");
       setTried(false);
@@ -965,7 +1064,7 @@ function AllowanceRow({
     if (!wallet) return;
     const left = allowance ? allowance.v : null;
     changing.current = true;
-    const tx = await wallet.revokeSpender(spender).catch((e: unknown) => {
+    const tx = await inTurn(wallet, () => wallet.revokeSpender(spender), setWaiting).catch((e: unknown) => {
       changing.current = false;
       throw e;
     });
@@ -1033,7 +1132,7 @@ function AllowanceRow({
             <Button size="sm" variant="danger" busy={revoke.busy} onClick={() => void revoke.run()}>Turn off</Button>
             <Button size="sm" variant="ghost" disabled={revoke.busy} onClick={() => setConfirming(false)}>Keep it</Button>
           </div>
-          {revoke.busy && identity?.kind === "wallet" && <p role="status" className="mt-2 text-xs text-ink-soft">Approve this once in your wallet…</p>}
+          {revoke.busy && (waiting || identity?.kind === "wallet") && <p role="status" className="mt-2 text-xs text-ink-soft">{waiting ? WAITING_TEXT : "Approve this once in your wallet…"}</p>}
         </div>
       )}
       {revoke.error && <div className="mt-3"><Notice tone="error">{revoke.error}</Notice></div>}
@@ -1070,7 +1169,7 @@ function AllowanceRow({
           </div>
           {grant.busy && (
             <p role="status" className="text-xs text-ink-soft">
-              {signingText(identity?.kind, replacing
+              {waiting ? WAITING_TEXT : signingText(identity?.kind, replacing
                 ? { proof: "allowance", n: 3, upTo: true, steps: "taking back the old amount, collecting money you received, setting the new one aside" }
                 : { proof: "allowance", n: 2, upTo: true, steps: "collecting money you received, then setting the money aside" })}
             </p>
@@ -1090,7 +1189,13 @@ function lastSixMonths(now = new Date()): string[] {
   });
 }
 
-export type Payslip = { id: string; amount: string; status: string; tx_hash: string | null; period_label: string; created_at: string };
+/** `created_at` is when the pay run was made. `paid_at` is when the money went out. */
+export type Payslip = { id: string; amount: string; status: string; tx_hash: string | null; period_label: string; created_at: string; paid_at?: string | null };
+
+const paidDate = (p: Payslip) => {
+  const at = paidOn(p);
+  return at ? fmtDate(at) : "Not paid yet";
+};
 
 /** Everyone: my confidential wallet, my pay, withdraw. */
 export function Wallet() {
@@ -1106,7 +1211,7 @@ export function Wallet() {
   const pay = payLoad.data;
   const months = lastSixMonths();
   const paid = (pay ?? []).filter((p) => p.status === "paid");
-  const perMonth = months.map((m) => paid.filter((p) => p.created_at.slice(0, 7) === m).reduce((a, p) => a + BigInt(p.amount), 0n));
+  const perMonth = months.map((m) => paid.filter((p) => monthOf(new Date(paidOn(p)!)) === m).reduce((a, p) => a + BigInt(p.amount), 0n));
   return (
     <div>
       <PageHeader
@@ -1114,7 +1219,7 @@ export function Wallet() {
         actions={
           <>
             <Button variant="quiet" onClick={() => setSendOpen(true)} disabled={!balances?.registered}>Transfer</Button>
-            <Button variant="quiet" onClick={() => setWithdrawOpen(true)}>Withdraw</Button>
+            <Button variant="quiet" onClick={() => setWithdrawOpen(true)} disabled={balances?.registered === false}>Withdraw</Button>
           </>
         }
       />
@@ -1158,9 +1263,9 @@ export function Wallet() {
                   <tr key={p.id} className={rowHover}>
                     <td className={td}>
                       <div className="font-medium">{p.period_label}</div>
-                      <div className="text-xs text-ink-faint tabular-nums sm:hidden">{fmtDate(p.created_at)}</div>
+                      <div className="text-xs text-ink-faint tabular-nums sm:hidden">{paidDate(p)}</div>
                     </td>
-                    <td className={`${td} hidden text-ink-soft tabular-nums sm:table-cell`}>{fmtDate(p.created_at)}</td>
+                    <td className={`${td} hidden text-ink-soft tabular-nums sm:table-cell`}>{paidDate(p)}</td>
                     <td className={`${td} text-right`}>
                       <div className="font-medium tabular-nums"><Amount units={p.amount} /></div>
                       <div className="mt-1 sm:hidden"><StatusPill status={p.status} /></div>
