@@ -280,12 +280,16 @@ test("in: a clean claim within budget is approved while others wait, and uses up
   assert.deepEqual([overLimits(a), overLimits(b)], [[], ["month"]], "20.01 + 80 + 50 is over 150");
 });
 
-test("in: of two approvals at the same moment, the log says which one went over the month", async () => {
+test("in: of two approvals at the same moment, the one that goes over the month is confirmed by wallet and logged", async () => {
   const c = await company(1);
   const [ana] = c.staff as [Person];
   const [a, b] = [seed(c, ana, "80", "flagged"), seed(c, ana, "80", "flagged")];
   const answers = await Promise.all([approve(c, a), approve(c, b), call(c.owner, at(c, a, "approve"), {}), call(c.owner, at(c, b, "approve"), {})]);
-  assert.equal(answers.filter((r) => r.status === 200).length, 2, "each claim is approved once");
+  // Whoever got no signature for the second is told to approve it again; it is never approved twice.
+  assert.ok(answers.filter((r) => r.status === 200).length <= 2 && answers.some((r) => r.status === 200));
+  assert.ok(answers.filter((r) => r.status !== 200).every((r) => r.status === 409));
+  const waits = (id: string) => (db.prepare("SELECT status FROM expenses WHERE id = ?").get(id) as { status: string }).status === "flagged";
+  for (const id of [a, b]) if (waits(id)) assert.equal((await approve(c, id)).status, 200);
   assert.deepEqual([overLimits(a), overLimits(b)].sort(), [[], ["month"]]);
 });
 

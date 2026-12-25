@@ -35,7 +35,8 @@ export interface Membership {
   awaiting_owner?: number;
 }
 
-export type AppEnv = { Variables: { user: SessionUser; member: Membership; db: DB } };
+/** `confirmed`: the person's wallet signed this very request (confirm.ts). */
+export type AppEnv = { Variables: { user: SessionUser; member: Membership; db: DB; confirmed?: boolean } };
 
 const SESSION_DAYS = 7;
 const CHALLENGE_MINUTES = 5;

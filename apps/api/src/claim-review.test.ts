@@ -251,6 +251,41 @@ test("above the owner's amount a manager can't approve, whatever else is true of
   assert.match(signedTexts.at(-1)!, /action: Approve and pay Ana 500\.01 tUSDC for Sea Hotel\n/);
 });
 
+/** Approve with a copied session: no wallet answers. */
+const copied = (who: Person, id: string, body: unknown = {}) =>
+  unsigned.request(`/api${c.w}/expenses/${id}/approve`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${who.token}` }, body: JSON.stringify(body) });
+const limits = (category: string, perClaimMax: string, monthlyMax: string) => call(c.owner, `${c.w}/expense-policies/${category}`, { perClaimMax, monthlyMax, receiptRequiredOver: "0", autoApproveUnder: "0" }, "PUT");
+
+test("a manager's copied session can't let a claim past a limit, a cap, or a category without limits", async () => {
+  await limits("travel", "50", "100");
+  const inside = await claim({ amount: "50" });
+  assert.equal((await copied(c.mina, inside.id)).status, 200, "within every limit: no signature");
+  const each = await claim({ amount: "50.01", vendor: "Hill Cars" });
+  assert.equal((await copied(c.mina, each.id)).status, 428);
+  const month = await claim({ amount: "50", vendor: "Sea Trains" });
+  assert.equal((await copied(c.mina, month.id)).status, 200, "exactly at the month's limit");
+  const past = await claim({ amount: "1", vendor: "Bus Co" });
+  assert.equal((await copied(c.mina, past.id)).status, 428);
+  await limits("meals", "5000", "50000");
+  const cap = await claim({ amount: "4000", vendor: "Big Table", category: "meals" });
+  assert.equal((await copied(c.mina, cap.id)).status, 428, "over a weekly cap");
+  db.prepare("DELETE FROM expense_policies WHERE workspace_id = ? AND category = 'office'").run(c.id);
+  const none = await claim({ amount: "10", vendor: "Paper Shop", category: "office" });
+  assert.equal((await copied(c.mina, none.id)).status, 428);
+  // With her wallet it goes through, and the log says what it went over.
+  assert.equal((await act(c.mina, each.id, "approve")).status, 200);
+  assert.match(signedTexts.at(-1)!, /action: Approve and pay Ana 50\.01 tUSDC for Hill Cars\n/);
+});
+
+test("many approvals at once: a copied session gets no more than the limit out of them", async () => {
+  await limits("travel", "50", "100");
+  const ids = await Promise.all(["A Cars", "B Trains", "C Bikes", "D Ferries", "E Planes"].map(async (vendor, i) => (await claim({ amount: String(50 - i), vendor })).id as string));
+  const got = await Promise.all(ids.map((id) => copied(c.mina, id)));
+  const paid = db.prepare("SELECT COUNT(*) AS n FROM expenses WHERE workspace_id = ? AND decided_by = ?").get(c.id, c.mina.id) as { n: number };
+  assert.equal(paid.n, 2, got.map((r) => r.status).join());
+  assert.ok(got.filter((r) => r.status !== 200).every((r) => [409, 428].includes(r.status)));
+});
+
 test("a claim within the amount takes no signature, and one in another currency is signed for in dollars", async () => {
   await over("500");
   const signed = signedTexts.length;
