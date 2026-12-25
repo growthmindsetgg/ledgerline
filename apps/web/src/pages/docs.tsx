@@ -182,14 +182,14 @@ function Simple({ inApp }: { inApp: boolean }) {
           <li><b>Rejected:</b> it's personal spending, such as a night at a pub, the policy forbids it, or the same receipt was already claimed. You see why.</li>
         </ul>
         <P>
-          The owner writes the policy in <b>Settings</b>, or uploads it as a text file. AI checks each claim against it. If a team event or a client meeting looked like a night out, claim it again and say who it was with: a manager decides. Automatic claims are paid from money the owner has set aside; until there is enough, it waits and is then paid by itself. A
+          The owner writes the policy in <b>Settings</b>, or uploads it as a text file. AI checks each claim against it. If it got yours wrong, choose <b>Ask a manager</b> on the claim and they decide. You can withdraw a claim until somebody decides on it. Automatic claims are paid from money the owner has set aside; until there is enough, it waits and is then paid by itself. A
           payment that doesn't go through is marked failed, the owner is told, and it is tried again by itself.
         </P>
         <P>
           <b>Your caps:</b> each employee and manager has a weekly and a monthly cap across all categories. You see what is left on your Overview and
           Expenses pages. You can still send a claim that goes over: a manager has to approve it. Claims waiting for a decision don't use up your cap.
         </P>
-        <P>Nobody can approve their own claim. An owner's claim waits for someone else.</P>
+        <P>Nobody can approve their own claim. An owner's claim waits for someone else. Above an amount the owner sets in <b>Spending limits</b>, only the owner can approve.</P>
       </Section>
 
       <Section id="payroll" title="Automatic payments">
@@ -433,7 +433,7 @@ function Roles() {
     },
     {
       role: "Employee",
-      does: "Gets paid privately, submits receipts, sees their own pay, withdraws to public tUSDC when they choose.",
+      does: "Gets paid privately, submits receipts, asks a manager about a claim AI rejected, withdraws one nobody has decided on, sees their own pay, withdraws to public tUSDC when they choose.",
       cannot: "See anyone else's pay or a list of the team's wallet addresses, or approve claims.",
     },
     {
@@ -603,7 +603,7 @@ function Expenses() {
           </li>
           <li>
             <Box title="Turned down" tone="alert">
-              reject: a hard check failed; nothing is queued or paid. If AI rejected it, sending it again takes it to a manager.
+              reject: a hard check failed; nothing is queued or paid. If AI rejected it, its sender can ask a manager, who then decides.
             </Box>
           </li>
         </ul>
@@ -621,7 +621,8 @@ function Expenses() {
             "it is over a limit for its category, or takes the person over their weekly or monthly cap",
             "no rule in the company's expense policy clearly allows it, or AI couldn't check it",
             "it looks like leisure, but the claim names a work reason such as a team event or a client",
-            "a claim like it was rejected before",
+            "a claim like it was rejected or withdrawn before",
+            "it is above the amount only the owner can approve",
             "it is miscellaneous, a category for what fits nowhere else",
             "it is over an automatic limit the owner set, for the category or for one person's month",
             "it looks like an earlier claim, its invoice number was claimed before, or its totals don't add up",
@@ -635,7 +636,7 @@ function Expenses() {
           ]}
         />
       </div>
-      <P>Nobody can approve their own claim. Owners and managers see every check, passed or failed, beside each claim.</P>
+      <P>Nobody can approve their own claim. Owners and managers see every check, passed or failed, beside each claim. Letting one over a limit takes their wallet's signature.</P>
       <h3 className="mt-6 mb-0 text-[16px] font-medium text-ink">Weekly and monthly caps</h3>
       <P>
         Every employee and manager has two caps, set by the owner in Settings. They come from the person's spending role: Employee (1,000 a week, 3,000 a month)

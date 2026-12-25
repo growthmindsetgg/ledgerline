@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Check as Tick, Minus, TriangleAlert, X } from "lucide-react";
-import { formatAmount, parseAmount, type ConfidentialWallet } from "@ledgerline/core";
+import { formatAmount, parseAmount, withoutAskHint, type ConfidentialWallet } from "@ledgerline/core";
 import {
   Address,
   Amount,
@@ -73,6 +73,12 @@ interface Expense {
   foreign_currency?: string | null;
   /** 1 when the receipt file was kept and can be opened. */
   receipt_kept?: number;
+  /** Set once its sender took it back. */
+  withdrawn_at?: string | null;
+  /** It is above the amount a manager can approve. */
+  owner_only?: boolean;
+  /** AI turned it down and its sender, who is looking, can have a manager decide. */
+  can_ask?: boolean;
 }
 type Upload = { uploadId: string; sha256: string; duplicate: boolean; extraction: Extraction };
 type SubmitResult = { id: string; status: string; summary: string; checks: Check[]; sealed?: boolean };
@@ -173,11 +179,20 @@ export function Expenses() {
   const [rejecting, setRejecting] = useState<Expense | null>(null);
   const [confirming, setConfirming] = useState<Expense | null>(null);
   const [approving, setApproving] = useState<Expense | null>(null);
+  const [withdrawing, setWithdrawing] = useState<Expense | null>(null);
+  const [asking, setAsking] = useState<Expense | null>(null);
   const ws = workspace?.id;
   const { data: items, error, reload } = useLoad(() => (ws ? api<Expense[]>(`/api/workspaces/${ws}/expenses`) : Promise.resolve([] as Expense[])), [ws]);
   const load = useCallback(async () => {
     await reload();
   }, [reload]);
+  // "Ask a manager" on Overview opens the question here.
+  const askAbout = params.get("ask");
+  useEffect(() => {
+    if (!askAbout || !items) return;
+    setAsking(items.find((e) => e.id === askAbout && e.can_ask) ?? null);
+    setParams((p) => { const next = new URLSearchParams(p); next.delete("ask"); return next; }, { replace: true, preventScrollReset: true });
+  }, [askAbout, items, setParams]);
   const [unrecorded, setUnrecorded] = useUnrecorded(ws);
   const changed = useChanged(items, (e) => e.id, claimStatus);
 
@@ -226,9 +241,10 @@ export function Expenses() {
   if (!workspace || !user) return null;
   const all = items ?? [];
   const reviewer = can(workspace, "owner", "manager");
-  const queue = all.filter((e) => (e.status === "flagged" || unpaid(e)) && e.employee_user_id !== user.id);
-  const canClaim = workspace.me.role !== "auditor" && workspace.me.onchain_status === "registered";
   const isOwner = workspace.me.role === "owner";
+  // A claim only the owner can approve isn't in a manager's queue. They find it under All claims.
+  const queue = all.filter((e) => ((e.status === "flagged" && (isOwner || !e.owner_only)) || unpaid(e)) && e.employee_user_id !== user.id);
+  const canClaim = workspace.me.role !== "auditor" && workspace.me.onchain_status === "registered";
   // Nothing to switch between for an auditor, or before the first claim.
   const tabbed = reviewer && items?.length !== 0;
   const tab: TabId = !tabbed ? "all" : (picked ?? (queue.length ? "review" : "all"));
@@ -319,6 +335,8 @@ export function Expenses() {
                       setOpenId((id) => (id === e.id ? null : e.id));
                     }}
                     onReject={() => setRejecting(e)}
+                    onWithdraw={() => setWithdrawing(e)}
+                    onAsk={() => setAsking(e)}
                     onApprove={() => (e.sealed_status ? setApproving(e) : setConfirming(e))}
                     onDone={load}
                     unrecorded={unrecorded[e.id] ?? null}
@@ -357,6 +375,8 @@ export function Expenses() {
       />
       {/* After the two above: they hand over to it, and the one that closes has to give the focus back first. */}
       <RejectSheet e={rejecting} onClose={() => setRejecting(null)} onDone={load} />
+      <WithdrawSheet e={withdrawing} onClose={() => setWithdrawing(null)} onDone={load} />
+      <AskSheet e={asking} onClose={() => setAsking(null)} onDone={load} />
       {isOwner && <LimitsSheet open={policyOpen} onClose={() => setPolicyOpen(false)} />}
     </div>
   );
@@ -596,6 +616,8 @@ function ExpenseRow({
   open,
   onToggle,
   onReject,
+  onWithdraw,
+  onAsk,
   onApprove,
   onDone,
   unrecorded,
@@ -611,6 +633,8 @@ function ExpenseRow({
   open: boolean;
   onToggle: () => void;
   onReject: () => void;
+  onWithdraw: () => void;
+  onAsk: () => void;
   /** Opens the confirmation: nothing is approved from the list in one click. */
   onApprove: () => void;
   onDone: () => Promise<void>;
@@ -625,6 +649,8 @@ function ExpenseRow({
   const sealed = !!e.sealed_status;
   const unsigned = e.sealed_status === "offered" && e.status === "flagged";
   const mine = !showEmployee;
+  /** Above what a manager can approve, and a manager is looking. */
+  const notMine = !!e.owner_only && workspace!.me.role !== "owner";
   const sign = useAction(async () => {
     if (!wallet) throw new Error("Unlock your wallet first.");
     const tx = await signClaim(wallet, workspace!, e.id, BigInt(e.amount));
@@ -705,7 +731,7 @@ function ExpenseRow({
     payDirect.setError(null);
     setNotFound(false);
   };
-  const reason = (e.status === "rejected" || e.status === "flagged") && e.decision_reason ? plainReason(e.decision_reason) : null;
+  const reason = !e.withdrawn_at && (e.status === "rejected" || e.status === "flagged") && e.decision_reason ? plainReason(mine ? e.decision_reason : withoutAskHint(e.decision_reason)) : null; // the hint is for its sender
   const status = kept ? (
     <span className="inline-flex h-5 items-center gap-1.5 rounded-full bg-warn-soft px-2 text-xs font-medium whitespace-nowrap text-warn before:size-1.5 before:rounded-full before:bg-warn before:content-['']">
       {!recordable ? "Check payment" : kept.confirmed ? "Not recorded" : "Not confirmed"}
@@ -714,7 +740,7 @@ function ExpenseRow({
     <Status status={claimStatus(e)} />
   );
   const reviewButton = (className: string) =>
-    reviewer && e.status === "flagged" && !open && !unsigned ? (
+    reviewer && e.status === "flagged" && !open && !unsigned && !notMine ? (
       <Button size="sm" variant="quiet" className={className} aria-label={`Review ${e.vendor}`} onClick={(ev) => { ev.stopPropagation(); onApprove(); }}>Review</Button>
     ) : null;
 
@@ -741,6 +767,9 @@ function ExpenseRow({
                   <span className="mt-0.5 block max-w-[34rem] text-xs leading-snug text-ink-soft [overflow-wrap:anywhere]">{reason}</span>
                 ))}
               {reviewButton("mt-2 min-h-11 sm:hidden")}
+              {mine && e.can_ask && (
+                <Button size="sm" variant="quiet" className="mt-2 max-sm:min-h-11" aria-label={`Ask a manager about ${e.vendor}`} onClick={(ev) => { ev.stopPropagation(); onAsk(); }}>Ask a manager</Button>
+              )}
             </span>
           </span>
         </td>
@@ -848,14 +877,16 @@ function ExpenseRow({
                     </p>
                   )}
                   {unsigned && mine && <Button onClick={() => { forgetErrors(); void sign.run(); }} busy={sign.busy}>Sign and send</Button>}
-                  {reviewer && sealed && !unsigned && e.status === "flagged" && (
+                  {(mine || notMine) && e.owner_only && e.status === "flagged" && <p className="text-ink-soft">Only the owner can approve this claim.</p>}
+                  {mine && e.status === "flagged" && <Button variant="quiet" className="max-sm:min-h-11" disabled={sign.busy} onClick={onWithdraw}>Withdraw claim</Button>}
+                  {reviewer && sealed && !unsigned && !notMine && e.status === "flagged" && (
                     <p className="text-xs leading-relaxed text-ink-soft">
                       Sealed claim: you'll see the exact amount and address before you sign.
                     </p>
                   )}
                   {reviewer && e.status === "flagged" && (
                     <div className="flex flex-wrap gap-2 max-sm:[&>*]:min-h-11">
-                      <Button onClick={onApprove} disabled={unsigned}>Approve and pay</Button>
+                      {!notMine && <Button onClick={onApprove} disabled={unsigned}>Approve and pay</Button>}
                       <Button variant="danger" onClick={onReject}>Reject</Button>
                     </div>
                   )}
@@ -1146,6 +1177,95 @@ function RejectSheet({ e, onClose, onDone }: { e: Expense | null; onClose: () =>
   );
 }
 
+/** Taking a claim back. It stays in the list, as withdrawn. */
+function WithdrawSheet({ e, onClose, onDone }: { e: Expense | null; onClose: () => void; onDone: () => Promise<void> }) {
+  const { workspace } = useSession();
+  const toast = useToast();
+  const withdraw = useAction(async (x: Expense) => {
+    await api(`/api/workspaces/${workspace!.id}/expenses/${x.id}/withdraw`, { method: "POST" });
+    toast({ tone: "info", text: `Withdrew ${x.vendor}, ${money(x)}.` });
+    await onDone();
+    return true;
+  });
+  const close = () => {
+    if (withdraw.busy) return;
+    withdraw.setError(null);
+    onClose();
+  };
+  return (
+    <Sheet
+      open={e !== null}
+      onClose={close}
+      title="Withdraw claim"
+      description={e ? `${e.vendor}, ${money(e)}` : undefined}
+      error={withdraw.error}
+      footer={
+        <>
+          <Button data-autofocus variant="quiet" disabled={withdraw.busy} onClick={close}>Keep claim</Button>
+          <Button variant="danger" busy={withdraw.busy} onClick={async () => { if (e && (await withdraw.run(e))) close(); }}>Withdraw</Button>
+        </>
+      }
+    >
+      <p className="text-sm text-ink-soft">Nobody will review it. You can claim this receipt again, and a manager will check that claim.</p>
+    </Sheet>
+  );
+}
+
+/** A claim AI turned down, sent on to a manager as it is. */
+function AskSheet({ e, onClose, onDone }: { e: Expense | null; onClose: () => void; onDone: () => Promise<void> }) {
+  const { workspace, wallet } = useSession();
+  const toast = useToast();
+  const [note, setNote] = useState("");
+  const ask = useAction(async (x: Expense) => {
+    const r = await api<{ sealed: boolean; summary: string }>(`/api/workspaces/${workspace!.id}/expenses/${x.id}/ask`, { body: note.trim() ? { note: note.trim() } : {} });
+    const what = `${x.vendor}, ${money(x)}.`;
+    if (r.sealed) {
+      // Asked either way: if signing fails or is declined, the row offers it again.
+      try {
+        if (!wallet) throw new Error("Unlock your wallet first.");
+        const tx = await signClaim(wallet, workspace!, x.id, BigInt(x.amount));
+        toast({ text: `${what} Signed and sent to a manager.`, tx });
+      } catch (err) {
+        toast({ tone: "error", text: `${what} Saved, but not sent yet: ${humanError(err)} Open it and choose Sign and send.` });
+      }
+    } else toast({ tone: "info", text: `${what} ${r.summary}.` });
+    await onDone();
+    return true;
+  });
+  const close = () => {
+    if (ask.busy) return;
+    setNote("");
+    ask.setError(null);
+    onClose();
+  };
+  const go = async () => {
+    if (e && (await ask.run(e))) close();
+  };
+  return (
+    <Sheet
+      open={e !== null}
+      onClose={close}
+      title="Ask a manager"
+      description={e ? `${e.vendor}, ${money(e)}` : undefined}
+      error={ask.error}
+      tx={ask.tx}
+      footer={
+        <>
+          <Button type="button" variant="quiet" disabled={ask.busy} onClick={close}>Cancel</Button>
+          <Button type="submit" form="ask-form" busy={ask.busy}>Send</Button>
+        </>
+      }
+    >
+      <form id="ask-form" onSubmit={(ev) => { ev.preventDefault(); void go(); }} className="space-y-4">
+        {e?.description && <p className="text-sm text-ink-soft [overflow-wrap:anywhere]">You said it was for: <span className="text-ink">{e.description}</span></p>}
+        <Field label="Why was it for work? (optional)" hint="The manager sees this with your claim.">
+          <Input data-autofocus value={note} onChange={(ev) => setNote(ev.target.value)} maxLength={200} placeholder="Dinner with the Acme team" />
+        </Field>
+      </form>
+    </Sheet>
+  );
+}
+
 const POLICY_FIELDS = [
   ["perClaimMax", "Per claim"],
   ["monthlyMax", "Per month"],
@@ -1184,6 +1304,7 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
   const auto = useLoad(() => (open ? api<AutoMonth>(`${base}/auto-approval`) : Promise.resolve(undefined)), [base, open]);
   const policies = useLoad(() => (open ? api<Policy[]>(`${base}/expense-policies`) : Promise.resolve(undefined)), [base, open]);
   const [month, setMonth] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, PolicyDraft>>({});
 
   // The monthly total is optional: left empty there is none.
@@ -1191,14 +1312,20 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
   const monthError = month === null || noTotal ? null : limitError(month);
   const savedMonth = auto.data?.monthMax ?? null;
   const monthChanged = month !== null && !!auto.data && (noTotal ? savedMonth !== null : !!monthError || savedMonth === null || !sameAmount(month, savedMonth));
+  // So is the amount above which only the owner approves.
+  const savedOver = auto.data?.ownerOver ?? null;
+  const noOver = over !== null && over.trim() === "";
+  const overError = over === null || noOver ? null : limitError(over);
+  const overChanged = over !== null && !!auto.data && (noOver ? savedOver !== null : !!overError || savedOver === null || !sameAmount(over, savedOver));
   const rows = (policies.data ?? []).map((p) => ({ p, ...editedPolicy(p, drafts[p.category]) }));
   const edited = rows.filter((r) => r.changed);
-  const invalid = !!monthError || edited.some((r) => r.invalid);
+  const changed = monthChanged || overChanged || edited.length > 0;
+  const invalid = !!monthError || !!overError || edited.some((r) => r.invalid);
 
   const save = useAction(async () => {
     // Together, so the owner's wallet asks once: all of it is saved, or none.
     const categories = Object.fromEntries(edited.map((r) => [r.p.category, Object.fromEntries(POLICY_FIELDS.map(([k]) => [k, normAmount(r.send[k])]))]));
-    await api(`${base}/spending-limits`, { method: "PUT", body: { categories, ...(monthChanged ? { monthMax: noTotal ? null : normAmount(month!) } : {}) } });
+    await api(`${base}/spending-limits`, { method: "PUT", body: { categories, ...(monthChanged ? { monthMax: noTotal ? null : normAmount(month!) } : {}), ...(overChanged ? { ownerOver: noOver ? null : normAmount(over!) } : {}) } });
     await Promise.all([auto.reload(), policies.reload()]);
     toast({ text: "Spending limits saved." });
     return true;
@@ -1209,6 +1336,7 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
   };
   const leave = () => {
     setMonth(null);
+    setOver(null);
     setDrafts({});
     save.setError(null);
     onClose();
@@ -1226,7 +1354,7 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
       footer={
         <>
           <Button type="button" variant="quiet" disabled={save.busy} onClick={close}>Cancel</Button>
-          <Button type="submit" form="limits-form" busy={save.busy} disabled={invalid || (!monthChanged && !edited.length)}>Save</Button>
+          <Button type="submit" form="limits-form" busy={save.busy} disabled={invalid || !changed}>Save</Button>
         </>
       }
     >
@@ -1235,17 +1363,24 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
         noValidate
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!invalid && (monthChanged || edited.length) && (await save.run())) leave();
+          if (!invalid && changed && (await save.run())) leave();
         }}
       >
         {/* Even a convincing fake receipt gets one person no further than this in a month without a manager looking. */}
         {auto.error && !auto.data ? (
-          <LoadError what="the automatic approval limit" error={auto.error} onRetry={() => void auto.reload()} />
+          <LoadError what="the approval limits" error={auto.error} onRetry={() => void auto.reload()} />
         ) : savedMonth !== null || month !== null ? (
           // From before the weekly and monthly caps, which do the same and more: only shown where a company still has one.
           <div className="mb-6 border-b border-rule pb-6">
             <Field label="Approved automatically, per person each month" hint="Counts next to the weekly and monthly caps. Leave it empty to use only the caps." error={monthError}>
               <AmountInput placeholder="No total" value={month ?? toText(savedMonth!)} readOnly={!auto.data || save.busy} onChange={(e) => setMonth(e.target.value)} />
+            </Field>
+          </div>
+        ) : null}
+        {auto.data ? (
+          <div className="mb-6">
+            <Field label="Only the owner approves claims over" hint="Leave it empty to let managers approve any amount." error={overError}>
+              <AmountInput placeholder="No amount" value={over ?? (savedOver === null ? "" : toText(savedOver))} readOnly={save.busy} onChange={(e) => setOver(e.target.value)} />
             </Field>
           </div>
         ) : null}

@@ -280,12 +280,16 @@ test("in: a clean claim within budget is approved while others wait, and uses up
   assert.deepEqual([overLimits(a), overLimits(b)], [[], ["month"]], "20.01 + 80 + 50 is over 150");
 });
 
-test("in: of two approvals at the same moment, the log says which one went over the month", async () => {
+test("in: of two approvals at the same moment, the one that goes over the month is confirmed by wallet and logged", async () => {
   const c = await company(1);
   const [ana] = c.staff as [Person];
   const [a, b] = [seed(c, ana, "80", "flagged"), seed(c, ana, "80", "flagged")];
   const answers = await Promise.all([approve(c, a), approve(c, b), call(c.owner, at(c, a, "approve"), {}), call(c.owner, at(c, b, "approve"), {})]);
-  assert.equal(answers.filter((r) => r.status === 200).length, 2, "each claim is approved once");
+  // Whoever got no signature for the second is told to approve it again; it is never approved twice.
+  assert.ok(answers.filter((r) => r.status === 200).length <= 2 && answers.some((r) => r.status === 200));
+  assert.ok(answers.filter((r) => r.status !== 200).every((r) => r.status === 409));
+  const waits = (id: string) => (db.prepare("SELECT status FROM expenses WHERE id = ?").get(id) as { status: string }).status === "flagged";
+  for (const id of [a, b]) if (waits(id)) assert.equal((await approve(c, id)).status, 200);
   assert.deepEqual([overLimits(a), overLimits(b)].sort(), [[], ["month"]]);
 });
 
@@ -1311,7 +1315,7 @@ test("in: made-up receipts stop at the monthly total the owner sets for one pers
   assert.deepEqual(got, ["approved", "approved", "flagged", "approved", "flagged"]);
   assert.equal(total(), $("300"));
   assert.equal((await claim(c, ben, "150.00")).json.status, "approved", "everyone has their own");
-  assert.deepEqual((await call(ana, `/workspaces/${c.id}/auto-approval`)).json, { monthMax: "3000000000", used: "3000000000" });
+  assert.deepEqual((await call(ana, `/workspaces/${c.id}/auto-approval`)).json, { monthMax: "3000000000", used: "3000000000", ownerOver: null });
   // A person can still approve what is over it, and that doesn't count as automatic.
   const flagged = db.prepare("SELECT id FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND status = 'flagged' LIMIT 1").get(c.id, ana.id) as { id: string };
   assert.equal((await approve(c, flagged.id)).status, 200);
@@ -1330,7 +1334,7 @@ test("in: a new company pays every claim within budget by itself, and none over 
   const [ana] = c.staff as [Person];
   assert.equal((await claim(c, ana, "100.00")).json.status, "approved", "the per-claim limit exactly");
   assert.equal((await claim(c, ana, "100.01")).json.status, "flagged", "one cent over");
-  assert.deepEqual((await call(ana, `/workspaces/${c.id}/auto-approval`)).json, { monthMax: null, used: "1000000000" });
+  assert.deepEqual((await call(ana, `/workspaces/${c.id}/auto-approval`)).json, { monthMax: null, used: "1000000000", ownerOver: null });
   await setLimits(c, "meals", { perClaimMax: "1500", monthlyMax: "4000", autoApproveUnder: "1500", receiptRequiredOver: "0" });
   db.prepare("UPDATE expense_policies SET auto_default = 1 WHERE workspace_id = ?").run(c.id);
   // Every person's own weekly and monthly cap (spending-caps.test.ts) is out of the way here.

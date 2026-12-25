@@ -84,6 +84,8 @@ after the response -> flushAlerts -> Resend  POST https://api.resend.com/emails
 | `caps.updated` | Spending caps changed: a role, a person or the periods (amounts not included) |
 | `expense.submitted` | Claim uploaded: auto-approved, flagged for review, or rejected by policy; over-budget claims say so in the subject |
 | `expense.approved` / `rejected` / `paid` / `payment_failed` | Claim decision, reimbursement, or reimbursement waiting |
+| `expense.asked` | A manager is asked to look at a claim the AI rejected |
+| `expense.withdrawn` | Claim taken back before anyone decided |
 | `expense.approval_cancelled` | Claim needs approval again: its approver was removed before it was paid |
 | `workspace.created` | Workspace created |
 | `invite.accepted` | Member joined as _role_ |

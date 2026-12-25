@@ -83,6 +83,14 @@ test("a claim over a limit is said to go to a manager before it is sent", () => 
 
 const balance = (cap: number, used: number): CapBalance => ({ cap: `${usd(cap)}`, used: `${usd(used)}`, left: `${usd(Math.max(0, cap - used))}`, waiting: "0", from: "2026-12-21T00:00:00Z", to: "2026-12-28T00:00:00Z" });
 
+test("a claim over the owner's amount is said to go to the owner", () => {
+  const auto = { monthMax: null, used: "0", ownerOver: String(usd(50)) };
+  assert.equal(whatNext(meals, usd(50), { ...about, auto }), "Paid automatically, unless something looks wrong.");
+  assert.equal(whatNext(meals, usd(60), { ...about, auto }), "Claims over 50.00 tUSDC need the owner's approval. You can still send this.");
+  assert.equal(whatNext(meals, usd(101), { ...about, auto }), "Over the meals limit of 100.00 tUSDC per claim. Claims over 50.00 tUSDC need the owner's approval. You can still send this.");
+  assert.equal(whatNext(meals, usd(60), { ...about, auto, isOwner: true }), "A manager or another owner has to approve your own claims.");
+});
+
 test("the claim form says when a cap sends the claim to a manager, and only then", () => {
   const caps = { week: balance(100, 60), month: balance(300, 60) };
   const auto = "Paid automatically, unless something looks wrong.";

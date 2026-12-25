@@ -16,12 +16,13 @@ import { opensTo, sealWith } from "@ledgerline/core";
 import { appendAudit } from "../audit.ts";
 import { payeeFor } from "../approvals.ts";
 import { actorOf, memberName, requireMember, requireUser, type AppEnv } from "../auth.ts";
+import { needsOwner, ownerOnlyText, tellApprovers } from "../claim-review.ts";
 import { decAmount, decrypt, encrypt, of } from "../crypto.ts";
 import type { DB } from "../db.ts";
 import { createSealedAccount, sealedAccount, sealedChain, sealedClaim, verifySealedAccount } from "../sealed-service.ts";
-import { body, errMsg, membersWithRole, notify } from "../util.ts";
+import { body, errMsg } from "../util.ts";
 import { getWorkspace, ownerAddress } from "../workspace-service.ts";
-import { loadExpense, refuseClosed, refuseForeignSealed } from "./expenses.ts";
+import { loadExpense, refuseClosed, refuseForeignSealed, waiting } from "./expenses.ts";
 
 export const sealedRoutes = new Hono<AppEnv>();
 
@@ -134,8 +135,8 @@ sealedRoutes.post("/workspaces/:ws/expenses/:id/filed", requireUser, requireMemb
   const first = db.prepare("UPDATE sealed_claims SET status = 'filed', filed_tx = ? WHERE expense_id = ? AND status = 'offered'").run(tx, e.id);
   if (Number(first.changes)) {
     appendAudit(db, ws.id, actorOf(c), "expense.sealed", e.id, { claimId: s.claim_id, contract: account.contract, tx });
-    const name = memberName(c);
-    notify(db, ws.id, membersWithRole(db, ws.id, "owner", "manager").filter((u) => u !== e.employee_user_id), "expense", `${name} submitted an expense for review`, "/expenses");
+    // Taken back while it was being signed: nobody has to look at it.
+    if (e.status === "flagged") tellApprovers(db, ws.id, waiting(e), memberName(c), e.asked_at ? "asked" : "submitted");
   }
   return c.json({ ok: true });
 });
@@ -146,7 +147,9 @@ sealedRoutes.get("/workspaces/:ws/expenses/:id/sealed", requireUser, requireMemb
   const { e, s, account, payee } = sealedExpense(db, c.req.param("ws"), c.req.param("id"));
   if (e.employee_user_id === c.get("user").id) throw new HTTPException(403, { message: "you cannot approve your own expense" });
   if (s.status !== "filed") throw new HTTPException(409, { message: "the employee has not signed this claim yet" });
+  if (e.withdrawn_at && c.req.query("for") === "approve") throw new HTTPException(409, { message: "this claim was withdrawn by the person who sent it" });
   if (e.status === "flagged" && c.req.query("for") === "approve") {
+    if (c.get("member").role !== "owner" && needsOwner(db, c.req.param("ws"), waiting(e))) throw new HTTPException(403, { message: ownerOnlyText(db, c.req.param("ws")) });
     refuseForeignSealed(e);
     refuseClosed(db, c.req.param("ws"), e);
   }

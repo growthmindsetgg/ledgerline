@@ -68,6 +68,7 @@ export function signed(describe: (c: Context<AppEnv>, body: Record<string, unkno
     // Used up in one statement: of two requests with the same signature, one gets through.
     const used = db.prepare("DELETE FROM action_challenges WHERE nonce = ? AND user_id = ? AND expires_at >= ?").run(nonce, user.id, now());
     if (!used.changes) throw new HTTPException(403, { message: "That confirmation has run out or was already used. Try again." });
+    c.set("confirmed", true);
     await next();
   };
 }

@@ -8,10 +8,12 @@ import { z } from "zod";
 import { parseAmount, formatAmount, isCalendarDate } from "@ledgerline/core";
 import { anchorWorkspace, appendAudit, listAudit, verifyAudit } from "../audit.ts";
 import { actorOf, requireMember, requireUser, type AppEnv, type Membership } from "../auth.ts";
+import { ownerOnly } from "../claim-review.ts";
 import { decAmount, encAmount, of } from "../crypto.ts";
-import { now, type DB } from "../db.ts";
+import { now, textOf, type DB } from "../db.ts";
 import { dateIn, zoneOf } from "../payday.ts";
 import { approvedName, body, newId } from "../util.ts";
+import { waiting } from "./expenses.ts";
 
 export const miscRoutes = new Hono<AppEnv>();
 
@@ -113,13 +115,26 @@ interface LedgerLine {
   tx: string | null;
   /** Set while a claim is in another currency: its amount isn't dollars, so it belongs in no total. */
   currency: string | null;
+  claim?: ClaimDetails;
+}
+
+/** What a bookkeeper needs to file a claim. Only the export has it. */
+interface ClaimDetails {
+  id: string;
+  shop: string;
+  /** The day on the claim. The line's own date is the day it was paid. */
+  receiptDate: string;
+  invoiceNo: string;
+  what: string;
+  approver: string;
+  receipt: boolean;
 }
 
 /**
  * Every line of the reports and the ledger file. A payment has the date it was paid, on the clock in `zone`, whichever
  * month its pay run or receipt is for. What isn't paid yet has the date the run was prepared, or the receipt's.
  */
-function ledger(db: DB, wsId: string, zone: string): LedgerLine[] {
+function ledger(db: DB, wsId: string, zone: string, details = false): LedgerLine[] {
   const pay = db
     .prepare(
       // Payments from before the payment time was kept: when their run was finished, or prepared.
@@ -131,9 +146,12 @@ function ledger(db: DB, wsId: string, zone: string): LedgerLine[] {
   const exp = db
     .prepare(
       // A claim without a receipt date has the day it was sent in.
-      `SELECT CASE WHEN e.status = 'paid' THEN COALESCE(e.paying_since, e.created_at) WHEN e.expense_date IS NULL THEN e.created_at END AS at, e.expense_date, ${approvedName("e.workspace_id")} AS party, e.id, e.employee_user_id, e.category, e.amount_enc, e.status, e.tx_hash, e.foreign_currency FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.workspace_id = ?`,
+      `SELECT CASE WHEN e.status = 'paid' THEN COALESCE(e.paying_since, e.created_at) WHEN e.expense_date IS NULL THEN e.created_at END AS at, e.expense_date, ${approvedName("e.workspace_id")} AS party, e.id, e.employee_user_id, e.category, e.amount_enc, CASE WHEN e.withdrawn_at IS NOT NULL THEN 'withdrawn' ELSE e.status END AS status, e.tx_hash, e.foreign_currency,
+         e.vendor, e.read_invoice_no, e.description, e.description_enc, e.policy_decision, e.decided_by, ${approvedName("e.workspace_id", "d")} AS decided_by_name,
+         EXISTS (SELECT 1 FROM receipt_files r WHERE r.upload_id = e.upload_id) AS receipt_kept
+       FROM expenses e JOIN users u ON u.id = e.employee_user_id LEFT JOIN users d ON d.id = e.decided_by WHERE e.workspace_id = ?`,
     )
-    .all(wsId) as { at: string | null; expense_date: string; party: string; id: string; employee_user_id: string; category: string; amount_enc: string; status: string; tx_hash: string | null; foreign_currency: string | null }[];
+    .all(wsId) as (Omit<ClaimRow, "expense_date"> & { at: string | null; expense_date: string; party: string; id: string; employee_user_id: string; category: string; amount_enc: string; status: string; tx_hash: string | null; foreign_currency: string | null })[];
   const subs = db.prepare("SELECT id, vendor, amount_enc, cycle, next_renewal, status FROM subscriptions WHERE workspace_id = ?").all(wsId) as {
     id: string;
     vendor: string;
@@ -144,9 +162,28 @@ function ledger(db: DB, wsId: string, zone: string): LedgerLine[] {
   }[];
   return [
     ...pay.map((p) => ({ date: dateIn(p.at, zone), kind: "payroll" as const, userId: p.user_id, party: p.party, category: p.period_label, amount: decAmount(p.amount_enc, of.payslip(p)), status: p.status, tx: p.tx_hash, currency: null })),
-    ...exp.map((e) => ({ date: e.at ? dateIn(e.at, zone) : e.expense_date, kind: "expense" as const, userId: e.employee_user_id, party: e.party, category: e.category, amount: decAmount(e.amount_enc, of.claim(e)), status: e.status, tx: e.tx_hash, currency: e.foreign_currency })),
+    ...exp.map((e) => ({ date: e.at ? dateIn(e.at, zone) : e.expense_date, kind: "expense" as const, userId: e.employee_user_id, party: e.party, category: e.category, amount: decAmount(e.amount_enc, of.claim(e)), status: e.status, tx: e.tx_hash, currency: e.foreign_currency, ...(details ? { claim: claimDetails(e) } : {}) })),
     ...subs.map((s) => ({ date: renewal(s), kind: "subscription" as const, userId: null, party: s.vendor, category: s.cycle, amount: decAmount(s.amount_enc, of.subscription(s)), status: s.status, tx: null, currency: null })),
   ].sort((a, b) => b.date.localeCompare(a.date));
+}
+
+interface ClaimRow {
+  id: string; status: string; expense_date: string | null; vendor: string | null; read_invoice_no: string | null; description: string | null; description_enc: string | null;
+  policy_decision: string; decided_by: string | null; decided_by_name: string | null; receipt_kept: number;
+}
+
+function claimDetails(e: ClaimRow): ClaimDetails {
+  // Nobody is named for a claim that is waiting, turned down or taken back: this column says who let it be paid.
+  const approved = !["flagged", "rejected", "withdrawn"].includes(e.status);
+  return {
+    id: e.id,
+    shop: e.vendor ?? "",
+    receiptDate: e.expense_date ?? "",
+    invoiceNo: e.read_invoice_no ?? "",
+    what: textOf(e.description, null, e.description_enc, of.claimText(e, "description")) ?? "",
+    approver: !approved ? "" : e.decided_by ? (e.decided_by_name ?? "") : "automatic",
+    receipt: !!e.receipt_kept,
+  };
 }
 
 /**
@@ -155,6 +192,8 @@ function ledger(db: DB, wsId: string, zone: string): LedgerLine[] {
  */
 function waitingFor(db: DB, wsId: string, me: Membership) {
   if (me.role !== "owner" && me.role !== "manager") return { claimsToReview: 0, claimsToPay: 0, walletsToApprove: [] };
+  // Claims only the owner can approve are not in a manager's queue.
+  const forOwner = me.role === "manager" ? ownerOnly(db, wsId, (db.prepare("SELECT * FROM expenses WHERE workspace_id = ? AND employee_user_id != ? AND status = 'flagged'").all(wsId, me.user_id) as unknown as Parameters<typeof waiting>[0][]).map(waiting)).size : 0;
   const claims = db
     .prepare(
       `SELECT COALESCE(SUM(status = 'flagged'), 0) AS review,
@@ -173,7 +212,7 @@ function waitingFor(db: DB, wsId: string, me: Membership) {
           )
           .all(wsId) as { userId: string; name: string }[])
       : [];
-  return { claimsToReview: Number(claims.review), claimsToPay: Number(claims.pay), walletsToApprove: wallets };
+  return { claimsToReview: Number(claims.review) - forOwner, claimsToPay: Number(claims.pay), walletsToApprove: wallets };
 }
 
 /** The month asked for, or null when none was. */
@@ -240,19 +279,24 @@ export function csvCell(s: string): string {
 /** An amount with every decimal it has (pay can have seven), and at least two: 20.00, 1000.5678901. */
 const exactAmount = (units: bigint) => formatAmount(units, 7).replace(/,/g, "").replace(/(\.\d\d\d*?)0+$/, "$1");
 
+/** New columns go at the end, so that a sheet or an import set up for the old ones still fits. */
+const LEDGER_COLUMNS = "date,kind,party,category,amount_tusdc,status,tx_hash,amount_other_currency,shop,receipt_date,invoice_number,description,approved_by,receipt_file,claim_id";
+
 miscRoutes.get("/workspaces/:ws/reports/ledger.csv", requireUser, requireMember("owner", "manager", "auditor"), (c) => {
   // Every line there is, or the lines of one month.
   const month = monthOf(c.req.query("month"));
-  const rows = ledger(c.get("db"), c.req.param("ws"), zoneOf(c.req.query("zone") ?? null))
+  const rows = ledger(c.get("db"), c.req.param("ws"), zoneOf(c.req.query("zone") ?? null), true)
     .filter((l) => !month || l.date.startsWith(month))
     .map((l) => {
       const [dollars, other] = l.currency ? ["", `${exactAmount(l.amount)} ${l.currency}`] : [exactAmount(l.amount), ""];
-      return [l.date, l.kind, l.party, l.category, dollars, l.status, l.tx ?? "", other].map(csvCell).join(",");
+      const x = l.claim;
+      const claim = x ? [x.shop, x.receiptDate, x.invoiceNo, x.what, x.approver, x.receipt ? "yes" : "no", x.id] : ["", "", "", "", "", "", ""];
+      return [l.date, l.kind, l.party, l.category, dollars, l.status, l.tx ?? "", other, ...claim].map(csvCell).join(",");
     });
   appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "report.exported", "ledger.csv", { rows: rows.length });
   c.header("content-type", "text/csv; charset=utf-8");
   c.header("content-disposition", `attachment; filename="ledgerline-${c.req.param("ws")}${month ? `-${month}` : ""}.csv"`);
-  return c.body(["date,kind,party,category,amount_tusdc,status,tx_hash,amount_other_currency", ...rows].join("\n") + "\n");
+  return c.body([LEDGER_COLUMNS, ...rows].join("\n") + "\n");
 });
 
 // ----- audit log ------------------------------------------------------------------

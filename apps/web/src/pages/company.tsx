@@ -5,7 +5,7 @@ import { AuditorKeyCopies, AuditorKeyPaste, KEY_WARNING } from "../components/au
 import { Amount, Button, Card, CardLink, CardRow, LoadError, PageHeader, PanelTitle, SkeletonRows, StatusPill, claimStatus, colMain, colSide, fmtDate, fmtPayday, pageGrid, tableCls, tableWrap, td, th, useLoad } from "../components/ui";
 import { SpendingCaps } from "../components/spending-caps";
 import { api } from "../lib/api";
-import { categoryName } from "../lib/claim-form";
+import { categoryName, type AutoMonth } from "../lib/claim-form";
 import { auditorKeyText, findAuditorKey } from "../lib/auditor-key";
 import { useSession, type WorkspaceInfo } from "../lib/session";
 import { NetworkFees } from "./money";
@@ -35,6 +35,7 @@ export function Company() {
   const team = useLoad(() => api<Member[]>(`/api/workspaces/${ws}/members`), [ws]);
   const claims = useLoad(() => api<Claim[]>(`/api/workspaces/${ws}/expenses`), [ws]);
   const limits = useLoad(() => api<Policy[]>(`/api/workspaces/${ws}/expense-policies`), [ws]);
+  const auto = useLoad(() => api<AutoMonth>(`/api/workspaces/${ws}/auto-approval`), [ws]);
   if (!workspace) return null;
   const isOwner = workspace.me.role === "owner";
   // Someone being offboarded has no access any more, so they are not the auditor here now.
@@ -91,6 +92,7 @@ export function Company() {
                 </table>
               </div>
             )}
+            {auto.data?.ownerOver ? <p className="mt-3 text-sm text-ink-soft">Claims over <span className="tabular-nums text-ink"><Amount units={auto.data.ownerOver} /> tUSDC</span> need the owner's approval.</p> : null}
           </Card>
 
           <CompanyPolicyCard />

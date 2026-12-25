@@ -343,7 +343,7 @@ test("the check for work and policy can hold or reject a claim, never let one th
   assert.equal(evaluateExpense({ ...base, companyPolicy: allowed }, ctx).decision, "auto_approve");
   assert.equal(evaluateExpense({ ...base, companyPolicy: { verdict: "ask", detail: "Not sure" } }, ctx).decision, "needs_approval");
   const pub = evaluateExpense({ ...base, amount: A("10"), companyPolicy: { verdict: "reject", detail: "A night at a pub." } }, ctx);
-  assert.deepEqual([pub.decision, pub.summary], ["reject", "Rejected: A night at a pub. If it was for work, claim it again and say what for."]);
+  assert.deepEqual([pub.decision, pub.summary], ["reject", "Rejected: A night at a pub. If it was for work, ask a manager to look."]);
   // Sent again, a person decides, whatever the check says this time. Other hard rules still reject it.
   const again = { ...base, companyPolicy: { verdict: "reject" as const, detail: "A night at a pub" }, rejectedBefore: "2026-12-20" };
   assert.equal(evaluateExpense(again, ctx).decision, "needs_approval");

@@ -74,6 +74,12 @@ test("only paid pay and claims are listed as paid, dated by the payment", () => 
   ]);
 });
 
+test("a claim taken back isn't listed as money not paid, and one a manager can be asked about says which it is", () => {
+  const claim = (id: string, more: Partial<ClaimLite>): ClaimLite => ({ id, vendor: id, amount: "1", status: "rejected", tx_hash: null, expense_date: "2026-12-01", decision_reason: null, ...more });
+  const { unpaid } = moneyRows([], [claim("back", { withdrawn_at: "2026-12-02T00:00:00Z" }), claim("pub", { can_ask: true }), claim("no", { can_ask: false })]);
+  assert.deepEqual(unpaid.map((r) => [r.key, r.ask]), [["c-pub", "pub"], ["c-no", undefined]]);
+});
+
 test("pay that hasn't arrived is never cut from the list, however many claims were rejected", () => {
   const { unpaid } = moneyRows(Array.from({ length: 9 }, (_, i) => slip(`p${i}`, "failed")), Array.from({ length: 9 }, (_, i) => claim(`c${i}`, "rejected")));
   assert.equal(unpaid.filter((r) => r.kind === "Pay").length, 9);

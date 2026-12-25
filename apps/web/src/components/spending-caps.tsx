@@ -34,7 +34,7 @@ function CapLeft({ label, b, zone }: { label: string; b: CapBalance; zone: strin
       </p>
       <CapBar b={b} />
       <p className="mt-1.5 text-xs text-ink-soft tabular-nums">
-        {BigInt(b.waiting) > 0n ? `${fmt(b.waiting)} waiting for a manager. ` : ""}Starts again on {resetDay(b.to, zone)}.
+        {BigInt(b.waiting) > 0n ? `${fmt(b.waiting)} waiting for approval. ` : ""}Starts again on {resetDay(b.to, zone)}.
       </p>
     </div>
   );

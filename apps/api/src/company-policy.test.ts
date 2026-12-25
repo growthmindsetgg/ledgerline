@@ -88,7 +88,7 @@ test("without a written policy, a claim still has to be for work", async () => {
   says = PUB;
   const pub = await claim({ category: "meals" });
   assert.deepEqual([pub.decision, pub.status], ["reject", "rejected"]);
-  assert.equal(pub.summary, "Rejected: This looks like personal spending, not a work expense. Two beers at a pub on a Friday night. If it was for work, claim it again and say what for.");
+  assert.equal(pub.summary, "Rejected: This looks like personal spending, not a work expense. Two beers at a pub on a Friday night. If it was for work, ask a manager to look.");
   for (const who of [c.mina, c.owner]) assert.equal((await call(who, `${c.w}/expenses/${pub.id}/approve`, {})).status, 409);
   const told = db.prepare("SELECT count(*) AS n FROM notifications WHERE workspace_id = ? AND user_id = ? AND kind = 'expense'").get(c.id, c.mina.id) as { n: number };
   assert.equal(told.n, 0, "no manager is asked about a night out");
@@ -161,7 +161,7 @@ test("a claim the policy allows is approved, one it forbids is rejected, and a m
   says = { verdict: "against", rule: "Not allowed: alcohol, cinema and concerts.", reason: "This is a cinema ticket" };
   const film = await claim({ category: "meals" });
   assert.deepEqual([film.decision, film.status], ["reject", "rejected"]);
-  assert.equal(check(film).detail, 'Against the company policy: "Not allowed: alcohol, cinema and concerts." This is a cinema ticket. If it was for work, claim it again and say what for.');
+  assert.equal(check(film).detail, 'Against the company policy: "Not allowed: alcohol, cinema and concerts." This is a cinema ticket. If it was for work, ask a manager to look.');
 
   says = { verdict: "ask_manager", rule: null, reason: "Drinks with the client from Acme." };
   const evening = await claim({ category: "meals", description: "Drinks with the client from Acme" });

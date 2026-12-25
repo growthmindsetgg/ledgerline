@@ -543,6 +543,8 @@ const ACTIONS: Record<string, string> = {
   "caps.updated": "Spending caps changed",
   "expense.approved": "Claim approved",
   "expense.rejected": "Claim rejected",
+  "expense.asked": "Manager asked to look at a claim",
+  "expense.withdrawn": "Claim withdrawn",
   "expense.paid": "Claim paid",
   "expense.payment_failed": "Claim payment failed",
   "expense.sealed": "Claim sealed",

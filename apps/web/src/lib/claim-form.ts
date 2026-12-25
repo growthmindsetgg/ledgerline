@@ -15,7 +15,7 @@ export interface Extraction {
 }
 export interface Policy { category: string; perClaimMax: string; monthlyMax: string; receiptRequiredOver: string; autoApproveUnder: string }
 /** What one person may have approved without a manager in a month, across every category (null: no total), and how much of it the caller has used. */
-export interface AutoMonth { monthMax: string | null; used: string }
+export interface AutoMonth { monthMax: string | null; used: string; /** Only the owner approves a claim above this (null: a manager can approve any). */ ownerOver?: string | null }
 
 const fmt = (units: string | bigint) => formatAmount(BigInt(units));
 
@@ -103,6 +103,7 @@ export function whatNext(
   }
   if (isOwner) return "A manager or another owner has to approve your own claims.";
   const limit = overLimit(p, units, month);
+  if (auto?.ownerOver && units > BigInt(auto.ownerOver)) return `${limit ? `${limit} ` : ""}Claims over ${fmt(auto.ownerOver)} tUSDC need the owner's approval. You can still send this.`;
   if (limit) return `${limit} You can still send this: a manager has to approve it.`;
   if (p.category === "other") return "A manager checks every miscellaneous claim.";
   if (currency) return `This receipt is in ${currency}, so a manager checks the US dollar amount you entered.`;

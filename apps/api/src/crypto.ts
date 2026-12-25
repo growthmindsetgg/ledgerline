@@ -77,6 +77,7 @@ export const of = {
   reading: (e: { id: string }) => `reading|${e.id}`,
   limit: (p: { workspace_id: string; category: string }, which: "claim" | "month" | "receipt" | "auto") => `limit|${p.workspace_id}|${p.category}|${which}`,
   autoMonth: (w: { id: string }) => `auto-month|${w.id}`,
+  ownerOver: (w: { id: string }) => `owner-over|${w.id}`,
   /** Spending caps, of a role and of one person. */
   roleCap: (r: { id: string }, which: "week" | "month") => `role-cap|${r.id}|${which}`,
   personCap: (m: { workspace_id: string; user_id: string }, which: "week" | "month") => `person-cap|${m.workspace_id}|${m.user_id}|${which}`,
