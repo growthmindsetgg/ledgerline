@@ -20,7 +20,8 @@ export function Company() {
   const limits = useLoad(() => api<Policy[]>(`/api/workspaces/${ws}/expense-policies`), [ws]);
   if (!workspace) return null;
   const isOwner = workspace.me.role === "owner";
-  const members = team.data?.filter((m) => m.status !== "offboarded");
+  // Someone being offboarded has no access any more, so they are not the auditor here now.
+  const members = team.data?.filter((m) => m.status === "active");
   // With every category paid automatically within its limit, that column would repeat what the "i" says.
   const someReviewed = !!limits.data?.some((p) => BigInt(p.autoApproveUnder) === 0n || BigInt(p.autoApproveUnder) < BigInt(p.perClaimMax));
   const unread = team.error ? <span className="text-ink-soft">Couldn't load</span> : "…";

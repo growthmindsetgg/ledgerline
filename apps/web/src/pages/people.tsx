@@ -30,6 +30,7 @@ import {
 } from "../components/ui";
 import { api } from "../lib/api";
 import { listIdentities, loadAuditorSecret } from "../lib/identity";
+import { mayHoldMoney, offboardWords } from "../lib/offboard";
 import { isOnChainApprover } from "../lib/sealed";
 import { can, useSession } from "../lib/session";
 
@@ -70,6 +71,7 @@ export function People() {
   const toast = useToast();
   const [search, setSearch] = useSearchParams();
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [saving, setSaving] = useState(false);
   const ws = workspace?.id;
   const sealedContract = workspace?.sealed?.status === "ready" ? workspace.sealed.contract : null;
   // Offboarding doesn't touch the SealedPay contract: an approver stays one on chain until the owner signs the removal.
@@ -85,20 +87,20 @@ export function People() {
   }, [offboarding, sealedContract, wallet]);
   const manages = workspace?.me.role === "owner" || workspace?.me.role === "manager";
   const team = useLoad(async () => {
-    if (!ws) return new Promise<{ members: Member[]; employees: Employee[]; invites: Invite[] }>(() => {});
-    const [members, employees, invites] = await Promise.all([
+    if (!ws) return new Promise<{ ws: string; members: Member[]; employees: Employee[] }>(() => {});
+    const [members, employees] = await Promise.all([
       api<Member[]>(`/api/workspaces/${ws}/members`),
       api<Employee[]>(`/api/workspaces/${ws}/employees`),
-      // Only owners and managers may list invites; everyone else simply has none to see.
-      manages ? api<Invite[]>(`/api/workspaces/${ws}/invites`).catch(() => [] as Invite[]) : Promise.resolve([] as Invite[]),
     ]);
-    return { members, employees, invites };
-  }, [ws, manages]);
+    return { ws, members, employees };
+  }, [ws]);
+  // On their own, so the team still shows when only the invites fail. Only owners and managers may list them.
+  const invited = useLoad(async () => (ws && manages ? api<Invite[]>(`/api/workspaces/${ws}/invites`) : []), [ws, manages]);
   // Playing both sides in one browser: a member who still has to set up is saved here too, so offer to switch to them.
   const [ask, confirmDialog] = useConfirm();
   const cancelInvite = useAction(async (code: string) => {
-    await api(`/api/workspaces/${ws}/invites/${code}`, { method: "DELETE" });
-    await team.reload();
+    // Refused means it was used or cancelled in the meantime, so the list is out of date then too.
+    await api(`/api/workspaces/${ws}/invites/${code}`, { method: "DELETE" }).finally(() => invited.reload());
   });
   // The link a waiting person sends the owner (/people?company=…&approve=…). It opens the approval and approves nothing.
   const linkCompany = search.get("company");
@@ -107,7 +109,10 @@ export function People() {
   useEffect(() => {
     if (!linkApprove || !ws) return;
     if (linkCompany && linkCompany !== ws && memberships.some((m) => m.workspace_id === linkCompany)) {
-      openWorkspace(linkCompany).catch(() => setSearch({}, { replace: true }));
+      openWorkspace(linkCompany).catch((e) => {
+        setSearch({}, { replace: true });
+        toast({ tone: "error", text: `Couldn't open the company in that approval link. ${humanError(e)}` });
+      });
       return;
     }
     if (linkCompany && linkCompany !== ws) {
@@ -115,13 +120,12 @@ export function People() {
       toast({ text: "That approval link is for a company you are not in. Sign in as its owner and open it again." });
       return;
     }
-    // Another company's list can still be showing just after a switch, so wait until this person's own row is there.
-    if (!team.data?.members.some((m) => m.user_id === workspace?.me.user_id)) return;
+    // Another company's list can still be showing just after a switch, so wait for this one's.
+    if (team.data?.ws !== ws) return;
     const member = team.data.members.find((m) => m.user_id === linkApprove);
-    // The list for the company just left can hold the owner too: wait for the new one to bring the person in.
-    if (!member) return;
     setSearch({}, { replace: true });
     if (!isOwnerHere) toast({ text: "Only the owner can approve a wallet." });
+    else if (!member) toast({ tone: "error", text: `Nobody on ${workspace?.name}'s team matches that approval link. Ask them to copy it again.` });
     else if (needsApproval(member)) setDialog({ kind: "approve", member, unpaid: !team.data.employees.some((e) => e.user_id === member.user_id) });
     else toast({ text: `${member.display_name}'s wallet has no approval waiting.` });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -132,15 +136,20 @@ export function People() {
     nav("/setup");
   });
   if (!workspace || !identity) return null;
-  const { members = [], employees = [], invites = [] } = team.data ?? {};
+  const { members = [], employees = [] } = team.data ?? {};
   const isOwner = workspace.me.role === "owner";
   const canManage = can(workspace, "owner", "manager");
   const auditorSecret = loadAuditorSecret(identity.publicKey, workspace.id);
   const inviteLink = (i: { code: string; role: string }) => `${location.origin}/join/${i.code}${i.role === "auditor" && auditorSecret ? `#k=${auditorSecret}` : ""}`;
-  const pending = invites.filter((i) => !i.accepted_by);
+  const pending = (invited.data ?? []).filter((i) => !i.accepted_by);
+  const mayHold = (m: Member) => mayHoldMoney(m, employees, invited.data);
   const close = () => setDialog(null);
+  // Not while something is being saved: the sheet would take its error with it.
+  const dismiss = () => {
+    if (!saving) close();
+  };
   const reload = async () => {
-    await team.reload();
+    await Promise.all([team.reload(), invited.reload()]);
   };
   const afterChange = async () => {
     await reload();
@@ -160,6 +169,10 @@ export function People() {
       {team.error ? (
         <div className="mb-6">
           <LoadError what="the team" error={team.error} onRetry={() => void reload()} />
+        </div>
+      ) : invited.error ? (
+        <div className="mb-6">
+          <LoadError what="the pending invites" error={invited.error} onRetry={() => void invited.reload()} />
         </div>
       ) : null}
 
@@ -204,7 +217,7 @@ export function People() {
                     {isOwner && m.status === "offboarding" && (
                       <Button variant="quiet" size="sm" onClick={() => setDialog({ kind: "close", member: m })}>Close account</Button>
                     )}
-                    {isOwner && m.status === "offboarded" && m.role !== "auditor" && (
+                    {isOwner && m.status === "offboarded" && mayHold(m) && (
                       <Button variant="ghost" size="sm" onClick={() => setDialog({ kind: "reopen", member: m })}>Reopen account</Button>
                     )}
                   </>
@@ -282,35 +295,35 @@ export function People() {
       {confirmDialog}
       {(goSetUp.error ?? cancelInvite.error) && <div className="mt-4"><Notice tone="error">{goSetUp.error ?? cancelInvite.error}</Notice></div>}
 
-      <Sheet open={dialog?.kind === "invite"} onClose={close} title="Add team member">
-        <InviteForm ws={workspace.id} isOwner={isOwner} auditorKeyMissing={!auditorSecret} linkFor={inviteLink} onCreated={reload} onClose={close} />
+      <Sheet open={dialog?.kind === "invite"} onClose={dismiss} title="Add team member">
+        <InviteForm ws={workspace.id} isOwner={isOwner} auditorKeyMissing={!auditorSecret} linkFor={inviteLink} onCreated={reload} onClose={close} onBusy={setSaving} />
       </Sheet>
 
       <Sheet
         side
         open={dialog?.kind === "pay"}
-        onClose={close}
+        onClose={dismiss}
         title={dialog?.kind === "pay" ? `${dialog.employee?.active ? "Change" : "Set"} pay for ${dialog.member.display_name}` : "Pay"}
       >
-        {dialog?.kind === "pay" && <EmployeeForm ws={workspace.id} member={dialog.member} existing={dialog.employee} onDone={afterChange} onCancel={close} />}
+        {dialog?.kind === "pay" && <EmployeeForm ws={workspace.id} member={dialog.member} existing={dialog.employee} onDone={afterChange} onCancel={close} onBusy={setSaving} />}
       </Sheet>
 
       <Sheet
         open={dialog?.kind === "approve"}
-        onClose={close}
+        onClose={dismiss}
         title={dialog?.kind === "approve" ? `Approve ${dialog.member.display_name}'s wallet?` : "Approve wallet"}
         description="Check this address with them first. Only this wallet can be paid."
       >
         {dialog?.kind === "approve" && (
-          <ApproveForm ws={workspace.id} member={dialog.member} withPay={dialog.unpaid} onSaved={reload} onDone={afterChange} onCancel={close} />
+          <ApproveForm ws={workspace.id} member={dialog.member} withPay={dialog.unpaid} onSaved={reload} onDone={afterChange} onCancel={close} onBusy={setSaving} />
         )}
       </Sheet>
 
       <Sheet
         open={dialog?.kind === "offboard"}
-        onClose={close}
+        onClose={dismiss}
         title={dialog?.kind === "offboard" ? `Offboard ${dialog.member.display_name}?` : "Offboard"}
-        description={dialog?.kind === "offboard" ? `Takes ${dialog.member.display_name} off payroll. They can still cash out.` : undefined}
+        description={dialog?.kind === "offboard" ? offboardWords(dialog.member).before : undefined}
       >
         {dialog?.kind === "offboard" && approverOnChain && (
           <div className="mb-4">
@@ -320,7 +333,7 @@ export function People() {
             </Notice>
           </div>
         )}
-        {dialog?.kind === "offboard" && dialog.member.role === "manager" && pending.some((i) => i.role === "employee") && (
+        {dialog?.kind === "offboard" && dialog.member.role === "manager" && (!invited.data || pending.some((i) => i.role === "employee")) && (
           <p className="mb-4 text-sm text-ink-soft">Unused employee invites stop working too, because {dialog.member.display_name} could have copied them. Send new ones after this.</p>
         )}
         {dialog?.kind === "offboard" && (
@@ -328,39 +341,45 @@ export function People() {
             path={`/api/workspaces/${workspace.id}/members/${dialog.member.user_id}/offboard`}
             confirmLabel="Confirm offboarding"
             keepLabel="Keep"
-            doneText={`Offboarded ${dialog.member.display_name}. They're off payroll and can still cash out.${approverOnChain ? " They can still approve sealed claims: open Treasury and choose Update approvers." : ""}`}
+            doneText={`${offboardWords(dialog.member).after}${approverOnChain ? " They can still approve sealed claims: open Treasury and choose Update approvers." : ""}`}
             onDone={afterChange}
             onCancel={close}
+            onBusy={setSaving}
           />
         )}
       </Sheet>
 
       <Sheet
         open={dialog?.kind === "close"}
-        onClose={close}
+        onClose={dismiss}
         title={dialog?.kind === "close" ? `Close ${dialog.member.display_name}'s account?` : "Close account"}
         description={
-          dialog?.kind === "close"
-            ? `Ask ${dialog.member.display_name} to cash out first. Once closed, anything left in their balance is locked until you reopen the account.`
-            : undefined
+          dialog?.kind !== "close"
+            ? undefined
+            : `${
+                mayHold(dialog.member)
+                  ? `Ask ${dialog.member.display_name} to cash out first. Once closed, anything left in their balance is locked until you reopen the account.`
+                  : `${dialog.member.display_name} won't be able to open this company any more.`
+              }${dialog.member.role === "auditor" ? " If they have the auditor key, they can still read this company's amounts." : ""}`
         }
       >
         {dialog?.kind === "close" && (
           <ConfirmAction
             path={`/api/workspaces/${workspace.id}/members/${dialog.member.user_id}/close`}
-            mustConfirm={`${dialog.member.display_name} has cashed out, or has nothing left to cash out`}
+            mustConfirm={mayHold(dialog.member) ? `${dialog.member.display_name} has cashed out, or has nothing left to cash out` : undefined}
             confirmLabel="Close account"
             keepLabel="Keep open"
             doneText={`Closed ${dialog.member.display_name}'s account.`}
             onDone={afterChange}
             onCancel={close}
+            onBusy={setSaving}
           />
         )}
       </Sheet>
 
       <Sheet
         open={dialog?.kind === "reopen"}
-        onClose={close}
+        onClose={dismiss}
         title={dialog?.kind === "reopen" ? `Reopen ${dialog.member.display_name}'s account?` : "Reopen account"}
         description="They can cash out what's left. They stay off payroll. To bring them back to work, send a new invite instead."
       >
@@ -373,6 +392,7 @@ export function People() {
             doneText={`Reopened ${dialog.member.display_name}'s account. They can cash out from My wallet.`}
             onDone={afterChange}
             onCancel={close}
+            onBusy={setSaving}
           />
         )}
       </Sheet>
@@ -388,27 +408,46 @@ function MemberStatus({ member: m }: { member: Member }) {
   return <StatusPill status="active" />;
 }
 
-/** "Copied" for two seconds after a copy, then back to the label. */
-function useCopied() {
+/** Tells the page while a form in a sheet is saving, so the sheet stays open until it's done. */
+function useSaving(busy: boolean, onBusy: (busy: boolean) => void) {
+  useEffect(() => {
+    onBusy(busy);
+    return () => onBusy(false);
+  }, [busy, onBusy]);
+}
+
+/** "Copied" for two seconds after a copy, then back to the label. `onBlocked` says what to do when the browser refuses. */
+function useCopied(onBlocked: () => void) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
     const h = setTimeout(() => setCopied(false), 2000);
     return () => clearTimeout(h);
   }, [copied]);
-  return { copied, copy: (text: string) => void navigator.clipboard.writeText(text).then(() => setCopied(true)) };
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text); // no clipboard at all on a page without https
+      setCopied(true);
+    } catch {
+      onBlocked();
+    }
+  };
+  return { copied, copy };
 }
 
 /** A quiet copy button for the wallet address: it appears with the row's hover or keyboard focus, and always where there is no hover. */
 function CopyAddress({ name, address }: { name: string; address: string }) {
-  const { copied, copy } = useCopied();
+  const toast = useToast();
+  const { copied, copy } = useCopied(() =>
+    toast({ tone: "error", text: <>Your browser didn't allow copying. {name}'s wallet address is <span className="break-all">{address}</span></> }),
+  );
   const Icon = copied ? Check : Copy;
   return (
     <button
       type="button"
       title={copied ? "Copied" : "Copy wallet address"}
       aria-label={copied ? "Copied" : `Copy ${name}'s wallet address`}
-      onClick={() => copy(address)}
+      onClick={() => void copy(address)}
       className={`relative hidden size-6 shrink-0 place-items-center rounded-full text-ink-faint transition-opacity duration-[120ms] before:absolute before:-inset-2 before:content-[''] hover:bg-veil hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 sm:grid [@media(hover:none)]:opacity-100 ${copied ? "" : "opacity-0"}`}
     >
       <Icon className="size-3.5" aria-hidden />
@@ -418,13 +457,15 @@ function CopyAddress({ name, address }: { name: string; address: string }) {
 
 /** An invite link without the auditor's key on screen. */
 const shownLink = (url: string) => url.replace(/#k=.*/, "#k=…");
+const COPY_BY_HAND = "Your browser didn't allow copying. Press and hold the link, or right-click it, and copy it from the menu.";
 
 function CopyLink({ url }: { url: string }) {
-  const { copied, copy } = useCopied();
+  const toast = useToast();
+  const { copied, copy } = useCopied(() => toast({ tone: "error", text: COPY_BY_HAND }));
   return (
     <span className="flex shrink-0 items-center gap-3">
       <a className="text-[13px] whitespace-nowrap text-ink-soft underline decoration-ink/25 underline-offset-[3px] hover:text-ink" href={url}>Open link</a>
-      <Button type="button" variant="quiet" size="sm" className="shrink-0" onClick={() => copy(url)}>
+      <Button type="button" variant="quiet" size="sm" className="shrink-0" onClick={() => void copy(url)}>
         {copied ? "Copied" : "Copy"}
       </Button>
     </span>
@@ -438,6 +479,7 @@ function InviteForm({
   linkFor,
   onCreated,
   onClose,
+  onBusy,
 }: {
   ws: string;
   isOwner: boolean;
@@ -445,18 +487,23 @@ function InviteForm({
   linkFor: (i: { code: string; role: string }) => string;
   onCreated: () => Promise<void>;
   onClose: () => void;
+  onBusy: (busy: boolean) => void;
 }) {
   const [role, setRole] = useState("employee");
   const [label, setLabel] = useState("");
   const [created, setCreated] = useState<{ url: string; label: string; role: string } | null>(null);
-  const { copied, copy } = useCopied();
+  // Said in the sheet, not in a toast that goes away: it stays with the link until a copy works.
+  const [blocked, setBlocked] = useState(false);
+  const { copied, copy } = useCopied(() => setBlocked(true));
   const a = useAction(async () => {
     const sent = { role, label: label.trim() };
     const { code } = await api<{ code: string }>(`/api/workspaces/${ws}/invites`, { body: sent });
     setLabel("");
     setCreated({ ...sent, url: linkFor({ code, role: sent.role }) });
+    setBlocked(false);
     await onCreated();
   });
+  useSaving(a.busy && !created, onBusy);
 
   if (created) {
     return (
@@ -467,13 +514,18 @@ function InviteForm({
             <a className="text-ink underline decoration-ink/25 underline-offset-[3px]" href={created.url}>{shownLink(created.url)}</a>
           </div>
           <p className="mt-2 text-[13px] text-ink-soft">
-            {created.role === "auditor" ? "Anyone with this link can read every amount, so send it privately. The key inside can't be changed later: removing them from the team doesn't take it back." : "Send it to them. Once they join, approve their wallet here."}
+            {created.role !== "auditor"
+              ? `Send it to them. Once they join, ${isOwner ? "approve their wallet here" : "the owner approves their wallet"}.`
+              : auditorKeyMissing
+                ? "Send it to them. It doesn't hold the auditor key, so it won't let them read amounts."
+                : "Anyone with this link can read every amount, so send it privately. The key inside can't be changed later: removing them from the team doesn't take it back."}
           </p>
         </div>
+        {blocked && <Notice tone="error">{COPY_BY_HAND}</Notice>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" variant="quiet" onClick={onClose}>Done</Button>
           <Button type="button" variant="quiet" onClick={() => setCreated(null)}>Add another</Button>
-          <Button type="button" onClick={() => copy(created.url)}>{copied ? "Copied" : "Copy link"}</Button>
+          <Button type="button" onClick={() => { setBlocked(false); void copy(created.url); }}>{copied ? "Copied" : "Copy link"}</Button>
         </div>
       </div>
     );
@@ -518,6 +570,7 @@ function ApproveForm({
   onSaved,
   onDone,
   onCancel,
+  onBusy,
 }: {
   ws: string;
   member: Member;
@@ -525,10 +578,11 @@ function ApproveForm({
   onSaved: () => Promise<void>;
   onDone: () => Promise<void>;
   onCancel: () => void;
+  onBusy: (busy: boolean) => void;
 }) {
   const toast = useToast();
   const [payInput, setPayInput] = useState("");
-  // Set once the approval is recorded, so trying again after the pay failed doesn't approve twice.
+  // Set when the wallet was approved but the pay failed, so trying again only saves the pay.
   const [approved, setApproved] = useState(false);
   const pay = readPay(payInput);
   const address = useRef<HTMLDivElement>(null);
@@ -539,11 +593,11 @@ function ApproveForm({
   }, []);
   const a = useAction(async () => {
     if (!approved) await api(`/api/workspaces/${ws}/members/${member.user_id}/approve`, { body: { address: member.stellar_address } });
-    setApproved(true);
     if (withPay && pay.value) {
       try {
         await api(`/api/workspaces/${ws}/employees`, { body: { userId: member.user_id, title: roleName(member.role), salary: pay.value, payFrequency: "monthly" } });
       } catch (e) {
+        setApproved(true);
         void onSaved();
         throw new Error(`The wallet is approved, but the pay wasn't saved. ${humanError(e)}`);
       }
@@ -555,6 +609,7 @@ function ApproveForm({
     toast({ text: `Approved ${member.display_name}'s wallet${withPay && pay.value ? ` and set pay to ${payText(pay.value)}` : ""}. ${next}` });
     await onDone();
   });
+  useSaving(a.busy, onBusy);
   return (
     <div className="space-y-5">
       {member.same_name && (
@@ -577,13 +632,13 @@ function ApproveForm({
       {a.error && <Notice tone="error">{a.error}</Notice>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="quiet" disabled={a.busy} onClick={onCancel}>{approved ? "Close" : "Not now"}</Button>
-        <Button type="button" busy={a.busy} disabled={withPay && !!pay.error} onClick={() => void a.run()}>{approved && a.error ? "Save pay" : "Approve wallet"}</Button>
+        <Button type="button" busy={a.busy} disabled={withPay && !!pay.error} onClick={() => void a.run()}>{approved ? "Save pay" : "Approve wallet"}</Button>
       </div>
     </div>
   );
 }
 
-function EmployeeForm({ ws, member, existing, onDone, onCancel }: { ws: string; member: Member; existing?: Employee; onDone: () => Promise<void>; onCancel: () => void }) {
+function EmployeeForm({ ws, member, existing, onDone, onCancel, onBusy }: { ws: string; member: Member; existing?: Employee; onDone: () => Promise<void>; onCancel: () => void; onBusy: (busy: boolean) => void }) {
   const toast = useToast();
   const [title, setTitle] = useState("");
   const [salaryText, setSalaryText] = useState("");
@@ -602,6 +657,7 @@ function EmployeeForm({ ws, member, existing, onDone, onCancel }: { ws: string; 
     });
     await onDone();
   });
+  useSaving(a.busy, onBusy);
   return (
     <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void a.run(); }}>
       {existing && !returning && (
@@ -631,6 +687,7 @@ function ConfirmAction({
   doneText,
   onDone,
   onCancel,
+  onBusy,
 }: {
   path: string;
   /** A statement the owner has to tick first, for something they can't check on screen. */
@@ -641,6 +698,7 @@ function ConfirmAction({
   doneText: string;
   onDone: () => Promise<void>;
   onCancel: () => void;
+  onBusy: (busy: boolean) => void;
 }) {
   const toast = useToast();
   const [ticked, setTicked] = useState(false);
@@ -649,6 +707,7 @@ function ConfirmAction({
     toast({ text: doneText });
     await onDone();
   });
+  useSaving(a.busy, onBusy);
   return (
     <div className="space-y-4">
       {mustConfirm && (
