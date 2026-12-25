@@ -24,6 +24,7 @@
  */
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { DEFAULT_AUTO_MONTH, billedToMatches, defaultAutoApprove, describeEdits, evaluateExpense, formatAmount, isCalendarDate, isHeic, isOwnVendor, newClaimId, parseAmount, vendorKey, vendorChange, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
@@ -32,8 +33,8 @@ import { appendAudit } from "../audit.ts";
 import { payeeFor, pinPayee } from "../approvals.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { withLock } from "../chain.ts";
-import { decAmount, decrypt, encAmount, of } from "../crypto.ts";
-import { now, tx, type DB } from "../db.ts";
+import { decAmount, decrypt, encAmount, encText, of, scrubAmounts } from "../crypto.ts";
+import { MAX_FILE_NAME, NO_CHECKS, NO_READING, now, textOf, tx, type DB } from "../db.ts";
 import { CATEGORIES, extractReceipt, type Extraction } from "../extract.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
 import { keepReceipt, readReceipt } from "../receipt-files.ts";
@@ -46,6 +47,11 @@ import { requireChainApproval, requireNoChainApproval } from "./sealed.ts";
 export const expenseRoutes = new Hono<AppEnv>();
 /** Vercel refuses request bodies over 4.5 MB before they get here. The web app shrinks photos to fit (lib/receipt-file.ts). */
 const MAX_UPLOAD = 4 * 1024 * 1024;
+/** The form around the file. Anything bigger is refused before it is read into memory. */
+const MAX_FORM = 5 * 1024 * 1024;
+const tooBig = () => {
+  throw new HTTPException(413, { message: "receipt files are limited to 4 MB" });
+};
 const amountStr = z.string().regex(/^\d+(\.\d{1,2})?$/, "amount like 42.50");
 
 // ----- policies ----------------------------------------------------------------
@@ -127,14 +133,14 @@ expenseRoutes.put("/workspaces/:ws/expense-policies/:category", requireUser, req
 
 // ----- extraction -----------------------------------------------------------------
 
-expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, rateLimit(LIMITS.extract, "user"), requireMember(), async (c) => {
+expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, rateLimit(LIMITS.extract, "user"), requireMember(), bodyLimit({ maxSize: MAX_FORM, onError: tooBig }), async (c) => {
   const db = c.get("db");
   const form = await c.req.formData();
   const file = form.get("file");
   const text = (form.get("text") as string | null)?.slice(0, 20_000) || undefined;
   let f: { bytes: Buffer; mime: string; name: string } | null = null;
   if (file && typeof file !== "string") {
-    if (file.size > MAX_UPLOAD) throw new HTTPException(413, { message: "receipt files are limited to 4 MB" });
+    if (file.size > MAX_UPLOAD) tooBig();
     f = { bytes: Buffer.from(await file.arrayBuffer()), mime: file.type || "application/octet-stream", name: file.name };
     // The site turns these into JPEGs before sending; one that arrives anyway can't be read, or shown to a reviewer.
     if (isHeic(f.bytes)) throw new HTTPException(415, { message: "this is an iPhone HEIC photo, which can't be read here; save it as a JPEG, or attach a screenshot of it" });
@@ -143,16 +149,17 @@ expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, rateLimit(LI
   const sha256 = createHash("sha256").update(f ? f.bytes : Buffer.from(text!, "utf8")).digest("hex");
   const duplicate = !!db.prepare("SELECT 1 FROM expenses WHERE workspace_id = ? AND file_sha256 = ? AND status != 'rejected'").get(c.req.param("ws"), sha256);
   // Claude calls are logged per workspace and stop at its daily token budget (ai-usage.ts).
-  const extraction = await extractReceipt(f, text, { meter: aiMeter(db, c.req.param("ws")) });
+  const extraction = await extractReceipt(f, text, { meter: aiMeter(db, c.req.param("ws")), by: c.get("user").id });
   const uploadId = newId("upl");
-  db.prepare("INSERT INTO uploads (id, workspace_id, user_id, file_name, mime, sha256, extraction_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
+  db.prepare("INSERT INTO uploads (id, workspace_id, user_id, file_name, mime, sha256, extraction_json, extraction_enc, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
     uploadId,
     c.req.param("ws"),
     c.get("user").id,
-    f?.name ?? "pasted-text.txt",
+    (f?.name ?? "pasted-text.txt").slice(0, MAX_FILE_NAME),
     f?.mime ?? "text/plain",
     sha256,
-    JSON.stringify(extraction),
+    NO_READING,
+    encText(JSON.stringify(extraction), of.upload({ id: uploadId })),
     now(),
   );
   if (f) keepReceipt(db, c.req.param("ws"), uploadId, f.bytes);
@@ -218,12 +225,12 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
   const amount = parseAmount(b.amount);
   // The name the owner approved, not the display name, which people can change to match a receipt.
   const joinedName = (db.prepare("SELECT joined_name FROM memberships WHERE workspace_id = ? AND user_id = ?").get(wsId, user.id) as { joined_name: string | null }).joined_name ?? user.display_name;
-  let upload: { file_name: string; sha256: string; extraction_json: string } | undefined;
+  let upload: { id: string; file_name: string; sha256: string; extraction_json: string; extraction_enc: string | null } | undefined;
   if (b.uploadId) {
-    upload = db.prepare("SELECT file_name, sha256, extraction_json FROM uploads WHERE id = ? AND workspace_id = ? AND user_id = ?").get(b.uploadId, wsId, user.id) as typeof upload;
+    upload = db.prepare("SELECT id, file_name, sha256, extraction_json, extraction_enc FROM uploads WHERE id = ? AND workspace_id = ? AND user_id = ?").get(b.uploadId, wsId, user.id) as typeof upload;
     if (!upload) throw new HTTPException(404, { message: "upload not found" });
   }
-  const ex: Extraction | null = upload ? JSON.parse(upload.extraction_json) : null;
+  const ex: Extraction | null = upload ? JSON.parse(textOf(upload.extraction_json, NO_READING, upload.extraction_enc, of.upload(upload))) : null;
   const edited =
     !ex ||
     ex.source === "none" ||
@@ -294,9 +301,9 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
     );
     const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
     db.prepare(
-      `INSERT INTO expenses (id, workspace_id, employee_user_id, file_name, file_sha256, vendor, expense_date, amount_enc, category, description,
-        ai_source, edited, policy_decision, ai_confidence, policy_json, status, decision_reason, created_at, read_vendor, read_date, read_amount_enc, has_receipt, foreign_currency, upload_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO expenses (id, workspace_id, employee_user_id, file_name, file_sha256, vendor, expense_date, amount_enc, category, description_enc,
+        ai_source, edited, policy_decision, ai_confidence, policy_json, policy_enc, status, decision_reason_enc, created_at, read_vendor, read_date, read_amount_enc, has_receipt, foreign_currency, upload_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       wsId,
@@ -309,14 +316,15 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
       b.date,
       encAmount(amount, of.claim({ id, employee_user_id: user.id })),
       b.category,
-      b.description ?? null,
+      b.description ? encText(b.description, of.claimText({ id }, "description")) : null,
       ex?.source ?? "manual",
       edited ? 1 : 0,
       result.decision,
       confidence,
-      JSON.stringify(result.checks),
+      NO_CHECKS,
+      encText(JSON.stringify(result.checks), of.claimText({ id }, "checks")),
       status,
-      result.summary,
+      encText(result.summary, of.claimText({ id }, "reason")),
       now(),
       readFacts?.vendor ?? null,
       readFacts?.date ?? null,
@@ -349,6 +357,19 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
 
 // ----- list & decide ---------------------------------------------------------------
 
+interface ListedClaim {
+  id: string;
+  employee_user_id: string;
+  amount_enc: string;
+  policy_json: string;
+  policy_enc: string | null;
+  description: string | null;
+  description_enc: string | null;
+  decision_reason: string | null;
+  decision_reason_enc: string | null;
+  payment_error: string | null;
+}
+
 expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) => {
   const m = c.get("member");
   const own = m.role === "employee";
@@ -361,8 +382,18 @@ expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) 
        LEFT JOIN sealed_claims s ON s.expense_id = e.id
        WHERE e.workspace_id = ? ${own ? "AND e.employee_user_id = ?" : ""} ORDER BY e.created_at DESC LIMIT 200`,
     )
-    .all(...[c.req.param("ws"), ...(own ? [m.user_id] : [])]) as ({ id: string; employee_user_id: string; amount_enc: string; policy_json: string } & Record<string, unknown>)[];
-  return c.json(rows.map(({ amount_enc, policy_json, ...r }) => ({ ...r, amount: decAmount(amount_enc, of.claim(r)).toString(), checks: JSON.parse(policy_json) })));
+    .all(...[c.req.param("ws"), ...(own ? [m.user_id] : [])]) as (ListedClaim & Record<string, unknown>)[];
+  return c.json(
+    rows.map(({ amount_enc, policy_json, policy_enc, description_enc, decision_reason_enc, ...r }) => ({
+      ...r,
+      amount: decAmount(amount_enc, of.claim(r)).toString(),
+      checks: JSON.parse(textOf(policy_json, NO_CHECKS, policy_enc, of.claimText(r, "checks"))),
+      description: textOf(r.description, null, description_enc, of.claimText(r, "description")),
+      decision_reason: textOf(r.decision_reason, null, decision_reason_enc, of.claimText(r, "reason")),
+      // Why a payment waits is between the owner and the company's money. Who claimed it only learns that it does.
+      payment_error: own && r.payment_error ? "The owner will pay it." : r.payment_error,
+    })),
+  );
 });
 
 /** The receipt itself: for the person who claimed it, and everyone who sees every claim (reviewers, the auditor). */
@@ -459,7 +490,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireM
     if (amount) cur.amount_enc = encAmount(parseAmount(amount), of.claim(cur));
     checkLimits(db, wsId, cur);
     if (amount) db.prepare("UPDATE expenses SET amount_enc = ?, foreign_currency = NULL WHERE id = ?").run(cur.amount_enc, e.id);
-    db.prepare("UPDATE expenses SET status = 'approved', decided_by = ?, decision_reason = ? WHERE id = ?").run(c.get("user").id, note ?? "approved by supervisor", e.id);
+    db.prepare("UPDATE expenses SET status = 'approved', decided_by = ?, decision_reason = NULL, decision_reason_enc = ? WHERE id = ?").run(c.get("user").id, encText(note ?? "approved by supervisor", of.claimText(e, "reason")), e.id);
     appendAudit(db, wsId, actorOf(c), "expense.approved", e.id, { note: note ?? null, ...(amount ? { convertedFrom: e.foreign_currency } : {}) });
   });
   background(payExpense(db, c.req.param("ws"), e.id, actorOf(c)));
@@ -475,11 +506,12 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/reject", requireUser, requireMe
   if (await recordIfLanded(db, c.req.param("ws"), e.id, actorOf(c))) throw new HTTPException(409, { message: "this claim was already paid" });
   // Only from a state where no payment is under way: one may have started since the check above.
   const r = db
-    .prepare("UPDATE expenses SET status = 'rejected', decided_by = ?, decision_reason = ? WHERE id = ? AND status IN ('flagged','approved','failed')")
-    .run(c.get("user").id, reason, e.id);
+    .prepare("UPDATE expenses SET status = 'rejected', decided_by = ?, decision_reason = NULL, decision_reason_enc = ? WHERE id = ? AND status IN ('flagged','approved','failed')")
+    .run(c.get("user").id, encText(reason, of.claimText(e, "reason")), e.id);
   if (r.changes === 0) throw new HTTPException(409, { message: `expense is ${loadExpense(db, c.req.param("ws"), e.id).status}` });
   appendAudit(db, c.req.param("ws"), actorOf(c), "expense.rejected", e.id, { reason });
-  notify(db, c.req.param("ws"), [e.employee_user_id], "expense", `Your expense was rejected: ${reason}`, "/expenses");
+  // Notifications are stored readable, and a reason can quote the amount.
+  notify(db, c.req.param("ws"), [e.employee_user_id], "expense", "Your expense was rejected. Open it to see why.", "/expenses");
   return c.json({ ok: true });
 });
 
@@ -524,7 +556,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/direct/failed", requireUser, re
   const db = c.get("db");
   const e = loadExpense(db, c.req.param("ws"), c.req.param("id"));
   const { error } = await body(c, z.object({ error: z.string().max(300) }));
-  db.prepare("UPDATE expenses SET status = 'approved', payment_error = ? WHERE id = ? AND status = 'paying' AND paid_via = 'owner'").run(error, e.id);
+  db.prepare("UPDATE expenses SET status = 'approved', payment_error = ? WHERE id = ? AND status = 'paying' AND paid_via = 'owner'").run(scrubAmounts(error), e.id);
   return c.json({ ok: true });
 });
 
@@ -598,7 +630,7 @@ export async function payExpense(db: DB, wsId: string, id: string, actor: string
     notify(db, wsId, [e.employee_user_id], "expense", "Your expense was reimbursed (confidential)", "/wallet");
   } catch (err) {
     if (err instanceof ApprovalCancelled) {
-      db.prepare("UPDATE expenses SET status = 'flagged', decided_by = NULL, decision_reason = ?, payment_error = NULL WHERE id = ?").run(err.message, id);
+      db.prepare("UPDATE expenses SET status = 'flagged', decided_by = NULL, decision_reason = NULL, decision_reason_enc = ?, payment_error = NULL WHERE id = ?").run(encText(err.message, of.claimText({ id }, "reason")), id);
       appendAudit(db, wsId, actor, "expense.approval_cancelled", id, {});
       notify(db, wsId, membersWithRole(db, wsId, "owner", "manager").filter((u) => u !== e.employee_user_id), "expense", `An expense needs approval again: ${err.message}`, "/expenses");
       return;

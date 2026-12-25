@@ -82,7 +82,7 @@ Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what m
 
 **D3. Accountability without leaking amounts.**
 - Every sensitive action appends an audit event: `hash = sha256(prev_hash ‖ canonical_json(event))`.
-- A job anchors the head on chain through `AuditAnchor`. Anyone can check the log was not rewritten.
+- A job anchors the head on chain through `AuditAnchor`. The Audit page reads the last stamp from the contract in the browser, recalculates the log and compares them. This covers entries up to the stamped one.
 - Each payment row stores its tx hash. The auditor view decrypts the on-chain amounts in the browser and matches each against the app's books.
 
 **D4. Offboarding takes two steps.** The token's compliance hooks check the allowlist on withdrawals as well as transfers, so a removed account can no longer cash out. `scripts/judge.ts` shows the contract refusing both.
@@ -101,8 +101,8 @@ Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what m
 
 SQLite tables (see `apps/api/src/db.ts`):
 
-- users, user_sessions (a keyed hash of each token, never the token), sign_in_challenges (several pending per address)
-- workspaces (encrypted agent and operator keys, schedule), memberships (role, status, on-chain status), invites
+- users, user_sessions (a keyed hash of each token, never the token; deleted once they have ended, at the next sign-in), sign_in_challenges (several pending per address)
+- workspaces (encrypted agent and operator keys, schedule), memberships (role, status, on-chain status, the name they joined under), invites, workspace_drafts (the encrypted keys of a company being set up; refused and deleted after 7 days if nobody finished it)
 - employees (salary encrypted), payroll_runs, payroll_items (tx hash per payslip)
 - expense_policies (limits encrypted), uploads (SHA-256 per receipt), receipt_files (the receipt itself, encrypted; if never claimed, deleted at the next upload once a day old), expenses (policy checks, decision, payment error, tx hash)
 - Every encrypted amount is sealed to its own row (`of` in `apps/api/src/crypto.ts`): a salary to its person and wallet, a payslip to its payee. Copied elsewhere, it doesn't open. Databases from before this are sealed once when opened (`seal-amounts.ts`), and older code can't read them afterwards.

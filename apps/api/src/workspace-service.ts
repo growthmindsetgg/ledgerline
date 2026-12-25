@@ -40,6 +40,7 @@ export interface WorkspaceRow {
   operators_status: string;
   next_payroll_at: string | null;
   payday_day: number | null;
+  payday_zone: string | null;
   payroll_auto: number;
   created_at: string;
 }

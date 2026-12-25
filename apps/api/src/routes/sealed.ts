@@ -15,7 +15,7 @@ import { z } from "zod";
 import { opensTo, sealWith } from "@ledgerline/core";
 import { appendAudit } from "../audit.ts";
 import { payeeFor } from "../approvals.ts";
-import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
+import { actorOf, memberName, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { decAmount, decrypt, encrypt, of } from "../crypto.ts";
 import type { DB } from "../db.ts";
 import { createSealedAccount, sealedAccount, sealedChain, sealedClaim, verifySealedAccount } from "../sealed-service.ts";
@@ -134,7 +134,7 @@ sealedRoutes.post("/workspaces/:ws/expenses/:id/filed", requireUser, requireMemb
   const first = db.prepare("UPDATE sealed_claims SET status = 'filed', filed_tx = ? WHERE expense_id = ? AND status = 'offered'").run(tx, e.id);
   if (Number(first.changes)) {
     appendAudit(db, ws.id, actorOf(c), "expense.sealed", e.id, { claimId: s.claim_id, contract: account.contract, tx });
-    const name = c.get("user").display_name;
+    const name = memberName(c);
     notify(db, ws.id, membersWithRole(db, ws.id, "owner", "manager").filter((u) => u !== e.employee_user_id), "expense", `${name} submitted an expense for review`, "/expenses");
   }
   return c.json({ ok: true });

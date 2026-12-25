@@ -10,6 +10,7 @@ import { anchorWorkspace, appendAudit, listAudit, verifyAudit } from "../audit.t
 import { actorOf, requireMember, requireUser, type AppEnv, type Membership } from "../auth.ts";
 import { decAmount, encAmount, of } from "../crypto.ts";
 import { now, type DB } from "../db.ts";
+import { dateIn, zoneOf } from "../payday.ts";
 import { approvedName, body, newId } from "../util.ts";
 
 export const miscRoutes = new Hono<AppEnv>();
@@ -65,6 +66,10 @@ const subSchema = z.object({
 
 miscRoutes.post("/workspaces/:ws/subscriptions", requireUser, requireMember("owner", "manager"), async (c) => {
   const b = await body(c, subSchema);
+  // The list shows this person's name, so it has to be someone who works here, not the id of a stranger.
+  if (b.ownerUserId != null && !c.get("db").prepare("SELECT 1 FROM memberships WHERE workspace_id = ? AND user_id = ? AND status = 'active'").get(c.req.param("ws"), b.ownerUserId)) {
+    throw new HTTPException(400, { message: "the person responsible must be an active member of this company" });
+  }
   const id = newId("sub");
   c.get("db")
     .prepare("INSERT INTO subscriptions (id, workspace_id, vendor, amount_enc, cycle, next_renewal, owner_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
@@ -99,6 +104,8 @@ miscRoutes.delete("/workspaces/:ws/subscriptions/:id", requireUser, requireMembe
 interface LedgerLine {
   date: string;
   kind: "payroll" | "expense" | "subscription";
+  /** The person paid, by id: two people can share a name. Null for a subscription. */
+  userId: string | null;
   party: string;
   category: string;
   amount: bigint;
@@ -106,18 +113,25 @@ interface LedgerLine {
   tx: string | null;
 }
 
-function ledger(db: DB, wsId: string): LedgerLine[] {
+/**
+ * Every line of the reports and the ledger file. A payment has the date it was paid, on the clock in `zone`, whichever
+ * month its pay run or receipt is for. What isn't paid yet has the date the run was prepared, or the receipt's.
+ */
+function ledger(db: DB, wsId: string, zone: string): LedgerLine[] {
   const pay = db
     .prepare(
-      `SELECT r.created_at AS date, ${approvedName("r.workspace_id")} AS party, pi.id, pi.employee_id, pi.recipient_address, pi.amount_enc, pi.status, pi.tx_hash, r.period_label FROM payroll_items pi
+      // Payments from before the payment time was kept: when their run was finished, or prepared.
+      `SELECT CASE pi.status WHEN 'paid' THEN COALESCE(pi.paying_since, r.completed_at, r.created_at) ELSE r.created_at END AS at,
+         ${approvedName("r.workspace_id")} AS party, e.user_id, pi.id, pi.employee_id, pi.recipient_address, pi.amount_enc, pi.status, pi.tx_hash, r.period_label FROM payroll_items pi
        JOIN payroll_runs r ON r.id = pi.run_id JOIN employees e ON e.id = pi.employee_id JOIN users u ON u.id = e.user_id WHERE r.workspace_id = ?`,
     )
-    .all(wsId) as { date: string; party: string; id: string; employee_id: string; recipient_address: string; amount_enc: string; status: string; tx_hash: string | null; period_label: string }[];
+    .all(wsId) as { at: string; party: string; user_id: string; id: string; employee_id: string; recipient_address: string; amount_enc: string; status: string; tx_hash: string | null; period_label: string }[];
   const exp = db
     .prepare(
-      `SELECT e.expense_date AS date, ${approvedName("e.workspace_id")} AS party, e.id, e.employee_user_id, e.category, e.amount_enc, e.status, e.tx_hash FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.workspace_id = ?`,
+      // A claim without a receipt date has the day it was sent in.
+      `SELECT CASE WHEN e.status = 'paid' THEN COALESCE(e.paying_since, e.created_at) WHEN e.expense_date IS NULL THEN e.created_at END AS at, e.expense_date, ${approvedName("e.workspace_id")} AS party, e.id, e.employee_user_id, e.category, e.amount_enc, e.status, e.tx_hash FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.workspace_id = ?`,
     )
-    .all(wsId) as { date: string; party: string; id: string; employee_user_id: string; category: string; amount_enc: string; status: string; tx_hash: string | null }[];
+    .all(wsId) as { at: string | null; expense_date: string; party: string; id: string; employee_user_id: string; category: string; amount_enc: string; status: string; tx_hash: string | null }[];
   const subs = db.prepare("SELECT id, vendor, amount_enc, cycle, next_renewal, status FROM subscriptions WHERE workspace_id = ?").all(wsId) as {
     id: string;
     vendor: string;
@@ -127,9 +141,9 @@ function ledger(db: DB, wsId: string): LedgerLine[] {
     status: string;
   }[];
   return [
-    ...pay.map((p) => ({ date: p.date.slice(0, 10), kind: "payroll" as const, party: p.party, category: p.period_label, amount: decAmount(p.amount_enc, of.payslip(p)), status: p.status, tx: p.tx_hash })),
-    ...exp.map((e) => ({ date: e.date, kind: "expense" as const, party: e.party, category: e.category, amount: decAmount(e.amount_enc, of.claim(e)), status: e.status, tx: e.tx_hash })),
-    ...subs.map((s) => ({ date: renewal(s), kind: "subscription" as const, party: s.vendor, category: s.cycle, amount: decAmount(s.amount_enc, of.subscription(s)), status: s.status, tx: null })),
+    ...pay.map((p) => ({ date: dateIn(p.at, zone), kind: "payroll" as const, userId: p.user_id, party: p.party, category: p.period_label, amount: decAmount(p.amount_enc, of.payslip(p)), status: p.status, tx: p.tx_hash })),
+    ...exp.map((e) => ({ date: e.at ? dateIn(e.at, zone) : e.expense_date, kind: "expense" as const, userId: e.employee_user_id, party: e.party, category: e.category, amount: decAmount(e.amount_enc, of.claim(e)), status: e.status, tx: e.tx_hash })),
+    ...subs.map((s) => ({ date: renewal(s), kind: "subscription" as const, userId: null, party: s.vendor, category: s.cycle, amount: decAmount(s.amount_enc, of.subscription(s)), status: s.status, tx: null })),
   ].sort((a, b) => b.date.localeCompare(a.date));
 }
 
@@ -160,15 +174,25 @@ function waitingFor(db: DB, wsId: string, me: Membership) {
   return { claimsToReview: Number(claims.review), claimsToPay: Number(claims.pay), walletsToApprove: wallets };
 }
 
+/** The month asked for, or null when none was. */
+function monthOf(month: string | undefined): string | null {
+  if (month === undefined) return null;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new HTTPException(400, { message: "choose a month, for example 2027-01" });
+  return month;
+}
+
 miscRoutes.get("/workspaces/:ws/reports/summary", requireUser, requireMember("owner", "manager", "auditor"), (c) => {
   const db = c.get("db");
-  const month = c.req.query("month") ?? now().slice(0, 7);
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new HTTPException(400, { message: "choose a month, for example 2027-01" });
-  const lines = ledger(db, c.req.param("ws"));
+  const zone = zoneOf(c.req.query("zone") ?? null);
+  const month = monthOf(c.req.query("month")) ?? dateIn(now(), zone).slice(0, 7);
+  const lines = ledger(db, c.req.param("ws"), zone);
   const inMonth = lines.filter((l) => l.date.startsWith(month));
   const sum = (ls: LedgerLine[]) => ls.reduce((s, l) => s + l.amount, 0n).toString();
   const paidPayroll = inMonth.filter((l) => l.kind === "payroll" && l.status === "paid");
   const exp = inMonth.filter((l) => l.kind === "expense");
+  const toReview = exp.filter((e) => e.status === "flagged");
+  // Approved and still owed, also while a payment is under way or after one failed.
+  const toPay = exp.filter((e) => ["approved", "paying", "failed"].includes(e.status));
   const byCategory: Record<string, string> = {};
   for (const l of exp.filter((e) => e.status === "paid")) byCategory[l.category] = (BigInt(byCategory[l.category] ?? "0") + l.amount).toString();
   const activeSubs = lines.filter((l) => l.kind === "subscription" && l.status === "active");
@@ -183,11 +207,14 @@ miscRoutes.get("/workspaces/:ws/reports/summary", requireUser, requireMember("ow
   }
   return c.json({
     month,
+    zone,
     payrollPaid: sum(paidPayroll),
-    payrollPeople: new Set(paidPayroll.map((l) => l.party)).size,
+    payrollPeople: new Set(paidPayroll.map((l) => l.userId)).size,
     expensesPaid: sum(exp.filter((e) => e.status === "paid")),
-    expensesPending: sum(exp.filter((e) => e.status === "flagged" || e.status === "approved")),
-    expensesPendingCount: exp.filter((e) => e.status === "flagged").length,
+    expensesPending: sum(toReview),
+    expensesPendingCount: toReview.length,
+    expensesToPay: sum(toPay),
+    expensesToPayCount: toPay.length,
     expensesByCategory: byCategory,
     subscriptionsMonthly: monthlyBurn.toString(),
     subscriptionsActive: activeSubs.length,
@@ -207,13 +234,18 @@ export function csvCell(s: string): string {
   return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
+/** An amount with every decimal it has (pay can have seven), and at least two: 20.00, 1000.5678901. */
+const exactAmount = (units: bigint) => formatAmount(units, 7).replace(/,/g, "").replace(/(\.\d\d\d*?)0+$/, "$1");
+
 miscRoutes.get("/workspaces/:ws/reports/ledger.csv", requireUser, requireMember("owner", "manager", "auditor"), (c) => {
-  const rows = ledger(c.get("db"), c.req.param("ws")).map((l) =>
-    [l.date, l.kind, l.party, l.category, formatAmount(l.amount).replace(/,/g, ""), l.status, l.tx ?? ""].map(csvCell).join(","),
-  );
+  // Every line there is, or the lines of one month.
+  const month = monthOf(c.req.query("month"));
+  const rows = ledger(c.get("db"), c.req.param("ws"), zoneOf(c.req.query("zone") ?? null))
+    .filter((l) => !month || l.date.startsWith(month))
+    .map((l) => [l.date, l.kind, l.party, l.category, exactAmount(l.amount), l.status, l.tx ?? ""].map(csvCell).join(","));
   appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "report.exported", "ledger.csv", { rows: rows.length });
   c.header("content-type", "text/csv; charset=utf-8");
-  c.header("content-disposition", `attachment; filename="ledgerline-${c.req.param("ws")}.csv"`);
+  c.header("content-disposition", `attachment; filename="ledgerline-${c.req.param("ws")}${month ? `-${month}` : ""}.csv"`);
   return c.body(["date,kind,party,category,amount_tusdc,status,tx_hash", ...rows].join("\n") + "\n");
 });
 

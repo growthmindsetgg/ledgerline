@@ -362,13 +362,13 @@ test("out: exactly enough allowance pays the claim to the claimant's wallet and 
   // The next one is approved but not paid: there is nothing left to pay it from.
   const next = await settled(c, (await claim(c, ben, "0.01")).json.id);
   assert.equal(next.status, "approved");
-  assert.match(next.payment_error ?? "", /allowance has 0\.00 left/);
+  assert.match(next.payment_error ?? "", /allowance is too small for this payment/);
   assert.equal(out(c), $("40"));
 });
 
 for (const [what, set, fix, says] of [
   ["missing", () => {}, (a: Allowance) => (a.left = $("40")), /no allowance/],
-  ["short by a cent", (a: Allowance) => (a.left = $("39.99")), (a: Allowance) => (a.left = $("40")), /allowance has 39\.99 left/],
+  ["short by a cent", (a: Allowance) => (a.left = $("39.99")), (a: Allowance) => (a.left = $("40")), /allowance is too small for this payment/],
   ["expired", (a: Allowance) => ((a.left = $("500")), (a.expired = true)), (a: Allowance) => (a.expired = false), /has expired/],
 ] as [string, (a: Allowance) => void, (a: Allowance) => void, RegExp][]) {
   test(`out: allowance ${what}: nothing leaves, the claim stays owed and still counts, and is paid once after the owner fixes it`, async () => {

@@ -1174,8 +1174,7 @@ export function humanError(e: unknown): string {
   if (/Error\(Contract, #3505\)|DelegationExpired/.test(m)) return "The money set aside for automatic payments has run past its end date. The owner can set it aside again on Treasury.";
   if (/operator has no allowance/i.test(m)) return "No money is set aside for automatic payments. Set some aside on Treasury.";
   if (/operator's allowance has expired/i.test(m)) return "The money set aside for automatic payments has run past its end date. Set it aside again on Treasury.";
-  const left = /operator's allowance has ([\d,.]+) left/i.exec(m)?.[1];
-  if (left) return `Only ${left} tUSDC is set aside for automatic payments. Set more aside on Treasury.`;
+  if (/operator's allowance (is too small|has .* left)/i.test(m)) return "Not enough money is set aside for automatic payments. Set more aside on Treasury.";
   if (/operators? (are )?(still being set up|not ready)/i.test(m)) return "Automatic payments are still being set up. Try again in a minute.";
   if (e instanceof InsufficientBalanceError)
     return `Not enough in the private balance: this needs ${formatAmount(e.needed)} tUSDC and ${formatAmount(e.available)} is available. Use a smaller amount, or try again once there is enough.`;

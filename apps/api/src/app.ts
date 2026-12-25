@@ -6,6 +6,7 @@ import type { AppEnv } from "./auth.ts";
 import type { DB } from "./db.ts";
 import { adminRoutes } from "./routes/admin.ts";
 import { alertRoutes } from "./routes/alerts.ts";
+import { bookRoutes } from "./routes/books.ts";
 import { chainRoutes } from "./routes/chain.ts";
 import { expenseRoutes } from "./routes/expenses.ts";
 import { miscRoutes } from "./routes/misc.ts";
@@ -16,12 +17,20 @@ import { sipRoutes } from "./routes/sip.ts";
 import { sponsorRoutes } from "./routes/sponsor.ts";
 import { workspaceRoutes } from "./routes/workspaces.ts";
 
+/**
+ * Where the plain Node server listens (server.ts): on this computer only, unless LEDGERLINE_HOST opens it to others
+ * (0.0.0.0 in Docker, for example).
+ */
+export const listenOn = (env: Record<string, string | undefined> = process.env) => ({ port: Number(env.PORT ?? 8787), hostname: env.LEDGERLINE_HOST?.trim() || "127.0.0.1" });
+
 /** `extra` adds routes ahead of the API's own (the Vercel entry's cron routes). */
 export function buildApp(db: DB, extra?: (app: Hono<AppEnv>) => void): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   app.use("*", async (c, next) => {
     c.set("db", db);
     await next();
+    // Answers hold names and pay, so no browser or proxy may keep a copy. A route that sets its own rule keeps it.
+    if (!c.res.headers.has("Cache-Control")) c.header("Cache-Control", "no-store");
   });
   // After the response is built, send queued email/Telegram alerts (alerts.ts). The flush runs
   // after the response (kept alive with waitUntil on Vercel), is bounded to ~3 s and 10 messages,
@@ -50,6 +59,7 @@ export function buildApp(db: DB, extra?: (app: Hono<AppEnv>) => void): Hono<AppE
   app.route("/api", expenseRoutes);
   app.route("/api", sealedRoutes);
   app.route("/api", miscRoutes);
+  app.route("/api", bookRoutes);
   app.route("/api", alertRoutes);
   app.route("/api", adminRoutes);
   app.route("/api", sipRoutes);

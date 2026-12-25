@@ -84,7 +84,7 @@ Switch to Olivia with **Acting as**, under **Business** (or the guide's **Switch
 Open Priya's auditor link (from **Team**, **Pending invites**); as before, the page asks for the invited person's name, so join as Priya. On **Audit**, choose **Show amounts**:
 
 - Every confidential payment on the company token is decrypted in this browser and matched to its payroll or expense record (✓).
-- The **Tamper check** card shows that no past entry in the log has been changed, and links to where the log was last stamped on Stellar. Open any activity row for its details.
+- The **Tamper check** card compares the log with its last stamp on Stellar and says, for example, "Entries 1 to 14 match the stamp on Stellar". Open any activity row for its details.
 
 ## 8. Employee: cash out, and offboarding (1 min)
 

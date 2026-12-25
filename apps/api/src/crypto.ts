@@ -1,7 +1,8 @@
 /**
- * At-rest encryption for sensitive columns (salaries, expense amounts, operator
- * keys). AES-256-GCM with a server key from LEDGERLINE_DATA_KEY or, if unset,
- * a key generated once into .secrets/data-key (gitignored).
+ * At-rest encryption for sensitive columns (salaries, expense amounts, the texts
+ * that quote them, operator keys). AES-256-GCM with a server key from
+ * LEDGERLINE_DATA_KEY or, if unset, a key generated once into .secrets/data-key
+ * (gitignored).
  *
  * Format: base64(iv[12] || tag[16] || ciphertext).
  */
@@ -71,30 +72,52 @@ export const of = {
   limit: (p: { workspace_id: string; category: string }, which: "claim" | "month" | "receipt" | "auto") => `limit|${p.workspace_id}|${p.category}|${which}`,
   autoMonth: (w: { id: string }) => `auto-month|${w.id}`,
   subscription: (s: { id: string }) => `subscription|${s.id}`,
+  /** Texts that quote amounts: what was read on an uploaded receipt, and a claim's checks, purpose and decision. */
+  upload: (u: { id: string }) => `upload|${u.id}`,
+  claimText: (e: { id: string }, which: "checks" | "description" | "reason") => `claim-${which}|${e.id}`,
 };
 
 /** Marks an amount sealed to its row. Older ones are sealed when the database is opened (db.ts). */
 export const SEALED = "v2:";
 
-/** Money: bigint base units, stored as encrypted decimal strings that open only for the row they were written for. */
-export function encAmount(v: bigint, belongsTo: string): string {
+/** Encrypted, and opens only for the row it was written for. */
+export function encText(plain: string, belongsTo: string): string {
   const iv = randomBytes(12);
   const c = createCipheriv("aes-256-gcm", k(), iv).setAAD(Buffer.from(belongsTo));
-  const ct = Buffer.concat([c.update(v.toString(), "utf8"), c.final()]);
+  const ct = Buffer.concat([c.update(plain, "utf8"), c.final()]);
   return SEALED + Buffer.concat([iv, c.getAuthTag(), ct]).toString("base64");
 }
 
-export function decAmount(blob: string, belongsTo: string): bigint {
+function unseal(blob: string, belongsTo: string, refusal: string): string {
   try {
     if (!blob.startsWith(SEALED)) throw new Error("not sealed to its row");
     const buf = Buffer.from(blob.slice(SEALED.length), "base64");
     const d = createDecipheriv("aes-256-gcm", k(), buf.subarray(0, 12)).setAAD(Buffer.from(belongsTo));
     d.setAuthTag(buf.subarray(12, 28));
-    return BigInt(Buffer.concat([d.update(buf.subarray(28)), d.final()]).toString("utf8"));
+    return Buffer.concat([d.update(buf.subarray(28)), d.final()]).toString("utf8");
   } catch (e) {
     console.error(`[amount] ${belongsTo.split("|").slice(0, 2).join(" ")}: ${e instanceof Error ? e.message : e}`);
-    throw new HTTPException(409, { message: "An amount in the database was changed outside Ledgerline, so it can't be used. Nothing was paid. Restore the database or enter the amount again." });
+    throw new HTTPException(409, { message: refusal });
   }
+}
+
+export const decText = (blob: string, belongsTo: string) =>
+  unseal(blob, belongsTo, "A claim's details in the database were changed outside Ledgerline, so they can't be shown. Restore the database.");
+
+/** Money: bigint base units, stored as encrypted decimal strings. */
+export const encAmount = (v: bigint, belongsTo: string) => encText(v.toString(), belongsTo);
+export const decAmount = (blob: string, belongsTo: string) =>
+  BigInt(unseal(blob, belongsTo, "An amount in the database was changed outside Ledgerline, so it can't be used. Nothing was paid. Restore the database or enter the amount again."));
+
+/** Masks anything that looks like a money figure, in the texts that stay readable: payment errors, the log, alerts. */
+export function scrubAmounts(s: string): string {
+  return s
+    .replace(/[$€£¥]\s?\d[\d,]*(\.\d+)?/g, "[amount hidden]")
+    .replace(/\b\d[\d,]*(\.\d+)?\s?(t?USDC|USD|XLM|EUR|GBP)\b/gi, "[amount hidden]")
+    .replace(/\b\d{1,3}(,\d{3})+(\.\d+)?\b/g, "[amount hidden]")
+    .replace(/\b\d+\.\d{2,7}\b/g, "[amount hidden]")
+    // The wallet's own words, in the token's smallest unit (InsufficientBalanceError).
+    .replace(/\bneed \d+, have \d+/g, "need [amount hidden], have [amount hidden]");
 }
 
 /**

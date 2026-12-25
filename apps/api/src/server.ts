@@ -4,7 +4,7 @@
  */
 import { serve } from "@hono/node-server";
 import { startAnchorJob } from "./audit.ts";
-import { buildApp } from "./app.ts";
+import { buildApp, listenOn } from "./app.ts";
 import { chainContext } from "./chain.ts";
 import { openDb } from "./db.ts";
 import { startArchiveJob } from "./event-archive.ts";
@@ -13,7 +13,7 @@ import { startLoansJob } from "./loans.ts";
 import { recoverInterruptedPayments, startPayrollScheduler } from "./routes/payroll.ts";
 import { keeperKeys, sipDeploymentFor, startSipKeeper } from "./sip.ts";
 
-const port = Number(process.env.PORT ?? 8787);
+const where = listenOn();
 
 // Background work (payments, anchoring) reports its own failures to the database and audit log.
 // A stray rejection must never take the server, and everyone's session, down with it.
@@ -36,4 +36,4 @@ if (sip && keeperKeys(sip) && process.env.LEDGERLINE_SIP_KEEPER !== "off") {
   startLoansJob(db, ctx.d.underlying.contractId, 120_000);
   console.log(`[sip] keeper running for ${sip.sip}`);
 }
-serve({ fetch: app.fetch, port }, () => console.log(`[api] listening on http://localhost:${port}`));
+serve({ fetch: app.fetch, ...where }, () => console.log(`[api] listening on http://localhost:${where.port}`));

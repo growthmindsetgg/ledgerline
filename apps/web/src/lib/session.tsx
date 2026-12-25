@@ -36,6 +36,8 @@ export interface WorkspaceInfo {
   /** The SealedPay contract that pays what a person approved, once the owner has set it up. `payroll`: it can take pay runs too (earlier ones can't). */
   sealed: { contract: string; status: "pending" | "ready"; payroll: boolean } | null;
   nextPayrollAt: string | null;
+  /** The owner's time zone when the payday was saved. Older companies have none. */
+  paydayZone?: string | null;
   payrollAuto: boolean;
   me: { role: Role; status: Membership["status"]; onchain_status: Membership["onchain_status"]; user_id: string; wallet_approved?: boolean };
   deployments: Deployments;

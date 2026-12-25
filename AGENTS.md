@@ -54,6 +54,8 @@ None are required. None hold secrets that ship with the repo.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `8787` | API port. The web dev server proxies `/api` to 8787. |
+| `LEDGERLINE_HOST` | `127.0.0.1` | Where the plain Node server listens. By default only this computer can reach it; `0.0.0.0` in Docker or to open it to other machines. Not used on Vercel. |
+| `LEDGERLINE_TRUST_PROXY` | unset | `1` only when one reverse proxy of your own stands in front of the plain Node server: rate limits then count the last address in `X-Forwarded-For`, the one that proxy added. Unset, the header is ignored there and the connection's own address counts. Not used on Vercel. |
 | `LEDGERLINE_DB` | `data/ledgerline.db` | SQLite file; `:memory:` for tests. |
 | `LEDGERLINE_DATA_KEY` | generated into `.secrets/data-key` | Base64 32-byte key that encrypts amounts and server keys at rest. |
 | `ANCHOR_EVERY_MS` | `300000` (5 min) | How often the audit-log head is anchored on chain (only when it changed). |

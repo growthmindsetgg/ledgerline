@@ -35,6 +35,8 @@ const call = (path: string, init: { method?: string; body?: unknown; token?: str
   });
 
 async function signIn(kp: Keypair, name: string): Promise<{ token: string; userId: string }> {
+  // This file signs in more often than one address may in 10 minutes, so each sign-in starts the count afresh.
+  db.prepare("DELETE FROM rate_windows WHERE scope IN ('auth.challenge', 'auth.verify')").run();
   const ch = (await (await call("/api/auth/challenge", { body: { address: kp.publicKey() } })).json()) as { message: string };
   const signature = kp.sign(sep53Digest(ch.message)).toString("base64");
   const res = await call("/api/auth/verify", { body: { address: kp.publicKey(), signature, displayName: name } });
@@ -1448,7 +1450,7 @@ test("AI spend cap: past the workspace's daily token budget Claude is skipped an
     assert.equal(u.recent.length, 3);
     assert.equal((await callFrom(ip, `/api/workspaces/${ws}/admin/ai-usage`, { token: ana.token })).status, 403);
 
-    // Without any AI (the live site has no Claude key) nothing is called and nothing is logged.
+    // Without any AI key nothing is called and nothing is logged.
     process.env.LEDGERLINE_AI = "off";
     const plain = await extract("Corner Deli\nDate: 2026-12-15\nTOTAL $7.25\n");
     assert.equal(plain.extraction.source, "rules");
