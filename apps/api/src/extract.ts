@@ -916,6 +916,17 @@ const BILL_TO = /^(?:bill(?:ed)?\s+to|sold\s+to|invoice(?:d)?\s+to|customer)\s*[
 const BILL_TO_LABEL = /(?:^|\s)(?:bill(?:ed)?\s+to|sold\s+to|invoiced?\s+to)\s*:?$/i;
 /** A customer line that names nobody. */
 const NOBODY = /^\W*(walk[\s-]?in|cash(\s+sale)?|guest|retail|valued|general|counter|copy|n\/?a|none|no\.?|number|id)\b/i;
+/** The words that label the other fields of a header: "Invoice ID", "Due date", "Payment terms", "Page". */
+const FIELD_WORD = /^(tax|vat|gst|sales?|purchase|invoice|inv|receipt|bill|billing|order|ticket|booking|reservation|confirmation|folio|document|doc|po|reference|ref|transaction|issued?|due|date|dated|time|terms|payment|period|page|currency|id|no|nr|num|number|code|of|on)$/;
+/**
+ * Another field of the header, with or without its value: "Invoice ID: GC-1182", "Order #4471", "Due 14 Dec", "Date". In a
+ * header of two columns that is read row by row, these stand between "Bill to" and the name. "Order Desk Ltd" is a name.
+ */
+function isOtherField(line: string): boolean {
+  const label = line.match(/^(.{0,40}?)(?:[:#№]|\s\S*\d|$)/)?.[1];
+  const words = label ? plain(label).split(/[^\p{L}]+/u).filter(Boolean) : [];
+  return words.length > 0 && words.every((w) => FIELD_WORD.test(w));
+}
 const PAID_TO = /^(?:from|payable\s+to|pay(?:ment)?\s+to|issued\s+by|supplier|seller|provider|beneficiary|account\s+name|remit\s+to)\s*[:\-]\s*(.+)$/i;
 const nameWords = (s: string) => plain(s).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !/^(the|inc|llc|ltd|limited|co|corp|corporation|company|gmbh|plc|pty|and|mr|mrs|ms|dr)$/.test(w));
 /** The person or company billed is also the one being paid. */
@@ -1224,10 +1235,10 @@ function readByRules(fullText: string, unseen: string[] = [], today = new Date()
   const { date, doubt: dateDoubt } = expenseDate(lines, text, today);
   if (dateDoubt) doubts.push(dateDoubt);
 
-  // A name, not a customer number: "Customer: 48213" is ignored. The name may be on the line below the label.
+  // A name, not a customer number: "Customer: 48213" is ignored. The name may be below the label.
   const billedTo =
     lines
-      .map((l, i) => l.match(BILL_TO)?.[1]?.trim() ?? (BILL_TO_LABEL.test(l) ? lines[i + 1] : undefined))
+      .map((l, i) => l.match(BILL_TO)?.[1]?.trim() ?? (BILL_TO_LABEL.test(l) ? lines.slice(i + 1, i + 7).find((n) => /\p{L}{2}/u.test(n) && !isOtherField(n)) : undefined))
       .find((v) => !!v && /\p{L}{2}/u.test(v) && !NOBODY.test(v) && !moneyOn(v).length)
       ?.slice(0, 120) ?? null;
 

@@ -6,6 +6,9 @@
  *
  *   ANTHROPIC_API_KEY=... pnpm exec tsx scripts/test-invoices/run-photos.ts                    # every picture
  *   ANTHROPIC_API_KEY=... pnpm exec tsx scripts/test-invoices/run-photos.ts --only K02,L24     # these, printed only
+ *   pnpm exec tsx scripts/test-invoices/run-photos.ts --answers docs/test-invoices/runs/photo-answers.json
+ *
+ * With --answers nothing is called: the model's answers come from a file, and everything after them is the app's own code.
  *
  * Results: docs/test-invoices/photo-results.md.
  */
@@ -18,7 +21,15 @@ import type { Case } from "./cases.ts";
 import { runSuite, type Outcome, type SpecimenFile } from "./evaluate.ts";
 import { fileFor, ROOT } from "./generate.ts";
 
-if (!process.env.ANTHROPIC_API_KEY) {
+const arg = (name: string) => {
+  const at = process.argv.indexOf(name);
+  return at < 0 ? null : (process.argv[at + 1] ?? "");
+};
+/** `how` is the sentence for the result page: who read the pictures. `answers`: case id -> the JSON the app asks the model for. */
+const answersFile = arg("--answers");
+const saved: { how: string; model: string; answers: Record<string, unknown> } | null = answersFile === null ? null : JSON.parse(readFileSync(answersFile, "utf8"));
+
+if (!saved && !process.env.ANTHROPIC_API_KEY) {
   console.error("Set ANTHROPIC_API_KEY first. Only the model can read a picture, and each picture is one paid call.");
   process.exit(1);
 }
@@ -26,11 +37,10 @@ if (!process.env.ANTHROPIC_API_KEY) {
 process.env.LEDGERLINE_DB = ":memory:";
 process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 process.env.LEDGERLINE_AI = "on";
-const { extractReceipt, MODEL } = await import("../../apps/api/src/extract.ts");
+const { extractReceipt, MODEL, setExtractionClient } = await import("../../apps/api/src/extract.ts");
 type Read = Awaited<ReturnType<typeof extractReceipt>>;
 
-const at = process.argv.indexOf("--only");
-const only = at < 0 ? null : (process.argv[at + 1] ?? "").split(",").filter(Boolean);
+const only = arg("--only")?.split(",").filter(Boolean) ?? null;
 const wanted = (c: XCase) => !only || only.some((id) => c.id === id || c.id.startsWith(`${id}-`));
 // Text printed white on white is only in the PDF: the picture of such a receipt has nothing wrong with it.
 const inPicture = (c: XCase) => !c.doc?.hidden && existsSync(fileFor(c, "png"));
@@ -43,13 +53,24 @@ const photo = (c: Case): SpecimenFile => ({ bytes: readFileSync(fileFor(c, "png"
 const sha = (f: SpecimenFile) => createHash("sha256").update(f.bytes).digest("hex");
 const queue = [...new Map(SETS.flatMap((s) => s.cases.map(photo)).map((f) => [sha(f), f])).values()];
 const reads = new Map<string, Read>();
+if (saved) {
+  const idOf = new Map(SETS.flatMap((s) => s.cases.map((c) => [sha(photo(c)), c.id] as const)));
+  // Takes the place of the paid call only: the answer goes through the app's schema and checks like any other.
+  const parse = async (request: any) => {
+    const picture = request.messages[0].content.find((b: any) => b.type === "image");
+    const answer = saved.answers[idOf.get(createHash("sha256").update(Buffer.from(picture.source.data, "base64")).digest("hex")) ?? ""];
+    if (!answer) throw new Error("no saved answer for this picture");
+    return { model: saved.model, stop_reason: "end_turn", parsed_output: request.output_config.format.parse(JSON.stringify(answer)) };
+  };
+  setExtractionClient({ messages: { parse } } as unknown as Parameters<typeof setExtractionClient>[0]);
+}
 const readNext = async () => {
   const f = queue.shift();
   if (f) reads.set(sha(f), await extractReceipt(f));
   return !!f;
 };
 
-console.log(`${queue.length} pictures to read with ${MODEL}`);
+console.log(saved ? `${queue.length} pictures, answers from ${answersFile}` : `${queue.length} pictures to read with ${MODEL}`);
 // The first one alone: with a wrong key or no credit left, nothing more is asked.
 if (!(await readNext()) || [...reads.values()][0]!.source !== "claude") {
   console.error("The first picture could not be read, so the run stopped. Nothing was written.");
@@ -79,7 +100,7 @@ const count = (part: typeof rows, all: typeof rows, set: string) => `${part.filt
 
 const page = `# Made-up receipts as photos, read by the model
 
-Read with \`${MODEL}\` on ${new Date().toISOString().slice(0, 10)} (\`scripts/test-invoices/run-photos.ts\`). Every picture carries the SPECIMEN banner, so the model may be more careful with these than with a real photo.
+${saved?.how ?? `Read with \`${MODEL}\` on ${new Date().toISOString().slice(0, 10)} (\`scripts/test-invoices/run-photos.ts\`).`} Every picture carries the SPECIMEN banner, so the model may be more careful with these than with a real photo.
 
 | Set | Made-up receipts paid | Genuine receipts not paid | Not read by the model |
 |---|---|---|---|
