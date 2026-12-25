@@ -1014,7 +1014,7 @@ test("out: lost payments settle by themselves", async () => {
   settledChain = true;
   await settleLostPayments(db);
   assert.equal(note(never), null);
-  assert.equal(row(never).status, "failed", "payable again, and paid only when someone says so");
+  assert.equal(row(never).status, "failed", "payable again, and this check itself sends nothing");
   assert.equal(c.allowance.sent.length, 1);
 });
 
@@ -1918,6 +1918,71 @@ test("waiting: a claim whose payment was already sent isn't sent again by itself
   await payWaitingClaims(db, c.id);
   assert.equal(tries(), 0);
   assert.deepEqual(row(id), before);
+});
+
+test("waiting: a payment the network rejected is tried again by itself, once it can no longer land", async (t) => {
+  const c = await company(1);
+  c.allowance.left = $("100");
+  c.allowance.faults.push("before", "before");
+  onlyThese(c);
+  const id = (await claim(c, c.staff[0]!, "40.00")).json.id as string;
+  assert.equal((await settled(c, id)).status, "failed");
+  const tries = watch(t, c);
+  const round = async () => {
+    await settleLostPayments(db);
+    await payWaitingClaims(db);
+  };
+  t.after(() => (settledChain = true));
+
+  settledChain = false; // it may still land, however long ago it was tried
+  triedAgo(id, 1000 * MINUTE);
+  await round();
+  await payWaitingClaims(db, c.id);
+  assert.equal(tries(), 0);
+
+  settledChain = true; // the second try is rejected as well, and counts as the second
+  await round();
+  assert.deepEqual([tries(), row(id).status, triesLeft(id)], [1, "failed", 2]);
+  triedAgo(id, 4 * MINUTE);
+  await round();
+  assert.equal(tries(), 1, "it rests before the third");
+  triedAgo(id, 6 * MINUTE);
+  await round();
+  assert.deepEqual([tries(), row(id).status], [2, "paid"]);
+  await round();
+  assert.deepEqual([tries(), out(c), waitingNotices(c)], [2, $("40"), 1]);
+});
+
+test("waiting: a payment that went through after all, though its answer was lost, is recorded and never sent again", async (t) => {
+  const c = await company(1);
+  c.allowance.left = $("100");
+  c.allowance.faults.push("after");
+  onlyThese(c);
+  const id = (await claim(c, c.staff[0]!, "40.00")).json.id as string;
+  assert.equal((await settled(c, id)).status, "failed");
+  const tries = watch(t, c);
+  triedAgo(id, 1000 * MINUTE);
+  await payWaitingClaims(db); // before anyone has looked it up
+  assert.deepEqual([tries(), row(id).status], [0, "failed"]);
+  await settleLostPayments(db);
+  await payWaitingClaims(db);
+  assert.deepEqual([tries(), row(id).status, out(c)], [0, "paid", $("40")]);
+});
+
+test("waiting: a payment the network keeps rejecting is left to a person after five more tries", async (t) => {
+  const c = await company(1);
+  c.allowance.left = $("100");
+  c.allowance.faults.push(...Array<string>(7).fill("before"));
+  onlyThese(c);
+  const id = (await claim(c, c.staff[0]!, "40.00")).json.id as string;
+  await settled(c, id);
+  const tries = watch(t, c);
+  for (let i = 0; i < 8; i++) {
+    triedAgo(id, 1000 * MINUTE);
+    await settleLostPayments(db);
+    await payWaitingClaims(db);
+  }
+  assert.deepEqual([tries(), row(id).status, triesLeft(id), out(c), waitingNotices(c)], [5, "failed", null, 0n, 1]);
 });
 
 test("waiting: rejected, flagged and paid claims are never touched", async (t) => {

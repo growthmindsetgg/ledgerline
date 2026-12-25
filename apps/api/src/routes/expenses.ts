@@ -767,7 +767,7 @@ export async function recordIfLanded(db: DB, wsId: string, id: string, actor: st
 /**
  * Reimburse through the expense operator's allowance, or the SealedPay contract for a sealed claim. A claim the allowance
  * doesn't cover stays approved: payWaitingClaims pays it once it does, or the owner pays it directly. One that failed
- * with nothing sent is marked failed, and payWaitingClaims (`again`) also tries it again after a while.
+ * is marked failed, and payWaitingClaims (`again`) also tries it again after a while, once nothing sent can still land.
  */
 export async function payExpense(db: DB, wsId: string, id: string, actor: string, again = false): Promise<void> {
   const ws = getWorkspace(db, wsId);
@@ -799,12 +799,12 @@ export async function payExpense(db: DB, wsId: string, id: string, actor: string
     // Allowance missing, short or expired: refused before anything was sent, so the claim stays approved and payable.
     // Other errors: mark failed for review.
     db.prepare("UPDATE expenses SET status = ?, payment_error = ? WHERE id = ?").run(short ? "approved" : "failed", msg, id);
-    // With nothing sent, most likely the network, so it is also tried again by itself. What the contract refuses gets one
-    // more try: the allowance may have changed under the proof. A person pressing Retry starts the count again.
+    // Most likely the network, so it is also tried again by itself: one noted as sent only once landedAttempt has found
+    // that it can no longer land and dropped the note (payWaitingClaims leaves it alone until then). What the contract
+    // refuses gets one more try: the allowance may have changed under the proof. A person pressing Retry starts the count again.
     const tries = (again ? (before?.pay_tries ?? 0) : 0) + 1;
     const most = /\bError\(\w+, /.test(msg) ? 1 : TRY_AGAIN_AFTER.length;
-    const { sent_json: sent } = db.prepare("SELECT sent_json FROM expenses WHERE id = ?").get(id) as { sent_json: string | null };
-    if (ready && !short && !sent && tries <= most) db.prepare("UPDATE expenses SET pay_tries = ? WHERE id = ?").run(tries, id);
+    if (ready && !short && tries <= most) db.prepare("UPDATE expenses SET pay_tries = ? WHERE id = ?").run(tries, id);
     // The owner has been told: another try that fails says nothing more, unless it now lacks the money.
     if (again && (msg === e.payment_error || (before?.pay_tries && !short))) return;
     appendAudit(db, wsId, actor, "expense.payment_failed", id, { error: msg });
@@ -822,7 +822,7 @@ const COMPANIES_A_ROUND = 10;
  */
 const PAID_BY_ITSELF_SINCE = "2026-12-23";
 
-/** Minutes until a payment that failed with nothing sent is tried again. After the last one it waits for a person. */
+/** Minutes until a payment that failed is tried again. After the last one it waits for a person. */
 const TRY_AGAIN_AFTER = [1, 5, 15, 60, 240];
 
 const resting = (e: { status: string; pay_tries: number | null; paying_since: string | null }) =>
@@ -841,8 +841,8 @@ interface WaitingClaim {
 
 /**
  * Pay the approved claims the allowance now covers: the oldest first, and a smaller one where the next is too large.
- * Runs every minute, and as soon as the owner has set money aside. Also tries again what failed with nothing sent
- * (TRY_AGAIN_AFTER). It only ever sends what wasn't sent: looking up a payment that may have landed is
+ * Runs every minute, and as soon as the owner has set money aside. Also tries again what failed
+ * (TRY_AGAIN_AFTER). It never touches one with a payment still noted as sent: looking up a payment that may have landed is
  * settleLostPayments' job (payroll.ts). One approved before the company's wallets were ready is marked failed, so it
  * counts here too.
  */
