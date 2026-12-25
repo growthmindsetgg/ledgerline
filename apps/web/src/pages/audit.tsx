@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState } from "react";
 import { TESTNET, archiveOverHttp, auditWorkspace, formatAmount, type ArchivePage, type AuditedEntry } from "@ledgerline/core";
+import { AuditorKeyPaste } from "../components/auditor-key";
 import {
   Amount,
   Button,
@@ -28,9 +29,9 @@ import {
   useToast,
 } from "../components/ui";
 import { api } from "../lib/api";
+import { findAuditorKey } from "../lib/auditor-key";
 import { paidTwiceIn, recordsByTx, type BookRecord, type BookRow } from "../lib/audit-books";
 import { checkWithStellar, mayStamp, readStamp, type LogCheck, type LogEntry } from "../lib/audit-stamp";
-import { loadAuditorSecret } from "../lib/identity";
 import { can, useSession } from "../lib/session";
 
 interface AuditRow extends LogEntry { anchoredTx: string | null; body: LogEntry["body"] & { data: Record<string, unknown> } }
@@ -97,7 +98,8 @@ export function Audit() {
   const appTx = useMemo(() => (bookLoad.data ? recordsByTx(bookLoad.data) : null), [bookLoad.data]);
   const twice = useMemo(() => paidTwiceIn(bookLoad.data ?? []), [bookLoad.data]);
 
-  const secret = identity && ws ? loadAuditorSecret(identity.publicKey, ws) : null;
+  const secret = identity && workspace ? findAuditorKey(identity.publicKey, workspace) : null;
+  const [, setKeySaved] = useState(false); // draws the page again once a pasted key is stored
   const [missing, setMissing] = useState<number | null>(null);
   const decrypt = useAction(async () => {
     if (!workspace || !secret) return;
@@ -182,7 +184,17 @@ export function Audit() {
                 <div className="mb-3"><Notice>Some of this company's first payments are missing here: the network had already dropped them when Ledgerline started keeping copies.</Notice></div>
               )}
               {!secret ? (
-                <Notice>This browser doesn't have the auditor key, so it can't show private amounts. The key comes with the auditor's invite link.</Notice>
+                identity && canAnchor ? (
+                  <div className="border-t border-rule pt-4">
+                    <p className="mb-4 text-sm text-ink-soft">
+                      This browser doesn't have the auditor key, so it can't show private amounts.{" "}
+                      {workspace.me.role === "owner" ? "Paste the copy you saved when you created the company." : "Paste the key, or the invite link you were sent."}
+                    </p>
+                    <AuditorKeyPaste address={identity.publicKey} workspace={workspace} onSaved={() => setKeySaved(true)} />
+                  </div>
+                ) : (
+                  <Notice>This browser doesn't have the auditor key, so it can't show private amounts. The key comes with the auditor's invite link.</Notice>
+                )
               ) : decrypt.busy ? (
                 <div aria-live="polite">
                   <p role="status" className="flex flex-wrap items-center gap-2 border-t border-rule py-3 text-sm text-ink-soft">
@@ -452,9 +464,11 @@ function WarnIcon() {
 
 /** Who did it: the name without the address, and the app's own helpers by a name people know. */
 function actorName(actor: string): string {
-  if (actor === "workspace-agent" || actor === "payment-check") return "Ledgerline";
-  if (actor.startsWith("expense-agent")) return "Automatic approval";
-  return actor.replace(/ <G[A-Z0-9]+>$/, "");
+  // Only a person's entry carries an address, so nobody can pass for the app by choosing one of these names.
+  const person = actor.replace(/ <G[A-Z2-7]{55}>$/, "");
+  if (person !== actor) return person;
+  if (["workspace-agent", "payment-check", "payroll-scheduler"].includes(actor)) return "Ledgerline";
+  return actor.startsWith("expense-agent") ? "Automatic approval" : actor;
 }
 
 /** The few event names that don't read as plain words on their own. */

@@ -1,5 +1,21 @@
-/** Small decisions of the quick demo (quick-demo.ts), kept apart so they can be tested without a browser. */
+/** Small decisions of the first screens and the quick demo (quick-demo.ts), kept apart so they can be tested without a browser. */
 import { ApiError } from "./api";
+import { createIdentity, endSession, listIdentities } from "./identity";
+
+/**
+ * The demo person to sign in, by address. `made` is the one an earlier try on this page made: pressing again after a
+ * failed sign-in is still that person, under the name typed now, so no second one is saved.
+ */
+export function demoPerson(made: string | null, name: string): string {
+  const all = listIdentities();
+  const before = all.find((i) => i.publicKey === made);
+  if (!before) return createIdentity(name).publicKey;
+  if (before.name !== name) {
+    localStorage.setItem("ledgerline:identities", JSON.stringify(all.map((i) => (i === before ? { ...i, name } : i)))); // KEY in identity.ts
+    endSession(before.publicKey); // the server takes the name at sign-in
+  }
+  return before.publicKey;
+}
 
 /** The server's answer, or an error in plain words. A busy host sends its own web page instead of JSON. */
 export function readAnswer<T>(res: { ok: boolean; status: number; statusText: string }, text: string): T {

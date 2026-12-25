@@ -5,6 +5,7 @@ import { TESTNET, createWorkspaceToken, friendbotFund, generateAuditorKey, type 
 import { Wordmark } from "../components/brand";
 import { ThemeToggle } from "../components/theme-toggle";
 import { QuickDemo } from "../components/quick-demo";
+import { AuditorKeyCopies, KEY_WARNING } from "../components/auditor-key";
 import { DemoAccountForm, WalletPicker, isUnnamed, walletSignIn } from "../components/connect";
 import { GetTestDollars } from "../components/get-test-dollars";
 import { SetupSteps, phaseOf, stepRunner, stepsOf, todo, useSteps, type Phase, type Step, type StepDef } from "../components/setup-steps";
@@ -13,10 +14,12 @@ import { ApiError, api, getSessionToken } from "../lib/api";
 import { EngravedGround } from "../components/landing/engraving";
 import { MotionToggle } from "../components/landing/engraving-motion";
 import { TwoViews } from "./landing";
-import { createIdentity, identitySigner, listIdentities, removeIdentity, saveAuditorSecret, saveIntent, saveToken, type EntryIntent, type Identity } from "../lib/identity";
+import { findAuditorKey, saveCompany } from "../lib/auditor-key";
+import { identitySigner, listIdentities, removeIdentity, saveAuditorSecret, saveIntent, saveToken, type EntryIntent, type Identity } from "../lib/identity";
 import { kept } from "../lib/kept";
 import { useSession, type Membership, type WorkspaceInfo } from "../lib/session";
 import { feesCovered } from "../lib/sponsor";
+import { demoPerson } from "../lib/starting";
 
 const linkCls = "font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink";
 const textBtnCls = "min-h-10 text-sm text-ink-soft hover:text-ink";
@@ -157,10 +160,9 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
                   localStorage.removeItem("ledgerline.demoStep");
                   localStorage.setItem("ledgerline.guided", "1");
                 }
-                const id = listIdentities().find((i) => i.publicKey === made.current && i.name === n) ?? createIdentity(n);
-                made.current = id.publicKey;
+                const pk = (made.current = demoPerson(made.current, n));
                 setIds(listIdentities());
-                await signIn(id.publicKey);
+                await signIn(pk);
               }}
             />
           </div>
@@ -316,7 +318,7 @@ function SetupError({ error, steps }: { error: string; steps: Step[] }) {
 }
 
 /** Handed from Create a company to /setup in the route state, so the owner's run carries on there without a click. */
-type CarriedSetup = { wsId: string; company: string; before: Step[] };
+type CarriedSetup = { wsId: string; before: Step[] };
 
 /**
  * A company being created. `done` is what each finished step produced, so a retry after a late failure picks up
@@ -384,10 +386,12 @@ async function createCompany(identity: Identity, name: string, { refresh, openWo
       undefined,
       (r) => shortAddr(r.token),
     ));
+    // When the answer is lost, the next try sends the same draft and token, and the server answers with the company it made.
     const ws = (d.ws ??= await step(4, () =>
-      mine<{ id: string }>("/api/workspaces", { draftId: draft.draftId, name, token: created.token, policy: created.policy, auditorId: reg.auditorId, fromLedger: created.fromLedger }),
+      saveCompany(pk, created.token, auditor.secret.toString(16), () =>
+        mine<{ id: string }>("/api/workspaces", { draftId: draft.draftId, name, token: created.token, policy: created.policy, auditorId: reg.auditorId, fromLedger: created.fromLedger }),
+      ),
     ));
-    saveAuditorSecret(pk, ws.id, auditor.secret.toString(16));
     // Someone who went to another page, or switched person, stays where they are: the form tells them when they come back.
     // With no other company to be in, the new one has to open all the same. Ask now: they may have joined one meanwhile.
     const page = createPage;
@@ -400,7 +404,7 @@ async function createCompany(identity: Identity, name: string, { refresh, openWo
       // The owner's wallet steps need the new company open (and, for a connected wallet, its keys
       // unlocked), which remounts this page; /setup picks the same list up and runs the rest.
       const steps = creations.get()[pk]!.steps.slice(0, COMPANY_STEPS);
-      if (page && location.pathname === path) page.nav("/setup", { state: { setup: { wsId: ws.id, company: name, before: steps } satisfies CarriedSetup } });
+      if (page && location.pathname === path) page.nav("/setup", { state: { setup: { wsId: ws.id, before: steps } satisfies CarriedSetup } });
       creations.set((all) => ({ ...all, [pk]: undefined }));
     } else patch((c) => ({ ...c, busy: false }));
   } catch (e) {
@@ -684,7 +688,7 @@ function MemberSetup({ identity, workspace }: { identity: Identity; workspace: W
   return (
     <div className="max-w-xl">
       <PageHeader
-        title={carried ? `Setting up ${carried.company}` : "Set up your wallet"}
+        title={carried ? `Setting up ${workspace.name}` : "Set up your wallet"}
         lede={`${carried ? "Last step: your private balance." : "Takes under a minute."} Keep this tab open.${walletAsks && !carried ? " Your wallet asks for up to 2 approvals." : ""}`}
       />
       {(button || (go.busy && !running)) && (
@@ -753,6 +757,7 @@ const MEMBER_TEST_DOLLARS = 500;
 function SetupDone({ identity, workspace, fresh }: { identity: Identity; workspace: WorkspaceInfo; fresh: boolean }) {
   const [sent, setSent] = useState(false);
   const owner = workspace.me.role === "owner";
+  const auditorKey = owner ? findAuditorKey(identity.publicKey, workspace) : null;
   const top = useRef<HTMLDivElement>(null);
   // The steps this replaces held the reader's place, so move focus to what replaced them.
   useEffect(() => {
@@ -774,6 +779,13 @@ function SetupDone({ identity, workspace, fresh }: { identity: Identity; workspa
         {sent && owner && <Link to="/treasury" className={`${buttonCls("primary")} min-h-11 px-5`}>Open Treasury</Link>}
         <Link to="/" className={`${buttonCls(sent && !owner ? "primary" : "quiet")} min-h-11 px-5`}>{sent ? "Go to Overview" : "Skip to Overview"}</Link>
       </div>
+      {auditorKey && (
+        <section className="surface mt-8 rounded-[14px] p-5" aria-labelledby="auditor-key-h">
+          <h2 id="auditor-key-h" className="text-[15px] font-medium text-ink">Save your auditor key</h2>
+          <p className="mt-1 mb-4 text-sm text-ink-soft">{KEY_WARNING}</p>
+          <AuditorKeyCopies company={workspace.name} secret={auditorKey} />
+        </section>
+      )}
     </div>
   );
 }
@@ -783,7 +795,7 @@ interface InviteInfo { role: string; label: string | null; workspace_name: strin
 /** Accept an invite link. An auditor link carries the decryption key in the URL fragment, which never reaches the server. */
 export function Join() {
   const { code } = useParams();
-  const { identity, user, memberships, switchIdentity, openWorkspace, refresh } = useSession();
+  const { identity, user, memberships, loadError, switchIdentity, openWorkspace, refresh } = useSession();
   const nav = useNavigate();
   const { state } = useLocation();
   const [from] = useState<InviteState>(() => (state as InviteState | null) ?? {});
@@ -832,7 +844,8 @@ export function Join() {
       await walletSignIn(identity.publicKey, identity.walletId, invite.label);
       return joinNew(identity.publicKey);
     }
-    await acceptAs(identity.publicKey, memberships);
+    // After a failed load the list is empty because nobody answered, so ask again before relying on it.
+    await acceptAs(identity.publicKey, loadError ? await switchIdentity(identity.publicKey) : memberships);
   });
   // The invite names its company but not its id, so membership is matched by company name. Accepting as
   // someone already in the company changes nothing, so lead with the form for the invited person.
@@ -900,7 +913,7 @@ export function Join() {
           {identity && member && !joining && <p className="mb-4 text-sm text-ink-soft">{identity.name} is already in. Join as the person you invited:</p>}
           {demoFirst !== other ? (
             <div className="surface rounded-[14px] p-5">
-              <DemoAccountForm cta="Accept invite" defaultName={invite.label ?? ""} onCreate={async (n) => joinNew((made.current ??= createIdentity(n).publicKey))} />
+              <DemoAccountForm cta="Accept invite" defaultName={invite.label ?? ""} onCreate={async (n) => joinNew((made.current = demoPerson(made.current, n)))} />
             </div>
           ) : (
             <>

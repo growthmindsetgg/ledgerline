@@ -6,7 +6,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { SetupSteps, stepRunner, todo, type Step } from "../src/components/setup-steps";
 import { ApiError } from "../src/lib/api";
 import { kept } from "../src/lib/kept";
-import { payslipFor, readAnswer, type PayRun } from "../src/lib/starting";
+import { listIdentities } from "../src/lib/identity";
+import { demoPerson, payslipFor, readAnswer, type PayRun } from "../src/lib/starting";
 
 const res = (status: number, statusText = "") => ({ ok: status < 400, status, statusText });
 const HTML = "<!doctype html><title>Bad gateway</title>";
@@ -58,4 +59,25 @@ test("a wallet's lost request ends with what the page around it can do", () => {
   const html = (walletAsks: boolean) => renderToStaticMarkup(h(SetupSteps, { phases: [{ label: "P", steps }], steps, walletAsks, gone: "Choose Try again." }));
   assert.match(html(true), /Can&#x27;t see the request\?.*Choose Try again\./);
   assert.doesNotMatch(html(false), /Choose Try again\./);
+});
+
+test("pressing again after a failed demo sign-in is the same person, under the name typed now", () => {
+  const items = new Map<string, string>();
+  const store = { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v), removeItem: (k: string) => void items.delete(k) };
+  for (const name of ["localStorage", "sessionStorage"]) Object.defineProperty(globalThis, name, { value: store, configurable: true, writable: true });
+  const saved = () => listIdentities().map((i) => [i.publicKey, i.name]);
+
+  const first = demoPerson(null, "Ana");
+  assert.equal(demoPerson(first, "Ana"), first);
+  assert.deepEqual(saved(), [[first, "Ana"]]);
+  const key = JSON.stringify(listIdentities().map((i) => i.kind === "demo" && i.secret));
+  assert.equal(demoPerson(first, "Ana Lima"), first);
+  assert.deepEqual(saved(), [[first, "Ana Lima"]]);
+  assert.equal(JSON.stringify(listIdentities().map((i) => i.kind === "demo" && i.secret)), key);
+
+  // Removed from this device in between: a new person, not a sign-in for nobody.
+  items.clear();
+  const next = demoPerson(first, "Ana");
+  assert.notEqual(next, first);
+  assert.deepEqual(saved(), [[next, "Ana"]]);
 });

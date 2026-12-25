@@ -1,9 +1,11 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { TESTNET } from "@ledgerline/core";
-import { Amount, LoadError, PageHeader, PanelTitle, SkeletonRows, StatusPill, fmtDate, tableCls, tableWrap, td, th, useLoad } from "../components/ui";
+import { AuditorKeyCopies, AuditorKeyPaste, KEY_WARNING } from "../components/auditor-key";
+import { Amount, Button, LoadError, PageHeader, PanelTitle, SkeletonRows, StatusPill, fmtDate, tableCls, tableWrap, td, th, useLoad } from "../components/ui";
 import { api } from "../lib/api";
-import { useSession } from "../lib/session";
+import { auditorKeyText, findAuditorKey } from "../lib/auditor-key";
+import { useSession, type WorkspaceInfo } from "../lib/session";
 import { NetworkFees } from "./money";
 
 interface Member { display_name: string; role: string; status: string }
@@ -12,9 +14,9 @@ interface Policy { category: string; perClaimMax: string; monthlyMax: string; re
 const cardCls = "surface min-w-0 rounded-[14px] p-5 min-[1600px]:p-6";
 const linkCls = "inline-flex min-h-8 items-center text-[13px] text-ink-soft underline decoration-ink/25 underline-offset-[3px] hover:text-ink";
 
-/** Company settings: the key details, the spending limits and who pays network fees. People are on Team and claims on Expenses. */
+/** Company settings: the key details, the spending limits, who pays network fees and the owner's auditor key. People are on Team and claims on Expenses. */
 export function Company() {
-  const { workspace } = useSession();
+  const { workspace, identity } = useSession();
   const ws = workspace?.id;
   const team = useLoad(() => api<Member[]>(`/api/workspaces/${ws}/members`), [ws]);
   const limits = useLoad(() => api<Policy[]>(`/api/workspaces/${ws}/expense-policies`), [ws]);
@@ -95,12 +97,44 @@ export function Company() {
       </div>
 
       {isOwner ? <NetworkFees wsId={workspace.id} /> : null}
+      {isOwner && identity ? <AuditorKey key={`${identity.publicKey}:${workspace.id}`} address={identity.publicKey} workspace={workspace} /> : null}
       {isOwner ? (
         <p className="text-sm">
           <Link to="/admin" className={linkCls}>Testing tools</Link>
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** The owner's copy of the auditor key: on screen only when asked for, or a way to paste it when this browser has none. */
+function AuditorKey({ address, workspace }: { address: string; workspace: WorkspaceInfo }) {
+  const [secret, setSecret] = useState(() => findAuditorKey(address, workspace));
+  const [shown, setShown] = useState(false);
+  return (
+    <section className={cardCls} aria-labelledby="auditor-key-title">
+      <PanelTitle
+        id="auditor-key-title"
+        title="Auditor key"
+        aside={secret ? <Button variant="quiet" size="sm" aria-expanded={shown} onClick={() => setShown((s) => !s)}>{shown ? "Hide key" : "Show key"}</Button> : undefined}
+      />
+      {!secret ? (
+        <>
+          <p className="mt-1 mb-4 text-sm text-ink-soft">This browser doesn't have the key, so it can't show private amounts on Audit. Paste the copy you saved.</p>
+          <AuditorKeyPaste address={address} workspace={workspace} onSaved={() => setSecret(findAuditorKey(address, workspace))} />
+        </>
+      ) : (
+        <>
+          <p className="mt-1 text-sm text-ink-soft">{KEY_WARNING}</p>
+          {shown ? (
+            <>
+              <div className="well mt-4 mb-3 rounded-[10px] px-3 py-2.5 font-mono text-xs leading-relaxed break-all text-ink">{auditorKeyText(secret)}</div>
+              <AuditorKeyCopies company={workspace.name} secret={secret} />
+            </>
+          ) : null}
+        </>
+      )}
+    </section>
   );
 }
 
