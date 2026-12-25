@@ -907,12 +907,16 @@ function vendorOn(lines: string[]): { name: string | null; at: number } {
 const INVOICE_WORD = "invoice|inv|rechnungs?|facture|factura|fattura|fatura";
 const RECEIPT_WORD = "receipt|bill|re[cç]u|recibo|quittung|ricevuta";
 const NUMBER_WORD = "numbers?|numero|número|numéro|nummer|num|nr|no|n[°º]|id|code|ref(?:erence)?";
+/** A label and its number fit in this; a longer line is read this far. */
+const LABEL_LINE = 200;
+// In the three patterns below no two neighbouring repeats may match the same character: every way of sharing out a long
+// run between them would be tried, and one crafted receipt could keep the server busy for minutes.
 /** "Invoice no. LL-4471", "Receipt #100442", "Rechnungsnummer: 2026/118". A separator or the word "number" is needed. */
-const DOC_NUMBER = new RegExp(`(?<![\\p{L}\\d])(?:(?<inv>${INVOICE_WORD})|(?:${RECEIPT_WORD}))[\\s-]*(?:(?:${NUMBER_WORD})(?![\\p{L}])\\s*[.:#№-]*|[:#№]+)\\s*[:#]?\\s*(?<no>[\\p{L}\\d][\\p{L}\\d/._-]*)(?=$|[\\s,;)|])`, "iu");
+const DOC_NUMBER = new RegExp(`(?<![\\p{L}\\d])(?:(?<inv>${INVOICE_WORD})|(?:${RECEIPT_WORD}))[\\s-]*(?:(?:${NUMBER_WORD})(?![\\p{L}])[\\s.:#№-]*|[:#№][\\s:#№]*)(?<no>[\\p{L}\\d][\\p{L}\\d/._-]*)(?=$|[\\s,;)|])`, "iu");
 /** "Delivery invoice LL-05-PARCEL": no number word, so the line must end there and the number must look like one. */
-const DOC_NUMBER_BARE = new RegExp(`^\\W*(?:\\p{L}+\\s+){0,2}(?:(?<inv>${INVOICE_WORD})|(?:${RECEIPT_WORD}))\\s+(?<no>(?=[^\\s]*\\d)[\\p{L}\\d]+(?:[-/_][\\p{L}\\d]+)+)\\W*$`, "iu");
+const DOC_NUMBER_BARE = new RegExp(`^[^\\p{L}\\d]*(?:\\p{L}+\\s+){0,2}(?:(?<inv>${INVOICE_WORD})|(?:${RECEIPT_WORD}))\\s+(?<no>(?=[^\\s]*\\d)[\\p{L}\\d]+(?:[-/_][\\p{L}\\d]+)+)[^\\p{L}\\d]*$`, "iu");
 /** The label alone on its line, with the number on the next. */
-const DOC_NUMBER_LABEL = new RegExp(`^\\W*(?:(?:tax|vat|sales|gst)\\s+)?(?:${INVOICE_WORD}|${RECEIPT_WORD})[\\s-]*(?:(?:${NUMBER_WORD})\\s*[.:#]*|#)\\W*$`, "iu");
+const DOC_NUMBER_LABEL = new RegExp(`^\\W*(?:(?:tax|vat|sales|gst)\\s+)?(?:${INVOICE_WORD}|${RECEIPT_WORD})[\\s-]*(?:${NUMBER_WORD}|#)\\W*$`, "iu");
 
 /**
  * The document's number. An issuer's invoice numbers don't repeat, but a till may count its receipts from 1 every
@@ -920,9 +924,10 @@ const DOC_NUMBER_LABEL = new RegExp(`^\\W*(?:(?:tax|vat|sales|gst)\\s+)?(?:${INV
  * charged in parts, and the parts of a shared check carry one number.
  */
 function documentNumber(lines: string[]): string | undefined {
-  for (const [i, line] of lines.entries()) {
+  for (const [i, whole] of lines.entries()) {
+    const line = whole.slice(0, LABEL_LINE);
     const own = line.match(DOC_NUMBER) ?? line.match(DOC_NUMBER_BARE);
-    const m = own ?? (DOC_NUMBER_LABEL.test(line) && lines[i + 1] ? `${line.replace(/\W+$/u, "")}: ${lines[i + 1]}`.match(DOC_NUMBER) : null);
+    const m = own ?? (DOC_NUMBER_LABEL.test(line) && lines[i + 1] ? `${line.replace(/\W+$/u, "")}: ${lines[i + 1]!.slice(0, LABEL_LINE)}`.match(DOC_NUMBER) : null);
     const printed = m?.groups?.no;
     if (!printed || !/\d/.test(printed) || datesOn(printed).length || /^\d+[.,]\d{2}$/.test(printed)) continue;
     const key = printed.normalize("NFKC").toUpperCase().replace(/[^\p{L}\d]/gu, "");

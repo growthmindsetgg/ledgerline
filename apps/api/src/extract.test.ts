@@ -953,6 +953,16 @@ test("the document's own number is read, and nothing else is taken for it", () =
   assert.equal(no("Invoice number", "Date: 2026-12-17"), undefined);
 });
 
+test("a long run of one character around a document number can't keep the server busy", () => {
+  for (const label of ["invoice no", "invoice", "receipt #", "total", "€", "invoice A-1"])
+    for (const run of ["-", ".", "#", ":", "é", "é-", "é "]) // runs of blanks are for bounded() to cut, and need a test of their own
+      for (const end of ["!", "_", "no", "A-1_"]) {
+        const t0 = Date.now();
+        read(`${label}${run.repeat(20_000)}`.slice(0, 19_990) + end);
+        assert.ok(Date.now() - t0 < 2_000, `${JSON.stringify(label)}, then ${JSON.stringify(run)}, then ${end}: ${Date.now() - t0} ms`);
+      }
+});
+
 test("a bill that contradicts itself is doubted; an ordinary one like it is not", () => {
   const doubt = (...lines: string[]) => read(["Osgathorpe Fittings", ...(lines.some((l) => /20\d\d|1348|December/.test(l)) ? [] : ["Date: 2026-12-18"]), ...lines].join("\n")).risk?.doubt ?? null;
   for (const [want, ...lines] of [
