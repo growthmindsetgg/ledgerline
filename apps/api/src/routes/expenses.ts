@@ -736,21 +736,29 @@ export function refuseClosed(db: DB, wsId: string, e: ExpenseRow): void {
 /** The claim as approving it would leave it: in dollars, at the amount the approver typed. */
 const pricedAt = (e: ExpenseRow, amount: string): ExpenseRow => ({ ...e, amount_enc: encAmount(parseAmount(amount), of.claim(e)), foreign_currency: null });
 
+/** What approving a claim goes over right now. A category without limits counts as over: nothing else holds the amount back. */
+function goesOver(db: DB, wsId: string, e: ExpenseRow) {
+  const limits = limitsPassed(db, wsId, e);
+  const caps = capsPassed(db, wsId, e, decAmount(e.amount_enc, of.claim(e)));
+  return { limits, caps, any: limits.length > 0 || caps.length > 0 || !loadPolicy(db, wsId, e.category) || needsOwner(db, wsId, waiting(e)) };
+}
+
 /**
- * A claim above the owner's amount takes their wallet, not only their session: a copied session would otherwise be all
- * it takes to pay a large one. A sealed claim is signed for on chain instead.
+ * Letting a claim past a limit, a cap or the owner's amount takes the approver's wallet, not only their session: a copied
+ * session could otherwise pay as much as is set aside. A sealed claim is signed for on chain instead.
  */
-const signedLarge = signed((c, b) => {
+const signedOver = signed((c, b) => {
   const db = c.get("db");
   const wsId = c.req.param("ws")!;
   const e = db.prepare("SELECT * FROM expenses WHERE id = ? AND workspace_id = ? AND status = 'flagged'").get(c.req.param("id")!, wsId) as ExpenseRow | undefined;
-  if (!e || c.get("member").role !== "owner" || sealedClaim(db, e.id)) return null;
+  if (!e || e.employee_user_id === c.get("user").id || sealedClaim(db, e.id)) return null;
   const priced = e.foreign_currency ? (amountStr.safeParse(b.amount).success ? pricedAt(e, b.amount as string) : null) : e;
-  if (!priced || !needsOwner(db, wsId, waiting(priced))) return null;
+  // One a manager can't approve at all is refused by the route: there is nothing to sign.
+  if (!priced || !goesOver(db, wsId, priced).any || (c.get("member").role !== "owner" && needsOwner(db, wsId, waiting(priced)))) return null;
   return `Approve and pay ${personIn(c, e.employee_user_id)?.name ?? "a member"} ${formatAmount(waiting(priced).amount!)} tUSDC for ${oneLine(e.vendor, 60)}`;
 });
 
-expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireMember("owner", "manager"), signedLarge, async (c) => {
+expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireMember("owner", "manager"), signedOver, async (c) => {
   const db = c.get("db");
   const e = loadExpense(db, c.req.param("ws"), c.req.param("id"));
   if (e.employee_user_id === c.get("user").id) throw new HTTPException(403, { message: "you cannot approve your own expense" });
@@ -782,8 +790,9 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireM
     refuseClosed(db, wsId, cur);
     // Again on what is approved by now: another part of the same bill may have been, a moment ago.
     refuseManager(cur);
-    const overLimits = limitsPassed(db, wsId, cur);
-    const overCaps = capsPassed(db, wsId, cur, decAmount(cur.amount_enc, of.claim(cur)));
+    const { limits: overLimits, caps: overCaps, any: over } = goesOver(db, wsId, cur);
+    // It was within them when it was asked for, and another approval went first.
+    if (over && !c.get("confirmed") && !sealedClaim(db, e.id)) throw new HTTPException(409, { message: "this claim now goes over a limit; approve it again to confirm with your wallet" });
     if (amount) db.prepare("UPDATE expenses SET amount_enc = ?, foreign_currency = NULL WHERE id = ?").run(cur.amount_enc, e.id);
     db.prepare("UPDATE expenses SET status = 'approved', decided_by = ?, decision_reason = NULL, decision_reason_enc = ? WHERE id = ?").run(c.get("user").id, encText(note ?? "approved by supervisor", of.claimText(e, "reason")), e.id);
     appendAudit(db, wsId, actorOf(c), "expense.approved", e.id, { note: note ?? null, ...(amount ? { convertedFrom: e.foreign_currency } : {}), ...(overLimits.length ? { overLimits } : {}), ...(overCaps.length ? { overCaps } : {}) });

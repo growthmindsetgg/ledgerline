@@ -636,7 +636,7 @@ function Expenses() {
           ]}
         />
       </div>
-      <P>Nobody can approve their own claim. Owners and managers see every check, passed or failed, beside each claim.</P>
+      <P>Nobody can approve their own claim. Owners and managers see every check, passed or failed, beside each claim. Letting one over a limit takes their wallet's signature.</P>
       <h3 className="mt-6 mb-0 text-[16px] font-medium text-ink">Weekly and monthly caps</h3>
       <P>
         Every employee and manager has two caps, set by the owner in Settings. They come from the person's spending role: Employee (1,000 a week, 3,000 a month)
