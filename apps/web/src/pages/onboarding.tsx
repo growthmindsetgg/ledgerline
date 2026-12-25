@@ -15,7 +15,7 @@ import { EngravedGround } from "../components/landing/engraving";
 import { MotionToggle } from "../components/landing/engraving-motion";
 import { TwoViews } from "./landing";
 import { findAuditorKey, saveCompany } from "../lib/auditor-key";
-import { identitySigner, listIdentities, removeIdentity, saveAuditorSecret, saveIntent, saveToken, type EntryIntent, type Identity } from "../lib/identity";
+import { identitySigner, listIdentities, loadToken, removeIdentity, saveAuditorSecret, saveIntent, saveToken, type EntryIntent, type Identity } from "../lib/identity";
 import { kept } from "../lib/kept";
 import { useSession, type Membership, type WorkspaceInfo } from "../lib/session";
 import { feesCovered } from "../lib/sponsor";
@@ -34,6 +34,12 @@ const SAVED_FOLD = 5;
  * entrance with testnet keys kept in this browser. A company needs a name for its owner; an employee
  * starts from their invite, which carries their name. Returning people are listed first.
  */
+/** The session of the click, or a new one of the same person: a demo account is signed in again when its session runs out. */
+function stillSignedIn(publicKey: string, session: string | null): boolean {
+  const now = getSessionToken();
+  return now === session || (now !== null && now === loadToken(publicKey));
+}
+
 export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
   const { switchIdentity, openWorkspace } = useSession();
   const nav = useNavigate();
@@ -365,7 +371,7 @@ async function createCompany(identity: Identity, name: string, { refresh, openWo
   // The server steps below act for whoever is signed in, so stop if that changed since the click.
   const session = getSessionToken();
   const mine = <T,>(path: string, body?: unknown) => {
-    if (getSessionToken() !== session) throw new Error(`Setup stopped because you switched person. Switch back to ${identity.name} and try again.`);
+    if (!stillSignedIn(pk, session)) throw new Error(`Setup stopped because you switched person. Switch back to ${identity.name} and try again.`);
     return api<T>(path, { method: "POST", body });
   };
   try {
@@ -399,7 +405,7 @@ async function createCompany(identity: Identity, name: string, { refresh, openWo
     // With no other company to be in, the new one has to open all the same. Ask now: they may have joined one meanwhile.
     const page = createPage;
     const path = location.pathname;
-    const same = getSessionToken() === session;
+    const same = stillSignedIn(pk, session);
     if (same) await refresh();
     const ms = same && !page ? (await api<{ memberships: Membership[] }>("/api/me")).memberships : [];
     if (same && (page || (ms.length === 1 && ms[0]!.workspace_id === ws.id))) {
@@ -632,7 +638,7 @@ function MemberSetup({ identity, workspace }: { identity: Identity; workspace: W
     // The server steps below act for whoever is signed in, so stop if that changed since the click.
     const session = getSessionToken();
     const mine = <T,>(path: string, body?: unknown) => {
-      if (getSessionToken() !== session) throw new Error(`Setup stopped because you switched person. Switch back to ${identity.name} and try again.`);
+      if (!stillSignedIn(identity.publicKey, session)) throw new Error(`Setup stopped because you switched person. Switch back to ${identity.name} and try again.`);
       return api<T>(`${base}${path}`, { method: "POST", body });
     };
     if (!covered && !carried && !d.funded) {

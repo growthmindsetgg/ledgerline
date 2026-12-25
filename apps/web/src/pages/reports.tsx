@@ -130,11 +130,11 @@ function StatSkeleton() {
 export function Reports() {
   const { workspace } = useSession();
   const [month, setMonth] = useState(() => monthOf(new Date()));
-  const download = useAction(async () => {
-    const res = await fetch(`/api/workspaces/${workspace!.id}/reports/ledger.csv?zone=${encodeURIComponent(ownZone())}&month=${month}`, { headers: { authorization: `Bearer ${getSessionToken()}` } });
+  const download = useAction(async (only: string | null) => {
+    const res = await fetch(`/api/workspaces/${workspace!.id}/reports/ledger.csv?zone=${encodeURIComponent(ownZone())}${only ? `&month=${only}` : ""}`, { headers: { authorization: `Bearer ${getSessionToken()}` } });
     if (!res.ok) throw new Error(`The server couldn't build the ledger file (${res.status}). Try again.`);
     const url = URL.createObjectURL(await res.blob());
-    const a = Object.assign(document.createElement("a"), { href: url, download: `ledgerline-${workspace!.name}-${month}.csv` });
+    const a = Object.assign(document.createElement("a"), { href: url, download: `ledgerline-${workspace!.name}${only ? `-${only}` : ""}.csv` });
     a.click();
     URL.revokeObjectURL(url);
   });
@@ -144,17 +144,17 @@ export function Reports() {
       <PageHeader
         title="Reports"
         actions={<MonthPicker month={month} onChange={setMonth} />}
-        primary={<Button busy={download.busy} onClick={() => void download.run()}>Export ledger CSV</Button>}
+        primary={<Button busy={download.busy} onClick={() => void download.run(month)}>Export {monthLabel(month)} CSV</Button>}
       />
       {download.error && <div className="mb-4"><Notice tone="error" tx={download.tx}>{download.error}</Notice></div>}
       {/* A new month starts empty, so another month's figures or error never show under its name. */}
-      <MonthReport key={`${workspace.id} ${month}`} month={month} />
+      <MonthReport key={`${workspace.id} ${month}`} month={month} onExportAll={() => void download.run(null)} exporting={download.busy} />
       {can(workspace, "owner", "manager", "auditor") && <Subscriptions />}
     </div>
   );
 }
 
-function MonthReport({ month }: { month: string }) {
+function MonthReport({ month, onExportAll, exporting }: { month: string; onExportAll: () => void; exporting: boolean }) {
   const { data: s, error, reload } = useSummaryLoad(month);
   return (
     <>
@@ -187,7 +187,10 @@ function MonthReport({ month }: { month: string }) {
               </dl>
             </Card>
             <p className="mt-3 text-xs text-ink-faint">
-              Payments count on the day they were paid, here and in the ledger CSV (time zone: {s.zone.replaceAll("_", " ")}). Claims not paid yet count on their receipt date.
+              Payments count on the day they were paid, here and in the ledger CSV (time zone: {s.zone.replaceAll("_", " ")}). Claims not paid yet count on their receipt date.{" "}
+              <button type="button" disabled={exporting} onClick={onExportAll} className="font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink">
+                Export every month
+              </button>
             </p>
           </section>
           <div className={`mt-4 sm:mt-6 ${pageGrid}`}>
