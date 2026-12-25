@@ -3,7 +3,7 @@
  * this browser. Used by the sign-in screen and the invite page.
  */
 import { useEffect, useState, type ReactNode } from "react";
-import { Button, Field, Input, Notice, humanError } from "./ui";
+import { Button, Card, Field, Input, Notice, humanError } from "./ui";
 import { api } from "../lib/api";
 import { addWalletIdentity, listIdentities, loadToken, saveToken, signMessage } from "../lib/identity";
 import { WrongNetworkError, connectWallet, detectWallets, walletOptions, type WalletOption } from "../lib/wallets";
@@ -72,10 +72,10 @@ export function WalletPicker({
 
   if (!found)
     return (
-      <div role="status" className="surface flex min-h-[62px] items-center gap-3 rounded-[14px] px-4 text-sm text-ink-soft">
+      <Card flush role="status" className="flex min-h-[62px] items-center gap-3 px-4 text-sm text-ink-soft">
         <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />
         Looking for your wallet…
-      </div>
+      </Card>
     );
 
   const sorted = [...walletOptions()].sort((a, b) => Number(!!found[b.id]) - Number(!!found[a.id]));
@@ -103,38 +103,40 @@ export function WalletPicker({
       {detected === 0 && (
         <div className="mb-3"><Notice>{noWallet ?? "No Stellar wallet found in this browser. Install one, set it to Testnet, then reload this page."}</Notice></div>
       )}
-      <ul className="surface overflow-hidden rounded-[14px]">
-        {visible.map((w, i) => (
-          <li key={w.id} className="flex flex-wrap items-center gap-3 px-4 py-3 [&+li]:border-t [&+li]:border-rule">
-            <WalletIcon wallet={w} />
-            <span className="min-w-0 flex-1 font-medium">{w.name}</span>
-            {found[w.id] ? (
-              <Button type="button" variant={i === 0 ? "primary" : "quiet"} className="min-h-10" busy={busy === w.id} disabled={!!busy} aria-label={busy === w.id ? undefined : `Connect ${w.name}`} onClick={() => void connect(w)}>
-                {busy === w.id ? busyLabel : "Connect"}
-              </Button>
-            ) : w.url ? (
-              <a
-                className="min-h-10 content-center rounded-full px-3.5 text-sm text-ink-soft hover:bg-veil hover:text-ink"
-                href={w.url}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={`Install ${w.name}`}
-              >
-                Install
-              </a>
-            ) : null}
-            {busy === w.id && <p role="status" className="w-full text-[13px] text-ink-soft">Approve the requests in {w.name}.</p>}
-            {network?.walletId === w.id && (
-              <p role="alert" className="w-full rounded-[10px] border border-warn/30 bg-warn-soft px-3 py-2 text-sm text-ink">
-                <span className="font-medium text-warn">Wrong network. </span>
-                {network.message}
-              </p>
-            )}
-          </li>
-        ))}
-      </ul>
+      <Card flush className="overflow-hidden">
+        <ul>
+          {visible.map((w, i) => (
+            <li key={w.id} className="flex flex-wrap items-center gap-3 px-4 py-3 [&+li]:border-t [&+li]:border-rule">
+              <WalletIcon wallet={w} />
+              <span className="min-w-0 flex-1 font-medium">{w.name}</span>
+              {found[w.id] ? (
+                <Button type="button" variant={i === 0 ? "primary" : "quiet"} className="min-h-10 max-sm:min-h-11" busy={busy === w.id} disabled={!!busy} aria-label={busy === w.id ? undefined : `Connect ${w.name}`} onClick={() => void connect(w)}>
+                  {busy === w.id ? busyLabel : "Connect"}
+                </Button>
+              ) : w.url ? (
+                <a
+                  className="min-h-10 content-center rounded-full px-3.5 max-sm:min-h-11 text-sm text-ink-soft hover:bg-veil hover:text-ink"
+                  href={w.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`Install ${w.name}`}
+                >
+                  Install
+                </a>
+              ) : null}
+              {busy === w.id && <p role="status" className="w-full text-[13px] text-ink-soft">Approve the requests in {w.name}.</p>}
+              {network?.walletId === w.id && (
+                <p role="alert" className="w-full rounded-[10px] border border-warn/30 bg-warn-soft px-3 py-2 text-sm text-ink">
+                  <span className="font-medium text-warn">Wrong network. </span>
+                  {network.message}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      </Card>
       {sorted.length > (detected || INSTALL_SHOWN) && (
-        <button type="button" className="mt-1.5 min-h-10 text-sm text-ink-soft hover:text-ink" aria-expanded={showAll} onClick={() => setShowAll((s) => !s)}>
+        <button type="button" className="mt-1.5 min-h-10 text-sm text-ink-soft hover:text-ink max-sm:min-h-11" aria-expanded={showAll} onClick={() => setShowAll((s) => !s)}>
           {showAll ? "Fewer wallets" : "More wallets"}
         </button>
       )}
@@ -143,13 +145,14 @@ export function WalletPicker({
   );
 }
 
-/** Create a demo person: a fresh testnet key kept in this browser. */
+/** Create a demo person: a fresh testnet key kept in this browser. `quiet` where the page already has a yellow button. */
 export function DemoAccountForm({
   onCreate,
   cta = "Create demo account",
   defaultName = "",
   hintText = "",
-}: { onCreate: (name: string) => Promise<void>; cta?: string; defaultName?: string; hintText?: string }) {
+  quiet = false,
+}: { onCreate: (name: string) => Promise<void>; cta?: string; defaultName?: string; hintText?: string; quiet?: boolean }) {
   const [name, setName] = useState(defaultName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -172,7 +175,7 @@ export function DemoAccountForm({
       <Field label="Your name" hint={hintText || undefined}>
         <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Olivia" autoComplete="name" maxLength={40} required />
       </Field>
-      <Button className="mt-4 min-h-11 w-full" busy={busy} disabled={!name.trim()}>{cta}</Button>
+      <Button variant={quiet ? "quiet" : "primary"} className="mt-4 min-h-11 w-full" busy={busy} disabled={!name.trim()}>{cta}</Button>
       {error && <div className="mt-3"><Notice tone="error">{error}</Notice></div>}
     </form>
   );

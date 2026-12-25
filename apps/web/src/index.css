@@ -23,7 +23,7 @@
   --color-lift-2: #23262e;
   --color-ink: #edeef2;
   --color-ink-soft: #a3a8b4;
-  --color-ink-faint: #808694;
+  --color-ink-faint: #8a90a0;
   --color-rule: #ffffff14;
   --color-edge: #ffffff24;
   /* Form-field outline: at least 3:1 against every surface a field sits on (WCAG 1.4.11). */
@@ -81,28 +81,27 @@
   --surface-border-top: #ffffff2b;
   --surface-border-bottom: #00000066;
   --surface-shadow: inset 0 1px 0 #ffffff0d, 0 1px 2px #00000066, 0 18px 36px -18px #000000c0;
-  --surface-shadow-hover: inset 0 1px 0 #ffffff12, 0 2px 4px #00000073, 0 24px 44px -18px #000000d0;
-  /* The pointer light on plates: at most 2.4% white, so every text colour keeps its ratio. */
+  /* The still light on plates: at most 2.4% white, so every text colour keeps its ratio. */
   --surface-spec: #ffffff06;
   --surface-rim-spec: #ffffff4d;
+  /* The brass band that crosses a raised plate once (data-shine): faint in the fill, clear on the edge. */
+  --glint: #fdda241f;
+  --glint-rim: #fdda24b3;
   --chip-on-bg: linear-gradient(180deg, #f4f5f8, #d9dce3);
   --chip-on-ink: #0b0c0f;
 
-  --btn-gloss: linear-gradient(180deg, #ffffff40, #ffffff08);
   --btn-sweep: linear-gradient(105deg, #ffffff00 35%, #ffffff59 50%, #ffffff00 65%);
-  --btn-sweep-quiet: var(--btn-sweep);
   --pill-hi: #ffffff0f;
 
   --btn-primary-fill: var(--color-intaglio);
   --btn-primary-ink: var(--color-on-intaglio);
   --btn-primary-bg: linear-gradient(180deg, #ffffff4d, #ffffff00 58%), linear-gradient(180deg, #ffe14d, #f5cd17);
   --btn-primary-bg-hover: linear-gradient(180deg, #ffffff59, #ffffff00 58%), linear-gradient(180deg, #ffe866, #f9d42a);
-  --btn-primary-bg-active: linear-gradient(180deg, #e3c210, #f2d02a);
+  --btn-primary-bg-active: linear-gradient(#0000, #0000), linear-gradient(180deg, #e3c210, #f2d02a);
   --btn-primary-border: #e9c70f;
   --btn-primary-border-top: #fff3a8;
   --btn-primary-border-bottom: #a88c00;
   --btn-primary-shadow: inset 0 1px 0 #fff8c4, inset 0 -2px 3px -1px #8a700026, 0 3px 0 #a3850a, 0 4px 1px #00000066, 0 10px 18px -6px #000000b3, 0 8px 26px -8px #fdda2470;
-  --btn-primary-shadow-hover: inset 0 1px 0 #fffbd6, inset 0 -2px 3px -1px #8a700026, 0 4px 0 #a3850a, 0 5px 1px #00000066, 0 14px 24px -8px #000000c0, 0 10px 32px -8px #fdda2485;
   --btn-primary-shadow-active: inset 0 2px 3px #6e550059, 0 1px 0 #a3850a, 0 2px 4px #00000066;
 
   --btn-quiet-fill: #24262e;
@@ -116,7 +115,6 @@
   --btn-quiet-border-top-active: #00000073;
   --btn-quiet-border-bottom-active: #ffffff14;
   --btn-quiet-shadow: inset 0 1px 0 #ffffff14, 0 3px 0 #08090c, 0 4px 1px #00000080, 0 10px 18px -6px #000000b3;
-  --btn-quiet-shadow-hover: inset 0 1px 0 #ffffff1a, 0 4px 0 #08090c, 0 5px 1px #00000080, 0 14px 24px -8px #000000cc;
   --btn-quiet-shadow-active: inset 0 2px 3px #00000073, 0 1px 0 #08090c;
 
   --btn-danger-fill: #331b1e;
@@ -129,7 +127,6 @@
   --btn-danger-border-top-active: #00000080;
   --btn-danger-border-bottom-active: #f2726b2e;
   --btn-danger-shadow: inset 0 1px 0 #ffb4ac1f, 0 3px 0 #160a0b, 0 4px 1px #00000080, 0 10px 18px -6px #000000b3;
-  --btn-danger-shadow-hover: inset 0 1px 0 #ffb4ac26, 0 4px 0 #160a0b, 0 5px 1px #00000080, 0 14px 24px -8px #000000cc;
   --btn-danger-shadow-active: inset 0 2px 3px #00000080, 0 0 0 #0000;
 
   --btn-ghost-bg-hover: linear-gradient(180deg, #ffffff0a, #ffffff00);
@@ -231,9 +228,10 @@
   --initials-c: 0.13;
 
   --surface-bg: linear-gradient(180deg, #ffffff 0, #f8f9fb 100%);
-  --surface-shadow-hover: inset 0 1px 0 #ffffff, 0 2px 4px #0f172a14, 0 4px 10px -2px #0f172a12, 0 26px 44px -20px #0f172a3d;
   --surface-spec: #ffffff;
   --surface-rim-spec: #ffffff00; /* white on porcelain would erase the edge; light mode lifts with shadow instead */
+  --glint: #fdda2438;
+  --glint-rim: #c9a40a;
   --chip-on-bg: linear-gradient(180deg, #2a2d35, #12141a);
   --chip-on-ink: #ffffff;
   --surface-border: #0f172a14;
@@ -250,7 +248,6 @@
   --btn-primary-border-top: #fff3a8;
   --btn-primary-border-bottom: #9c7d00;
   --btn-primary-shadow: inset 0 1px 0 #fffbe0, inset 0 -2px 3px -1px #8a700033, 0 3px 0 #c9a40a, 0 4px 1px #6b55001f, 0 10px 18px -6px #8a6a0059, 0 8px 26px -8px #f5c40080;
-  --btn-primary-shadow-hover: inset 0 1px 0 #fffbe6, inset 0 -2px 3px -1px #8a700033, 0 4px 0 #c9a40a, 0 5px 1px #6b55001f, 0 14px 24px -8px #8a6a0066, 0 10px 32px -8px #f5c40099;
   --btn-primary-shadow-active: inset 0 2px 3px #6e550059, 0 1px 0 #c9a40a, 0 2px 4px #6b550026;
 
   /* Quiet: a white aluminium key with a grey skirt. */
@@ -265,7 +262,6 @@
   --btn-quiet-border-top-active: #0f172a40;
   --btn-quiet-border-bottom-active: #0f172a12;
   --btn-quiet-shadow: inset 0 1px 0 #ffffff, 0 3px 0 #d5d9e0, 0 4px 1px #0f172a14, 0 10px 18px -8px #0f172a33;
-  --btn-quiet-shadow-hover: inset 0 1px 0 #ffffff, 0 4px 0 #d5d9e0, 0 5px 1px #0f172a14, 0 14px 24px -8px #0f172a40;
   --btn-quiet-shadow-active: inset 0 2px 3px #0f172a26, 0 1px 0 #d5d9e0;
 
   /* Danger: a blush key, alert text >= 4.6:1 on every stop including pressed. */
@@ -279,11 +275,8 @@
   --btn-danger-border-top-active: #b42a2459;
   --btn-danger-border-bottom-active: #b42a2433;
   --btn-danger-shadow: inset 0 1px 0 #ffffff, 0 3px 0 #efc3be, 0 4px 1px #5a0f0b14, 0 10px 18px -8px #5a0f0b33;
-  --btn-danger-shadow-hover: inset 0 1px 0 #ffffff, 0 4px 0 #efc3be, 0 5px 1px #5a0f0b14, 0 14px 24px -8px #5a0f0b40;
   --btn-danger-shadow-active: inset 0 2px 3px #5a0f0b26, 0 0 0 #0000;
 
-  /* White glints vanish on a white key, so the quiet key's hover sweep is a cool steel band. */
-  --btn-sweep-quiet: linear-gradient(105deg, #ffffff00 35%, #aab4c4 50%, #ffffff00 65%);
   --pill-hi: #ffffffa6;
 
   --btn-ghost-bg-hover: linear-gradient(180deg, #ffffff99, #ffffff00);
@@ -335,11 +328,16 @@ html {
   background: var(--color-paper);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 16px;
+  font-size: 100%;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-feature-settings: "cv11" 1;
+}
+/* A focused field never hides under the sticky bar or the edge of the scroller. */
+html,
+#panel {
+  scroll-padding-block: 72px 16px;
 }
 
 body {
@@ -398,44 +396,51 @@ textarea::placeholder {
   color: var(--color-ink-faint);
 }
 
+/* The position of the brass band on a raised plate: off the left edge at rest. */
+@property --shine {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: -150%;
+}
+
 /*
  * Shared 3D recipes. In the components layer so any Tailwind utility a caller adds
- * (min-h-11, px-4!, bg-*, rounded-*) still wins. No pseudo-elements: pages already
- * use ::before on .surface, StatusPill and the nav marker. Colours come from the
- * recipe variables in :root, so each recipe is written once for both themes.
+ * (min-h-11, px-4!, bg-*, rounded-*) still wins. Plates draw their light as background
+ * layers, never as pseudo-elements, because pages already use ::before on .surface, StatusPill
+ * and the nav marker. The one exception is .btn-primary::after, the sweep on the yellow key.
+ * Colours come from the recipe variables in :root, so each recipe is written once for both themes.
  */
 @layer components {
-  /* A milled plate: card gradient, bevelled border (lit top, shaded bottom), depth shadow. */
+  /* A flat pane: the default for every card. */
+  .pane {
+    border: 1px solid var(--color-rule);
+    background: var(--color-card);
+  }
+
+  /*
+   * A milled plate: card gradient, bevelled border (lit top, shaded bottom), depth shadow. One per screen.
+   * The key light rests at the top left: faint in the fill, so text keeps its ratio; strong on the 1px rim,
+   * drawn in the border box over the bevel. The first and fourth layers are the brass band, off the plate
+   * until data-shine changes.
+   */
   .surface {
-    /*
-     * Key light (rest: top-left; follows the pointer, see lib/sheen.ts). Faint in the fill, so text keeps
-     * its ratio; strong on the 1px rim, drawn in the border box over the bevel (lit top, shaded bottom).
-     */
     border: 1px solid transparent;
     background:
-      radial-gradient(26rem circle at var(--sx) var(--sy), var(--surface-spec), #ffffff00 60%) padding-box,
+      linear-gradient(105deg, #fdda2400 30%, var(--glint) 50%, #fdda2400 70%) var(--shine) 0 / 60% 100% no-repeat padding-box,
+      radial-gradient(26rem circle at 12% -8%, var(--surface-spec), #ffffff00 60%) padding-box,
       var(--surface-bg) padding-box,
-      radial-gradient(12rem circle at var(--sx) var(--sy), var(--surface-rim-spec), #ffffff00 70%) border-box,
+      linear-gradient(105deg, #fdda2400 30%, var(--glint-rim) 50%, #fdda2400 70%) var(--shine) 0 / 60% 100% no-repeat border-box,
+      radial-gradient(12rem circle at 12% -8%, var(--surface-rim-spec), #ffffff00 70%) border-box,
       linear-gradient(180deg, var(--surface-border-top), var(--surface-border) 35%, var(--surface-border-bottom)) border-box;
     background-color: var(--color-card);
     box-shadow: var(--surface-shadow);
-    transition:
-      --sx 260ms ease-out,
-      --sy 260ms ease-out,
-      box-shadow 160ms var(--press-ease),
-      transform 160ms var(--press-ease);
   }
-  .surface[data-lit] {
-    transition-duration: 70ms, 70ms, 160ms, 160ms;
+  /* Two equal animations: changing from one to the other plays the band again. */
+  .surface[data-shine="a"] {
+    animation: shine-a 900ms ease-in-out;
   }
-  /* Plates you can press rise a little under the pointer. */
-  .surface:is(a[href], button:not(:disabled), label):hover {
-    transform: translateY(-1px);
-    box-shadow: var(--surface-shadow-hover);
-  }
-  .surface:is(a[href], button:not(:disabled), label):active {
-    transform: translateY(0);
-    box-shadow: var(--surface-shadow);
+  .surface[data-shine="b"] {
+    animation: shine-b 900ms ease-in-out;
   }
 
   /* ---------- Buttons: keys that press down ---------- */
@@ -453,29 +458,12 @@ textarea::placeholder {
       border-color 120ms var(--press-ease);
     -webkit-tap-highlight-color: transparent;
   }
-  .btn:active:not(:disabled) {
-    transform: translateY(2px);
+  .btn:active:not(:disabled, [aria-disabled="true"]) {
+    transform: translateY(1px);
     transition-duration: 90ms;
   }
-  .btn:is(.btn-primary, .btn-quiet, .btn-danger):hover:not(:disabled) {
-    transform: translateY(-1px);
-  }
-  /* Gloss: the key light caught on the upper half of the cap. Painted under the label. */
-  .btn:is(.btn-primary, .btn-quiet, .btn-danger)::before {
-    content: "";
-    position: absolute;
-    inset: 1px 3px 48% 3px;
-    z-index: -1;
-    border-radius: inherit;
-    background: var(--btn-gloss);
-    pointer-events: none;
-  }
-  .btn-quiet::before,
-  .btn-danger::before {
-    opacity: 0.35;
-  }
-  /* A reflection that sweeps across the cap once on hover. */
-  .btn:is(.btn-primary, .btn-quiet, .btn-danger)::after {
+  /* The main key only: a reflection that crosses the cap once on hover, under the label. */
+  .btn-primary::after {
     content: "";
     position: absolute;
     inset: 0;
@@ -484,47 +472,40 @@ textarea::placeholder {
     transform: translateX(-130%);
     pointer-events: none;
   }
-  .btn-quiet::after,
-  .btn-danger::after {
-    opacity: 0.4;
-  }
-  .btn-quiet::after {
-    background: var(--btn-sweep-quiet);
-  }
-  .btn:hover:not(:disabled)::after {
+  .btn-primary:hover:not(:disabled, [aria-disabled="true"])::after {
     transform: translateX(130%);
     transition: transform 700ms var(--press-ease);
   }
-  .btn:disabled::before,
-  .btn:disabled::after {
+  .btn-primary:is(:disabled, [aria-disabled="true"])::after {
     display: none;
   }
 
   /* Primary: brass yellow in both themes. Dark text >= 11:1 on every fill stop, >= 7.3:1 under the pressed inner shadow. */
   .btn-primary {
+    /* One rim: the bevel is a gradient in the border box, so the corners have no seam. */
+    --rim-top: var(--btn-primary-border-top);
+    --rim-mid: var(--btn-primary-border);
+    --rim-bottom: var(--btn-primary-border-bottom);
     background-color: var(--btn-primary-fill);
-    background-image: var(--btn-primary-bg);
-    border-color: var(--btn-primary-border);
-    border-top-color: var(--btn-primary-border-top);
-    border-bottom-color: var(--btn-primary-border-bottom);
+    background-image: var(--btn-primary-bg), linear-gradient(180deg, var(--rim-top), var(--rim-mid) 50%, var(--rim-bottom));
+    background-origin: padding-box, padding-box, border-box;
+    background-clip: padding-box, padding-box, border-box;
     color: var(--btn-primary-ink);
     box-shadow: var(--btn-primary-shadow);
   }
-  .btn-primary:hover:not(:disabled) {
-    background-image: var(--btn-primary-bg-hover);
-    box-shadow: var(--btn-primary-shadow-hover);
+  .btn-primary:hover:not(:disabled, [aria-disabled="true"]) {
+    background-image: var(--btn-primary-bg-hover), linear-gradient(180deg, var(--rim-top), var(--rim-mid) 50%, var(--rim-bottom));
   }
-  .btn-primary:active:not(:disabled) {
-    background-image: var(--btn-primary-bg-active);
-    border-color: #c9a900;
-    border-top-color: #a88c00;
-    border-bottom-color: #f5d84a;
+  .btn-primary:active:not(:disabled, [aria-disabled="true"]) {
+    --rim-top: #a88c00;
+    --rim-mid: #c9a900;
+    --rim-bottom: #f5d84a;
+    background-image: var(--btn-primary-bg-active), linear-gradient(180deg, var(--rim-top), var(--rim-mid) 50%, var(--rim-bottom));
     box-shadow: var(--btn-primary-shadow-active);
   }
-  .btn-primary:disabled {
+  .btn-primary:is(:disabled, [aria-disabled="true"]) {
     background-color: var(--color-veil-2);
     background-image: none;
-    border-color: transparent;
     color: var(--color-ink-faint);
     box-shadow: none;
   }
@@ -539,12 +520,11 @@ textarea::placeholder {
     color: var(--color-ink);
     box-shadow: var(--btn-quiet-shadow);
   }
-  .btn-quiet:hover:not(:disabled) {
+  .btn-quiet:hover:not(:disabled, [aria-disabled="true"]) {
     background-image: var(--btn-quiet-bg-hover);
     border-top-color: var(--btn-quiet-border-top-hover);
-    box-shadow: var(--btn-quiet-shadow-hover);
   }
-  .btn-quiet:active:not(:disabled) {
+  .btn-quiet:active:not(:disabled, [aria-disabled="true"]) {
     background-image: var(--btn-quiet-bg-active);
     border-top-color: var(--btn-quiet-border-top-active);
     border-bottom-color: var(--btn-quiet-border-bottom-active);
@@ -561,11 +541,10 @@ textarea::placeholder {
     color: var(--color-alert);
     box-shadow: var(--btn-danger-shadow);
   }
-  .btn-danger:hover:not(:disabled) {
+  .btn-danger:hover:not(:disabled, [aria-disabled="true"]) {
     background-image: var(--btn-danger-bg-hover);
-    box-shadow: var(--btn-danger-shadow-hover);
   }
-  .btn-danger:active:not(:disabled) {
+  .btn-danger:active:not(:disabled, [aria-disabled="true"]) {
     background-image: var(--btn-danger-bg-active);
     border-top-color: var(--btn-danger-border-top-active);
     border-bottom-color: var(--btn-danger-border-bottom-active);
@@ -577,7 +556,7 @@ textarea::placeholder {
     background-color: transparent;
     color: var(--color-ink-soft);
   }
-  .btn-ghost:hover:not(:disabled) {
+  .btn-ghost:hover:not(:disabled, [aria-disabled="true"]) {
     background-color: var(--color-veil);
     background-image: var(--btn-ghost-bg-hover);
     border-color: var(--btn-ghost-border-hover);
@@ -585,15 +564,15 @@ textarea::placeholder {
     color: var(--color-ink);
     box-shadow: var(--btn-ghost-shadow-hover);
   }
-  .btn-ghost:active:not(:disabled) {
+  .btn-ghost:active:not(:disabled, [aria-disabled="true"]) {
     background-image: none;
     border-top-color: var(--btn-ghost-border-top-active);
     box-shadow: var(--btn-ghost-shadow-active);
   }
 
-  .btn-quiet:disabled,
-  .btn-danger:disabled,
-  .btn-ghost:disabled {
+  .btn-quiet:is(:disabled, [aria-disabled="true"]),
+  .btn-danger:is(:disabled, [aria-disabled="true"]),
+  .btn-ghost:is(:disabled, [aria-disabled="true"]) {
     opacity: 0.5;
     box-shadow: none;
     transform: none;
@@ -825,11 +804,13 @@ input[inputmode="decimal"] {
     background-position: 200% 0;
   }
 }
-.skeleton {
-  border-radius: 6px;
-  background: linear-gradient(90deg, var(--color-lift) 0%, var(--color-lift-2) 50%, var(--color-lift) 100%);
-  background-size: 200% 100%;
-  animation: shimmer 1.4s linear infinite;
+@layer components {
+  .skeleton {
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--color-lift) 0%, var(--color-lift-2) 50%, var(--color-lift) 100%);
+    background-size: 200% 100%;
+    animation: shimmer 1.4s linear infinite;
+  }
 }
 
 /* ---------- Tables ---------- */
@@ -843,9 +824,76 @@ input[inputmode="decimal"] {
     width: 100%;
     border-collapse: collapse;
   }
+  /*
+   * Row lines are drawn, not borders: they stop 12px short of both ends, so they line up with the text
+   * and never touch the edge of the pane. An open row (data-open) hands its line to the fold below it.
+   */
+  table.ledger th {
+    text-align: left;
+  }
+  table.ledger :is(th, td) {
+    background: linear-gradient(var(--color-rule), var(--color-rule)) 0 100% / 100% 1px no-repeat;
+  }
+  table.ledger :is(th, td):first-child {
+    background-position: 12px 100%;
+  }
+  table.ledger :is(th, td):last-child {
+    background-size: calc(100% - 12px) 1px;
+  }
+  table.ledger td:only-child {
+    background-size: calc(100% - 24px) 1px;
+  }
+  table.ledger tr[data-open] > td {
+    background-image: none;
+  }
   table.ledger td.num,
   table.ledger th.num {
     text-align: right;
+  }
+
+  /* Details that open under a row or a heading. Closing is instant: the element just goes. */
+  .fold {
+    display: grid;
+    animation: unfold 160ms var(--press-ease);
+  }
+  .fold > * {
+    min-height: 0;
+    overflow: hidden;
+    margin: -4px; /* room for focus rings inside the clip */
+    padding: 4px;
+  }
+  /* A row that is new or changed since the last load, for less than a second. */
+  .row-changed > * {
+    animation: row-changed 900ms linear;
+  }
+  /* The paid part of a pay run; the page sets the width with transform: scaleX(). */
+  .run-fill {
+    transform-origin: left;
+    transition: transform 200ms var(--press-ease);
+  }
+}
+@keyframes shine-a {
+  to {
+    --shine: 250%;
+  }
+}
+@keyframes shine-b {
+  to {
+    --shine: 250%;
+  }
+}
+@keyframes unfold {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  to {
+    grid-template-rows: 1fr;
+  }
+}
+@keyframes row-changed {
+  from {
+    background-color: var(--color-lift-2);
   }
 }
 
@@ -1133,16 +1181,46 @@ input[inputmode="decimal"] {
     background-color: ButtonFace;
     color: ButtonText;
   }
-  .btn:disabled {
+  .btn:is(:disabled, [aria-disabled="true"]) {
     border-color: GrayText;
     color: GrayText;
   }
-  .btn:active:not(:disabled) {
+  .btn:active:not(:disabled, [aria-disabled="true"]) {
     transform: none;
   }
-  .btn::before,
   .btn::after {
     display: none;
+  }
+  .btn-primary {
+    background-image: none;
+  }
+  .pane,
+  .surface {
+    border-color: CanvasText;
+    background-image: none;
+    animation: none;
+  }
+  table.ledger :is(th, td) {
+    border-bottom: 1px solid CanvasText;
+    background-image: none;
+  }
+  table.ledger tr[data-open] > td {
+    border-bottom: 0;
+  }
+  .run-fill {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+  /* Colour is all these have: bars, legend squares and status dots become solid ink. */
+  .bar-grow,
+  .bar-grow-x,
+  .ink-mark {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+  .pill-dot::before {
+    background: CanvasText;
+    forced-color-adjust: none;
   }
   .seg-key:not(:focus-visible),
   .nav-link[aria-current="page"]:not(:focus-visible) {
@@ -1217,14 +1295,19 @@ input[inputmode="decimal"] {
   .btn::after {
     display: none;
   }
-  .btn:hover:not(:disabled) {
-    transform: none;
+  .surface[data-shine],
+  .fold,
+  .row-changed > * {
+    animation: none;
+  }
+  .run-fill {
+    transition: none;
   }
 }
 
 /*
  * Phase 2 pieces (Admin, sign-up guidance, welcome tour). Same machined finish:
- * light from the top-left, keys that press, plates that rise.
+ * light from the top left, keys that press.
  */
 @layer components {
   /* Filter chips: small keys; the chosen one is an inked key (ink on light chrome in dark, white on graphite in light). */
@@ -1273,11 +1356,7 @@ input[inputmode="decimal"] {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .surface,
   .chip-key {
     transition: none;
-  }
-  .surface:is(a[href], button:not(:disabled), label):hover {
-    transform: none;
   }
 }

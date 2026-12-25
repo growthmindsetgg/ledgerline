@@ -3,7 +3,7 @@ import { useState } from "react";
 import { formatAmount, lendSupply, lendWithdraw } from "@ledgerline/core";
 import { signingText } from "../../pages/money";
 import { useSession } from "../../lib/session";
-import { Button, Notice, Tabs, useAction, useToast } from "../ui";
+import { Button, Notice, Tabs, tabPanel, useAction, useToast } from "../ui";
 import { AmountField, NeedPublic, Summary, editable, readAmount, valueText } from "./parts";
 import { plain, type SheetProps } from "./types";
 
@@ -52,6 +52,7 @@ export function LendForm({ wallet, cfg, positions, onBusy, onDone, onWithdraw, s
       }}
     >
       <Tabs
+        panel="lend-side"
         label="Lend or withdraw"
         value={side}
         onChange={(v) => {
@@ -65,36 +66,38 @@ export function LendForm({ wallet, cfg, positions, onBusy, onDone, onWithdraw, s
           { id: "withdraw", label: "Take back" },
         ]}
       />
-      <AmountField
-        label={side === "lend" ? "Lend (tUSDC)" : "Take back (tUSDC)"}
-        value={text}
-        onChange={(v, isAll) => {
-          setTyped(v);
-          setAll(isAll);
-        }}
-        max={available}
-        maxLabel={side === "withdraw" && free === mine ? "Everything" : "Max"}
-        disabled={go.busy}
-        error={amount.error ?? (short && side === "withdraw" ? (units > mine ? "More than you have lent." : "Borrowers have the rest right now. Take less, or try again later.") : null)}
-        hint={side === "lend" ? `You have ${formatAmount(wallet$)} public tUSDC.` : `You have ${valueText(mine)} lent, interest included.`}
-      />
-      {side === "lend" && (short || wallet$ === 0n) ? (
-        <Notice tone={short ? "error" : undefined}>
-          <NeedPublic none={wallet$ === 0n} onWithdraw={onWithdraw} />
-        </Notice>
-      ) : null}
-      {side === "lend" ? (
-        <Summary label="Lending terms" lines={[{ label: "Earns now", strong: true, value: `${rate(pool.supplyRateBps)} a year` }]} />
-      ) : free < mine ? (
-        <Summary label="Lending terms" lines={[{ label: "You can take back now", strong: true, value: `${formatAmount(free)} tUSDC` }]} />
-      ) : null}
-      {go.error ? <Notice tone="error">{go.error}</Notice> : null}
-      <div className="flex justify-end">
-        <Button type="submit" busy={go.busy} disabled={units <= 0n || short}>
-          {side === "lend" ? "Lend" : "Take back"}
-        </Button>
+      <div {...tabPanel("lend-side", side)} className="space-y-4">
+        <AmountField
+          label={side === "lend" ? "Lend (tUSDC)" : "Take back (tUSDC)"}
+          value={text}
+          onChange={(v, isAll) => {
+            setTyped(v);
+            setAll(isAll);
+          }}
+          max={available}
+          maxLabel={side === "withdraw" && free === mine ? "Everything" : "Max"}
+          disabled={go.busy}
+          error={amount.error ?? (short && side === "withdraw" ? (units > mine ? "More than you have lent." : "Borrowers have the rest right now. Take less, or try again later.") : null)}
+          hint={side === "lend" ? `You have ${formatAmount(wallet$)} public tUSDC.` : `You have ${valueText(mine)} lent, interest included.`}
+        />
+        {side === "lend" && (short || wallet$ === 0n) ? (
+          <Notice tone={short ? "error" : undefined}>
+            <NeedPublic none={wallet$ === 0n} onWithdraw={onWithdraw} />
+          </Notice>
+        ) : null}
+        {side === "lend" ? (
+          <Summary label="Lending terms" lines={[{ label: "Earns now", strong: true, value: `${rate(pool.supplyRateBps)} a year` }]} />
+        ) : free < mine ? (
+          <Summary label="Lending terms" lines={[{ label: "You can take back now", strong: true, value: `${formatAmount(free)} tUSDC` }]} />
+        ) : null}
+        {go.error ? <Notice tone="error" tx={go.tx}>{go.error}</Notice> : null}
+        <div className="flex justify-end max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
+          <Button type="submit" busy={go.busy} disabled={units <= 0n || short}>
+            {side === "lend" ? "Lend" : "Take back"}
+          </Button>
+        </div>
+        {go.busy ? <Notice>{signingText(identity?.kind, { proof: false, n: 1, upTo: false, steps: side === "lend" ? "the deposit" : "the withdrawal" })}</Notice> : null}
       </div>
-      {go.busy ? <Notice>{signingText(identity?.kind, { proof: false, n: 1, upTo: false, steps: side === "lend" ? "the deposit" : "the withdrawal" })}</Notice> : null}
     </form>
   );
 }

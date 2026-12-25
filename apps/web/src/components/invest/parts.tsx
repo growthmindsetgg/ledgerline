@@ -1,7 +1,8 @@
 /** Small pieces shared by the Invest sheets and the positions card. */
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { formatAmount, healthLevel, parseAmount } from "@ledgerline/core";
-import { Field, Input, parseAmountInput } from "../ui";
+import { editable, parseAmountInput } from "../../lib/amount";
+import { Field, Input } from "../ui";
 import type { Line } from "./types";
 
 const HEALTH = {
@@ -41,7 +42,7 @@ export function Summary({ lines, label }: { lines: Line[]; label: string }) {
   );
 }
 
-/** Settings most people never touch, folded away. `force` opens it when something inside needs fixing, and it then stays open. */
+/** Settings most people never touch, folded away. `force` opens it when something inside needs fixing. It can't be folded over that, and stays open afterwards. */
 export function Advanced({ force = false, children }: { force?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(force);
   const id = useId();
@@ -50,7 +51,7 @@ export function Advanced({ force = false, children }: { force?: boolean; childre
   }, [force]);
   return (
     <div>
-      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)} className="-ml-1 inline-flex min-h-9 items-center gap-1 rounded px-1 text-[13px] font-medium text-ink-soft hover:text-ink">
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => force || !o)} className="-ml-1 inline-flex min-h-9 items-center gap-1 rounded px-1 text-[13px] font-medium text-ink-soft hover:text-ink">
         Advanced
         <svg viewBox="0 0 16 16" aria-hidden className={`size-3.5 transition-transform duration-[120ms] ${open ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
           <path d="m4 6 4 4 4-4" />
@@ -63,22 +64,12 @@ export function Advanced({ force = false, children }: { force?: boolean; childre
   );
 }
 
-/** Units as an editable decimal without trailing zeros: 12500000n is "1.25". */
-export function editable(units: bigint): string {
-  const s = units.toString().padStart(8, "0");
-  return `${s.slice(0, -7)}.${s.slice(-7)}`.replace(/\.?0+$/, "");
-}
+export { editable };
 
 /** The typed amount in units, or what is wrong with it. Empty is null units and no error. */
 export function readAmount(text: string): { units: bigint | null; error: string | null } {
   const p = parseAmountInput(text);
-  if (p.error) return { units: null, error: p.error };
-  if (!p.value || p.value === ".") return { units: null, error: null };
-  try {
-    return { units: parseAmount(p.value.startsWith(".") ? `0${p.value}` : p.value.replace(/\.$/, "")), error: null };
-  } catch {
-    return { units: null, error: "Enter a plain amount, like 250 or 12.50." };
-  }
+  return { units: p.value ? parseAmount(p.value) : null, error: p.error };
 }
 
 /** An amount field with the balance it draws on and a button that fills it in. */

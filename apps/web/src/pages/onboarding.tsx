@@ -1,24 +1,28 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Building2, Check, UserRound } from "lucide-react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { TESTNET, createWorkspaceToken, friendbotFund, generateAuditorKey, type Deployments } from "@ledgerline/core";
 import { Wordmark } from "../components/brand";
 import { ThemeToggle } from "../components/theme-toggle";
 import { QuickDemo } from "../components/quick-demo";
+import { AuditorKeyCopies, KEY_WARNING } from "../components/auditor-key";
 import { DemoAccountForm, WalletPicker, isUnnamed, walletSignIn } from "../components/connect";
 import { GetTestDollars } from "../components/get-test-dollars";
-import { SetupSteps, phaseOf, stepsOf, useSteps, type Phase, type Step, type StepDef } from "../components/setup-steps";
-import { Button, Field, Initials, Input, Notice, PageHeader, Skeleton, buttonCls, sentence, shortAddr, useAction, useConfirm } from "../components/ui";
+import { SetupSteps, phaseOf, stepRunner, stepsOf, todo, useSteps, type Phase, type Step, type StepDef } from "../components/setup-steps";
+import { Address, Button, Card, Field, Initials, Input, LoadError, Notice, PageHeader, Skeleton, buttonCls, cardCls, humanError, sentence, shortAddr, useAction, useConfirm } from "../components/ui";
 import { ApiError, api, getSessionToken } from "../lib/api";
 import { EngravedGround } from "../components/landing/engraving";
 import { MotionToggle } from "../components/landing/engraving-motion";
 import { TwoViews } from "./landing";
-import { createIdentity, identitySigner, listIdentities, removeIdentity, saveAuditorSecret, saveIntent, saveToken, type EntryIntent, type Identity } from "../lib/identity";
+import { findAuditorKey, saveCompany } from "../lib/auditor-key";
+import { activeKey, identitySigner, listIdentities, loadToken, removeIdentity, saveAuditorSecret, saveIntent, saveToken, type EntryIntent, type Identity } from "../lib/identity";
+import { kept } from "../lib/kept";
 import { useSession, type Membership, type WorkspaceInfo } from "../lib/session";
 import { feesCovered } from "../lib/sponsor";
+import { demoPerson } from "../lib/starting";
 
 const linkCls = "font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink";
-const textBtnCls = "min-h-10 text-sm text-ink-soft hover:text-ink";
+const textBtnCls = "min-h-10 text-sm text-ink-soft hover:text-ink max-sm:min-h-11";
 
 /** Saved people shown before the rest fold away, so the choice below stays on a phone's first screen. */
 const SAVED_SHOWN = 3;
@@ -30,6 +34,12 @@ const SAVED_FOLD = 5;
  * entrance with testnet keys kept in this browser. A company needs a name for its owner; an employee
  * starts from their invite, which carries their name. Returning people are listed first.
  */
+/** The session of the click, or a new one of the same person: a demo account is signed in again when its session runs out. */
+function stillSignedIn(publicKey: string, session: string | null): boolean {
+  const now = getSessionToken();
+  return now === session || (now !== null && now === loadToken(publicKey));
+}
+
 export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
   const { switchIdentity, openWorkspace } = useSession();
   const nav = useNavigate();
@@ -44,6 +54,8 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
   const nameRef = useRef<HTMLDivElement>(null);
+  // The demo person made here, so pressing again after a failed sign-in doesn't make a second one.
+  const made = useRef<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   const mine = ids.filter((i) => (demo ? i.kind === "demo" : i.kind === "wallet"));
   const folded = mine.length > SAVED_FOLD;
@@ -84,36 +96,38 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
       {mine.length > 0 && (
         <section className="mt-6" aria-labelledby="continue-h">
           <h2 id="continue-h" className="text-sm font-medium text-ink-soft">Continue as</h2>
-          <ul className="surface mt-2 divide-y divide-rule overflow-hidden rounded-[14px]">
-            {(folded && !showAll ? mine.slice(-SAVED_SHOWN) : mine).map((i) => (
-              <li key={i.publicKey} className="flex items-center justify-between gap-3 px-3 transition-colors duration-[120ms] hover:bg-lift">
-                <button className="flex min-h-14 min-w-0 flex-1 items-center gap-3 text-left" onClick={() => void pick.run(i.publicKey)} disabled={pick.busy}>
-                  <Initials name={i.name} size={32} />
-                  <span className="truncate font-medium">{i.name}</span>
-                  {/* Only to tell two people with the same name apart. */}
-                  {mine.some((o) => o.name === i.name && o.publicKey !== i.publicKey) && <span className="text-sm text-ink-faint tabular-nums">{shortAddr(i.publicKey)}</span>}
-                </button>
-                <button
-                  className="min-h-11 px-2 text-xs text-ink-faint hover:text-alert"
-                  aria-label={`Forget ${i.name}`}
-                  onClick={() => {
-                    const warn = i.kind === "demo" ? `This deletes the demo key from this device. Any testnet funds it holds become unreachable.` : `This removes the wallet connection from this device. The wallet keeps its key.`;
-                    ask({
-                      title: `Forget ${i.name}?`,
-                      body: warn,
-                      yes: "Forget",
-                      onYes: () => {
-                        removeIdentity(i.publicKey);
-                        setIds(listIdentities());
-                      },
-                    });
-                  }}
-                >
-                  Forget
-                </button>
-              </li>
-            ))}
-          </ul>
+          <Card flush className="mt-2 overflow-hidden">
+            <ul className="divide-y divide-rule">
+              {(folded && !showAll ? mine.slice(-SAVED_SHOWN) : mine).map((i) => (
+                <li key={i.publicKey} className="flex items-center justify-between gap-3 px-3 transition-colors duration-[120ms] hover:bg-lift">
+                  <button className="flex min-h-14 min-w-0 flex-1 items-center gap-3 text-left" onClick={() => void pick.run(i.publicKey)} disabled={pick.busy}>
+                    <Initials name={i.name} size={32} />
+                    <span className="truncate font-medium">{i.name}</span>
+                    {/* Only to tell two people with the same name apart. */}
+                    {mine.some((o) => o.name === i.name && o.publicKey !== i.publicKey) && <span className="text-sm text-ink-faint tabular-nums">{shortAddr(i.publicKey)}</span>}
+                  </button>
+                  <button
+                    className="min-h-11 px-2 text-xs text-ink-faint hover:text-alert"
+                    aria-label={`Forget ${i.name}`}
+                    onClick={() => {
+                      const warn = i.kind === "demo" ? `This deletes the demo key from this device. Any testnet funds it holds become unreachable.` : `This removes the wallet connection from this device. The wallet keeps its key.`;
+                      ask({
+                        title: `Forget ${i.name}?`,
+                        body: warn,
+                        yes: "Forget",
+                        onYes: () => {
+                          removeIdentity(i.publicKey);
+                          setIds(listIdentities());
+                        },
+                      });
+                    }}
+                  >
+                    Forget
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Card>
           {folded && (
             <button type="button" className={`mt-1.5 ${textBtnCls}`} aria-expanded={showAll} onClick={() => setShowAll((s) => !s)}>
               {showAll ? "Show fewer" : `Show all ${mine.length}`}
@@ -135,9 +149,9 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
       <div className="mt-4">
         {intent === "employee" ? (
           <>
-            <InviteForm state={demo ? { demo: true } : undefined} />
+            <InviteForm quiet state={demo ? { demo: true } : undefined} />
             {demo ? (
-              <p className="mt-4 text-sm text-ink-soft">No invite? Choose Login as Company to try both sides on your own.</p>
+              <p className="mt-4 text-sm text-ink-soft">No invite? Choose Log in as Company to try both sides on your own.</p>
             ) : (
               <section className="mt-6" aria-labelledby="joined-h">
                 <h2 id="joined-h" className="mb-2 text-sm font-medium text-ink-soft">Already joined?</h2>
@@ -146,20 +160,21 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
             )}
           </>
         ) : demo ? (
-          <div className="surface rounded-[14px] p-5">
+          <Card>
             <DemoAccountForm
+              quiet
               onCreate={async (n) => {
                 if (guided) {
-                  // The first person of a new demo starts the guide from step 1.
-                  if (mine.length === 0) localStorage.removeItem("ledgerline.demoStep");
+                  // A new demo starts the guide from step 1, also when an earlier one was left half way.
+                  localStorage.removeItem("ledgerline.demoStep");
                   localStorage.setItem("ledgerline.guided", "1");
                 }
-                const id = createIdentity(n);
+                const pk = (made.current = demoPerson(made.current, n));
                 setIds(listIdentities());
-                await signIn(id.publicKey);
+                await signIn(pk);
               }}
             />
-          </div>
+          </Card>
         ) : (
           <>
             <div ref={nameRef} className="mb-4">
@@ -202,8 +217,8 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
 }
 
 const ENTRY: { id: EntryIntent; title: string; body: string; icon: typeof Building2 }[] = [
-  { id: "company", title: "Login as Company", body: "Pay your team and approve claims.", icon: Building2 },
-  { id: "employee", title: "Login as Employee", body: "Get paid and claim expenses.", icon: UserRound },
+  { id: "company", title: "Log in as Company", body: "Pay your team and approve claims.", icon: Building2 },
+  { id: "employee", title: "Log in as Employee", body: "Get paid and claim expenses.", icon: UserRound },
 ];
 
 /** The first choice on sign-in: two cards backed by real radio buttons (arrow keys move between them). */
@@ -270,7 +285,7 @@ const STEP = {
   hold: { label: "Let your account hold test dollars", tech: "tUSDC trustline", asks: true },
   open: { label: "Open your account", tech: "Your company pays the network fees, so you need no XLM", asks: true },
   approve: { label: "Add you to the approved list", tech: "Token allowlist" },
-  register: { label: "Register your private balance", tech: "Zero-knowledge proof made in this browser", now: "Securing your balance, about 10 seconds…", asks: true },
+  register: { label: "Register your private balance", tech: "Proof made in this browser", now: "Securing your balance, about 10 seconds…", asks: true },
   confirm: { label: "Check it on chain" },
 } satisfies Record<string, StepDef>;
 
@@ -312,44 +327,65 @@ function SetupError({ error, steps }: { error: string; steps: Step[] }) {
 }
 
 /** Handed from Create a company to /setup in the route state, so the owner's run carries on there without a click. */
-type CarriedSetup = { wsId: string; company: string; before: Step[] };
+type CarriedSetup = { wsId: string; before: Step[] };
 
 /**
- * Owner creates a company, then their own wallet is set up in the same run: auditor key, confidential
- * token + allowlist via the factory (signed here), the server records it, and /setup carries on with
- * the owner's trustline, allowlist and registration without a second click.
+ * A company being created. `done` is what each finished step produced, so a retry after a late failure picks up
+ * where it stopped: no second token deploy, and the auditor key stays the one registered on chain. Memory only.
  */
-export function CreateWorkspace() {
-  const { identity, openWorkspace, refresh } = useSession();
-  const nav = useNavigate();
-  const [name, setName] = useState("");
-  const { steps, step, latest } = useSteps(stepsOf(CREATE_PHASES));
-  // What each finished step produced, so a retry after a late failure picks up where it stopped:
-  // no second token deploy, and the auditor key stays the one registered on chain. Memory only.
-  const done = useRef<{
-    owner?: string;
+type Creation = {
+  name: string;
+  steps: Step[];
+  busy: boolean;
+  error: string | null;
+  done: {
     funded?: boolean;
     draft?: { draftId: string; agent: string };
     auditor?: ReturnType<typeof generateAuditorKey>;
     reg?: { auditorId: number; tx: string };
     created?: Awaited<ReturnType<typeof createWorkspaceToken>>;
     ws?: { id: string };
-  }>({});
-  const go = useAction(async () => {
-    if (!identity) return;
-    if (done.current.owner !== identity.publicKey) done.current = { owner: identity.publicKey };
-    const d = done.current;
+  };
+};
+
+/** Companies being created, by owner. Leaving the page doesn't stop one, so coming back shows it instead of an empty form. */
+const creations = kept<Record<string, Creation | undefined>>({});
+
+/** Set while Create a company is on screen: only then does a finished creation go on to /setup by itself. */
+let createPage: { nav: ReturnType<typeof useNavigate> } | null = null;
+
+/**
+ * Owner creates a company, then their own wallet is set up in the same run: auditor key, confidential
+ * token + allowlist via the factory (signed here), the server records it, and /setup carries on with
+ * the owner's trustline, allowlist and registration without a second click.
+ */
+async function createCompany(identity: Identity, name: string, { refresh, openWorkspace }: ReturnType<typeof useSession>) {
+  const pk = identity.publicKey;
+  const last = creations.get()[pk];
+  if (last?.busy) return;
+  const before = last?.error ? last : undefined; // a finished one is no part of the next
+  const patch = (f: (c: Creation) => Creation) => creations.set((all) => ({ ...all, [pk]: all[pk] && f(all[pk]) }));
+  const d = before?.done ?? {};
+  creations.set((all) => ({ ...all, [pk]: { name, steps: before?.steps ?? todo(stepsOf(CREATE_PHASES)), busy: true, error: null, done: d } }));
+  const step = stepRunner((f) => patch((c) => ({ ...c, steps: f(c.steps) })));
+  // The server steps below act for whoever is signed in, so stop if that changed since the click.
+  const session = getSessionToken();
+  const mine = <T,>(path: string, body?: unknown) => {
+    if (!stillSignedIn(pk, session)) throw new Error(`Setup stopped because you switched person. Switch back to ${identity.name} and try again.`);
+    return api<T>(path, { method: "POST", body });
+  };
+  try {
     const { deployments } = await api<{ deployments: Deployments }>("/api/chain/config");
     if (!d.funded) {
-      await step(0, () => friendbotFund(identity.publicKey, TESTNET));
+      await step(0, () => friendbotFund(pk, TESTNET));
       d.funded = true;
     }
     // The draft's agent is baked into the deploy, so the draft is kept together with the token.
-    const draft = (d.draft ??= await step(1, () => api<{ draftId: string; agent: string }>("/api/workspaces/draft", { method: "POST" })));
+    const draft = (d.draft ??= await step(1, () => mine<{ draftId: string; agent: string }>("/api/workspaces/draft")));
     const auditor = (d.auditor ??= generateAuditorKey());
     const reg = (d.reg ??= await step(
       2,
-      () => api<{ auditorId: number; tx: string }>("/api/chain/auditor-keys", { body: { publicKeyHex: toHex(auditor.publicKey) } }),
+      () => mine<{ auditorId: number; tx: string }>("/api/chain/auditor-keys", { publicKeyHex: toHex(auditor.publicKey) }),
       (r) => r.tx,
       (r) => `auditor #${r.auditorId}`,
     ));
@@ -359,45 +395,85 @@ export function CreateWorkspace() {
       undefined,
       (r) => shortAddr(r.token),
     ));
+    // When the answer is lost, the next try sends the same draft and token, and the server answers with the company it made.
     const ws = (d.ws ??= await step(4, () =>
-      api<{ id: string }>("/api/workspaces", {
-        body: { draftId: draft.draftId, name, token: created.token, policy: created.policy, auditorId: reg.auditorId, fromLedger: created.fromLedger },
-      }),
+      saveCompany(pk, created.token, auditor.secret.toString(16), () =>
+        mine<{ id: string }>("/api/workspaces", { draftId: draft.draftId, name, token: created.token, policy: created.policy, auditorId: reg.auditorId, fromLedger: created.fromLedger }),
+      ),
     ));
-    saveAuditorSecret(identity.publicKey, ws.id, auditor.secret.toString(16));
-    await refresh();
-    await openWorkspace(ws.id);
-    // The owner's wallet steps need the new company open (and, for a connected wallet, its keys
-    // unlocked), which remounts this page; /setup picks the same list up and runs the rest.
-    // The last state update may not have rendered yet, so the company steps are marked done here.
-    const before = latest.current.slice(0, COMPANY_STEPS).map((s) => ({ ...s, state: "done" as const }));
-    nav("/setup", { state: { setup: { wsId: ws.id, company: name, before } satisfies CarriedSetup } });
-  });
-  const wallet = identity?.kind === "wallet";
-  const started = steps.some((s) => s.state !== "todo");
+    // Someone who went to another page, or switched person, stays where they are: the form tells them when they come back.
+    // With no other company to be in, the new one has to open all the same. Ask now: they may have joined one meanwhile.
+    const page = createPage;
+    const path = location.pathname;
+    const same = stillSignedIn(pk, session);
+    if (same) await refresh();
+    const ms = same && !page ? (await api<{ memberships: Membership[] }>("/api/me")).memberships : [];
+    if (same && (page || (ms.length === 1 && ms[0]!.workspace_id === ws.id))) {
+      await openWorkspace(ws.id);
+      // The owner's wallet steps need the new company open (and, for a connected wallet, its keys
+      // unlocked), which remounts this page; /setup picks the same list up and runs the rest.
+      const steps = creations.get()[pk]!.steps.slice(0, COMPANY_STEPS);
+      if (page && location.pathname === path) page.nav("/setup", { state: { setup: { wsId: ws.id, before: steps } satisfies CarriedSetup } });
+      creations.set((all) => ({ ...all, [pk]: undefined }));
+    } else patch((c) => ({ ...c, busy: false }));
+  } catch (e) {
+    console.error(e);
+    patch((c) => ({ ...c, busy: false, error: humanError(e) }));
+  }
+}
+
+/** One form per person: switching shows the other person's own. */
+export function CreateWorkspace() {
+  const { identity } = useSession();
+  return identity && <CreateCompany key={identity.publicKey} identity={identity} />;
+}
+
+function CreateCompany({ identity }: { identity: Identity }) {
+  const session = useSession();
+  const nav = useNavigate();
+  const creation = useSyncExternalStore(creations.watch, creations.get)[identity.publicKey];
+  const { steps = [], busy = false, error = null } = creation ?? {};
+  const finished = creation && !busy && !error;
+  const [name, setName] = useState(finished ? "" : (creation?.name ?? ""));
+  useEffect(() => {
+    const here = { nav };
+    createPage = here;
+    return () => {
+      if (createPage === here) createPage = null;
+    };
+  }, [nav]);
+  const wallet = identity.kind === "wallet";
+  const started = !finished && steps.some((s) => s.state !== "todo");
   return (
     <div className="max-w-xl">
       <PageHeader
         title="Create a company"
         lede={`Takes about a minute. Keep this tab open.${wallet ? " Your wallet asks for up to 5 approvals." : ""}`}
       />
+      {finished && (
+        <div className="mb-4">
+          <Notice tone="ok">{creation.name} was created. Open it from the company menu, or create another company here.</Notice>
+        </div>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (name.trim().length >= 2) void go.run();
+          if (name.trim().length >= 2) void createCompany(identity, name, session);
         }}
-        className="flex flex-wrap items-end gap-3"
+        className={cardCls}
       >
-        <div className="min-w-48 flex-1">
-          <Field label="Company name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Northwind Studio" autoComplete="organization" maxLength={60} disabled={go.busy} autoFocus />
-          </Field>
+        <Field label="Company name">
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Northwind Studio" autoComplete="organization" maxLength={60} disabled={busy} autoFocus />
+        </Field>
+        <div className="mt-4 flex justify-end gap-2 max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
+          {/* Only with a company to go back to. A company being made isn't stopped by leaving, so no Cancel then. */}
+          {session.workspace && !busy && <Link to="/" className={buttonCls("quiet")}>Cancel</Link>}
+          <Button busy={busy} disabled={name.trim().length < 2}>{error ? retryLabel(CREATE_PHASES, steps) : "Create company"}</Button>
         </div>
-        <Button className="max-sm:min-h-11 max-sm:w-full" busy={go.busy} disabled={name.trim().length < 2}>{go.error && !go.busy ? retryLabel(CREATE_PHASES, steps) : "Create company"}</Button>
       </form>
-      {started && <SetupSteps phases={CREATE_PHASES} steps={steps} walletAsks={wallet} />}
-      {go.error && <SetupError error={go.error} steps={steps} />}
-      {!go.busy && !started && (
+      {started && <SetupSteps phases={CREATE_PHASES} steps={steps} walletAsks={wallet} gone="If you closed it, choose Try again once this step stops. If it never stops, reload this page and start again. The company isn't saved yet, so there won't be two." />}
+      {error && <SetupError error={error} steps={steps} />}
+      {!busy && !started && (
         <p className="mt-6 text-sm text-ink-soft">
           Joining a company?{" "}
           <Link to="/join" onClick={() => saveIntent("employee")} className={linkCls}>Use your invite link</Link>
@@ -435,8 +511,8 @@ export function parseInvite(text: string): { code: string; hash: string } | null
  */
 type InviteState = { accept?: boolean; demo?: boolean };
 
-/** Paste an invite link (or its code), check it exists, and go to the invite page. */
-function InviteForm({ state }: { state?: InviteState }) {
+/** Paste an invite link (or its code), check it exists, and go to the invite page. `quiet` where the page has a yellow button already. */
+function InviteForm({ state, quiet = false }: { state?: InviteState; quiet?: boolean }) {
   const nav = useNavigate();
   const [text, setText] = useState("");
   const [tried, setTried] = useState(false);
@@ -460,12 +536,12 @@ function InviteForm({ state }: { state?: InviteState }) {
         setTried(true);
         if (parsed) void go.run();
       }}
-      className="surface rounded-[14px] p-5"
+      className={cardCls}
     >
       <Field label="Invite link or code" error={fieldError}>
         <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste the link your company sent" autoComplete="off" spellCheck={false} disabled={go.busy} />
       </Field>
-      <Button className="mt-4 min-h-11 w-full" busy={go.busy}>Continue</Button>
+      <Button variant={quiet ? "quiet" : "primary"} className="mt-4 min-h-11 w-full" busy={go.busy}>Continue</Button>
       {go.error && <div className="mt-3"><Notice tone="error">{go.error}</Notice></div>}
     </form>
   );
@@ -488,22 +564,24 @@ export function JoinWithCode() {
       {memberships.length > 0 && (
         <section className="mt-8" aria-labelledby="your-companies-h">
           <h2 id="your-companies-h" className="text-sm font-medium text-ink-soft">Or open a company you're in</h2>
-          <ul className="surface mt-2 divide-y divide-rule overflow-hidden rounded-[14px]">
-            {memberships.map((m) => (
-              <li key={m.workspace_id}>
-                <button
-                  type="button"
-                  disabled={open.busy}
-                  onClick={() => void open.run(m.workspace_id)}
-                  className="flex min-h-14 w-full items-center gap-3 px-3 text-left transition-colors duration-[120ms] hover:bg-lift"
-                >
-                  <Initials name={m.name} size={32} square />
-                  <span className="min-w-0 flex-1 truncate font-medium">{m.name}</span>
-                  <span className="text-sm text-ink-soft">{m.workspace_id === workspace?.id ? `${sentence(m.role)}, open now` : sentence(m.role)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <Card flush className="mt-2 overflow-hidden">
+            <ul className="divide-y divide-rule">
+              {memberships.map((m) => (
+                <li key={m.workspace_id}>
+                  <button
+                    type="button"
+                    disabled={open.busy}
+                    onClick={() => void open.run(m.workspace_id)}
+                    className="flex min-h-14 w-full items-center gap-3 px-3 text-left transition-colors duration-[120ms] hover:bg-lift"
+                  >
+                    <Initials name={m.name} size={32} square />
+                    <span className="min-w-0 flex-1 truncate font-medium">{m.name}</span>
+                    <span className="text-sm text-ink-soft">{m.workspace_id === workspace?.id ? `${sentence(m.role)}, open now` : sentence(m.role)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Card>
           {open.error && <div className="mt-3"><Notice tone="error">{open.error}</Notice></div>}
         </section>
       )}
@@ -529,7 +607,7 @@ export function WalletSetup() {
 const underWay = new Map<string, Promise<void>>();
 
 /**
- * Any member's on-chain setup: account and tUSDC trustline (the company pays, except for the owner), allowlist (server agent), registration (ZK proof
+ * Any member's on-chain setup: account and tUSDC trustline (the company pays, except for the owner), allowlist (server agent), registration (proof made
  * in this browser). Right after Create a company it carries on the owner's run, with the company steps
  * shown as done. A demo account needs no approvals, so it starts by itself; a connected wallet starts
  * on a click, because the wallet opens next. It ends with an offer of test dollars.
@@ -560,7 +638,7 @@ function MemberSetup({ identity, workspace }: { identity: Identity; workspace: W
     // The server steps below act for whoever is signed in, so stop if that changed since the click.
     const session = getSessionToken();
     const mine = <T,>(path: string, body?: unknown) => {
-      if (getSessionToken() !== session) throw new Error(`Setup stopped because you switched person. Switch back to ${identity.name} and try again.`);
+      if (!stillSignedIn(identity.publicKey, session)) throw new Error(`Setup stopped because you switched person. Switch back to ${identity.name} and try again.`);
       return api<T>(`${base}${path}`, { method: "POST", body });
     };
     if (!covered && !carried && !d.funded) {
@@ -623,13 +701,13 @@ function MemberSetup({ identity, workspace }: { identity: Identity; workspace: W
   return (
     <div className="max-w-xl">
       <PageHeader
-        title={carried ? `Setting up ${carried.company}` : "Set up your wallet"}
+        title={carried ? `Setting up ${workspace.name}` : "Set up your wallet"}
         lede={`${carried ? "Last step: your private balance." : "Takes under a minute."} Keep this tab open.${walletAsks && !carried ? " Your wallet asks for up to 2 approvals." : ""}`}
       />
       {(button || (go.busy && !running)) && (
         <Button className="min-h-11 max-sm:w-full" onClick={() => void go.run()} busy={go.busy}>{go.error && !go.busy ? retryLabel(phases, steps) : "Set up wallet"}</Button>
       )}
-      {running && <SetupSteps phases={phases} steps={steps} walletAsks={walletAsks} />}
+      {running && <SetupSteps phases={phases} steps={steps} walletAsks={walletAsks} gone={carried ? "If it's gone, reload this page and the setup carries on." : "If it's gone, reload this page and choose Set up wallet again."} />}
       {go.error && <SetupError error={go.error} steps={steps} />}
     </div>
   );
@@ -637,14 +715,15 @@ function MemberSetup({ identity, workspace }: { identity: Identity; workspace: W
 
 /** An invited person whose wallet the owner hasn't approved yet. The address is what the owner checks. */
 function WaitingForApproval({ identity, workspace }: { identity: Identity; workspace: WorkspaceInfo }) {
-  const { switchIdentity } = useSession();
+  const { switchIdentity, openWorkspace } = useSession();
   const nav = useNavigate();
   // Playing both sides in one browser: the owner is saved here too, so offer the way to their Team page.
   const owner = listIdentities().find((i) => i.publicKey === workspace.ownerAddress);
   const goOwner = useAction(async (pk: string) => {
-    const opened = switchIdentity(pk, workspace.id);
+    await switchIdentity(pk);
+    if (activeKey() !== pk) return; // somebody else was chosen meanwhile
+    await openWorkspace(workspace.id);
     nav("/people");
-    await opened;
   });
   // Opens this person's approval on the owner's Team page. It only opens it: the owner still checks and approves there.
   const link = `${location.origin}/people?company=${encodeURIComponent(workspace.id)}&approve=${encodeURIComponent(workspace.me.user_id)}`;
@@ -666,20 +745,20 @@ function WaitingForApproval({ identity, workspace }: { identity: Identity; works
         title="Your wallet is connected"
         lede={`The owner of ${workspace.name} has been notified and needs to approve it.`}
       />
-      <div className="surface rounded-[14px] p-5">
-        <p className="text-[13px] font-medium text-ink-soft">Your wallet address</p>
-        <div className="well mt-1.5 rounded-[10px] px-3 py-2.5 font-mono text-xs leading-relaxed break-all text-ink">{identity.publicKey}</div>
+      <Card>
+        <p className="mb-1.5 text-[13px] font-medium text-ink-soft">Your wallet address</p>
+        <Address value={identity.publicKey} />
         <p role="status" className="mt-4 flex items-center gap-2.5 text-sm text-ink-soft">
           <span className="size-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />
           Waiting for the owner. This page moves on by itself.
         </p>
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="mt-4 flex flex-wrap gap-2 max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
           {owner && <Button busy={goOwner.busy} onClick={() => void goOwner.run(owner.publicKey)}>Switch to {owner.name}</Button>}
           <Button variant="quiet" onClick={() => void copy.run()}>{copied ? "Copied" : "Copy approval link"}</Button>
         </div>
         <p className="mt-2 text-[13px] text-ink-soft">The link opens your approval on the owner's Team page.</p>
         {(goOwner.error || copy.error) && <div className="mt-3"><Notice tone="error">{goOwner.error ?? copy.error}</Notice></div>}
-      </div>
+      </Card>
     </div>
   );
 }
@@ -692,6 +771,7 @@ const MEMBER_TEST_DOLLARS = 500;
 function SetupDone({ identity, workspace, fresh }: { identity: Identity; workspace: WorkspaceInfo; fresh: boolean }) {
   const [sent, setSent] = useState(false);
   const owner = workspace.me.role === "owner";
+  const auditorKey = owner ? findAuditorKey(identity.publicKey, workspace) : null;
   const top = useRef<HTMLDivElement>(null);
   // The steps this replaces held the reader's place, so move focus to what replaced them.
   useEffect(() => {
@@ -709,6 +789,14 @@ function SetupDone({ identity, workspace, fresh }: { identity: Identity; workspa
         onSent={() => setSent(true)}
         after={owner ? <>Next, open Treasury and choose <span className="font-medium text-ink">Add funds</span> to move them into the private balance.</> : null}
       />
+      {/* Above the way out, so nobody leaves without passing it. */}
+      {auditorKey && (
+        <Card as="section" className="mt-4 sm:mt-6" aria-labelledby="auditor-key-h">
+          <h2 id="auditor-key-h" className="text-[15px] font-medium text-ink">Save your auditor key</h2>
+          <p className="mt-1 mb-4 text-sm text-ink-soft">{KEY_WARNING}</p>
+          <AuditorKeyCopies company={workspace.name} secret={auditorKey} />
+        </Card>
+      )}
       <div className="mt-5 flex flex-wrap items-center gap-3">
         {sent && owner && <Link to="/treasury" className={`${buttonCls("primary")} min-h-11 px-5`}>Open Treasury</Link>}
         <Link to="/" className={`${buttonCls(sent && !owner ? "primary" : "quiet")} min-h-11 px-5`}>{sent ? "Go to Overview" : "Skip to Overview"}</Link>
@@ -722,7 +810,7 @@ interface InviteInfo { role: string; label: string | null; workspace_name: strin
 /** Accept an invite link. An auditor link carries the decryption key in the URL fragment, which never reaches the server. */
 export function Join() {
   const { code } = useParams();
-  const { identity, user, memberships, switchIdentity, openWorkspace, refresh } = useSession();
+  const { identity, user, memberships, loadError, switchIdentity, openWorkspace, refresh } = useSession();
   const nav = useNavigate();
   const { state } = useLocation();
   const [from] = useState<InviteState>(() => (state as InviteState | null) ?? {});
@@ -733,14 +821,18 @@ export function Join() {
   const [nameError, setNameError] = useState<string | null>(null);
   // Once a new person starts joining, keep showing their form: switching people empties memberships mid-submit.
   const [joining, setJoining] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
+  // The demo person made here. The invite may be theirs already when an answer got lost, so pressing again has to be them.
+  const made = useRef<string | null>(null);
   // Someone already using demo accounts in this browser (the one-browser demo) joins with one first; everyone else with a wallet.
   // Fixed on arrival: creating the demo account must not flip the form while it submits.
   const [demoFirst] = useState(() => from.demo || identity?.kind === "demo" || listIdentities().some((i) => i.kind === "demo"));
   const [other, setOther] = useState(false);
-  useEffect(() => {
-    api<InviteInfo>(`/api/invites/${code}`).then(setInvite, (e) => setErr(e.message));
+  const load = useCallback(() => {
+    setErr(null);
+    api<InviteInfo>(`/api/invites/${code}`).then(setInvite, setErr);
   }, [code]);
+  useEffect(load, [load]);
   /** `theirs`: the companies of the person accepting, which `memberships` isn't yet right after switching to them. */
   const acceptAs = async (pk: string, theirs: Membership[]) => {
     const r = await api<{ workspaceId: string; role: string }>(`/api/invites/${code}/accept`, { method: "POST" });
@@ -767,7 +859,8 @@ export function Join() {
       await walletSignIn(identity.publicKey, identity.walletId, invite.label);
       return joinNew(identity.publicKey);
     }
-    await acceptAs(identity.publicKey, memberships);
+    // After a failed load the list is empty because nobody answered, so ask again before relying on it.
+    await acceptAs(identity.publicKey, loadError ? await switchIdentity(identity.publicKey) : memberships);
   });
   // The invite names its company but not its id, so membership is matched by company name. Accepting as
   // someone already in the company changes nothing, so lead with the form for the invited person.
@@ -782,7 +875,23 @@ export function Join() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pasted]);
 
-  if (err) return <AuthFrame><Notice tone="error">{err === "invite not found" ? "This invite link doesn't work. Ask your company for a new one." : err}</Notice></AuthFrame>;
+  if (err) {
+    // The server's word that this link is wrong or over; anything else is worth another try.
+    const status = err instanceof ApiError ? err.status : 0;
+    return (
+      <AuthFrame>
+        {status === 404 || status === 410 ? (
+          <div role="alert">
+            <h1 className="text-[2rem] leading-10 font-semibold tracking-[-0.025em]">This invite link doesn't work</h1>
+            <p className="mt-1 text-ink-soft">{status === 404 ? "Check that you have the whole link, or ask your company for a new one." : humanError(err)}</p>
+            <Link to={identity ? "/" : "/start?as=employee"} className={`${buttonCls("quiet")} mt-6 min-h-11`}>{identity ? "Go to Overview" : "Sign in"}</Link>
+          </div>
+        ) : (
+          <LoadError what="this invite" error={humanError(err)} onRetry={load} />
+        )}
+      </AuthFrame>
+    );
+  }
   if (!invite)
     return (
       <AuthFrame>
@@ -822,9 +931,9 @@ export function Join() {
         <div className="mt-6">
           {identity && member && !joining && <p className="mb-4 text-sm text-ink-soft">{identity.name} is already in. Join as the person you invited:</p>}
           {demoFirst !== other ? (
-            <div className="surface rounded-[14px] p-5">
-              <DemoAccountForm cta="Accept invite" defaultName={invite.label ?? ""} onCreate={async (n) => joinNew(createIdentity(n).publicKey)} />
-            </div>
+            <Card>
+              <DemoAccountForm cta="Accept invite" defaultName={invite.label ?? ""} onCreate={async (n) => joinNew((made.current = demoPerson(made.current, n)))} />
+            </Card>
           ) : (
             <>
               {!invite.label && (

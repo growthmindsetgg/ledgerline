@@ -1,8 +1,12 @@
-/** Pays to keep this deployment's contracts, those behind Invest, and every company's own two, from being archived (see core's keepalive.ts). */
-import { investKeys, keepAlive, sharedKeys, type KeepAliveResult } from "@ledgerline/core";
+/**
+ * Pays to keep this deployment's contracts, those behind Invest, and every company's own, from being archived (see
+ * core's keepalive.ts). Runs every hour, so it also deletes the setups nobody finished.
+ */
+import { SEALED_PAY_EARLIER_SHA256, SEALED_PAY_WASM_SHA256, codeKey, investKeys, keepAlive, sharedKeys, type KeepAliveResult } from "@ledgerline/core";
 import { chainContext, withLock } from "./chain.ts";
 import type { DB } from "./db.ts";
 import { recordJob } from "./jobs.ts";
+import { deleteOldDrafts } from "./routes/workspaces.ts";
 import { sipDeploymentFor } from "./sip.ts";
 
 /** Renewing many entries takes several runs; each stops well before the function's own time limit. */
@@ -10,11 +14,18 @@ const BUDGET_MS = 240_000;
 
 export function contractKeys(db: DB, d: Parameters<typeof sharedKeys>[0]) {
   const rows = db.prepare("SELECT token_contract, policy_contract FROM workspaces").all() as { token_contract: string; policy_contract: string }[];
+  // Sealed claims have a contract of their own, and which build it runs is not known for the oldest: renew them all.
+  const sealed = db.prepare("SELECT contract FROM sealed_accounts").all() as { contract: string }[];
   const sip = sipDeploymentFor(d.underlying.contractId);
-  return [...sharedKeys(d, rows.flatMap((r) => [r.token_contract, r.policy_contract])), ...(sip ? investKeys(sip) : [])];
+  return [
+    ...sharedKeys(d, [...rows.flatMap((r) => [r.token_contract, r.policy_contract]), ...sealed.map((r) => r.contract)]),
+    ...(sealed.length ? [SEALED_PAY_WASM_SHA256, ...SEALED_PAY_EARLIER_SHA256].map(codeKey) : []),
+    ...(sip ? investKeys(sip) : []),
+  ];
 }
 
 export async function keepAliveTick(db: DB): Promise<KeepAliveResult> {
+  deleteOldDrafts(db); // first: the work on chain can fail or take minutes
   const { d, registryManager } = await chainContext();
   const r = await keepAlive(registryManager, contractKeys(db, d), {
     budgetMs: BUDGET_MS,

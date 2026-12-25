@@ -7,6 +7,8 @@
  * The API anchors (seq, hash) on chain via the AuditAnchor contract. A verifier
  * replays the events, recomputes the chain and compares with the anchor.
  */
+import { hash } from "@stellar/stellar-sdk";
+
 export const AUDIT_GENESIS = "0".repeat(64);
 
 export interface AuditEventBody {
@@ -35,32 +37,7 @@ function sortKeys(v: unknown): unknown {
   return v;
 }
 
-async function sha256Hex(data: string): Promise<string> {
-  const bytes = new TextEncoder().encode(data);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-export async function chainHash(prevHash: string, event: AuditEventBody): Promise<string> {
-  if (!/^[0-9a-f]{64}$/.test(prevHash)) throw new Error("prevHash must be 64 hex chars");
-  return sha256Hex(prevHash + canonicalJson(event));
-}
-
-export interface AuditVerifyResult {
-  ok: boolean;
-  head: string;
-  brokenAtSeq?: number;
-}
-
-/** Recompute a chain of (event, storedHash) pairs. Returns where it breaks, if anywhere. */
-export async function verifyAuditChain(
-  rows: { event: AuditEventBody; hash: string }[],
-): Promise<AuditVerifyResult> {
-  let prev = AUDIT_GENESIS;
-  for (const row of rows) {
-    const h = await chainHash(prev, row.event);
-    if (h !== row.hash) return { ok: false, head: prev, brokenAtSeq: row.event.seq };
-    prev = h;
-  }
-  return { ok: true, head: prev };
+/** Not async, so it also works inside a database transaction. A damaged `prevHash` gives a hash that won't match, not an error. */
+export function chainHash(prevHash: string, event: AuditEventBody): string {
+  return hash(Buffer.from(prevHash + canonicalJson(event))).toString("hex");
 }

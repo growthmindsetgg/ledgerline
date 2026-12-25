@@ -3,7 +3,7 @@
  * browser (onboarding: trustlines) and Node (deploy script, API faucet).
  * Every helper returns the tx hash so callers can record it for verification.
  */
-import { Contract, Keypair, Memo, TransactionBuilder, rpc, type FeeBumpTransaction, type Transaction, type xdr } from "@stellar/stellar-sdk";
+import { Address, Contract, Keypair, Memo, TransactionBuilder, rpc, type FeeBumpTransaction, type Transaction, type xdr } from "@stellar/stellar-sdk";
 import { ChainClient, type InvokeResult, type Signer } from "stellar-confidential-token-sdk";
 import { TESTNET, type NetworkConfig } from "./network.ts";
 
@@ -51,26 +51,51 @@ function whyFailed(r: rpc.Api.GetFailedTransactionResponse): string {
 /**
  * Send a signed transaction and wait for its outcome. Waits until it lands, or until a ledger has closed past
  * its time limit without it, when it can no longer land: that error carries no hash, because nothing happened.
+ * A send nobody answered may have arrived all the same, so it is waited for like any other.
  * Only when the network can't be asked does this end in "confirmation timed out", with the hash to look up.
  */
 export async function sendAndWait(server: rpc.Server, signed: Transaction | FeeBumpTransaction, what = "transaction"): Promise<InvokeResult> {
-  const sent = await server.sendTransaction(signed);
-  if (sent.status === "ERROR") {
+  const hash = signed.hash().toString("hex");
+  const sent = await server.sendTransaction(signed).catch(() => null);
+  if (sent?.status === "ERROR") {
     throw new TxFailedError(`send ${what} rejected: ${JSON.stringify(sent.errorResult ? innerResult(sent.errorResult).switch().name : undefined)}`);
   }
-  let queued = sent.status !== "TRY_AGAIN_LATER";
+  let queued = !!sent && sent.status !== "TRY_AGAIN_LATER";
   const until = timeLimit(signed) || Math.floor(Date.now() / 1000) + 180;
   while (Date.now() < (until + 45) * 1000) {
     await sleep(POLL_MS);
-    // Not taken into the node's queue yet: offer the same transaction again.
+    // Not taken into the node's queue yet, as far as we know: offer the same transaction again. It can land only once.
     if (!queued) queued = await server.sendTransaction(signed).then((s) => s.status !== "TRY_AGAIN_LATER", () => false);
-    const r = await server.getTransaction(sent.hash).catch(() => null);
+    const r = await server.getTransaction(hash).catch(() => null);
     if (!r) continue;
-    if (r.status === rpc.Api.GetTransactionStatus.SUCCESS) return { hash: sent.hash, status: r.status, returnValue: r.returnValue };
-    if (r.status === rpc.Api.GetTransactionStatus.FAILED) throw new TxFailedError(`${what} failed on-chain${whyFailed(r)} (tx ${sent.hash})`, sent.hash);
+    if (r.status === rpc.Api.GetTransactionStatus.SUCCESS) return { hash, status: r.status, returnValue: r.returnValue };
+    if (r.status === rpc.Api.GetTransactionStatus.FAILED) throw new TxFailedError(`${what} failed on-chain${whyFailed(r)} (tx ${hash})`, hash);
     if (Number(r.latestLedgerCloseTime) > until) throw new TxFailedError(`${what} expired: the network was too busy to include it in time. Nothing was sent. Try again.`);
   }
-  throw new TxFailedError(`${what} confirmation timed out (tx ${sent.hash})`, sent.hash);
+  throw new TxFailedError(`${what} confirmation timed out (tx ${hash})`, hash);
+}
+
+/**
+ * What signing a prepared call would approve besides the call itself: calls on other contracts made in the signer's name.
+ * Only a deposit has one, taking the deposited dollars. A look-alike contract could ask for everything the signer owns.
+ */
+export function otherApprovals(auth: xdr.SorobanAuthorizationEntry[], call: { contract: string; method: string; args: xdr.ScVal[] }, dollar: string): string[] {
+  const read = (i: xdr.SorobanAuthorizedInvocation) => {
+    const f = i.function();
+    if (f.switch().name !== "sorobanAuthorizedFunctionTypeContractFn") return { contract: "", method: f.switch().name, args: [] };
+    const c = f.contractFn();
+    return { contract: Address.fromScAddress(c.contractAddress()).toString(), method: c.functionName().toString(), args: c.args() };
+  };
+  const same = (a?: xdr.ScVal, b?: xdr.ScVal) => !!a && !!b && a.toXDR("base64") === b.toXDR("base64");
+  const all = (i: xdr.SorobanAuthorizedInvocation): ReturnType<typeof read>[] => [read(i), ...i.subInvocations().flatMap(all)];
+  let deposited = false;
+  const expected = (i: ReturnType<typeof read>, at: number) => {
+    if (at === 0 && i.contract === call.contract && i.method === call.method) return true;
+    // `deposit(from, to, amount)` moves exactly that amount from the signer to the token, once.
+    if (deposited || call.method !== "deposit" || i.contract !== dollar || i.method !== "transfer") return false;
+    return (deposited = same(i.args[0], call.args[0]) && same(i.args[1], new Address(call.contract).toScVal()) && same(i.args[2], call.args[2]));
+  };
+  return auth.flatMap((a) => all(a.rootInvocation()).filter((i, at) => !expected(i, at)).map((i) => `${i.contract}.${i.method}`));
 }
 
 /** What the network's public servers answer while they have too much to do. */
@@ -103,6 +128,9 @@ export function simulateCall(server: rpc.Server, tx: Transaction, method: string
  * asking again when a read is turned away.
  */
 export class NetworkClient extends ChainClient {
+  /** Set for a person's own wallet: the dollar a deposit may take. Any call that would approve something else is not signed. */
+  dollar?: string;
+
   override simulateAt(contractId: string, method: string, args: xdr.ScVal[]): Promise<{ retval: xdr.ScVal; latestLedger: number }> {
     return whenNotBusy(() => super.simulateAt(contractId, method, args));
   }
@@ -114,6 +142,10 @@ export class NetworkClient extends ChainClient {
       .setTimeout(180)
       .build();
     const sim = await simulateCall(this.server, tx, method);
+    if (this.dollar) {
+      const other = otherApprovals(sim.result?.auth ?? [], { contract: contractId, method, args }, this.dollar);
+      if (other.length) throw new Error(`This contract asks for more than it should: signing would also approve ${other.join(" and ")}. Nothing was signed.`);
+    }
     const signed = TransactionBuilder.fromXDR(await signer.sign(rpc.assembleTransaction(tx, sim).build().toXDR()), networkPassphrase);
     return sendAndWait(this.server, signed, method);
   }

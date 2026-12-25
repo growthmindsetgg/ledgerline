@@ -17,7 +17,9 @@
  */
 import { randomBytes } from "node:crypto";
 import { waitUntil } from "@vercel/functions";
+import { scrubAmounts } from "./crypto.ts";
 import { leaseStore, now, type DB } from "./db.ts";
+import { dateIn, zoneOf } from "./payday.ts";
 import { approvedName } from "./util.ts";
 
 export const DEFAULT_APP_URL = "https://ledgerline-stellar.vercel.app";
@@ -101,15 +103,6 @@ export function maskChat(id: string): string {
 
 // ----- message building --------------------------------------------------------------
 
-/** Mask anything that looks like a money figure. Belt and braces over the field allowlist. */
-export function scrubAmounts(s: string): string {
-  return s
-    .replace(/[$€£¥]\s?\d[\d,]*(\.\d+)?/g, "[amount hidden]")
-    .replace(/\b\d[\d,]*(\.\d+)?\s?(USDC|USD|XLM|EUR|GBP)\b/gi, "[amount hidden]")
-    .replace(/\b\d{1,3}(,\d{3})+(\.\d+)?\b/g, "[amount hidden]")
-    .replace(/\b\d+\.\d{2,7}\b/g, "[amount hidden]");
-}
-
 const clip = (s: unknown, n = 60) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 /** "Olivia <GABC...>" -> "Olivia". Automated actors keep their label. */
 const actorName = (actor: string) => clip(actor.split(" <")[0] || actor, 40);
@@ -145,14 +138,14 @@ const RULE_WORDS: Record<string, string> = {
 };
 const OVER_BUDGET = new Set(["per_claim_max", "monthly_max", "monthly_max_incl_pending"]);
 
-function userNameById(db: DB, id: unknown): string | null {
+function userNameById(db: DB, wsId: string, id: unknown): string | null {
   if (typeof id !== "string") return null;
-  const r = db.prepare("SELECT display_name FROM users WHERE id = ?").get(id) as { display_name: string } | undefined;
+  const r = db.prepare(`SELECT ${approvedName("?")} AS display_name FROM users u WHERE u.id = ?`).get(wsId, id) as { display_name: string } | undefined;
   return r ? clip(r.display_name, 40) : null;
 }
 
-function userNameByAddress(db: DB, address: string): string {
-  const r = db.prepare("SELECT display_name FROM users WHERE stellar_address = ?").get(address) as { display_name: string } | undefined;
+function userNameByAddress(db: DB, wsId: string, address: string): string {
+  const r = db.prepare(`SELECT ${approvedName("?")} AS display_name FROM users u WHERE u.stellar_address = ?`).get(wsId, address) as { display_name: string } | undefined;
   return r ? `${clip(r.display_name, 40)} (${shortAddr(address)})` : shortAddr(address);
 }
 
@@ -216,16 +209,18 @@ export function messageFor(
     case "payroll.item_failed": {
       const run = runInfo(db, d.run);
       const period = run?.period ?? "a payroll run";
+      // Only too little money set aside is mended on the Treasury page. Everything else is retried where it failed.
+      const short = /allowance/i.test(String(d.error ?? ""));
       return {
         subject: `Payroll payment failed: ${period}`,
-        body: `A payroll payment for ${period} failed: ${failureReason(d.error)}. ${run ? `${run.paid} of ${run.total} paid so far. ` : ""}Retry from the Payroll page.`,
-        path: d.method === "operator" ? "/treasury" : "/payroll",
+        body: `A payroll payment for ${period} failed: ${failureReason(d.error)}. ${run ? `${run.paid} of ${run.total} paid so far. ` : ""}${short ? "Set more money aside on the Treasury page, then pay again from the Payroll page." : "Retry from the Payroll page."}`,
+        path: short ? "/treasury" : "/payroll",
         // At most one failure alert per run every 15 minutes, so a run of 30 failures is one ping.
         dedupe: `payroll.failed:${String(d.run)}:${Math.floor(Date.now() / FAILURE_BUCKET_MS)}`,
       };
     }
     case "payroll.schedule_set": {
-      const when = typeof d.nextPayrollAt === "string" ? d.nextPayrollAt.slice(0, 10) : null;
+      const when = typeof d.nextPayrollAt === "string" ? dateIn(d.nextPayrollAt, zoneOf(typeof d.timeZone === "string" ? d.timeZone : null)) : null;
       return {
         subject: "Payroll schedule changed",
         body: `${who} ${when ? `set the next payroll run for ${when}` : "cleared the payroll schedule"}; automatic payment is ${d.auto ? "on" : "off"}.`,
@@ -233,12 +228,12 @@ export function messageFor(
       };
     }
     case "employee.created": {
-      const name = userNameById(db, d.userId) ?? "a team member";
+      const name = userNameById(db, ev.workspaceId, d.userId) ?? "a team member";
       return { subject: "Added to payroll", body: `${who} added ${name} to payroll (${clip(d.title, 40)}, paid ${clip(d.payFrequency, 12)}).`, path: "/people" };
     }
     case "employee.updated": {
       const emp = db.prepare("SELECT user_id FROM employees WHERE id = ?").get(ev.subject) as { user_id: string } | undefined;
-      const name = userNameById(db, emp?.user_id) ?? "a team member";
+      const name = userNameById(db, ev.workspaceId, emp?.user_id) ?? "a team member";
       const fields = (Array.isArray(d.fields) ? d.fields : []).map((f) => (f === "salary" ? "pay amount" : f === "payFrequency" ? "pay frequency" : clip(f, 20)));
       return {
         subject: "Payroll details changed",
@@ -298,21 +293,21 @@ export function messageFor(
     case "member.approved":
       return {
         subject: "Wallet approved for payments",
-        body: `${who} approved ${userNameByAddress(db, ev.subject)}'s wallet (ending ${clip(ev.subject.slice(-4), 4)}) to receive payments. If you did not expect this, check the audit log.`,
+        body: `${who} approved ${userNameByAddress(db, ev.workspaceId, ev.subject)}'s wallet (ending ${clip(ev.subject.slice(-4), 4)}) to receive payments. If you did not expect this, check the audit log.`,
         path: "/audit",
       };
     case "member.offboarded":
-      return { subject: "Member offboarded", body: `${who} offboarded ${userNameByAddress(db, ev.subject)} (${clip(d.role, 12)}).`, path: "/people" };
+      return { subject: "Member offboarded", body: `${who} offboarded ${userNameByAddress(db, ev.workspaceId, ev.subject)} (${clip(d.role, 12)}).`, path: "/people" };
     case "member.closed":
-      return { subject: "Member account closed", body: `${who} closed ${userNameByAddress(db, ev.subject)}'s account and removed it from the token allowlist.`, path: "/people" };
+      return { subject: "Member account closed", body: `${who} closed ${userNameByAddress(db, ev.workspaceId, ev.subject)}'s account and removed it from the token allowlist.`, path: "/people" };
     case "member.reopened":
-      return { subject: "Member account reopened", body: `${who} reopened ${userNameByAddress(db, ev.subject)}'s closed account so they can cash out.`, path: "/people" };
+      return { subject: "Member account reopened", body: `${who} reopened ${userNameByAddress(db, ev.workspaceId, ev.subject)}'s closed account so they can cash out.`, path: "/people" };
     case "report.exported":
       return { subject: "Ledger exported", body: `${who} exported the ledger report.`, path: "/reports" };
   }
   // Address and wallet changes (any emitter, e.g. member.address_change_requested, employee.wallet_changed).
   if (ADDRESS_KINDS.test(ev.action)) {
-    const target = /^G[A-Z2-7]{55}$/.test(ev.subject) ? userNameByAddress(db, ev.subject) : "a member";
+    const target = /^G[A-Z2-7]{55}$/.test(ev.subject) ? userNameByAddress(db, ev.workspaceId, ev.subject) : "a member";
     const requested = /request/.test(ev.action);
     return {
       subject: requested ? "Security: payout address change requested" : "Security: payout address changed",

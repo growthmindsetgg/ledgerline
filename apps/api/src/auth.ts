@@ -29,6 +29,8 @@ export interface Membership {
   role: Role;
   status: "active" | "offboarding" | "offboarded";
   onchain_status: "pending" | "allowlisted" | "registered" | "removed";
+  /** The name they joined under, which the owner saw when approving them. Null only on a row from before it was kept. */
+  joined_name: string | null;
 }
 
 export type AppEnv = { Variables: { user: SessionUser; member: Membership; db: DB } };
@@ -81,7 +83,8 @@ export function verifyChallenge(
   if (!pending.length) throw new HTTPException(401, { message: "challenge expired; request a new one" });
   const sig = Buffer.from(signatureB64, "base64");
   const key = Keypair.fromPublicKey(address);
-  const match = pending.find((p) => key.verify(sep53Digest(signInMessage(address, p.nonce)), sig));
+  // Anything but 64 bytes is no signature, and the SDK throws on it.
+  const match = sig.length === 64 ? pending.find((p) => key.verify(sep53Digest(signInMessage(address, p.nonce)), sig)) : undefined;
   if (!match) throw new HTTPException(401, { message: "signature does not match this account" });
   const used = db.prepare("DELETE FROM sign_in_challenges WHERE nonce = ?").run(match.nonce); // one use only
   if (!used.changes) throw new HTTPException(401, { message: "challenge expired; request a new one" });
@@ -104,6 +107,8 @@ export function verifyChallenge(
   // The token names its person, so a session row pointed at someone else signs nobody in.
   const token = `${user.id}.${randomBytes(32).toString("base64url")}`;
   const expires = new Date(Date.now() + SESSION_DAYS * 86_400_000).toISOString();
+  // requireUser takes only sessions that end after now, so nobody can use these any more.
+  db.prepare("DELETE FROM user_sessions WHERE expires_at <= ?").run(now());
   db.prepare("INSERT INTO user_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(sessionKey(token), user.id, expires);
   return { token, user };
 }
@@ -147,4 +152,12 @@ export function requireMember(...roles: Role[]): MiddlewareHandler<AppEnv> {
   };
 }
 
-export const actorOf = (c: Context<AppEnv>) => `${c.get("user").display_name} <${c.get("user").stellar_address}>`;
+/**
+ * The caller's name as this company knows them: the one they joined under, which the owner saw when approving them.
+ * People can sign in again under any name, such as the owner's or an automatic helper's, so what the log, an alert or
+ * a notice says about them must not use the display name. For routes behind requireMember.
+ */
+export const memberName = (c: Context<AppEnv>) => c.get("member")?.joined_name ?? c.get("user").display_name;
+
+/** Who did it, for the log. A person's entry always ends with their own address; an automatic helper's has none. */
+export const actorOf = (c: Context<AppEnv>) => `${memberName(c)} <${c.get("user").stellar_address}>`;

@@ -14,9 +14,9 @@ import {
   chainClient,
   friendbotFund,
   hasRole,
-  readAdmin,
   rpcServer,
   secretSigner,
+  verifyCompanyContracts,
   type Signer,
   type WorkspaceContracts,
 } from "@ledgerline/core";
@@ -40,6 +40,7 @@ export interface WorkspaceRow {
   operators_status: string;
   next_payroll_at: string | null;
   payday_day: number | null;
+  payday_zone: string | null;
   payroll_auto: number;
   created_at: string;
 }
@@ -80,10 +81,24 @@ export async function operatorWallet(ws: WorkspaceRow, kind: OperatorKind, db?: 
 export async function verifyWorkspaceToken(token: string, policy: string, owner: string, agent: string): Promise<void> {
   const ctx = await chainContext();
   const client = chainClient(ctx.d, token);
-  const admin = await readAdmin(client, token).catch(() => null);
-  if (admin !== owner) throw new HTTPException(400, { message: `token admin is ${admin ?? "unknown"}, expected the owner ${owner}` });
-  if (!(await hasRole(client, policy, agent, MANAGER_ROLE).catch(() => false))) {
-    throw new HTTPException(400, { message: "the workspace agent does not hold the allowlist manager role on this policy" });
+  for (let tries = 1; ; tries++) {
+    try {
+      await verifyCompanyContracts(client, ctx.d, { token, policy, owner });
+      if (await hasRole(client, policy, agent, MANAGER_ROLE)) return;
+      throw new Error("the workspace agent does not hold the allowlist manager role on this policy");
+    } catch (e) {
+      // A plain Error is what the check found. Anything else means the network couldn't be read.
+      if (e instanceof Error && e.constructor === Error) throw new HTTPException(400, { message: e.message });
+    }
+    // The node asked may be a few seconds behind the one the browser used.
+    if (tries < 4) {
+      await new Promise((res) => setTimeout(res, 1500));
+      continue;
+    }
+    // The SDK calls a contract missing when the network gave no answer too, so ask whether it answers at all.
+    const answers = await client.latestLedger().then(() => true, () => false);
+    if (answers) throw new HTTPException(400, { message: "the network doesn't know these contracts yet, try again in a moment" });
+    throw new HTTPException(503, { message: "couldn't reach the Stellar network; try again in a minute" });
   }
 }
 

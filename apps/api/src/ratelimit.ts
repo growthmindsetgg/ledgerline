@@ -29,6 +29,7 @@ const MIN = 60_000;
  *   expired token). 60 per 10 minutes covers a judging room on one network running it ten times over.
  * - Receipt reading and claim submission (per user): one person filing a stack of receipts by hand
  *   does a few a minute; 30 per 10 minutes is ~180 an hour, and the AI spend cap bounds the cost on top.
+ *   The invoice check on the Admin page keeps the server busy for longer than one receipt, and counts as one.
  * - Workspace creation (per user and per IP): a draft funds a fresh account from Friendbot. The
  *   quick demo makes 1 draft and 1 workspace per run.
  * - Auditor-key registration (per IP): needs no sign-in and costs a transaction. The /proof self-test and
@@ -52,14 +53,18 @@ export const LIMITS = {
   createUser: { scope: "workspaces.create.user", limit: 10, windowMs: 60 * MIN },
 } as const satisfies Record<string, Limit>;
 
-/** The caller's IP: Vercel's x-forwarded-for (first entry) or x-real-ip, else the socket address (local server). */
+/**
+ * The caller's IP. Vercel writes x-forwarded-for (first entry) and x-real-ip itself. On the plain server anyone can
+ * send those headers, so the address of the connection counts. LEDGERLINE_TRUST_PROXY=1 says that a reverse proxy
+ * stands in front: then it is the last entry, the one that proxy added.
+ */
 export function clientIp(c: Context): string {
-  const xff = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
-  if (xff) return xff;
-  const real = c.req.header("x-real-ip")?.trim();
-  if (real) return real;
-  const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
-  return env?.incoming?.socket?.remoteAddress ?? "unknown";
+  const forwarded = c.req.header("x-forwarded-for")?.split(",").map((ip) => ip.trim()) ?? [];
+  const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming;
+  const socket = incoming?.socket?.remoteAddress;
+  // A call from inside this process (tests, scripts) has no connection, so there the headers count too.
+  if (process.env.VERCEL || !incoming) return forwarded[0] || c.req.header("x-real-ip")?.trim() || socket || "unknown";
+  return (process.env.LEDGERLINE_TRUST_PROXY === "1" && forwarded.at(-1)) || socket || "unknown";
 }
 
 /** A keyed hash of the IP, so no table holds a raw address (the faucet's table uses this too). */

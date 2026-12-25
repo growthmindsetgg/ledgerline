@@ -143,8 +143,7 @@ async function main() {
     await p.post(`${base}/members/me/registered`, { tx });
     return { opened, tx };
   };
-  const [a, b, o] = await Promise.all([setUp(ana, wAna), setUp(bo, wBo), wOlivia.ensureTrustline().then(async () => void (await setUp(olivia, wOlivia)))]);
-  void o;
+  const [a, b] = await Promise.all([setUp(ana, wAna), setUp(bo, wBo), wOlivia.ensureTrustline().then(async () => void (await setUp(olivia, wOlivia)))]);
   const zero = async (step: string, tx?: string | null) => {
     const left = await Promise.all([ana, bo].map((p) => xlmOf(p.kp.publicKey())));
     record(step, left.every((x) => x === 0n), `Ana holds ${left[0]} and Bo ${left[1]} stroops of XLM`, tx);

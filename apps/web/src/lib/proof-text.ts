@@ -1,5 +1,5 @@
 /**
- * One plain sentence per kind of zero-knowledge proof the browser makes, shown only while an
+ * One plain sentence per kind of proof the browser makes, shown only while an
  * action that makes that proof is running: why the wait is a little longer, in everyday words.
  * Kept apart from the pages so onboarding can use it without loading the money pages.
  */

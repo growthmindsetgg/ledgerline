@@ -124,6 +124,23 @@ test("payroll: one 'paid' alert when the whole run is paid, counting people, nev
   assert.match(String(rows[0]!.body), /Payroll for December 2026 was paid to 1 person/);
 });
 
+test("a failed payroll payment sends the owner to Treasury only when too little money is set aside", () => {
+  const body = (run: string, error: string) => {
+    db.prepare("INSERT INTO payroll_runs (id, workspace_id, period_label, status, created_by, created_at) VALUES (?, 'ws_a', 'March 2027', 'draft', ?, ?)").run(run, owner.id, now());
+    appendAudit(db, "ws_a", "payroll-agent", "payroll.item_failed", `pi_${run}`, { run, error, method: "operator" });
+    const row = outbox().find((r) => String(r.dedupe_key).includes(run) || String(r.body).includes(run === "run_short" ? "not enough money" : "fetch failed"))!;
+    return `${row.body} ${row.link}`;
+  };
+  const short = body("run_short", "the payroll operator's allowance is too small for this payment");
+  assert.match(short, /Set more money aside on the Treasury page/);
+  assert.match(short, /\/treasury/);
+  const lost = body("run_lost", "fetch failed");
+  assert.match(lost, /Retry from the Payroll page/);
+  assert.match(lost, /\/payroll/);
+  assert.doesNotMatch(lost, /treasury/i);
+  db.prepare("DELETE FROM payroll_runs WHERE id IN ('run_short','run_lost')").run();
+});
+
 test("no amounts in any alert body, even when the event data carries them", async () => {
   // Policy limits, an allowance figure in an operator error, and a free-text reason with money in it.
   appendAudit(db, "ws_a", actor, "policy.updated", "travel", { perClaimMax: "500.00", monthlyMax: "2,000.00" });

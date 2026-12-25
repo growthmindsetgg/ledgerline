@@ -6,7 +6,7 @@ import { useState } from "react";
 import { LEND_REASONS, assetText, formatAmount, lendBorrow, lendRepay, previewLoan, priceText, repayAllAmount } from "@ledgerline/core";
 import { signingText } from "../../pages/money";
 import { useSession } from "../../lib/session";
-import { Button, Field, Notice, Select, Tabs, useAction, useToast } from "../ui";
+import { Button, Field, Notice, Select, Tabs, tabPanel, useAction, useToast } from "../ui";
 import { rate } from "./lend-form";
 import { AmountField, HealthPill, NeedPublic, Summary, editable, readAmount, valueText } from "./parts";
 import { plain, shortName, type Line, type SheetProps } from "./types";
@@ -150,6 +150,7 @@ export function BorrowForm({ wallet, cfg, positions, onBusy, onDone, onWithdraw,
       }}
     >
       <Tabs
+        panel="borrow-side"
         label="Borrow or repay"
         value={side}
         onChange={(v) => {
@@ -163,44 +164,46 @@ export function BorrowForm({ wallet, cfg, positions, onBusy, onDone, onWithdraw,
           { id: "repay", label: "Repay" },
         ]}
       />
-      {!borrowing && open.length === 0 ? (
-        <Notice>You have no loans.</Notice>
-      ) : (
-        <>
-          <Field label={borrowing ? "Borrow against" : "Loan"}>
-            <Select
-              value={assetId}
-              disabled={go.busy}
-              onChange={(e) => {
-                setAssetId(e.target.value);
-                reset();
-              }}
-            >
-              {(borrowing ? assets : open).map((x) => (
-                <option key={x.contractId} value={x.contractId}>
-                  {x.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          {borrowing ? collateralField : moneyField}
-          {borrowing ? moneyField : collateralField}
-          <Summary label="Your loan afterwards" lines={lines} />
-          {problem ? <Notice tone="error">{problem}</Notice> : null}
-          {short ? (
-            <Notice tone="error">
-              <NeedPublic onWithdraw={onWithdraw} />
-            </Notice>
-          ) : null}
-          {go.error ? <Notice tone="error">{go.error}</Notice> : null}
-          <div className="flex justify-end">
-            <Button type="submit" busy={go.busy} disabled={!canGo}>
-              {borrowing ? (moneyU > 0n || collU === 0n ? "Borrow" : `Lock ${name}`) : moneyU > 0n || collU === 0n ? "Repay" : `Take back ${name}`}
-            </Button>
-          </div>
-          {go.busy ? <Notice>{signingText(identity?.kind, { proof: false, n: 1, upTo: false, steps: borrowing ? "the loan" : "the repayment" })}</Notice> : null}
-        </>
-      )}
+      <div {...tabPanel("borrow-side", side)} className="space-y-4">
+        {!borrowing && open.length === 0 ? (
+          <Notice>You have no loans.</Notice>
+        ) : (
+          <>
+            <Field label={borrowing ? "Borrow against" : "Loan"}>
+              <Select
+                value={assetId}
+                disabled={go.busy}
+                onChange={(e) => {
+                  setAssetId(e.target.value);
+                  reset();
+                }}
+              >
+                {(borrowing ? assets : open).map((x) => (
+                  <option key={x.contractId} value={x.contractId}>
+                    {x.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {borrowing ? collateralField : moneyField}
+            {borrowing ? moneyField : collateralField}
+            <Summary label="Your loan afterwards" lines={lines} />
+            {problem ? <Notice tone="error">{problem}</Notice> : null}
+            {short ? (
+              <Notice tone="error">
+                <NeedPublic onWithdraw={onWithdraw} />
+              </Notice>
+            ) : null}
+            {go.error ? <Notice tone="error" tx={go.tx}>{go.error}</Notice> : null}
+            <div className="flex justify-end max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
+              <Button type="submit" busy={go.busy} disabled={!canGo}>
+                {borrowing ? (moneyU > 0n || collU === 0n ? "Borrow" : `Lock ${name}`) : moneyU > 0n || collU === 0n ? "Repay" : `Take back ${name}`}
+              </Button>
+            </div>
+            {go.busy ? <Notice>{signingText(identity?.kind, { proof: false, n: 1, upTo: false, steps: borrowing ? "the loan" : "the repayment" })}</Notice> : null}
+          </>
+        )}
+      </div>
     </form>
   );
 }

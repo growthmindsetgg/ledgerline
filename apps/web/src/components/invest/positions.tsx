@@ -4,13 +4,12 @@
  * person is on screen: no loan columns without a loan, no Sell without something to sell.
  */
 import { assetText, priceText, type AssetPosition, type LendLoan, type LendPool, type SwapSide } from "@ledgerline/core";
-import { Button, Figure, PanelTitle, Skeleton, tableCls, tableWrap, td, th } from "../ui";
+import { Button, Card, Figure, PanelTitle, RowEnd, Skeleton, SkeletonRows, cols, rowHover, tableCls, tableWrap, td, th, type MenuItem } from "../ui";
 import type { BorrowSide } from "./borrow-form";
 import { rate, type LendSide } from "./lend-form";
 import { HealthPill, toCent, valueText } from "./parts";
 import type { Positions, SipAssetView } from "./types";
 
-const cardCls = "surface rounded-[14px] p-5 min-[1600px]:p-6";
 const dash = <span className="text-ink-faint">–</span>;
 const noPrice = <span className="text-xs text-warn">No price right now</span>;
 const hasLoan = (l: LendLoan | null): l is LendLoan => !!l && (l.collateral > 0n || l.debt > 0n);
@@ -36,7 +35,7 @@ export function PositionsCard({ assets, positions, canLend }: { assets: SipAsset
   ];
   const note = !s ? null : s.incomplete ? <span className="text-warn">Something here has no price right now, so the total leaves it out.</span> : s.net === 0n && s.borrowed === 0n ? `Nothing here yet. Buy a test asset${canLend ? " or lend tUSDC" : ""} to start.` : null;
   return (
-    <section className={`${cardCls} flex h-full flex-col`} aria-labelledby="position-title">
+    <Card as="section" className="flex grow flex-col" aria-labelledby="position-title">
       <PanelTitle id="position-title" title="Your position" help="What you hold and lent, minus what you borrowed. Your wallet isn't counted." />
       <div className="mt-3 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div className="text-[2rem] leading-10 font-medium tracking-[-0.03em] sm:text-[2.5rem] sm:leading-[48px]">{s ? <Figure units={toCent(s.net)} suffix="tUSDC" /> : <Skeleton className="h-10 w-48" />}</div>
@@ -51,7 +50,7 @@ export function PositionsCard({ assets, positions, canLend }: { assets: SipAsset
 
       {parts.length > 1 ? (
         <dl className="mt-auto pt-5">
-          <div className={`grid grid-cols-2 gap-x-6 border-t border-rule ${parts.length === 4 ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
+          <div className={`grid gap-x-4 border-t border-rule sm:gap-x-6 ${parts.length === 4 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"}`}>
             {parts.map((p) => (
               <div key={p.label} className="pt-3">
                 <dt className="text-xs text-ink-soft">{p.label}</dt>
@@ -61,12 +60,15 @@ export function PositionsCard({ assets, positions, canLend }: { assets: SipAsset
           </div>
         </dl>
       ) : null}
-    </section>
+    </Card>
   );
 }
 
-/** The same position, asset by asset, with the price at which each loan's locked asset starts being sold. */
-export function AssetsCard({
+/**
+ * The same position, asset by asset, with the price at which each loan's locked asset starts being sold.
+ * What a narrower screen hides from the columns stands under the asset's name.
+ */
+export function AssetsTable({
   assets,
   positions,
   canTrade,
@@ -84,30 +86,19 @@ export function AssetsCard({
   const s = positions?.summary;
   const loans = canLend && !!s?.assets.some((r) => hasLoan(r.loan));
   // Only what this person can do with this asset now.
-  const actions = (row: AssetPosition, name: string) => {
+  const more = (row: AssetPosition): MenuItem[] => {
     const loan = canLend && hasLoan(row.loan);
-    return (
-      <span className="flex items-center gap-1.5 xl:justify-end">
-        <Button size="sm" variant="quiet" disabled={!canTrade} onClick={() => onTrade("buy", row.asset)}>
-          Buy<span className="sr-only"> {name}</span>
-        </Button>
-        {row.held > 0n ? (
-          <Button size="sm" variant="quiet" disabled={!canTrade} onClick={() => onTrade("sell", row.asset)}>
-            Sell<span className="sr-only"> {name}</span>
-          </Button>
-        ) : null}
-        {loan || (canLend && row.held > 0n) ? (
-          <Button size="sm" variant="quiet" disabled={!canTrade} onClick={() => onBorrow(loan ? "repay" : "borrow", row.asset)}>
-            {loan ? "Repay" : "Borrow"}
-            <span className="sr-only"> {loan ? "the loan on" : "against"} {name}</span>
-          </Button>
-        ) : null}
-      </span>
-    );
+    return [
+      { label: "Buy", disabled: !canTrade, phoneOnly: true, onSelect: () => onTrade("buy", row.asset) },
+      ...(row.held > 0n ? [{ label: "Sell", disabled: !canTrade, onSelect: () => onTrade("sell", row.asset) }] : []),
+      ...(loan || (canLend && row.held > 0n) ? [{ label: loan ? "Repay" : "Borrow", disabled: !canTrade, onSelect: () => onBorrow(loan ? "repay" : "borrow", row.asset) }] : []),
+    ];
   };
 
+  const anyMore = !!s?.assets.some((r) => more(r).length > 1);
+
   return (
-    <section className={cardCls} aria-labelledby="by-asset-title">
+    <section className="mt-10" aria-labelledby="by-asset-title">
       <PanelTitle
         id="by-asset-title"
         title="Test assets"
@@ -118,84 +109,71 @@ export function AssetsCard({
         }
       />
       {s ? (
-        <>
-          {/* Wide screens: a table. */}
-          <div className={`${tableWrap} mt-2 hidden xl:block`}>
-            <table className={tableCls}>
-              <thead>
-                <tr>
-                  <th className={th}>Asset</th>
-                  <th className={`${th} w-28 text-right`}>Price (tUSDC)</th>
-                  <th className={`${th} w-24 text-right`}>You hold</th>
-                  {loans ? (
-                    <>
-                      <th className={`${th} w-24 text-right`}>Locked</th>
-                      <th className={`${th} w-34 text-right`}>Borrowed (tUSDC)</th>
-                      <th className={`${th} w-38`}>Loan</th>
-                    </>
-                  ) : null}
-                  <th className={`${th} w-52`}>
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {s.assets.map((row) => {
-                  const a = assets.find((x) => x.contractId === row.asset);
-                  const l = hasLoan(row.loan) ? row.loan : null;
-                  return (
-                    <tr key={row.asset} className="last:[&>td]:border-b-0">
-                      <td className={`${td} font-medium text-ink`}>{a?.name}</td>
-                      <td className={`${td} text-right tabular-nums`}>{row.price !== null ? priceText(row.price) : noPrice}</td>
-                      <td className={`${td} text-right tabular-nums`}>{row.held > 0n ? assetText(row.held) : dash}</td>
-                      {loans ? (
-                        <>
-                          <td className={`${td} text-right tabular-nums`}>{l && l.collateral > 0n ? assetText(l.collateral) : dash}</td>
-                          <td className={`${td} text-right tabular-nums`}>{l && l.debt > 0n ? valueText(l.debt) : dash}</td>
-                          <td className={`${td} tabular-nums`}>{l ? <LoanState loan={l} /> : dash}</td>
-                        </>
-                      ) : null}
-                      <td className={td}>{actions(row, a?.name ?? "")}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Narrow screens: one block an asset, with only the lines that apply. */}
-          <ul className="m-0 mt-1 list-none p-0 xl:hidden">
-            {s.assets.map((row) => {
-              const a = assets.find((x) => x.contractId === row.asset);
-              const l = hasLoan(row.loan) ? row.loan : null;
-              const line = (label: string, value: React.ReactNode) => (
-                <div className="flex items-baseline justify-between gap-4 py-1">
-                  <dt className="text-ink-soft">{label}</dt>
-                  <dd className="m-0 text-right tabular-nums">{value}</dd>
-                </div>
-              );
-              return (
-                <li key={row.asset} className="border-b border-rule py-4 text-sm last:border-b-0 last:pb-0">
-                  <div className="flex items-baseline justify-between gap-4">
-                    <span className="font-medium text-ink">{a?.name}</span>
-                    <span className="whitespace-nowrap tabular-nums">{row.price !== null ? `${priceText(row.price)} tUSDC` : noPrice}</span>
-                  </div>
-                  {row.held > 0n || l ? (
-                    <dl className="m-0 mt-1.5">
-                      {row.held > 0n ? line("You hold", assetText(row.held)) : null}
-                      {l && l.collateral > 0n ? line("Locked", assetText(l.collateral)) : null}
-                      {l && l.debt > 0n ? line("Borrowed", `${valueText(l.debt)} tUSDC`) : null}
-                      {l && l.debt > 0n ? line("Loan", <LoanState loan={l} />) : null}
-                    </dl>
-                  ) : null}
-                  <div className="mt-2.5">{actions(row, a?.name ?? "")}</div>
-                </li>
-              );
-            })}
-          </ul>
-        </>
+        <div className={`${tableWrap} mt-1`}>
+          <table className={tableCls} aria-labelledby="by-asset-title">
+            <thead>
+              <tr>
+                <th scope="col" className={`${th} ${cols.name} text-left`}>Asset</th>
+                <th scope="col" className={`${th} ${cols.extra} text-right`}>Price (tUSDC)</th>
+                <th scope="col" className={`${th} ${cols.amount}`}>You hold</th>
+                {loans ? (
+                  <>
+                    <th scope="col" className={`${th} hidden w-36 text-right xl:table-cell`}>Borrowed (tUSDC)</th>
+                    <th scope="col" className={`${th} hidden w-44 text-left lg:table-cell`}>Loan</th>
+                  </>
+                ) : null}
+                <th scope="col" className={`${th} ${cols.end}`}>
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {s.assets.map((row) => {
+                const name = assets.find((x) => x.contractId === row.asset)?.name ?? "Test asset";
+                const l = hasLoan(row.loan) ? row.loan : null;
+                const items = more(row);
+                return (
+                  <tr key={row.asset} className={rowHover}>
+                    <td className={`${td} ${cols.name}`}>
+                      <span className="line-clamp-2 font-medium text-ink">{name}</span>
+                      <span className="mt-0.5 block text-xs text-ink-soft tabular-nums xl:hidden">{row.price !== null ? `${priceText(row.price)} tUSDC` : noPrice}</span>
+                      {l && l.debt > 0n ? <span className="mt-0.5 block text-xs text-ink-soft tabular-nums xl:hidden">{valueText(l.debt)} tUSDC borrowed</span> : null}
+                      {l && l.debt > 0n && l.price > 0n ? <span className="mt-1 block tabular-nums lg:hidden"><LoanState loan={l} /></span> : null}
+                    </td>
+                    <td className={`${td} ${cols.extra} text-right tabular-nums`}>{row.price !== null ? priceText(row.price) : noPrice}</td>
+                    <td className={`${td} ${cols.amount} tabular-nums`}>
+                      {row.held > 0n ? assetText(row.held) : dash}
+                      {l && l.collateral > 0n ? <span className="mt-0.5 block text-xs text-ink-soft">{assetText(l.collateral)} locked</span> : null}
+                    </td>
+                    {loans ? (
+                      <>
+                        <td className={`${td} hidden w-36 text-right tabular-nums xl:table-cell`}>{l && l.debt > 0n ? valueText(l.debt) : dash}</td>
+                        <td className={`${td} hidden w-44 tabular-nums lg:table-cell`}>{l ? <LoanState loan={l} /> : dash}</td>
+                      </>
+                    ) : null}
+                    <td className={`${td} ${cols.end}`}>
+                      <div className="flex items-center justify-end gap-2">
+                        <RowEnd
+                          name={name}
+                          action={
+                            <Button size="sm" variant="quiet" disabled={!canTrade} aria-label={`Buy ${name}`} onClick={() => onTrade("buy", row.asset)}>
+                              Buy
+                            </Button>
+                          }
+                          menu={items}
+                        />
+                        {/* Keeps Buy in one line down the table where a row has nothing more. */}
+                        {anyMore && items.length === 1 ? <span aria-hidden className="size-8 shrink-0 max-sm:hidden" /> : null}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       ) : (
-        <Skeleton className="mt-4 h-40 w-full" />
+        <div className="mt-3"><SkeletonRows rows={3} label="Loading test assets" /></div>
       )}
     </section>
   );
@@ -204,7 +182,7 @@ export function AssetsCard({
 /** The pool from a lender's side: what it pays and what is theirs. */
 export function LendingCard({ pool, supplied, disabled, onLend }: { pool: LendPool | undefined; supplied: bigint | undefined; disabled: boolean; onLend: (side: LendSide) => void }) {
   return (
-    <section className={`${cardCls} flex flex-col`} aria-labelledby="lending-title">
+    <Card as="section" className="flex flex-col" aria-labelledby="lending-title">
       <PanelTitle
         id="lending-title"
         title="Lend tUSDC"
@@ -212,7 +190,7 @@ export function LendingCard({ pool, supplied, disabled, onLend }: { pool: LendPo
       />
       <div className="mt-3 text-[1.75rem] leading-9 font-medium tracking-[-0.02em]">{pool ? <span className="figure">{rate(pool.supplyRateBps)}</span> : <Skeleton className="h-9 w-24" />}</div>
       <p className="mt-0.5 text-sm text-ink-soft">a year, right now</p>
-      <div className="mt-auto flex flex-wrap gap-2 pt-5">
+      <div className="mt-auto flex flex-wrap gap-2 pt-5 max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
         <Button size="sm" variant="quiet" disabled={disabled} onClick={() => onLend("lend")}>
           Lend
         </Button>
@@ -222,6 +200,6 @@ export function LendingCard({ pool, supplied, disabled, onLend }: { pool: LendPo
           </Button>
         ) : null}
       </div>
-    </section>
+    </Card>
   );
 }

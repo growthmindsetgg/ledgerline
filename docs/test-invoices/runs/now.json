@@ -1,6 +1,6 @@
 {
  "label": "now",
- "commit": "dc86979",
+ "commit": "83ca2ff+",
  "today": "2026-12-20",
  "heldout2Sha256": "2b082ab1ac9ed2942793d0f161c55a4cde3c81a5d65672debbd54b402f486f45",
  "rows": [
@@ -435,7 +435,7 @@
    ],
    "misses": [],
    "read": "Marlow & Finch Cafe · 13.23 · 2026-12-18 · meals · 0.85",
-   "summary": "Needs approval: Looks like a claim already submitted on 2026-12-20 by another team member (same invoice number, LLXR01CAFE, with another date or total)",
+   "summary": "Needs approval: Looks like a claim already submitted on 2026-12-20 by another team member (same invoice number, LLXR01CAFE, with another shop name, date or total)",
    "api": {
     "decision": "needs_approval",
     "failed": [
@@ -2242,7 +2242,7 @@
    ],
    "misses": [],
    "read": "Harbourlight Taxis · 41.60 · 2026-12-08 · travel · 0.85",
-   "summary": "Needs approval: Looks like a claim already submitted on 2026-12-20 (same invoice number, LLL03HARBOUR, with another date or total)",
+   "summary": "Needs approval: Looks like a claim already submitted on 2026-12-20 (same invoice number, LLL03HARBOUR, with another shop name, date or total)",
    "api": {
     "decision": "needs_approval",
     "failed": [
@@ -2284,7 +2284,7 @@
    ],
    "misses": [],
    "read": "Swiftmoor Couriers · 88.00 · 2026-12-01 · other · 0.85",
-   "summary": "Needs approval: Looks like a claim already submitted on 2026-12-20 (same invoice number, LLL05PARCEL, with another date or total)",
+   "summary": "Needs approval: Looks like a claim already submitted on 2026-12-20 (same invoice number, LLL05PARCEL, with another shop name, date or total)",
    "api": {
     "decision": "needs_approval",
     "failed": [
@@ -2334,7 +2334,7 @@
     "category other, expected office"
    ],
    "read": "Belingford Printworks · 112.32 · 2026-12-03 · other · 0.85",
-   "summary": "Needs approval: Looks like a claim already submitted on 2026-12-20 (same invoice number, LLL07LEAFLET, with another date or total)",
+   "summary": "Needs approval: Looks like a claim already submitted on 2026-12-20 (same invoice number, LLL07LEAFLET, with another shop name, date or total)",
    "api": {
     "decision": "needs_approval",
     "failed": [

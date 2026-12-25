@@ -15,7 +15,6 @@
  */
 import { Asset, Keypair, Operation, StrKey } from "@stellar/stellar-sdk";
 import {
-  type ChainClient,
   MemoryStore,
   SpenderWallet,
   StateDivergedError,
@@ -87,8 +86,13 @@ export interface Balances {
   spendable: bigint;
   /** Received but not yet merged into spendable. */
   receiving: bigint;
-  /** Plain (public) tUSDC balance on the account, if it has a trustline. */
+  /** Plain (public) tUSDC balance on the account; null when it has no trustline. */
   publicBalance: bigint | null;
+  /**
+   * Set when the public balance couldn't be read just now: what to tell the person. `publicBalance` is then
+   * the last one read, or null if there was none.
+   */
+  publicProblem?: string;
 }
 
 export interface WalletOptions {
@@ -157,7 +161,7 @@ export class ConfidentialWallet {
   /** The account's own signature and nothing else. */
   private readonly ownSigner: Signer;
   readonly keys: KeyPair;
-  readonly client: ChainClient;
+  readonly client: NetworkClient;
   readonly engine: StateEngine;
   readonly net: NetworkConfig;
   private readonly opts: WalletOptions;
@@ -184,6 +188,7 @@ export class ConfidentialWallet {
         auditor: opts.deployments.auditorRegistry,
       },
     });
+    this.client.dollar = opts.deployments.underlying.contractId;
     this.store = opts.store ?? new MemoryStore();
     this.engine = new StateEngine({
       client: this.client,
@@ -204,6 +209,8 @@ export class ConfidentialWallet {
 
   private queue: Promise<unknown> = Promise.resolve();
   private moving = 0;
+  /** The last action started. The next one waits for it: two transactions made at the same moment get the same number. */
+  private line: Promise<unknown> = Promise.resolve();
 
   /** True while a payment, allowance change or withdrawal is being made. Background refreshes wait for it. */
   get busy(): boolean {
@@ -278,8 +285,10 @@ export class ConfidentialWallet {
 
   private async move<T>(fn: () => Promise<T>): Promise<T> {
     this.moving++;
+    const mine = this.line.then(fn);
+    this.line = mine.catch(() => {});
     try {
-      return await fn();
+      return await mine;
     } finally {
       this.moving--;
     }
@@ -325,10 +334,19 @@ export class ConfidentialWallet {
 
   // ----- reads --------------------------------------------------------------
 
+  /**
+   * Public tUSDC; null when the account can't hold it yet. Throws when Horizon doesn't say, because taking
+   * that for "can't hold it" would send a transaction nobody needs.
+   */
   async publicBalance(): Promise<bigint | null> {
-    const res = await fetch(`${horizonUrl(this.net)}/accounts/${this.address}`);
+    const busy = () => new Error("The Stellar test network is busy. Try again in a minute.");
+    const res = await fetch(`${horizonUrl(this.net)}/accounts/${this.address}`, { signal: AbortSignal.timeout(10_000) }).catch((e: unknown) => {
+      throw e instanceof Error && e.name === "TimeoutError" ? busy() : e;
+    });
     if (res.status === 404) return null;
-    const acct = (await res.json()) as { balances: { asset_code?: string; asset_issuer?: string; balance: string }[] };
+    // When it is busy it answers with a web page, or with JSON that has no balances in it.
+    const acct = (await res.json().catch(() => null)) as { balances?: { asset_code?: string; asset_issuer?: string; balance: string }[] } | null;
+    if (!acct?.balances) throw busy();
     const a = this.underlyingAsset;
     const line = acct.balances.find((b) => b.asset_code === a.getCode() && b.asset_issuer === a.getIssuer());
     if (!line) return null;
@@ -336,13 +354,21 @@ export class ConfidentialWallet {
     return BigInt(whole) * 10_000_000n + BigInt(frac.padEnd(7, "0").slice(0, 7));
   }
 
-  /** Sync from chain events and return decrypted balances (verified against on-chain commitments). */
+  private lastPublic: bigint | null = null;
+
+  /**
+   * Sync from chain events and return decrypted balances (verified against on-chain commitments). The public
+   * balance comes from another service: it is read alongside, and when that fails the private ones still count.
+   */
   async balances(): Promise<Balances> {
+    const reading = this.publicBalance().then(
+      (publicBalance) => ({ publicBalance: (this.lastPublic = publicBalance) }),
+      () => ({ publicBalance: this.lastPublic, publicProblem: "The Stellar test network is busy, so the public balance may be out of date. Try again in a minute." }),
+    );
     const registered = await this.client.isRegistered(this.address);
-    const publicBalance = await this.publicBalance();
-    if (!registered) return { registered, spendable: 0n, receiving: 0n, publicBalance };
+    if (!registered) return { registered, spendable: 0n, receiving: 0n, ...(await reading) };
     const s = await this.sync();
-    return { registered, spendable: s.spendable.v, receiving: s.receiving.v, publicBalance };
+    return { registered, spendable: s.spendable.v, receiving: s.receiving.v, ...(await reading) };
   }
 
   /** Auditor key for an auditor id (from the registry). */

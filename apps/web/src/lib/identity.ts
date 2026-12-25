@@ -8,6 +8,7 @@
 import { Keypair } from "@stellar/stellar-sdk";
 import { TESTNET, secretSigner, sep53Payload, type Signer } from "@ledgerline/core";
 import { forgetKeys } from "./key-vault";
+import { WANTED } from "./session-rules";
 import { walletSignMessage, walletSigner } from "./wallets";
 
 export interface DemoIdentity {
@@ -40,6 +41,7 @@ export function createIdentity(name: string): DemoIdentity {
   const kp = Keypair.random();
   const id: DemoIdentity = { kind: "demo", name: name.trim(), publicKey: kp.publicKey(), secret: kp.secret() };
   localStorage.setItem(KEY, JSON.stringify([...listIdentities(), id]));
+  sessionStorage.removeItem(WANTED); // a link that was waiting for a sign-in can't have been meant for a new person
   return id;
 }
 
@@ -58,12 +60,31 @@ export function identitySigner(id: Identity): Signer {
 export function removeIdentity(publicKey: string): void {
   endSession(publicKey);
   localStorage.setItem(KEY, JSON.stringify(listIdentities().filter((i) => i.publicKey !== publicKey)));
-  if (activeKey() === publicKey) localStorage.removeItem(ACTIVE);
+  for (const store of [sessionStorage, localStorage]) if (store.getItem(ACTIVE) === publicKey) store.removeItem(ACTIVE);
   forgetKeys(publicKey);
 }
 
-export const activeKey = () => localStorage.getItem(ACTIVE);
-export const setActiveKey = (k: string | null) => (k ? localStorage.setItem(ACTIVE, k) : localStorage.removeItem(ACTIVE));
+/**
+ * Who is using this tab. Kept per tab, so a reload can't turn it into the person chosen in another tab; a new
+ * tab opens as the person last chosen anywhere. "" means this tab signed out.
+ */
+export function activeKey(): string | null {
+  const here = sessionStorage.getItem(ACTIVE);
+  if (here === "") return null;
+  // Without a saved session they signed out in another tab.
+  return here && loadToken(here) ? here : localStorage.getItem(ACTIVE);
+}
+export function setActiveKey(k: string | null): void {
+  if (k) {
+    sessionStorage.setItem(ACTIVE, k);
+    localStorage.setItem(ACTIVE, k);
+    return;
+  }
+  const was = sessionStorage.getItem(ACTIVE) ?? localStorage.getItem(ACTIVE);
+  if (!was) return;
+  sessionStorage.setItem(ACTIVE, "");
+  if (localStorage.getItem(ACTIVE) === was) localStorage.removeItem(ACTIVE); // another tab's person stays the first guess
+}
 
 /** Sign a message the SEP-53 way (ed25519 over sha256(prefix || message)); returns the raw signature. */
 export async function signMessageRaw(id: Identity, message: string): Promise<Uint8Array> {

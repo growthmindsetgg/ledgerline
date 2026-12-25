@@ -34,7 +34,10 @@ export type ArchiveReader = (token: string, q: { startLedger: number; endLedger:
 
 export class EventArchive extends IndexerClient {
   private readonly read: ArchiveReader;
-  /** Set when a read asked for ledgers from before the saved history starts: the first ledger it does have. */
+  /**
+   * Set when a read asked for ledgers from before the saved history starts: the first ledger it does have.
+   * The next read through the same archive replaces it: to show it to somebody, use an archive made for that one read.
+   */
   missingBefore: number | null = null;
 
   constructor(read: ArchiveReader) {

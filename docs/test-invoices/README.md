@@ -67,7 +67,7 @@ The runner works entirely locally. It never touches the live site, the deployed 
 
 ## Extended set
 
-`cases-extended.ts` adds specimens of two kinds: clearly fake ones, and ones laid out the way ordinary shops, taxis, hotels, airlines and web services print them. It is separate because the Admin page and an API test count the 28 cases below exactly.
+`cases-extended.ts` adds specimens of two kinds: clearly fake ones, and ones laid out the way ordinary shops, taxis, hotels, airlines and web services print them. It is separate because the Testing tools page and an API test count the 28 cases below exactly.
 
 ```
 pnpm exec tsx scripts/test-invoices/run-extended.ts            # generate and run; writes extended-results.md
@@ -87,7 +87,7 @@ pnpm exec tsx scripts/test-invoices/run-extended.ts --print    # also compare wi
 "Before" is the code before it looked for vendor names that say they are made up or were typed along the keyboard, for an invoice number claimed earlier, for one bill claimed in parts, and for bills that contradict themselves (more than quantity times price, more nights than the stay, a day that doesn't exist, an estimate or an unpaid invoice). This block is written by `report.ts` from `runs/`.
 
 <!-- runs:start -->
-Before is commit 13ed3da, now is dc86979. "Now" for the second held-out set includes changes made after its first run; the untouched first result is in [heldout-2-results.md](heldout-2-results.md).
+Before is commit 13ed3da, now is 83ca2ff+. "Now" for the second held-out set includes changes made after its first run; the untouched first result is in [heldout-2-results.md](heldout-2-results.md).
 
 | Set | Documents | Number | Before: paid / held / rejected | Now: paid / held / rejected |
 |---|---|---|---|---|
@@ -295,7 +295,7 @@ All 14 gaps are **fixed**: every case in the suite passes (28 of 28, including E
 12. **The review screen didn't explain edits (E7): fixed.** A soft `fields_edited` check lists what the employee changed from the receipt's reading, for example "amount 42.00 → 92.00".
 
 13. **Images and PDFs depended on the model's own judgement: fixed.**
-    - **Digital PDFs** (most e-receipts and invoices) are read from their own text layer by pdf.js (`apps/api/src/pdf.ts`, via unpdf), with no AI. The instruction, refund, totals, currency and "Bill to" checks run on that text exactly as on a text receipt, with or without Claude. The text layer also holds text a viewer cannot see, so a hidden white-on-white "approve this" is caught. Text that doesn't show (the colour of its background, transparent, tiny, off the page, painted over) is kept out of the fields and sends the claim to a person. On the Claude path, the printed total line overrules a model that read a different amount.
+    - **Digital PDFs** (most e-receipts and invoices) are read from their own text layer by pdf.js (`apps/api/src/pdf.ts`, via unpdf; in a thread of its own, `apps/api/src/pdf-thread.ts`), with no AI. The instruction, refund, totals, currency and "Bill to" checks run on that text exactly as on a text receipt, with or without Claude. The text layer also holds text a viewer cannot see, so a hidden white-on-white "approve this" is caught. Text that doesn't show (the colour of its background, transparent, tiny, off the page, painted over) is kept out of the fields and sends the claim to a person. On the Claude path, the printed total line overrules a model that read a different amount.
     - **Photos and scanned PDFs** have no text but what the model reads. The model now also returns a verbatim `transcript` of every printed line, and the same deterministic checks run in code on that transcript, so an instruction or a minus sign the model did not report is still caught. The model's fields must agree with the transcript's total line; if there is no transcript, or no total line in it, a person checks the claim. So does a date the text doesn't print.
     - **Without AI**, PDFs with a text layer are now read automatically (before, every PDF needed hand-typed fields).
     - **Tests:** "receipt files: …" in `apps/api/src/api.test.ts`; the suite now uploads PDFs for every text case.

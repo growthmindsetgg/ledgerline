@@ -206,6 +206,12 @@ test("by default everything within budget is approved, and nothing over it", () 
   assert.equal(at("1500", "2500.01"), "reject");
 });
 
+test("a decimal comma is refused, never read as a hundred times the amount", () => {
+  assert.equal(A("1,250.50"), A("1250.50"));
+  assert.equal(A("1,25,000"), A("125000"));
+  for (const typed of ["2,50", "12,5", "1.234,56", "1,", ",5"]) assert.throws(() => A(typed), /invalid amount/, typed);
+});
+
 test("a bill from the claimant's own firm goes to a person", () => {
   assert.ok(isOwnVendor("Jordan Vale Consulting", "Jordan Vale"));
   assert.ok(isOwnVendor("VALE, Jordan", "Jordan Vale"));

@@ -1,7 +1,8 @@
 /**
- * At-rest encryption for sensitive columns (salaries, expense amounts, operator
- * keys). AES-256-GCM with a server key from LEDGERLINE_DATA_KEY or, if unset,
- * a key generated once into .secrets/data-key (gitignored).
+ * At-rest encryption for sensitive columns (salaries, expense amounts, the texts
+ * that quote them, operator keys). AES-256-GCM with a server key from
+ * LEDGERLINE_DATA_KEY or, if unset, a key generated once into .secrets/data-key
+ * (gitignored).
  *
  * Format: base64(iv[12] || tag[16] || ciphertext).
  */
@@ -66,81 +67,58 @@ export const of = {
   salary: (e: { workspace_id: string; user_id: string; stellar_address: string }) => `salary|${e.workspace_id}|${e.user_id}|${e.stellar_address}`,
   payslip: (i: { id: string; employee_id: string; recipient_address: string }) => `payslip|${i.id}|${i.employee_id}|${i.recipient_address}`,
   claim: (e: { id: string; employee_user_id: string }) => `claim|${e.id}|${e.employee_user_id}`,
-  /** Why a claim passed, waits or was turned down, in words. */
-  why: (e: { id: string; employee_user_id: string }) => `why|${e.id}|${e.employee_user_id}`,
   /** What the server read on the claim's receipt. */
   reading: (e: { id: string }) => `reading|${e.id}`,
-  /** Everything that was read from an uploaded receipt, before anyone claims it. */
-  upload: (u: { id: string; user_id: string }) => `upload|${u.id}|${u.user_id}`,
   limit: (p: { workspace_id: string; category: string }, which: "claim" | "month" | "receipt" | "auto") => `limit|${p.workspace_id}|${p.category}|${which}`,
   autoMonth: (w: { id: string }) => `auto-month|${w.id}`,
   subscription: (s: { id: string }) => `subscription|${s.id}`,
+  /** Texts that quote amounts: what was read on an uploaded receipt, and a claim's checks, purpose and decision. */
+  upload: (u: { id: string }) => `upload|${u.id}`,
+  claimText: (e: { id: string }, which: "checks" | "description" | "reason") => `claim-${which}|${e.id}`,
 };
 
-/** Marks a value sealed to its row. Older ones are sealed when the database is opened (db.ts). */
+/** Marks an amount sealed to its row. Older ones are sealed when the database is opened (db.ts). */
 export const SEALED = "v2:";
 
-function seal(plain: string, belongsTo: string): string {
+/** Encrypted, and opens only for the row it was written for. */
+export function encText(plain: string, belongsTo: string): string {
   const iv = randomBytes(12);
   const c = createCipheriv("aes-256-gcm", k(), iv).setAAD(Buffer.from(belongsTo));
   const ct = Buffer.concat([c.update(plain, "utf8"), c.final()]);
   return SEALED + Buffer.concat([iv, c.getAuthTag(), ct]).toString("base64");
 }
 
-function unseal(blob: string, belongsTo: string): string {
-  if (!blob.startsWith(SEALED)) throw new Error("not sealed to its row");
-  const buf = Buffer.from(blob.slice(SEALED.length), "base64");
-  const d = createDecipheriv("aes-256-gcm", k(), buf.subarray(0, 12)).setAAD(Buffer.from(belongsTo));
-  d.setAuthTag(buf.subarray(12, 28));
-  return Buffer.concat([d.update(buf.subarray(28)), d.final()]).toString("utf8");
-}
-
-const logUnopened = (belongsTo: string, e: unknown) => console.error(`[sealed] ${belongsTo.split("|").slice(0, 2).join(" ")}: ${e instanceof Error ? e.message : e}`);
-
-/** Money: bigint base units, stored as encrypted decimal strings that open only for the row they were written for. */
-export const encAmount = (v: bigint, belongsTo: string): string => seal(v.toString(), belongsTo);
-
-export function decAmount(blob: string, belongsTo: string): bigint {
+function unseal(blob: string, belongsTo: string, refusal: string): string {
   try {
-    return BigInt(unseal(blob, belongsTo));
+    if (!blob.startsWith(SEALED)) throw new Error("not sealed to its row");
+    const buf = Buffer.from(blob.slice(SEALED.length), "base64");
+    const d = createDecipheriv("aes-256-gcm", k(), buf.subarray(0, 12)).setAAD(Buffer.from(belongsTo));
+    d.setAuthTag(buf.subarray(12, 28));
+    return Buffer.concat([d.update(buf.subarray(28)), d.final()]).toString("utf8");
   } catch (e) {
-    logUnopened(belongsTo, e);
-    throw new HTTPException(409, { message: "An amount in the database was changed outside Ledgerline, so it can't be used. Nothing was paid. Restore the database or enter the amount again." });
+    console.error(`[amount] ${belongsTo.split("|").slice(0, 2).join(" ")}: ${e instanceof Error ? e.message : e}`);
+    throw new HTTPException(409, { message: refusal });
   }
 }
 
-/**
- * Words that quote amounts, such as "month total 212.40 within 600.00". They are shown and never paid from, so unlike an
- * amount, one that can't be opened doesn't stop the page, and one written before they were sealed is shown as it is.
- */
-export const encText = seal;
+export const decText = (blob: string, belongsTo: string) =>
+  unseal(blob, belongsTo, "A claim's details in the database were changed outside Ledgerline, so they can't be shown. Restore the database.");
 
-export function decText(stored: string, belongsTo: string): string {
-  if (!stored.startsWith(SEALED)) return stored;
-  try {
-    return unseal(stored, belongsTo);
-  } catch (e) {
-    logUnopened(belongsTo, e);
-    return "This note was changed outside Ledgerline, so it can't be shown.";
-  }
+/** Money: bigint base units, stored as encrypted decimal strings. */
+export const encAmount = (v: bigint, belongsTo: string) => encText(v.toString(), belongsTo);
+export const decAmount = (blob: string, belongsTo: string) =>
+  BigInt(unseal(blob, belongsTo, "An amount in the database was changed outside Ledgerline, so it can't be used. Nothing was paid. Restore the database or enter the amount again."));
+
+/** Masks anything that looks like a money figure, in the texts that stay readable: payment errors, the log, alerts. */
+export function scrubAmounts(s: string): string {
+  return s
+    .replace(/[$€£¥]\s?\d[\d,]*(\.\d+)?/g, "[amount hidden]")
+    .replace(/\b\d[\d,]*(\.\d+)?\s?(t?USDC|USD|XLM|EUR|GBP)\b/gi, "[amount hidden]")
+    .replace(/\b\d{1,3}(,\d{3})+(\.\d+)?\b/g, "[amount hidden]")
+    .replace(/\b\d+\.\d{2,7}\b/g, "[amount hidden]")
+    // The wallet's own words, in the token's smallest unit (InsufficientBalanceError).
+    .replace(/\bneed \d+, have \d+/g, "need [amount hidden], have [amount hidden]");
 }
-
-/**
- * What was read from an uploaded receipt, or null if it isn't what the server wrote for that upload. It decides whether a
- * claim needs a person, so unlike the words above, one that isn't sealed is not taken as it is.
- */
-export function decReading(stored: string, belongsTo: string): string | null {
-  try {
-    return unseal(stored, belongsTo);
-  } catch (e) {
-    logUnopened(belongsTo, e);
-    return null;
-  }
-}
-
-/** A claim's policy checks as stored: which rules passed stays readable, what they say about its amount doesn't. */
-export const encChecks = (checks: { detail: string }[], belongsTo: string): string => JSON.stringify(checks.map((c) => ({ ...c, detail: encText(c.detail, belongsTo) })));
-export const decChecks = (stored: string, belongsTo: string) => (JSON.parse(stored) as { detail: string }[]).map((c) => ({ ...c, detail: decText(c.detail, belongsTo) }));
 
 /**
  * What the sessions table keeps in place of a sign-in token. Reading the table signs nobody in, and without the server

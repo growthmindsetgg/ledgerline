@@ -212,11 +212,20 @@ interface CachedPlan {
   next_run_at: number | null;
 }
 
-/** Add plans created since the last tick to the cache. */
+const MAX_NEW_PLANS_PER_TICK = 50;
+
+/**
+ * Add the plans on chain that aren't in the cache yet, newest first. Every number is checked, not just those above the
+ * highest one here: opening the Invest screen adds a plan as well (rescheduleFromQuote), and can do so before an
+ * older plan was found. Newest first, so that a plan that can't be read only holds up older ones.
+ */
 async function syncPlans(db: DB, dep: SipDeployment): Promise<void> {
-  const known = (db.prepare("SELECT COALESCE(MAX(plan_id), 0) AS n FROM sip_plans WHERE sip = ?").get(dep.sip) as { n: number }).n;
-  const count = await planCount(dep.sip, net);
-  for (let id = Number(known) + 1; id <= count && id <= Number(known) + 50; id++) {
+  const rows = db.prepare("SELECT plan_id FROM sip_plans WHERE sip = ?").all(dep.sip) as { plan_id: number }[];
+  const known = new Set(rows.map((r) => Number(r.plan_id)));
+  let left = MAX_NEW_PLANS_PER_TICK;
+  for (let id = await planCount(dep.sip, net); id > 0 && left > 0; id--) {
+    if (known.has(id)) continue;
+    left--;
     const p = await readPlan(dep.sip, id, net);
     db.prepare("INSERT OR IGNORE INTO sip_plans (sip, plan_id, owner, status, checked_at) VALUES (?, ?, ?, ?, ?)").run(dep.sip, id, p.owner, p.status, now());
   }

@@ -3,18 +3,18 @@
  * project installs on any OS with Node 22.13+; one file, data/ledgerline.db), or a
  * Turso (libSQL) database on Vercel, through the same synchronous call shapes.
  *
- * Money columns ending in `_enc` hold AES-256-GCM ciphertext (see crypto.ts):
- * salaries and expense amounts are encrypted at rest, each sealed to its own row
- * (seal-amounts.ts). So are the words that quote a claim's amount: `decision_reason`
- * and each check's `detail` in `policy_json`, and what was read from a receipt
- * (`extraction_json`). The server key lives in .secrets/, so this protects a leaked
- * or edited DB file, not a compromised server.
+ * Columns ending in `_enc` hold AES-256-GCM ciphertext (see crypto.ts): salaries
+ * and expense amounts are encrypted at rest, each sealed to its own row
+ * (seal-amounts.ts), and so are the texts that quote them (sealOldTexts). The
+ * server key lives in .secrets/, so this protects a leaked or edited DB file, not
+ * a compromised server.
  */
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { REPO_ROOT } from "@ledgerline/core/node";
+import { decText, decrypt, encText, of, scrubAmounts } from "./crypto.ts";
 import { sealOldAmounts } from "./seal-amounts.ts";
 
 const SCHEMA = `
@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS uploads (
   mime TEXT,
   sha256 TEXT,
   extraction_json TEXT NOT NULL,
+  extraction_enc TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -93,9 +94,11 @@ CREATE TABLE IF NOT EXISTS workspaces (
   payroll_operator_secret_enc TEXT NOT NULL,
   expense_operator_secret_enc TEXT NOT NULL,
   anchor_writer_secret_enc TEXT,
+  -- 0 = not registered yet, 1 = ours, 2 = another key holds this log's place in the stamp contract.
   anchor_registered INTEGER NOT NULL DEFAULT 0,
   operators_status TEXT NOT NULL DEFAULT 'pending',
   next_payroll_at TEXT,
+  payday_zone TEXT,
   payroll_auto INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
@@ -193,14 +196,17 @@ CREATE TABLE IF NOT EXISTS expenses (
   amount_enc TEXT NOT NULL,
   category TEXT NOT NULL,
   description TEXT,
+  description_enc TEXT,
   ai_source TEXT NOT NULL,
   edited INTEGER NOT NULL DEFAULT 0,
   policy_decision TEXT NOT NULL,
   ai_confidence REAL NOT NULL,
   policy_json TEXT NOT NULL,
+  policy_enc TEXT,
   status TEXT NOT NULL CHECK (status IN ('flagged','approved','rejected','paying','paid','failed')),
   decided_by TEXT REFERENCES users(id),
   decision_reason TEXT,
+  decision_reason_enc TEXT,
   payment_error TEXT,
   tx_hash TEXT,
   paid_via TEXT,
@@ -402,6 +408,7 @@ CREATE TABLE IF NOT EXISTS lend_scans (
 CREATE TABLE IF NOT EXISTS job_runs (
   name TEXT PRIMARY KEY,
   finished_at TEXT NOT NULL,
+  -- 0 = stopped by an error, 1 = finished, 2 = skipped: keys missing, 3 = skipped: not set up.
   ok INTEGER NOT NULL,
   problems INTEGER NOT NULL,
   last_ok_at TEXT
@@ -437,6 +444,8 @@ const MIGRATIONS = [
   "ALTER TABLE payroll_items ADD COLUMN sent_json TEXT",
   // The day of the month payroll is meant for, so a month with fewer days doesn't move it for good.
   "ALTER TABLE workspaces ADD COLUMN payday_day INTEGER",
+  // The time zone the payday was chosen in ("Australia/Sydney"). NULL on paydays saved before: those count in UTC.
+  "ALTER TABLE workspaces ADD COLUMN payday_zone TEXT",
   // What the server read on the receipt, whatever was typed over it: finds the same receipt claimed again.
   "ALTER TABLE expenses ADD COLUMN read_vendor TEXT",
   "ALTER TABLE expenses ADD COLUMN read_date TEXT",
@@ -455,11 +464,49 @@ const MIGRATIONS = [
   "CREATE INDEX IF NOT EXISTS expenses_upload ON expenses (upload_id)",
   // The hash of the SealedPay build this company runs. NULL on contracts from before payroll could be approved there.
   "ALTER TABLE sealed_accounts ADD COLUMN code TEXT",
+  // Texts that quote amounts, sealed (sealOldTexts): what was read on a receipt, a claim's checks, purpose and decision.
+  "ALTER TABLE uploads ADD COLUMN extraction_enc TEXT",
+  "ALTER TABLE expenses ADD COLUMN policy_enc TEXT",
+  "ALTER TABLE expenses ADD COLUMN description_enc TEXT",
+  "ALTER TABLE expenses ADD COLUMN decision_reason_enc TEXT",
+  // Who claimed the payslip to pay it, 'owner' (their browser) or 'operator' (this server). NULL on ones last tried before this.
+  "ALTER TABLE payroll_items ADD COLUMN paying_by TEXT",
+  // Which offer the owner last opened to sign, and until when the ones before it still count (as offered_at): pay-approval.ts.
+  "ALTER TABLE sealed_payslips ADD COLUMN offer_id TEXT",
+  "ALTER TABLE sealed_payslips ADD COLUMN offered_before TEXT",
+  // Set while a payday still has to pay the run or tell the owner about it: when it took the run on. Cleared once it has,
+  // or once a person starts the run. Left over, the payday was cut off: payroll.ts, carryOnCutOffPaydays.
+  "ALTER TABLE payroll_runs ADD COLUMN due_at TEXT",
   // The invoice number printed on the receipt, letters and digits only: finds one invoice sent again with its date changed.
   "ALTER TABLE expenses ADD COLUMN read_invoice_no TEXT",
   // The category the receipt itself reads as, when it says: its budget and its limit count, whatever the claim was filed under.
   "ALTER TABLE expenses ADD COLUMN read_category TEXT",
+  // Times in a row a claim's payment failed with nothing sent. While set, a failed claim is tried again by itself
+  // (routes/expenses.ts, TRY_AGAIN_AFTER). NULL: it is left to a person.
+  "ALTER TABLE expenses ADD COLUMN pay_tries INTEGER",
 ];
+
+/**
+ * Add a column. False if it was there already. Anything else that goes wrong stops the start, which is then tried again:
+ * without the column every query that names it would fail for as long as this server runs.
+ */
+export function addColumn(db: Pick<DB, "exec" | "prepare">, ddl: string): boolean {
+  try {
+    db.exec(ddl);
+    return true;
+  } catch (e) {
+    if (/duplicate column/i.test(e instanceof Error ? e.message : String(e))) return false;
+    // Said in other words, or added by another server just now? Then it can be asked for.
+    const [, table, column] = /^ALTER TABLE (\w+) ADD COLUMN (\w+)/.exec(ddl) ?? [];
+    if (!table) throw e;
+    try {
+      db.prepare(`SELECT ${column} FROM ${table} LIMIT 1`).get();
+    } catch {
+      throw e;
+    }
+    return false;
+  }
+}
 
 /**
  * Rows whose owner never saved that category follow today's default automatic amount (auto_default = 1, policy.ts
@@ -492,38 +539,85 @@ const JOINED_NAME = [
   "UPDATE memberships SET joined_name = (SELECT display_name FROM users WHERE id = memberships.user_id)",
 ];
 
-/** An allowance error used to say how much was left (operatorPaymentError, util.ts). */
-const noAmountLeft = (table: string, error: string) =>
-  `UPDATE ${table} SET ${error} = substr(${error}, 1, instr(${error}, ' allowance has ')) || 'allowance doesn''t cover this payment'
-  || substr(${error}, instr(${error}, ' left; ') + 5) WHERE ${error} GLOB 'the * operator''s allowance has * left; *'`;
+/**
+ * What the readable columns hold once their text is sealed. An older version of the app still answers while a new one
+ * is deployed, and again after going back to it. It can read these: a receipt nobody read, a claim without checks.
+ */
+export const NO_READING = '{"source":"none"}';
+export const NO_CHECKS = "[]";
 
-/** A payment from the owner's browser that failed used to say what the company holds. */
-const saysBalance = (error: string) => `${error} LIKE '%private balance%is available%' OR ${error} LIKE '%insufficient confidential balance%'`;
+/** A sealed text. One an older version of the app wrote since is still readable, and is the newer of the two. */
+export const textOf = <T extends string | null>(readable: T, standIn: T, sealed: string | null, belongsTo: string): T | string =>
+  sealed && readable === standIn ? decText(sealed, belongsTo) : readable;
 
-/** Payment errors without amounts: the claimant reads one of them, managers and auditors the other. */
-const NO_AMOUNTS = [
-  noAmountLeft("expenses", "payment_error"),
-  noAmountLeft("payroll_items", "error"),
-  `UPDATE expenses SET payment_error = 'the owner''s payment didn''t go through' WHERE ${saysBalance("payment_error")}`,
-  `UPDATE payroll_items SET error = 'the company''s private balance doesn''t cover this payment' WHERE ${saysBalance("error")}`,
-].join(";\n");
+/** Longer names of receipt files are cut: every claim in the list carries one. */
+export const MAX_FILE_NAME = 120;
+const LONG_NAME = `length(file_name) > ${MAX_FILE_NAME}`;
+/** Amounts are printed with two decimals, or in the token's smallest unit where the wallet's own error was kept. */
+const quotes = (column: string) => `(${column} GLOB '*[0-9].[0-9][0-9]*' OR ${column} GLOB '*balance: need [0-9]*')`;
+/** The second step takes what the mask leaves alone, like a time with milliseconds, so that no text is found twice. */
+const withoutFigures = (r: { o: string }) => scrubAmounts(r.o).replace(/\d+\.\d\d+/g, "[amount hidden]");
+/** Readable texts from before: which rows still hold one, and what replaces it. */
+const OLD_TEXTS: { table: string; column: string; old: string; set: string; text: (r: { id: string; o: string }) => string }[] = [
+  { table: "uploads", column: "extraction_json", old: `extraction_json != '${NO_READING}'`, set: `extraction_json = '${NO_READING}', extraction_enc`, text: (r) => encText(r.o, of.upload(r)) },
+  { table: "expenses", column: "policy_json", old: `policy_json != '${NO_CHECKS}'`, set: `policy_json = '${NO_CHECKS}', policy_enc`, text: (r) => encText(r.o, of.claimText(r, "checks")) },
+  { table: "expenses", column: "description", old: "description IS NOT NULL", set: "description = NULL, description_enc", text: (r) => encText(r.o, of.claimText(r, "description")) },
+  { table: "expenses", column: "decision_reason", old: "decision_reason IS NOT NULL", set: "decision_reason = NULL, decision_reason_enc", text: (r) => encText(r.o, of.claimText(r, "reason")) },
+  // Payment errors and notifications stay readable, without their figures.
+  { table: "expenses", column: "payment_error", old: quotes("payment_error"), set: "payment_error", text: withoutFigures },
+  { table: "payroll_items", column: "error", old: quotes("error"), set: "error", text: withoutFigures },
+  { table: "notifications", column: "message", old: `message GLOB 'Expense reimbursement waiting: *' AND ${quotes("message")}`, set: "message", text: withoutFigures },
+  // Only the old wording: today's notice goes on with the run's name, which the owner types ("12.2026 bonus").
+  { table: "notifications", column: "message", old: "message GLOB 'Payroll stopped: the * operator''s allowance has [0-9]*'", set: "message", text: withoutFigures },
+  { table: "notifications", column: "message", old: "message GLOB 'Your expense was rejected: *'", set: "message", text: () => "Your expense was rejected. Open it to see why." },
+];
+
+/**
+ * Seals the texts that quote amounts, and shortens receipt names from before they had a limit, when the database is
+ * opened. Safe to stop half-way, to run in several instances at once and beside an older version of the app: a row
+ * changes only while it still holds exactly what was read, and what an older version writes later is sealed next time.
+ */
+export function sealOldTexts(db: DB): void {
+  // One question first: once everything is sealed, opening the database costs only this.
+  const old = (table: string) => OLD_TEXTS.filter((t) => t.table === table).map((t) => `(${t.old})`).concat(["uploads", "expenses"].includes(table) ? LONG_NAME : []);
+  const any = db.prepare(`SELECT ${["uploads", "expenses", "payroll_items", "notifications"].map((t) => `EXISTS (SELECT 1 FROM ${t} WHERE ${old(t).join(" OR ")})`).join(" OR ")} AS n`).get() as { n: number };
+  if (!any.n) return;
+  // Sealed with another key these texts would be lost for good, so this server's key must open the newest company's.
+  const company = db.prepare("SELECT agent_secret_enc AS s FROM workspaces ORDER BY created_at DESC LIMIT 1").get() as { s: string } | undefined;
+  if (company) decrypt(company.s);
+  // Not read here first: these names can be megabytes long.
+  for (const table of ["uploads", "expenses"]) db.exec(`UPDATE ${table} SET file_name = substr(file_name, 1, ${MAX_FILE_NAME}) WHERE ${LONG_NAME}`);
+  let done = 0;
+  for (const t of OLD_TEXTS) {
+    // A hundred rows per statement: each one is a round trip to a hosted database.
+    const page = db.prepare(`SELECT id, ${t.column} AS o FROM ${t.table} WHERE id > ? AND (${t.old}) ORDER BY id LIMIT 100`);
+    const put = db.prepare(`UPDATE ${t.table} SET ${t.set} = j.value ->> 'n' FROM json_each(?) AS j WHERE ${t.table}.id = j.value ->> 'id' AND ${t.table}.${t.column} = j.value ->> 'o'`);
+    for (let rows = page.all("") as { id: string; o: string }[]; rows.length; rows = page.all(rows.at(-1)!.id) as typeof rows)
+      done += Number(put.run(JSON.stringify(rows.map((r) => ({ ...r, n: t.text(r) })))).changes);
+  }
+  // In a local file, the texts that were replaced would stay readable in its free space, so it is written afresh.
+  if (db.kind === "local") db.exec("VACUUM; PRAGMA wal_checkpoint(TRUNCATE)");
+  if (done) console.log(`[texts] ${done} texts that quoted amounts are sealed, or have lost their figures`);
+}
 
 function migrate(db: DB): void {
   db.exec(SCHEMA);
-  // Columns added after the first schema; ignore "duplicate column" on databases that already have them.
-  for (const ddl of MIGRATIONS) {
+  // Columns added after the first schema.
+  for (const ddl of MIGRATIONS) addColumn(db, ddl);
+  // The second statement of each runs only right after the column is added.
+  for (const [ddl, fill] of [AUTO_DEFAULT, JOINED_NAME, AUTO_MONTH, LEFT_AT, MAYBE_LISTED]) {
+    if (!addColumn(db, ddl!)) continue;
     try {
-      db.exec(ddl);
+      db.exec(fill!);
     } catch {}
   }
-  // The first statement of each fails once the column exists, so the second runs only right after it is added.
-  for (const once of [AUTO_DEFAULT, JOINED_NAME, AUTO_MONTH, LEFT_AT, MAYBE_LISTED]) {
-    try {
-      for (const sql of once) db.exec(sql);
-    } catch {}
-  }
-  db.exec(NO_AMOUNTS);
   sealOldAmounts(db);
+  // Nothing waits for this: a text not sealed yet is read as it is, and the next start goes on from there.
+  try {
+    sealOldTexts(db);
+  } catch (e) {
+    console.error(`[texts] some texts that quote amounts are still readable: ${e instanceof Error ? e.message : e}`);
+  }
 }
 
 /**

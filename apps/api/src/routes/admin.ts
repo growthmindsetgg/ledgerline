@@ -13,6 +13,7 @@ import { usageToday } from "../ai-usage.ts";
 import { jobStatuses } from "../jobs.ts";
 import { extractReceipt } from "../extract.ts";
 import { textPdf } from "../pdf.ts";
+import { LIMITS, rateLimit } from "../ratelimit.ts";
 import { runSuite, specimenText } from "../../../../scripts/test-invoices/evaluate.ts";
 
 export const adminRoutes = new Hono<AppEnv>();
@@ -26,9 +27,10 @@ const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
  * Run the specimen invoices through the real extractor with the AI off (never
  * Claude): free, fast and repeatable, so the numbers match `run.ts --no-png`
  * without AI credentials. PDFs are read from their text layer; photo cases
- * read nothing, as there.
+ * read nothing, as there. It reads every specimen PDF, about a second of work
+ * for the server, so it counts toward the limit on reading receipts.
  */
-adminRoutes.post("/workspaces/:ws/admin/invoice-check", requireUser, requireMember("owner"), async (c) => {
+adminRoutes.post("/workspaces/:ws/admin/invoice-check", requireUser, rateLimit(LIMITS.extract, "user"), requireMember("owner"), async (c) => {
   const t0 = Date.now();
   const outcomes = await runSuite({
     read: (k) => {
@@ -40,7 +42,7 @@ adminRoutes.post("/workspaces/:ws/admin/invoice-check", requireUser, requireMemb
       if (k.upload === "pdf") return { bytes: textPdf(text.split("\n")), name, mime: "application/pdf" };
       return { bytes: Buffer.from(text), name, mime: "text/plain" };
     },
-    extract: (f) => extractReceipt(f, undefined, { ai: false }),
+    extract: (f) => extractReceipt(f, undefined, { ai: false, by: c.get("user").id }),
   });
   return c.json({
     ms: Date.now() - t0,

@@ -511,6 +511,15 @@ test("in: an invoice number pays once, with its date, its total or the shop's na
   assert.equal((await bill(c, ana, { shop: "Quillfeather Books", amount: "19.00", no: "HP-4471" })).json.status, "approved");
 });
 
+test("in: a \"number\" that is only the total again isn't stored beside the sealed amount", async () => {
+  const c = await company(1, WHOLE_BUDGET);
+  const [ana] = c.staff as [Person];
+  const stored = (id: string) => (db.prepare("SELECT read_invoice_no AS no FROM expenses WHERE id = ?").get(id) as { no: string | null }).no;
+  for (const [amount, no, edit] of [["45000.00", "45000", {}], ["1250.50", "1250", {}], ["147.00", "00147", {}], ["46.00", "300", { amount: "300.00" }]] as const)
+    assert.equal(stored((await bill(c, ana, { shop: "Hollybrook Print", amount, no }, edit)).json.id), null, `${no} beside ${amount}`);
+  assert.equal(stored((await bill(c, ana, { shop: "Hollybrook Print", amount: "45.00", no: "4471" })).json.id), "4471");
+});
+
 test("in: a set automatic amount and the receipt amount are exact to the cent", async () => {
   const c = await company(2, { perClaimMax: "100", monthlyMax: "2000", autoApproveUnder: "50", receiptRequiredOver: "25" });
   const [ana, ben] = c.staff as [Person, Person];
@@ -574,13 +583,13 @@ test("out: exactly enough allowance pays the claim to the claimant's wallet and 
   // The next one is approved but not paid: there is nothing left to pay it from.
   const next = await settled(c, (await claim(c, ben, "0.01")).json.id);
   assert.equal(next.status, "approved");
-  assert.match(next.payment_error ?? "", /allowance doesn't cover this payment/);
+  assert.match(next.payment_error ?? "", /allowance is too small for this payment/);
   assert.equal(out(c), $("40"));
 });
 
 for (const [what, set, fix, says] of [
   ["missing", () => {}, (a: Allowance) => (a.left = $("40")), /no allowance/],
-  ["short by a cent", (a: Allowance) => (a.left = $("39.99")), (a: Allowance) => (a.left = $("40")), /allowance doesn't cover this payment; (?!.*39\.99)/],
+  ["short by a cent", (a: Allowance) => (a.left = $("39.99")), (a: Allowance) => (a.left = $("40")), /allowance is too small for this payment/],
   ["expired", (a: Allowance) => ((a.left = $("500")), (a.expired = true)), (a: Allowance) => (a.expired = false), /has expired/],
 ] as [string, (a: Allowance) => void, (a: Allowance) => void, RegExp][]) {
   test(`out: allowance ${what}: nothing leaves, the claim stays owed and still counts, and is paid once after the owner fixes it`, async () => {
@@ -764,7 +773,7 @@ test("out: a payment cut off by a restart after it landed is not sent again on r
   db.prepare("UPDATE expenses SET sent_json = ? WHERE id = ?").run(JSON.stringify({ hash: "ab".repeat(32), at: 1, until: 2 }), id); // noted before it was sent
   recoverInterruptedPayments(db);
   assert.equal(row(id).status, "failed");
-  assert.match(row(id).payment_error ?? "", /check the chain/);
+  assert.match(row(id).payment_error ?? "", /checks whether it went through/);
   await pay(c, id);
   await settled(c, id);
   assert.equal(c.allowance.sent.length, 1, `paid ${c.allowance.sent.length} times`);
@@ -1080,11 +1089,14 @@ test("out: a payday names its month and leaves out whoever was paid for it alrea
   await newRun(c, "By hand", { period: when.slice(0, 7) });
   due(c, when);
   await payrollTick(db);
-  assert.equal(c.payroll.sent.length, 0);
+  assert.equal(c.payroll.sent.length, 1, "what was prepared for the month before payday is paid on it");
+  due(c, when);
+  await payrollTick(db);
+  assert.equal(c.payroll.sent.length, 1, "paid for it already");
   db.prepare("UPDATE payroll_runs SET period = '2020-01' WHERE workspace_id = ?").run(c.id);
   due(c, when);
   await payrollTick(db);
-  assert.equal(c.payroll.sent.length, 1);
+  assert.equal(c.payroll.sent.length, 2);
   const label = new Date(when).toLocaleString("en", { month: "long", year: "numeric", timeZone: "UTC" });
   assert.ok(db.prepare("SELECT 1 FROM payroll_runs WHERE workspace_id = ? AND period_label = ?").get(c.id, label));
 });
@@ -1382,27 +1394,21 @@ test("access: the database doesn't say in words what a claim is worth, and the p
   assert.doesNotMatch(JSON.stringify(db.prepare("SELECT * FROM uploads WHERE workspace_id = ?").all(c.id)), /123\.45|67\.89/);
   assert.match(stored(one), /per-claim|limit/i, "which rules were checked stays readable");
 
-  // Words copied from one claim to another belong to neither, and the list still opens.
-  db.prepare("UPDATE expenses SET (decision_reason, policy_json) = (SELECT decision_reason, policy_json FROM expenses WHERE id = ?) WHERE id = ?").run(one, two);
-  const moved = await listed(c.manager, two);
-  assert.deepEqual(new Set([moved.decision_reason, ...moved.checks.map((k) => k.detail)]), new Set(["This note was changed outside Ledgerline, so it can't be shown."]));
-  assert.equal((await listed(c.manager, one)).decision_reason, "Over by 23.45, split it");
+  // Words copied from one claim to another belong to neither.
+  db.prepare("UPDATE expenses SET (decision_reason_enc, policy_enc) = (SELECT decision_reason_enc, policy_enc FROM expenses WHERE id = ?) WHERE id = ?").run(one, two);
+  assert.equal((await call(c.manager, `/workspaces/${c.id}/expenses`)).status, 409);
 });
 
-test("access: a receipt's reading that was swapped or written into the database is refused, not believed", async () => {
+test("access: a receipt's reading that was swapped in the database is refused, not believed", async () => {
   const c = await company(1);
   const [ana] = c.staff as [Person];
   for (const amount of ["45.00", "61.00"]) assert.equal((await claim(c, ana, amount)).status, 200);
-  const [one, two] = db.prepare("SELECT id, extraction_json AS stored FROM uploads WHERE workspace_id = ? ORDER BY rowid").all(c.id) as { id: string; stored: string }[];
-  const claims = () => (db.prepare("SELECT count(*) AS n FROM expenses WHERE workspace_id = ?").get(c.id) as { n: number }).n;
-  const facts = { vendor: "Hollybrook", amount: "61.00", date: today, category: "meals" };
-  for (const planted of [two!.stored, JSON.stringify({ ...facts, confidence: 1, source: "claude", receiptFile: true })]) {
-    db.prepare("UPDATE uploads SET extraction_json = ? WHERE id = ?").run(planted, one!.id);
-    const r = await call(ana, `/workspaces/${c.id}/expenses`, { uploadId: one!.id, ...facts });
-    assert.equal(r.status, 409);
-    assert.match(r.json.error!, /upload the receipt again/);
-  }
-  assert.equal(claims(), 2);
+  const [one, two] = db.prepare("SELECT id, extraction_enc AS stored FROM uploads WHERE workspace_id = ? ORDER BY rowid").all(c.id) as { id: string; stored: string }[];
+  db.prepare("UPDATE uploads SET extraction_enc = ? WHERE id = ?").run(two!.stored, one!.id);
+  const r = await call(ana, `/workspaces/${c.id}/expenses`, { uploadId: one!.id, vendor: "Hollybrook", amount: "61.00", date: today, category: "meals" });
+  assert.equal(r.status, 409);
+  assert.match(r.json.error!, /changed outside Ledgerline/);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM expenses WHERE workspace_id = ?").get(c.id) as { n: number }).n, 2);
 });
 
 // ===== names, addresses and the sign-in message ============================================================
@@ -1788,7 +1794,7 @@ test("waiting: while too little is set aside, nothing is tried and the owner is 
   assert.equal(audited(c, id, "expense.payment_failed").length, 1);
   assert.equal(waitingNotices(c), 1);
   const seen = (await call(ana, `/workspaces/${c.id}/expenses`)).json as unknown as { id: string; payment_error: string }[];
-  assert.match(seen.find((e) => e.id === id)!.payment_error, /allowance doesn't cover this payment/);
+  assert.equal(seen.find((e) => e.id === id)!.payment_error, "The owner will pay it.");
 });
 
 test("waiting: a payment the contract turns down again and again adds no second log entry or notice", async (t) => {
@@ -1821,7 +1827,7 @@ test("waiting: how much is still set aside shows in nothing an employee can read
     db.prepare("SELECT message FROM notifications WHERE workspace_id = ?").all(c.id),
     db.prepare("SELECT body_json FROM audit_events WHERE workspace_id = ?").all(c.id),
   ]);
-  assert.match(readable, /allowance doesn't cover this payment/);
+  assert.match(readable, /allowance is too small for this payment/);
   for (const amount of ["37.13", String($("37.13"))]) assert.ok(!readable.includes(amount), amount);
 });
 
@@ -1872,10 +1878,11 @@ test("waiting: a claim approved before the company's wallets were ready is paid 
   const [ana] = c.staff as [Person];
   c.allowance.left = $("100");
   db.prepare("UPDATE workspaces SET operators_status = 'pending' WHERE id = ?").run(c.id);
-  const id = await waitingClaim(c, ana);
+  const id = (await claim(c, ana, "40.00")).json.id as string;
+  assert.equal((await settled(c, id)).status, "failed");
   assert.match(row(id).payment_error!, /^expense operator not ready/);
   await payWaitingClaims(db, c.id);
-  assert.equal(row(id).status, "approved");
+  assert.equal(row(id).status, "failed");
   assert.equal(c.allowance.sent.length, 0);
   db.prepare("UPDATE workspaces SET operators_status = 'ready' WHERE id = ?").run(c.id);
   await payWaitingClaims(db, c.id);
@@ -2005,16 +2012,16 @@ for (const [after, start] of [
     },
   ],
 ] as [string, (c: Company) => Promise<string>][]) {
-  test(`waiting: a payment after ${after} that fails before anything is sent is tried again a minute later, and nobody is told`, async () => {
+  test(`waiting: a payment after ${after} that fails before anything is sent is tried again a minute later, and the owner hears of it once`, async () => {
     const c = await company(1);
     c.allowance.left = $("100");
     c.allowance.faults.push("fetch failed");
     onlyThese(c);
     const id = await start(c);
     const e = await settled(c, id);
-    assert.deepEqual([e.status, e.payment_error], ["approved", "trying again (1): fetch failed"]);
-    assert.equal(waitingNotices(c), 0);
-    assert.equal(audited(c, id, "expense.payment_failed").length, 0);
+    assert.deepEqual([e.status, e.payment_error], ["failed", "fetch failed"]);
+    assert.equal(waitingNotices(c), 1);
+    assert.equal(audited(c, id, "expense.payment_failed").length, 1);
     await payWaitingClaims(db);
     assert.equal(c.allowance.sent.length, 0, "not before the minute is over");
 
@@ -2023,6 +2030,7 @@ for (const [after, start] of [
     await payWaitingClaims(db);
     assert.deepEqual([row(id).status, row(id).payment_error], ["paid", null]);
     assert.equal(c.allowance.sent.length, 1);
+    assert.equal(waitingNotices(c), 1);
   });
 }
 
@@ -2033,7 +2041,7 @@ test("waiting: the scheduler's own round pays a claim whose pause is over, witho
     c.allowance.left = $("100");
     c.allowance.faults.push("fetch failed");
     const id = (await claim(c, c.staff[0]!, "40.00")).json.id as string;
-    assert.equal((await settled(c, id)).payment_error, "trying again (1): fetch failed");
+    assert.equal((await settled(c, id)).payment_error, "fetch failed");
     ids.push(id);
   }
   const [dueId, restingId] = ids as [string, string];
@@ -2043,7 +2051,7 @@ test("waiting: the scheduler's own round pays a claim whose pause is over, witho
   t.after(startPayrollScheduler(db, 10)); // stops the timer, whether or not what follows holds
   assert.equal((await becomesPaid(due, dueId)).status, "paid");
   assert.equal(due.allowance.sent.length, 1);
-  assert.deepEqual([row(restingId).status, row(restingId).payment_error, resting.allowance.sent.length], ["approved", "trying again (1): fetch failed", 0]);
+  assert.deepEqual([row(restingId).status, row(restingId).payment_error, resting.allowance.sent.length], ["failed", "fetch failed", 0]);
 });
 
 test("waiting: whoever has just set money aside doesn't wait for the next try", async () => {
@@ -2051,12 +2059,14 @@ test("waiting: whoever has just set money aside doesn't wait for the next try", 
   c.allowance.left = $("100");
   c.allowance.faults.push("fetch failed");
   const id = (await claim(c, c.staff[0]!, "40.00")).json.id as string;
-  assert.equal((await settled(c, id)).status, "approved");
+  assert.equal((await settled(c, id)).status, "failed");
   await payWaitingClaims(db, c.id);
   assert.equal(row(id).status, "paid");
 });
 
-test("waiting: a payment is tried again after 1, 5, 15, 60 and 240 minutes, and then the owner is told once", async (t) => {
+const triesLeft = (id: string) => (db.prepare("SELECT pay_tries FROM expenses WHERE id = ?").get(id) as { pay_tries: number | null }).pay_tries;
+
+test("waiting: a payment is tried again after 1, 5, 15, 60 and 240 minutes, and then left to a person", async (t) => {
   const c = await company(1);
   c.allowance.left = $("100");
   c.allowance.faults.push(...Array<string>(6).fill("rpc unavailable"));
@@ -2065,8 +2075,7 @@ test("waiting: a payment is tried again after 1, 5, 15, 60 and 240 minutes, and 
   await settled(c, id);
   const tries = watch(t, c);
   for (const [i, minutes] of [1, 5, 15, 60, 240].entries()) {
-    assert.deepEqual([row(id).status, row(id).payment_error], ["approved", `trying again (${i + 1}): rpc unavailable`]);
-    assert.equal(waitingNotices(c), 0);
+    assert.deepEqual([row(id).status, row(id).payment_error, triesLeft(id)], ["failed", "rpc unavailable", i + 1]);
     triedAgo(id, minutes * MINUTE - 5000);
     await payWaitingClaims(db);
     assert.equal(tries(), i, `tried before ${minutes} minutes were over`);
@@ -2074,7 +2083,7 @@ test("waiting: a payment is tried again after 1, 5, 15, 60 and 240 minutes, and 
     await payWaitingClaims(db);
     assert.equal(tries(), i + 1, `not tried after ${minutes} minutes`);
   }
-  assert.deepEqual([row(id).status, row(id).payment_error], ["failed", "rpc unavailable"]);
+  assert.deepEqual([row(id).status, row(id).payment_error, triesLeft(id)], ["failed", "rpc unavailable", null]);
 
   triedAgo(id, 1000 * MINUTE);
   await payWaitingClaims(db);
@@ -2084,17 +2093,17 @@ test("waiting: a payment is tried again after 1, 5, 15, 60 and 240 minutes, and 
   assert.equal(audited(c, id, "expense.payment_failed").length, 1);
 });
 
-test("waiting: a payment the contract refuses gets one more try, then the owner is told", async (t) => {
+test("waiting: a payment the contract refuses gets one more try and no second notice", async (t) => {
   const refusal = "simulate confidential_transfer_from failed: HostError: Error(Contract, #12)";
   const c = await company(1);
   c.allowance.left = $("100");
   c.allowance.faults.push(refusal, refusal);
   const id = (await claim(c, c.staff[0]!, "40.00")).json.id as string;
-  assert.equal((await settled(c, id)).payment_error, `trying again (1): ${refusal}`);
+  assert.equal((await settled(c, id)).payment_error, refusal);
   const tries = watch(t, c);
   for (let i = 0; i < 3; i++) await payWaitingClaims(db, c.id);
   assert.equal(tries(), 1);
-  assert.deepEqual([row(id).status, row(id).payment_error], ["failed", refusal]);
+  assert.deepEqual([row(id).status, row(id).payment_error, triesLeft(id)], ["failed", refusal, null]);
   assert.equal(waitingNotices(c), 1);
   assert.equal(audited(c, id, "expense.payment_failed").length, 1);
 });
@@ -2106,35 +2115,42 @@ test("waiting: once the allowance has run out in between, the count of tries sta
   const id = (await claim(c, c.staff[0]!, "40.00")).json.id as string;
   await settled(c, id);
   await payWaitingClaims(db, c.id);
-  assert.equal(row(id).payment_error, "trying again (2): fetch failed");
+  assert.equal(triesLeft(id), 2);
 
   c.allowance.left = $("10");
   assert.equal((await pay(c, id)).status, 202);
-  assert.match((await settled(c, id)).payment_error!, /allowance doesn't cover this payment/);
+  assert.match((await settled(c, id)).payment_error!, /allowance is too small for this payment/);
+  assert.deepEqual([row(id).status, triesLeft(id)], ["approved", null]);
   c.allowance.left = $("100");
   c.allowance.faults.push("fetch failed");
   assert.equal((await pay(c, id)).status, 202);
-  assert.equal((await settled(c, id)).payment_error, "trying again (1): fetch failed");
+  assert.equal((await settled(c, id)).payment_error, "fetch failed");
+  assert.equal(triesLeft(id), 1);
 });
 
-test("waiting: when the money is gone by the next try, the owner hears of it once and the claim waits for more", async (t) => {
+test("waiting: when the money is gone by the next try, the owner is told that once and the claim waits for more", async (t) => {
   const c = await company(1);
   c.allowance.left = $("100");
   c.allowance.faults.push("fetch failed");
   onlyThese(c);
   const id = (await claim(c, c.staff[0]!, "40.00")).json.id as string;
-  assert.equal((await settled(c, id)).payment_error, "trying again (1): fetch failed");
+  assert.equal((await settled(c, id)).payment_error, "fetch failed");
 
+  // The amount set aside is read first: nothing is tried while it is short, and nothing more is said.
   c.allowance.left = $("10");
   triedAgo(id, MINUTE + 1000);
-  await payWaitingClaims(db);
-  assert.equal(row(id).status, "approved");
-  assert.match(row(id).payment_error!, /allowance doesn't cover this payment/);
   const tries = watch(t, c);
   for (let i = 0; i < 2; i++) await payWaitingClaims(db);
-  assert.equal(tries(), 0);
-  assert.equal(waitingNotices(c), 1);
-  assert.equal(audited(c, id, "expense.payment_failed").length, 1);
+  assert.deepEqual([row(id).status, tries(), waitingNotices(c)], ["failed", 0, 1]);
+
+  // Short only once it is tried: now the claim waits for money, and the owner hears that too.
+  t.mock.method(ConfidentialWallet.prototype, "allowanceFrom", async () => ({ v: $("500"), status: "active" }), { times: 1 });
+  await payWaitingClaims(db);
+  assert.equal(row(id).status, "approved");
+  assert.match(row(id).payment_error!, /allowance is too small for this payment/);
+  await payWaitingClaims(db);
+  assert.equal(waitingNotices(c), 2);
+  assert.equal(audited(c, id, "expense.payment_failed").length, 2);
 
   c.allowance.left = $("40");
   await payWaitingClaims(db);
@@ -2147,7 +2163,7 @@ test("waiting: while what is set aside can't be read, a claim that failed before
   c.allowance.faults.push("fetch failed");
   const id = (await claim(c, c.staff[0]!, "40.00")).json.id as string;
   const before = { ...(await settled(c, id)) };
-  assert.equal(before.payment_error, "trying again (1): fetch failed");
+  assert.equal(before.payment_error, "fetch failed");
   const logged = t.mock.method(console, "error", () => {}).mock;
   const read = t.mock.method(ConfidentialWallet.prototype, "allowanceFrom", async () => {
     throw new Error("fetch failed");
@@ -2190,7 +2206,7 @@ test("waiting: after a payment fails, the company's next claim waits for another
   const tries = watch(t, c);
   await payWaitingClaims(db, c.id);
   assert.equal(tries(), 1);
-  assert.deepEqual(ids.map((id) => row(id).status), ["approved", "approved"]);
+  assert.deepEqual(ids.map((id) => row(id).status), ["failed", "approved"]);
 });
 
 test("waiting: with more companies than one round looks at, the newest claim is still paid and no company is left out for good", async (t) => {
@@ -2223,7 +2239,7 @@ test("waiting: with more companies than one round looks at, the newest claim is 
   assert.deepEqual(others.filter((c) => !looked.has(c.allowance)).map((c) => c.id), []);
 });
 
-test("waiting: what the owner's browser says about a failed payment is neither kept nor shown", async () => {
+test("waiting: amounts in what the owner's browser says about a failed payment are neither kept nor shown", async () => {
   const c = await company(1);
   const [ana] = c.staff as [Person];
   const id = seed(c, ana, "40", "approved");
@@ -2231,7 +2247,25 @@ test("waiting: what the owner's browser says about a failed payment is neither k
   // An amount that no time of day in the log could contain.
   const error = "Not enough in the private balance: this needs 40.00 tUSDC and 7712.34 is available.";
   assert.equal((await call(c.owner, at(c, id, "direct/failed"), { error })).status, 200);
-  assert.deepEqual([row(id).status, row(id).payment_error], ["approved", "the owner's payment didn't go through"]);
+  assert.equal(row(id).status, "approved");
+  assert.match(row(id).payment_error!, /\[amount hidden\] is available/);
   const readable = JSON.stringify([(await call(ana, `/workspaces/${c.id}/expenses`)).json, db.prepare("SELECT body_json FROM audit_events WHERE workspace_id = ?").all(c.id)]);
   assert.ok(!readable.includes("7712.34"));
+});
+
+test("waiting: a claim that another round tried after this one listed it is left to its own rest", async (t) => {
+  const c = await company(2);
+  const first = await waitingClaim(c, c.staff[0]!);
+  const second = await waitingClaim(c, c.staff[1]!);
+  c.allowance.left = $("200");
+  const real = ConfidentialWallet.prototype.payFromAllowance;
+  // While the first is being paid, somebody else's try at the second fails.
+  t.mock.method(ConfidentialWallet.prototype, "payFromAllowance", function (this: ConfidentialWallet, ...args: Parameters<typeof real>) {
+    db.prepare("UPDATE expenses SET status = 'failed', payment_error = 'fetch failed', pay_tries = 1, paying_since = ? WHERE id = ?").run(now(), second);
+    return real.apply(this, args);
+  });
+  await payWaitingClaims(db, c.id);
+  assert.equal(row(first).status, "paid");
+  assert.deepEqual([row(second).status, row(second).payment_error], ["failed", "fetch failed"]);
+  assert.equal(c.allowance.sent.length, 1);
 });

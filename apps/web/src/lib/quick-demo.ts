@@ -23,6 +23,7 @@ import { createIdentity, identitySigner, listIdentities, loadToken, saveAuditorS
 import { browserProvers } from "./prover";
 import type { WorkspaceInfo } from "./session";
 import { companySponsor } from "./sponsor";
+import { payslipFor, readAnswer, type PayRun } from "./starting";
 
 export const QUICK_STEPS = [
   {
@@ -107,7 +108,8 @@ export interface QuickState {
   accepted?: boolean;
   approved?: boolean;
   onPayroll?: boolean;
-  run?: { runId: string; itemId: string };
+  /** Ana's payslip. Saved by an earlier version of this page, it has no amount. */
+  run?: { runId: string; itemId: string; amount?: string };
   payTx?: string;
   auditorInvite?: string;
   finishedAt?: number;
@@ -132,28 +134,21 @@ const LEDGERS_PER_DAY = 17_280; // ~5 s per ledger
 
 /** The API as one demo person, with their own token (never the app's session). Re-signs in once on 401. */
 async function as<T>(id: DemoIdentity, path: string, body?: unknown, method?: string): Promise<T> {
-  const send = async (token: string | null) => {
-    const res = await fetch(path, {
+  const send = (token: string) =>
+    fetch(path, {
       method: method ?? (body === undefined ? "GET" : "POST"),
-      headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), authorization: `Bearer ${token}` },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    const text = await res.text();
-    const data = text ? JSON.parse(text) : null;
-    return { res, data };
-  };
-  let { res, data } = await send(loadToken(id.publicKey) ?? (await signIn(id)));
-  if (res.status === 401) ({ res, data } = await send(await signIn(id)));
-  if (!res.ok) throw new ApiError(data?.error ?? `${res.status} ${res.statusText}`, res.status);
-  return data as T;
+  let res = await send(loadToken(id.publicKey) ?? (await signIn(id)));
+  if (res.status === 401) res = await send(await signIn(id));
+  return readAnswer<T>(res, await res.text());
 }
 
 async function signIn(id: DemoIdentity): Promise<string> {
   const post = async <T,>(path: string, body: unknown): Promise<T> => {
     const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) throw new ApiError(data?.error ?? `${res.status} ${res.statusText}`, res.status);
-    return data as T;
+    return readAnswer<T>(res, await res.text());
   };
   const ch = await post<{ message: string; nonce: string }>("/api/auth/challenge", { address: id.publicKey });
   const r = await post<{ token: string }>("/api/auth/verify", { address: id.publicKey, signature: await signMessage(id, ch.message), displayName: id.name, nonce: ch.nonce });
@@ -339,9 +334,14 @@ export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ own
   // 7. One private payment, through payroll so it shows in the app (owner-signed, as on Payroll).
   await step("pay", async (tx) => {
     if (!st.run) {
+      const runs = `/api/workspaces/${wsId}/payroll/runs`;
       const month = new Date().toLocaleDateString("en-GB", { month: "long", year: "numeric" });
-      const run = await as<{ id: string; items: { id: string }[] }>(owner, `/api/workspaces/${wsId}/payroll/runs`, { periodLabel: `${month} (test)` });
-      st.run = { runId: run.id, itemId: run.items[0]!.id };
+      // An earlier try may have made the pay run and lost the answer: a second one for the same month is refused, so use that one.
+      const slip =
+        payslipFor(await as<PayRun[]>(owner, runs), ana.publicKey) ??
+        payslipFor([await as<PayRun>(owner, runs, { periodLabel: `${month} (test)` })], ana.publicKey);
+      if (!slip) throw new Error("Ana isn't in the pay run. Choose Start over to set up a new test company.");
+      st.run = slip;
       save();
     }
     const base = `/api/workspaces/${wsId}/payroll/runs/${st.run.runId}/items/${st.run.itemId}`;
@@ -362,7 +362,7 @@ export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ own
         }
       }
       try {
-        st.payTx = await ownerWallet.pay(ana.publicKey, parseAmount(SALARY), (sent) => as(owner, `${base}/sent`, sent).then(() => {}));
+        st.payTx = await ownerWallet.pay(ana.publicKey, st.run.amount ? BigInt(st.run.amount) : parseAmount(SALARY), (sent) => as(owner, `${base}/sent`, sent).then(() => {}));
       } catch (e) {
         // Sent, outcome unknown: keep the hash and let the server check it on chain, as Payroll does. Never pay twice.
         const sent = /\b[0-9a-f]{64}\b/.exec(e instanceof Error ? e.message : String(e))?.[0];
@@ -395,9 +395,17 @@ export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ own
   // background after Create company, so wait for them; a finished earlier run without this step gets it on resume.
   await step("allowance", async (tx) => {
     let info = ws;
+    let asked = false;
     for (let i = 0; i < 30 && info.operatorsStatus !== "ready"; i++) {
-      if (info.operatorsStatus.startsWith("failed"))
-        throw new Error("Automatic payments couldn't be set up. Open the company's Overview to try again.");
+      if (info.operatorsStatus.startsWith("failed")) {
+        if (asked) throw new Error("Automatic payments couldn't be set up.");
+        // The server doesn't start a failed setup again by itself, and Overview can't be opened from here: ask for it, once per try.
+        asked = true;
+        i = 0;
+        await as(owner, `/api/workspaces/${wsId}/operators/retry`, undefined, "POST").catch((e) => {
+          if (!(e instanceof ApiError && e.status === 409)) throw e; // already under way, or ready by now
+        });
+      }
       await sleep(3000);
       info = await as<WorkspaceInfo>(owner, `/api/workspaces/${wsId}`);
     }

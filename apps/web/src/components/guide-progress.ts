@@ -24,7 +24,8 @@ export interface MemberRow {
 }
 interface InviteRow { role: string }
 interface ExpenseRow { employee_user_id: string; status: string }
-interface RunRow { items: { status: string }[] }
+/** `approval` is set on a payslip the owner approved on chain, and stays once it is paid. */
+interface RunRow { items: { status: string; approval?: string | null }[] }
 
 /**
  * The guide offers "Switch to Olivia" to whoever is acting, employees too, but employees aren't given their
@@ -123,7 +124,7 @@ export function useGuideSignals(o: {
 /** Claim statuses that mean it was approved (by the rules or a person) and is paid or being paid. */
 const PAIDISH = ["approved", "paying", "paid"];
 
-export type StepKey = "company" | "fund" | "invite" | "accept" | "approve" | "employeeWallet" | "claims" | "review" | "payroll" | "audit" | "offboard";
+export type StepKey = "company" | "fund" | "invite" | "accept" | "approve" | "employeeWallet" | "claims" | "review" | "payroll" | "oneSignature" | "audit" | "offboard";
 
 /**
  * Whether a step is done, from the signals. `done` is undefined when the data
@@ -171,10 +172,12 @@ export function stepProgress(key: StepKey, sig: Signals, emp: MemberRow | undefi
       const settled = mine.filter((e) => e.status === "paid").length;
       return settled >= 2 && flagged === 0 ? { done: true, note: "The hotel claim is paid." } : { done: false };
     }
-    case "payroll": {
+    case "payroll":
+    case "oneSignature": {
       if (!runs) return {};
-      const paidRuns = runs.filter((r) => r.items.some((i) => i.status === "paid")).length;
-      return paidRuns >= 2 ? { done: true, note: "Two pay runs are paid." } : { done: false };
+      const paid = runs.flatMap((r) => r.items).filter((i) => i.status === "paid");
+      if (key === "payroll") return paid.length > 0 ? { done: true, note: "A salary is paid." } : { done: false };
+      return paid.some((i) => i.approval === "approved") ? { done: true, note: "You signed once, and the contract paid the run." } : { done: false };
     }
     case "offboard":
       if (!members) return {};

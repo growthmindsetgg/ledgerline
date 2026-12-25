@@ -4,6 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import type { z } from "zod";
 import { InsufficientBalanceError } from "@ledgerline/core";
 import { waitUntil } from "@vercel/functions";
+import { scrubAmounts } from "./crypto.ts";
 import { now, type DB } from "./db.ts";
 
 /**
@@ -78,7 +79,8 @@ export const errMsg = (e: unknown) => {
 };
 
 /**
- * A payment failure from an operator, in words the owner can act on.
+ * A payment failure from an operator, in words the owner can act on. It is stored readable in three tables, one of
+ * them the log, so it never says how much is left: the Treasury page does.
  * `stop` is true when every later payment by this operator would fail the same way.
  */
 export function operatorPaymentError(e: unknown, operator: "payroll" | "expense" | "sealed claims"): { msg: string; stop: boolean } {
@@ -86,12 +88,11 @@ export function operatorPaymentError(e: unknown, operator: "payroll" | "expense"
   const raw = errMsg(e);
   // A sealed claim can only be paid by its contract, so the treasury is not a way out for it.
   const elsewhere = operator === "sealed claims" ? "" : "pay from the treasury or ";
-  // Without saying how much is left: this is stored, logged and shown to whoever is owed. The owner sees it on Treasury.
   if (e instanceof InsufficientBalanceError)
-    return { msg: `the ${operator} operator's allowance doesn't cover this payment; ${elsewhere}grant a larger allowance on the Treasury page`, stop: true };
+    return { msg: `the ${operator} operator's allowance is too small for this payment; ${elsewhere}grant a larger allowance on the Treasury page`, stop: true };
   if (name === "DelegationNotFoundError" || /Error\(Contract, #3504\)|DelegationNotFound/.test(raw))
     return { msg: `the ${operator} operator has no allowance; grant one on the Treasury page`, stop: true };
   if (name === "DelegationExpiredError" || /Error\(Contract, #3505\)|DelegationExpired/.test(raw))
     return { msg: `the ${operator} operator's allowance has expired; replace it on the Treasury page`, stop: true };
-  return { msg: raw, stop: false };
+  return { msg: scrubAmounts(raw), stop: false };
 }

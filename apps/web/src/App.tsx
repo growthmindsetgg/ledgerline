@@ -1,5 +1,5 @@
-import { Suspense, lazy, useEffect, useId, useRef, useState } from "react";
-import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Suspense, lazy, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { Bell, Check, ChevronsUpDown, Menu, Plus, X } from "lucide-react";
 import { Mark, Wordmark } from "./components/brand";
 import { DemoGuide } from "./components/demo-guide";
@@ -8,12 +8,12 @@ import { GuidedContext } from "./components/guide-mode";
 import { Icon } from "./components/icons";
 import { ThemeToggle } from "./components/theme-toggle";
 import { WelcomeTour, openTour } from "./components/welcome-tour";
-import { Button, Info, Notice, PageHeader, Skeleton, buttonCls, fmtDateTime, humanError, sentence, useAction, useToast } from "./components/ui";
+import { Button, Notice, PageHeader, Skeleton, buttonCls, dialogOpened, fmtDateTime, humanError, LoadError, menuKeys, sentence, useAction, useDismiss, useToast } from "./components/ui";
 import { api } from "./lib/api";
 import { onLive, sameData } from "./lib/live";
-import { useMedia } from "./lib/media";
-import { endSession, listIdentities, loadIntent, saveIntent, type Identity } from "./lib/identity";
+import { activeKey, endSession, listIdentities, loadIntent, saveIntent, type Identity } from "./lib/identity";
 import { deviceMemberships, useSession, type Membership, type Role } from "./lib/session";
+import { oneStop, WANTED, wantedPath, type LoadErrorKind } from "./lib/session-rules";
 import "./shell.css";
 // Each page loads its own code on first visit, so the landing page and sign-in do not download the whole app.
 const Admin = lazy(() => import("./pages/admin").then((m) => ({ default: m.Admin })));
@@ -64,19 +64,31 @@ const NAV: { to: string; label: string; roles: Role[] }[] = [
 ];
 
 export function App() {
-  const { ready, opening, identity, workspace, loadError } = useSession();
-  // A load that worked starts the count of automatic reloads afresh.
+  const { ready, identity, workspace, switching, confirming, loadError, closedCompany } = useSession();
+  const { pathname } = useLocation();
+  const toast = useToast();
+  // How often the server answered and loading the person still failed; each time the next try waits longer.
+  const retries = useRef(0);
   useEffect(() => {
-    if (ready && !loadError) sessionStorage.removeItem(RELOADS_KEY);
-  }, [ready, loadError]);
-  if (!ready)
+    if (ready && !switching && !loadError) retries.current = 0;
+  }, [ready, switching, loadError]);
+  // Signed in at any time since the page loaded: an app page left behind by signing out is not a link to come back to.
+  const wasIn = useRef(false);
+  if (identity) wasIn.current = true;
+  // Their account in the open company was closed and another company took its place: say so, once.
+  const told = useRef<string | null>(null);
+  useEffect(() => {
+    if (closedCompany !== null && workspace && told.current !== closedCompany) toast({ tone: "info", text: `${closedLine(closedCompany)} You're in ${workspace.name} now.` });
+    told.current = workspace ? closedCompany : null;
+  }, [closedCompany, workspace, toast]);
+  // About and the proof page need nobody signed in, so they don't wait for a wallet to answer.
+  if (!ready && pathname !== "/about" && pathname !== "/proof")
     return (
       <div className="flex min-h-screen items-center justify-center gap-3 text-ink-soft">
         <span className="size-3 animate-spin rounded-full border-2 border-ink-soft border-t-transparent" aria-hidden />
-        {opening === "wallet" ? CONFIRM_IN_WALLET : "Loading…"}
+        {confirming ? CONFIRM_IN_WALLET : "Loading…"}
       </div>
     );
-  if (loadError) return <LoadFailed error={loadError} />;
   return (
     <Suspense fallback={<div className="mx-auto max-w-5xl px-6 py-10"><PageFallback /></div>}>
     <Routes>
@@ -92,14 +104,19 @@ export function App() {
           <Route path="/admin" element={<Navigate to="/demo" replace />} />
           <Route path="/join" element={<Navigate to="/start?as=employee" replace />} />
           {/* A link into the app opens sign-in; an address that was never a page says so. */}
-          {APP_PATHS.map((p) => <Route key={p} path={p} element={<Navigate to="/" replace />} />)}
+          {APP_PATHS.map((p) => <Route key={p} path={p} element={wasIn.current ? <Navigate to="/" replace /> : <SignInFirst />} />)}
           <Route path="*" element={<div className="mx-auto max-w-5xl px-6 py-10"><NotFound /></div>} />
+        </>
+      ) : loadError ? (
+        <>
+          <Route path="/docs" element={<Docs />} />
+          <Route path="*" element={<SignInFailed retries={retries} />} />
         </>
       ) : (
         <>
           <Route path="/start" element={<Navigate to="/" replace />} />
           <Route path="/demo" element={<Navigate to="/" replace />} />
-          <Route path="*" element={<Shell>{workspace ? <WorkspaceRoutes /> : opening ? <Opening /> : <NoWorkspace />}</Shell>} />
+          <Route path="*" element={<Shell>{workspace ? <WorkspaceRoutes /> : switching ? <Opening /> : <NoWorkspace />}</Shell>} />
         </>
       )}
     </Routes>
@@ -107,53 +124,86 @@ export function App() {
   );
 }
 
-const RELOADS_KEY = "ledgerline:auto-reloads";
-const MAX_RELOADS = 5;
+const SIGN_IN_FAILED: Record<LoadErrorKind, string> = {
+  unreachable: "Can't reach the Ledgerline server",
+  wallet: "Your wallet didn't sign you in",
+  refused: "Couldn't sign in",
+};
 
-/** The person's session or company didn't load. There is always a way out to the signed-out pages. */
-function LoadFailed({ error }: { error: { message: string; unreachable: boolean } }) {
-  const { switchIdentity } = useSession();
-  const [reloads] = useState(() => Number(sessionStorage.getItem(RELOADS_KEY)) || 0);
-  const watching = error.unreachable && reloads < MAX_RELOADS;
-  // Ask the server, which needs no sign-in, until it answers; then load the page again. A server that answers this
-  // and still fails the load must not reload for ever, so each reload waits twice as long and the fifth is the last.
+const CONFIRM_IN_WALLET = "Confirm the sign-in in your wallet.";
+
+/** Someone is being opened. Not known yet whether they have a company, so nothing asks them to create one. */
+function Opening() {
+  const { confirming } = useSession();
+  return (
+    <>
+      {confirming && <p role="status" className="mb-6 text-ink-soft">{CONFIRM_IN_WALLET}</p>}
+      <PageFallback />
+    </>
+  );
+}
+
+/** The person chosen here couldn't be loaded. Shown in place of the app's pages; the public ones stay open. */
+function SignInFailed({ retries }: { retries: React.RefObject<number> }) {
+  const { identity, loadError, switchIdentity } = useSession();
+  const pk = identity?.publicKey;
+  const recovers = !!loadError?.recovers;
+  // The server was away: ask it, which needs no sign-in, until it answers, then load the person again.
   useEffect(() => {
-    if (!watching) return;
+    if (!pk || !recovers) return;
     let stopped = false;
     let timer: number | undefined;
     const later = () => {
-      window.clearTimeout(timer);
-      if (!stopped && !document.hidden) timer = window.setTimeout(ask, 3000 * 2 ** reloads);
+      timer = window.setTimeout(ask, Math.min(3000 * 2 ** retries.current, 30_000));
     };
     const ask = async () => {
-      const back = await api<{ ok?: boolean } | null>("/api/health").then((h) => h?.ok === true, () => false);
+      const back = !document.hidden && (await api<{ ok?: boolean } | null>("/api/health").then((h) => h?.ok === true, () => false));
       if (stopped) return;
-      if (!back || document.hidden) return later();
-      sessionStorage.setItem(RELOADS_KEY, String(reloads + 1));
-      location.reload();
+      if (!back) return later();
+      retries.current++;
+      void switchIdentity(pk, true).catch(() => {});
     };
-    document.addEventListener("visibilitychange", later);
     later();
     return () => {
       stopped = true;
       window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", later);
     };
-  }, [watching, reloads]);
-  const text = error.message.trim();
+  }, [pk, recovers, switchIdentity, retries]);
+  const nav = useNavigate();
+  const { pathname, search } = useLocation();
+  if (!identity || !loadError) return null;
+  const another = async () => {
+    // Whoever signs in next still gets the page this link was for.
+    if (wantedPath(pathname, APP_PATHS)) sessionStorage.setItem(WANTED, pathname + search);
+    await switchIdentity(null);
+    nav("/start");
+  };
   return (
     <div className="mx-auto max-w-xl px-6 py-16">
       <div className="mb-10"><Wordmark /></div>
-      <h1>{error.unreachable ? "Can't reach the Ledgerline server" : "Couldn't open your account"}</h1>
-      <p className="mt-2 text-ink-soft">{/[.!?…]$/.test(text) ? text : `${text}.`}</p>
-      {watching && <p className="mt-2 text-ink-soft">This page opens by itself as soon as the server answers.</p>}
+      <h1>{SIGN_IN_FAILED[loadError.kind]}</h1>
+      <p className="mt-2 text-ink-soft">
+        {oneStop(sentence(humanError(loadError.message)))}
+        {loadError.kind === "wallet" ? " To sign in, try again and approve the message in your wallet. It doesn't move any money." : ""}
+      </p>
+      {recovers && <p className="mt-2 text-ink-soft">This page opens by itself as soon as the server answers.</p>}
       <div className="mt-6 flex flex-wrap gap-2">
-        <Button onClick={() => location.reload()}>Try again</Button>
-        <Button variant="quiet" onClick={() => void switchIdentity(null)}>Use another account</Button>
+        {/* If it fails again, this page is shown again with the new reason. */}
+        <Button onClick={() => void switchIdentity(identity.publicKey).catch(() => {})}>Try again</Button>
+        <Button variant="quiet" onClick={() => void another()}>Use another account</Button>
       </div>
     </div>
   );
 }
+
+/** A link into the app opened while signed out: keep it for after the sign-in (Shell opens it). */
+function SignInFirst() {
+  const { pathname, search } = useLocation();
+  useEffect(() => sessionStorage.setItem(WANTED, pathname + search), [pathname, search]);
+  return <Navigate to="/start" replace />;
+}
+
+const closedLine = (company: string) => (company ? `Your account at ${company} was closed.` : "You're no longer in the company you had open here.");
 
 function WorkspaceRoutes() {
   const { workspace } = useSession();
@@ -183,10 +233,11 @@ function WorkspaceRoutes() {
 const APP_PATHS = ["/setup", "/treasury", "/payroll", "/expenses", "/company", "/people", "/wallet", "/invest", "/reports", "/audit", "/new"];
 
 function NotFound() {
+  const { workspace } = useSession();
   return (
     <div>
       <PageHeader title="Page not found" lede="There's nothing at this address. The link may be old or mistyped." />
-      <Link to="/" className={buttonCls("primary")}>Go to the start page</Link>
+      <Link to="/" className={buttonCls("primary")}>{workspace ? "Go to Overview" : "Go to the start page"}</Link>
     </div>
   );
 }
@@ -205,41 +256,45 @@ function RoleRoute({ path, children }: { path: string; children: React.ReactNode
   if (!item || !workspace || visibleNav(workspace).some((n) => n.to === path)) return <>{children}</>;
   // The owner's own money is the treasury: links to My wallet (e.g. from a reimbursement notice) go there.
   if (path === "/wallet" && workspace.me.role === "owner") return <Navigate to="/treasury" replace />;
+  if (workspace.me.status === "offboarding") {
+    const has = workspace.me.onchain_status === "registered";
+    return (
+      <div>
+        <PageHeader
+          title={`Your account at ${workspace.name} is being closed`}
+          lede={`${item.label} is no longer open to you.${has ? " Your balance is still yours: withdraw it from My wallet." : ""}`}
+        />
+        {has ? <Link to="/wallet" className={buttonCls("primary")}>Go to My wallet</Link> : <Link to="/" className={buttonCls("primary")}>Go to Overview</Link>}
+      </div>
+    );
+  }
   const who = item.roles.map((r) => ROLE_WORDS[r]);
   const list = who.length > 1 ? `${who.slice(0, -1).join(", ")} and ${who[who.length - 1]}` : who[0];
   return (
-    <div className="mx-auto max-w-lg py-16 text-center">
-      <h1 className="text-2xl font-semibold tracking-tight">{item.label} isn't part of your view</h1>
-      <p className="mt-2 text-ink-soft">
-        {item.label} is for {list}. You're in {workspace.name} as {ROLE_ONE[workspace.me.role]}.
-      </p>
-      <Link to="/" className={`${buttonCls("quiet")} mt-6`}>Go to Overview</Link>
+    <div>
+      <PageHeader title={`${item.label} isn't part of your view`} lede={`${item.label} is for ${list}. You're in ${workspace.name} as ${ROLE_ONE[workspace.me.role]}.`} />
+      <Link to="/" className={buttonCls("primary")}>Go to Overview</Link>
     </div>
-  );
-}
-
-const CONFIRM_IN_WALLET = "Confirm the sign-in in your wallet.";
-
-/** Someone else is being opened. Not known yet whether they have a company, so nothing asks them to create one. */
-function Opening() {
-  const { opening } = useSession();
-  return (
-    <>
-      {opening === "wallet" && <p role="status" className="mb-6 text-ink-soft">{CONFIRM_IN_WALLET}</p>}
-      <PageFallback />
-    </>
   );
 }
 
 /** Signed in but in no company yet: someone who came in as an employee joins with an invite; anyone else creates a company. */
 function NoWorkspace() {
+  const { closedCompany } = useSession();
   return (
-    <Routes>
-      <Route path="/join" element={<JoinWithCode />} />
-      <Route path="/new" element={<CreateWorkspace />} />
-      <Route path="/docs" element={<Docs inApp />} />
-      <Route path="*" element={loadIntent() === "employee" ? <JoinWithCode /> : <CreateWorkspace />} />
-    </Routes>
+    <>
+      {closedCompany !== null && (
+        <div className="mb-6">
+          <Notice>{closedLine(closedCompany)} To carry on, join a company with an invite link or create your own.</Notice>
+        </div>
+      )}
+      <Routes>
+        <Route path="/join" element={<JoinWithCode />} />
+        <Route path="/new" element={<CreateWorkspace />} />
+        <Route path="/docs" element={<Docs inApp />} />
+        <Route path="*" element={loadIntent() === "employee" ? <JoinWithCode /> : <CreateWorkspace />} />
+      </Routes>
+    </>
   );
 }
 
@@ -251,55 +306,100 @@ const GROUPS: string[][] = [
 ];
 const EXTRA_TITLES: Record<string, string> = { "/setup": "Wallet setup", "/new": "New company", "/join": "Join a company" };
 
-/** Close a popover on outside press and Escape; Escape hands focus back to its trigger. */
-function useDismiss(open: boolean, close: () => void, ref: React.RefObject<HTMLElement | null>, trigger?: React.RefObject<HTMLElement | null>) {
+/** True while the media query matches; read synchronously so the first render is right. */
+function useMedia(query: string) {
+  const [match, setMatch] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && close();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        close();
-        trigger?.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+    const m = window.matchMedia(query);
+    const on = () => setMatch(m.matches);
+    on();
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, [query]);
+  return match;
 }
 
-/** Arrow keys, Home and End move focus between a menu's items. */
-function menuKeys(e: React.KeyboardEvent<HTMLElement>) {
-  const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
-  const i = items.indexOf(document.activeElement as HTMLElement);
-  let next = -1;
-  if (e.key === "ArrowDown") next = (i + 1) % items.length;
-  else if (e.key === "ArrowUp") next = (i - 1 + items.length) % items.length;
-  else if (e.key === "Home") next = 0;
-  else if (e.key === "End") next = items.length - 1;
-  if (next >= 0) {
-    e.preventDefault();
-    items[next]?.focus();
-  }
+/**
+ * After a page change the panel starts at the top and focus moves to the new page's title, so the
+ * keyboard and a screen reader start where the page does. The page's code may still be loading, so
+ * this waits for the title. A page or sheet that took the focus itself keeps it, and so does the guide.
+ */
+function useTitleFocus() {
+  const { pathname, hash } = useLocation();
+  const how = useNavigationType();
+  const last = useRef(pathname);
+  const moved = useRef(false);
+  // Before the page's own effects, so one that scrolls to a row still ends up there.
+  useLayoutEffect(() => {
+    moved.current = last.current !== pathname;
+    last.current = pathname;
+    if (!moved.current || hash) return;
+    document.getElementById("panel")?.scrollTo(0, 0);
+    if (how !== "POP") window.scrollTo(0, 0); // going back, the browser restores the window itself
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
+  useEffect(() => {
+    const main = document.getElementById("main");
+    if (!moved.current || hash || !main) return;
+    moved.current = false;
+    const go = () => {
+      const h1 = main.querySelector("h1");
+      if (!h1) return false;
+      const at = document.activeElement;
+      if (at && at !== document.body && (main.contains(at) || at.closest('dialog, [role="dialog"], input, textarea, select'))) return true;
+      h1.setAttribute("tabindex", "-1");
+      h1.focus({ preventScroll: true });
+      return true;
+    };
+    if (go()) return;
+    const wait = new MutationObserver(() => go() && wait.disconnect());
+    wait.observe(main, { childList: true, subtree: true });
+    return () => wait.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
+}
+
+/** The session ran out while the app was open and can't be renewed without the person (a wallet has to sign), so this waits for them. */
+function SessionEnded() {
+  const { signInAgain } = useSession();
+  const again = useAction(signInAgain);
+  return (
+    <div className="sticky top-16 z-10 mb-6">
+      <Notice>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span>
+            <span className="font-medium text-ink">Your session ended.</span> What you see here is from before and may be out of date.
+          </span>
+          <Button size="sm" busy={again.busy} onClick={() => void again.run()}>Sign in</Button>
+        </div>
+        {again.error ? <p role="alert" className="mt-2 text-alert">{oneStop(sentence(again.error))}</p> : null}
+      </Notice>
+    </div>
+  );
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
-  const { identity, workspace, switchIdentity } = useSession();
+  const { identity, workspace, switching, opening, ended, switchIdentity } = useSession();
   const nav = useNavigate();
   const { pathname } = useLocation();
   const [guided, setGuided] = useState(() => localStorage.getItem("ledgerline.guided") === "1");
   const wide = useMedia("(min-width: 1024px)");
   const tablet = useMedia("(min-width: 768px)");
   const [navOpen, setNavOpen] = useState(false);
+  useTitleFocus();
+  // Every sign-in ends on one of these three addresses. If a link was waiting for it, open that instead, once.
+  // It waits until the company is open, and it is dropped when they went somewhere else or have no company.
+  useEffect(() => {
+    if (switching || opening) return;
+    const wanted = wantedPath(sessionStorage.getItem(WANTED), APP_PATHS);
+    sessionStorage.removeItem(WANTED);
+    if (wanted && workspace && ["/", "/join", "/new"].includes(pathname)) nav(wanted, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [switching, opening, workspace?.id, pathname]);
   const accountProps = {
     onSwitch: async (pk: string) => {
-      const opened = switchIdentity(pk);
+      await switchIdentity(pk).catch(() => {}); // SignInFailed says why
       nav("/");
-      await opened;
     },
     onAdd: async () => {
       const demo = identity?.kind === "demo";
@@ -309,8 +409,10 @@ function Shell({ children }: { children: React.ReactNode }) {
   };
   const closeNav = () => {
     setNavOpen(false);
-    // Focus goes back to the button that opened the menu.
-    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-menu-button]")?.focus());
+    // Focus goes back to the button that opened the menu, unless the page it opened already has it.
+    requestAnimationFrame(() => {
+      if (!document.activeElement || document.activeElement === document.body) document.querySelector<HTMLButtonElement>("[data-menu-button]")?.focus();
+    });
   };
   return (
     <GuidedContext.Provider value={guided}>
@@ -330,11 +432,10 @@ function Shell({ children }: { children: React.ReactNode }) {
             // The rule is the edge the menu scrolls under when the window is short.
             <div className="mx-3 border-t border-rule pt-2.5 pb-3">
               <div aria-hidden className="mb-1.5 px-2.5 text-xs font-medium text-ink-faint">Acting as</div>
-              <AccountMenu {...accountProps} placement="up" trailing={<ThemeToggle className="shell-press shell-icon-key justify-center shrink-0" />} />
+              <AccountMenu {...accountProps} placement="up" />
             </div>
           ) : (
-            <div className="mx-3 flex flex-col items-center gap-1.5 border-t border-rule pt-3 pb-3">
-              <ThemeToggle className="shell-press shell-icon-key justify-center" />
+            <div className="mx-3 flex justify-center border-t border-rule pt-3 pb-3">
               <AccountMenu {...accountProps} placement="side" compact />
             </div>
           )}
@@ -343,7 +444,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       {!tablet && navOpen && (
         <NavSheet onClose={closeNav}>
           <div className="px-3">
-            <WorkspaceSwitcher compact={false} />
+            <WorkspaceSwitcher compact={false} onPick={closeNav} />
           </div>
           <div className="mt-3">
             <SideNav compact={false} onNavigate={closeNav} />
@@ -356,26 +457,22 @@ function Shell({ children }: { children: React.ReactNode }) {
           <TopBar
             onMenu={() => setNavOpen(true)}
             menuOpen={navOpen}
-            account={
-              tablet ? null : (
-                <>
-                  <ThemeToggle className="shell-press shell-icon-key justify-center" />
-                  <AccountMenu {...accountProps} placement="down" compact />
-                </>
-              )
-            }
+            account={tablet ? null : <AccountMenu {...accountProps} placement="down" compact />}
           />
-          <main id="main" tabIndex={-1} className={`page-in outline-none mx-auto w-full max-w-[1440px] flex-1 px-4 pt-5 md:px-6 md:pt-6 lg:px-8 lg:pt-7 min-[1600px]:px-10 ${guided ? "pb-28" : "pb-10"}`}>
+          <main id="main" tabIndex={-1} className={`page-in outline-none [&_h1]:outline-none! mx-auto w-full max-w-[1440px] flex-1 px-4 pt-5 md:px-6 md:pt-6 lg:px-8 lg:pt-7 min-[1600px]:px-10 ${guided ? "pb-28" : "pb-10"}`}>
+            {ended && <SessionEnded />}
             {workspace?.me.status === "offboarding" && (
               <div className="mb-6">
                 <Notice>
-                  You were offboarded from {workspace.name}. Withdraw your balance from My wallet before the owner closes your account.
+                  You were offboarded from {workspace.name}.{" "}
+                  {workspace.me.onchain_status === "registered" ? "Withdraw your balance from My wallet before the owner closes your account." : "Your access has ended."}
                 </Notice>
               </div>
             )}
             {/* Mounted for every page and during the guided demo: the account menu and How it works open it anywhere. */}
             <WelcomeTour />
-            <WalletGate>
+            {/* Keyed by company, so an error from the last one doesn't stay. */}
+            <WalletGate key={workspace?.id}>
               {/* Inside the shell, so the menu still works; keyed by page, so leaving the broken one clears it. */}
               <ErrorBoundary key={`${workspace?.id}${pathname}`}>
                 <Suspense fallback={<PageFallback />}>{children}</Suspense>
@@ -456,7 +553,9 @@ function NavSheet({ onClose, children }: { onClose: () => void; children: React.
   const first = useRef(pathname);
   useEffect(() => {
     const d = ref.current;
-    if (d && !d.open) d.showModal();
+    if (!d) return;
+    if (!d.open) d.showModal();
+    return dialogOpened(d); // so toasts show above it
   }, []);
   useEffect(() => {
     if (pathname !== first.current) onClose();
@@ -488,9 +587,10 @@ function NavSheet({ onClose, children }: { onClose: () => void; children: React.
 }
 
 /** The company switcher: a button with the company's initials and name, opening a menu of companies plus "New company". */
-function WorkspaceSwitcher({ compact }: { compact: boolean }) {
-  const { workspace, memberships, opening, openWorkspace } = useSession();
+function WorkspaceSwitcher({ compact, onPick }: { compact: boolean; onPick?: () => void }) {
+  const { workspace, memberships, switching, opening, openWorkspace } = useSession();
   const nav = useNavigate();
+  const toast = useToast();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
@@ -506,19 +606,20 @@ function WorkspaceSwitcher({ compact }: { compact: boolean }) {
       (current ?? items?.[0])?.focus();
     });
   }, [open]);
-  // While someone is being opened there is nothing to choose yet.
-  if (memberships.length === 0 || (opening && !workspace)) return compact ? <div className="grid h-10 place-items-center"><Mark size={28} /></div> : <div className="flex h-10 items-center px-1"><Wordmark /></div>;
+  if (memberships.length === 0 || (switching && !workspace)) return compact ? <div className="grid h-10 place-items-center"><Mark size={28} /></div> : <div className="flex h-10 items-center px-1"><Wordmark /></div>;
   const name = workspace?.name ?? "Choose a company";
   const role = workspace?.me.role;
-  const pick = async (id: string) => {
+  const pick = async (id: string, company: string) => {
     setOpen(false);
     btn.current?.focus();
-    if (id === "__new") {
-      await openWorkspace(null);
-      nav("/new");
-    } else if (id !== workspace?.id) {
-      await openWorkspace(id);
-      nav("/");
+    // Choosing the company on screen again keeps it, and them on this page, when another one is still loading.
+    const stay = id === workspace?.id;
+    if (stay && !opening) return;
+    onPick?.();
+    try {
+      if ((await openWorkspace(id)) && !stay) nav("/");
+    } catch (e) {
+      toast({ tone: "error", text: `Couldn't open ${company}. ${humanError(e)}` });
     }
   };
   return (
@@ -560,7 +661,7 @@ function WorkspaceSwitcher({ compact }: { compact: boolean }) {
             menuKeys(e);
             if (e.key === "Tab") setOpen(false);
           }}
-          className="pop shell-menu absolute top-full left-0 z-50 mt-2 w-[17rem] rounded-xl border border-edge bg-lift-2 p-1.5"
+          className="pop shell-menu absolute top-full left-0 z-50 mt-2 w-[17rem] rounded-xl border border-edge bg-lift-2 p-1.5 max-h-[min(34rem,calc(100dvh-6rem))] overflow-y-auto"
         >
           <div className="px-2.5 pt-1 pb-1.5 text-xs font-medium text-ink-soft">Companies</div>
           {memberships.map((m) => {
@@ -572,12 +673,12 @@ function WorkspaceSwitcher({ compact }: { compact: boolean }) {
                 role="menuitemradio"
                 aria-checked={on}
                 tabIndex={-1}
-                onClick={() => void pick(m.workspace_id)}
-                className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm text-ink outline-none hover:bg-veil focus-visible:bg-veil focus-visible:outline-2 focus-visible:-outline-offset-2"
+                onClick={() => void pick(m.workspace_id, m.name)}
+                className={menuItemCls}
               >
                 <KeyInitials name={m.name} size={24} shape="tile" />
-                <span className="min-w-0 flex-1 truncate">{m.name}</span>
-                <span className="rounded-full bg-veil px-2 py-px text-[11px] font-medium text-ink-soft">{sentence(m.role)}</span>
+                <span className="line-clamp-2 min-w-0 flex-1 leading-tight break-words">{m.name}</span>
+                <span className="shrink-0 rounded-full bg-veil px-2 py-px text-[11px] font-medium text-ink-soft">{sentence(m.role)}</span>
                 <Check className={`size-3.5 shrink-0 ${on ? "text-ink" : "invisible"}`} aria-hidden />
               </button>
             );
@@ -587,8 +688,12 @@ function WorkspaceSwitcher({ compact }: { compact: boolean }) {
             type="button"
             role="menuitem"
             tabIndex={-1}
-            onClick={() => void pick("__new")}
-            className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm text-ink-soft outline-none hover:bg-veil hover:text-ink focus-visible:bg-veil focus-visible:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2"
+            onClick={() => {
+              setOpen(false);
+              onPick?.();
+              nav("/new"); // the open company stays open until the new one is there
+            }}
+            className={`${menuItemCls} text-ink-soft hover:text-ink focus-visible:text-ink`}
           >
             <span className="grid size-6 place-items-center rounded-lg border border-dashed border-edge" aria-hidden>
               <Plus className="size-3.5" />
@@ -603,12 +708,12 @@ function WorkspaceSwitcher({ compact }: { compact: boolean }) {
 
 interface Notification { id: string; kind: string; message: string; link: string | null; read_at: string | null; created_at: string }
 
-/** The top bar: where you are, the network, updates, and (on phones, where the sidebar is a sheet) the theme switch and person menu. */
+/** The top bar: where you are, the network, updates, the theme switch, and (on phones, where the sidebar is a sheet) the person menu. */
 function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: boolean; account: React.ReactNode }) {
-  const { workspace, opening } = useSession();
+  const { workspace, switching } = useSession();
   const { pathname } = useLocation();
   const page = !workspace
-    ? opening
+    ? switching
       ? ""
       : pathname === "/docs"
       ? "How it works"
@@ -624,7 +729,7 @@ function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: b
         aria-label="Open menu"
         data-menu-button
         aria-expanded={menuOpen}
-        className="shell-press shell-icon-key grid place-items-center text-ink-soft hover:text-ink md:hidden"
+        className="shell-press shell-icon-key grid place-items-center text-ink-soft hover:text-ink max-md:size-11! md:hidden"
       >
         <Menu className="size-5" aria-hidden />
       </button>
@@ -635,9 +740,10 @@ function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: b
         {workspace && page ? <span className="text-ink-faint/60" aria-hidden>/</span> : null}
         {page ? <span className="truncate text-ink" aria-current="page">{page}</span> : null}
       </nav>
-      <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+      <div className="ml-auto flex items-center gap-1 sm:gap-2">
         <NetworkBadge />
-        {workspace ? <Updates workspaceId={workspace.id} /> : null}
+        {workspace ? <Updates key={workspace.id} workspaceId={workspace.id} /> : null}
+        <ThemeToggle className="shell-press shell-icon-key max-md:size-11!" />
         {account}
       </div>
     </header>
@@ -661,7 +767,8 @@ function NetworkBadge() {
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label="Testnet: what this means"
-        className={`shell-pill inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium hover:text-ink ${open ? "text-ink" : "text-ink-soft"}`}
+        // The pill stays small; its touch area is a full 44px.
+        className={`shell-pill relative inline-flex h-7 before:absolute before:inset-x-0 before:-inset-y-2 before:content-[''] md:before:hidden items-center gap-1.5 rounded-full px-2.5 text-xs font-medium hover:text-ink ${open ? "text-ink" : "text-ink-soft"}`}
       >
         <span className="shell-pill-dot size-1.5 rounded-full" aria-hidden />
         Testnet
@@ -686,17 +793,28 @@ function NetworkBadge() {
 
 /** The notifications bell. Updates are marked read when the list is opened. */
 function Updates({ workspaceId }: { workspaceId: string }) {
-  const [notes, setNotes] = useState<Notification[]>([]);
+  const [notes, setNotes] = useState<Notification[] | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(false);
   const [fetchTick, setFetchTick] = useState(0);
+  // What was new when the list was opened stays marked until it closes, though it is read from then on.
+  const [fresh, setFresh] = useState<Set<string>>(new Set());
+  const shown = useRef(new Set<string>());
   const root = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const panelId = useId();
   useDismiss(open, () => setOpen(false), root, btn);
   useEffect(() => {
     let live = true;
-    api<Notification[]>(`/api/workspaces/${workspaceId}/notifications`).then((n) => live && setNotes(n), () => {});
+    api<Notification[]>(`/api/workspaces/${workspaceId}/notifications`).then(
+      (n) => {
+        if (!live) return;
+        setNotes(n);
+        setFailed(null);
+      },
+      (e: unknown) => live && setFailed(humanError(e)),
+    );
     return () => {
       live = false;
     };
@@ -706,27 +824,49 @@ function Updates({ workspaceId }: { workspaceId: string }) {
     () =>
       onLive(() =>
         void api<Notification[]>(`/api/workspaces/${workspaceId}/notifications`).then(
-          (n) =>
+          (n) => {
+            setFailed(null);
             setNotes((old) => {
               if (sameData(old, n)) return old;
-              if (n[0] && n[0].id !== old[0]?.id) setSeen(false);
+              if (n[0] && n[0].id !== old?.[0]?.id) setSeen(false);
               return n;
-            }),
+            });
+          },
           () => {},
         ),
       ),
     [workspaceId],
   );
-  useEffect(() => setSeen(false), [workspaceId]);
-  const unread = !seen && notes.some((n) => !n.read_at);
+  const unread = !seen && !!notes?.some((n) => !n.read_at);
   const toggle = () => {
-    if (!open) setFetchTick((t) => t + 1);
+    if (!open) {
+      setFetchTick((t) => t + 1);
+      const now = (notes ?? []).filter((n) => !n.read_at && !shown.current.has(n.id)).map((n) => n.id);
+      setFresh(new Set(now));
+      now.forEach((id) => shown.current.add(id));
+    }
     setOpen((o) => !o);
-    if (!open && notes.some((n) => !n.read_at)) {
+    if (!open && notes?.some((n) => !n.read_at)) {
       setSeen(true);
       void api(`/api/workspaces/${workspaceId}/notifications/read`, { method: "POST" }).catch(() => {});
     }
   };
+  const isNew = (n: Notification) => fresh.has(n.id) || (!n.read_at && !shown.current.has(n.id));
+  // Room for the mark only while some row has one, so the text lines up with the title.
+  const marks = !!notes?.slice(0, 20).some(isNew);
+  const row = "flex gap-2.5 rounded-lg px-3 py-2.5 text-sm";
+  const body = (n: Notification) => (
+    <>
+      {marks && <span className={`mt-[0.45rem] size-1.5 shrink-0 rounded-full ${isNew(n) ? "bg-ink" : "bg-transparent"}`} aria-hidden />}
+      <span className="min-w-0">
+        <span className={`block ${isNew(n) ? "text-ink" : "text-ink-soft"}`}>
+          {n.message}
+          {isNew(n) ? <span className="sr-only"> (new)</span> : null}
+        </span>
+        <span className="mt-0.5 block text-xs text-ink-soft tabular-nums">{fmtDateTime(n.created_at)}</span>
+      </span>
+    </>
+  );
   return (
     <div ref={root} className="relative">
       <button
@@ -736,10 +876,10 @@ function Updates({ workspaceId }: { workspaceId: string }) {
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={unread ? "Updates, new" : "Updates"}
-        className={`shell-press shell-icon-key relative grid place-items-center hover:text-ink ${open ? "text-ink" : "text-ink-soft"}`}
+        className={`shell-press shell-icon-key relative grid place-items-center hover:text-ink max-md:size-11! ${open ? "text-ink" : "text-ink-soft"}`}
       >
         <Bell className="size-[18px]" aria-hidden />
-        {unread ? <span className="absolute top-[7px] right-[7px] size-2 rounded-full bg-intaglio ring-2 ring-sheet" aria-hidden /> : null}
+        {unread ? <span className="absolute top-[7px] right-[7px] size-2 max-md:top-[11px] max-md:right-[11px] rounded-full bg-intaglio ring-2 ring-sheet" aria-hidden /> : null}
       </button>
       {open && (
         <section
@@ -748,28 +888,32 @@ function Updates({ workspaceId }: { workspaceId: string }) {
           className="pop shell-menu fixed top-14 right-2 left-2 z-50 rounded-xl border border-edge bg-lift-2 sm:absolute sm:top-full sm:right-0 sm:left-auto sm:mt-2 sm:w-[23rem]"
         >
           <h2 className="border-b border-rule px-4 py-3 text-sm font-medium text-ink">Updates</h2>
-          {notes.length === 0 ? (
+          {failed ? (
+            <div className="p-3">
+              <LoadError
+                what="your updates"
+                error={failed}
+                onRetry={() => {
+                  setFailed(null);
+                  setFetchTick((t) => t + 1);
+                }}
+              />
+            </div>
+          ) : notes === null ? (
+            <p role="status" className="px-4 py-6 text-sm text-ink-soft">Loading updates…</p>
+          ) : notes.length === 0 ? (
             <p className="px-4 py-6 text-sm text-ink-soft">No updates yet.</p>
           ) : (
             <ul className="m-0 max-h-[min(26rem,70vh)] list-none overflow-y-auto p-1">
               {notes.slice(0, 20).map((n) => (
                 <li key={n.id}>
-                  <div className="flex gap-2.5 rounded-lg px-3 py-2.5 text-sm hover:bg-veil">
-                    <span className={`mt-[0.45rem] size-1.5 shrink-0 rounded-full ${n.read_at ? "bg-transparent" : "bg-ink"}`} aria-hidden />
-                    <div className="min-w-0">
-                      <div className={n.read_at ? "text-ink-soft" : "text-ink"}>
-                        {n.link ? (
-                          <Link to={n.link} onClick={() => setOpen(false)} className="hover:underline">
-                            {n.message}
-                          </Link>
-                        ) : (
-                          n.message
-                        )}
-                        {n.read_at ? null : <span className="sr-only"> (new)</span>}
-                      </div>
-                      <div className="mt-0.5 text-xs text-ink-soft tabular-nums">{fmtDateTime(n.created_at)}</div>
-                    </div>
-                  </div>
+                  {n.link ? (
+                    <Link to={n.link} onClick={() => setOpen(false)} className={`${row} outline-none hover:bg-veil focus-visible:bg-veil focus-visible:outline-2 focus-visible:-outline-offset-2`}>
+                      {body(n)}
+                    </Link>
+                  ) : (
+                    <div className={row}>{body(n)}</div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -795,8 +939,10 @@ function WalletGate({ children }: { children: React.ReactNode }) {
   const { identity, workspace, walletLocked, unlockWallet } = useSession();
   const { pathname, state } = useLocation();
   const unlock = useAction(() => unlockWallet());
-  // Reading the docs uses no balance, so it never asks for a signature.
-  const gated = walletLocked && !!identity && !!workspace && workspace.me.role !== "auditor" && pathname !== "/docs";
+  // Reading the docs, creating a company and joining one use no balance here, so they never ask for a signature.
+  // Someone who left before opening a private account has nothing to unlock.
+  const leftWithNone = workspace?.me.status === "offboarding" && workspace.me.onchain_status !== "registered";
+  const gated = walletLocked && !!identity && !!workspace && workspace.me.role !== "auditor" && !leftWithNone && !["/docs", "/new", "/join"].includes(pathname);
   const carriedFor = (state as { setup?: { wsId?: string } } | null)?.setup?.wsId;
   const asked = useRef<string | null>(null);
   useEffect(() => {
@@ -809,16 +955,12 @@ function WalletGate({ children }: { children: React.ReactNode }) {
   const registered = workspace.me.onchain_status === "registered";
   return (
     <div className="max-w-xl">
-      <h1 className="flex items-center gap-1.5">
-        Unlock your private balance
-        <Info label="Why sign?">Amounts here are private. Your signature unlocks them in this tab and is never sent anywhere.</Info>
-      </h1>
-      <p className="mt-1 text-sm text-ink-soft">
-        {registered
-          ? "Approve one message in your wallet. It doesn't move any money."
-          : "Approve the same message twice in your wallet. It doesn't move any money."}
-      </p>
-      <Button className="mt-6 min-h-11" busy={unlock.busy} onClick={() => unlock.run()}>Sign with your wallet</Button>
+      <PageHeader
+        title="Unlock your private balance"
+        help="Amounts here are private. Your signature unlocks them in this tab and is never sent anywhere."
+        lede={registered ? "Approve one message in your wallet. It doesn't move any money." : "Approve the same message twice in your wallet. It doesn't move any money."}
+      />
+      <Button className="min-h-11" busy={unlock.busy} onClick={() => unlock.run()}>Sign with your wallet</Button>
       {unlock.error && <div className="mt-4"><Notice tone="error">{unlock.error}</Notice></div>}
     </div>
   );
@@ -856,35 +998,31 @@ function KeyInitials({ name, size, shape }: { name: string; size: number; shape:
 interface ViewRow { key: string; pk: string; person: string; wsId: string; company: string; role: Role }
 
 const menuItemCls =
-  "flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm text-ink outline-none hover:bg-veil focus-visible:bg-veil focus-visible:outline-2 focus-visible:-outline-offset-2";
+  "flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 py-1.5 md:min-h-10 text-left text-sm text-ink outline-none hover:bg-veil focus-visible:bg-veil focus-visible:outline-2 focus-visible:-outline-offset-2";
 const menuHeadCls = "px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-soft";
 
 /**
- * The person menu ("Acting as"). Wide screens: a plate at the foot of the sidebar, the theme
- * switch beside it. The compact rail (768–1023px): the avatar disc at the rail's foot, opening
+ * The person menu ("Acting as"). Wide screens: a plate at the foot of the sidebar. The compact rail (768–1023px): the avatar disc at the rail's foot, opening
  * sideways. Phones: the avatar in the top bar.
  *
  * It is also the Business/Employee switcher: every company each person on this device belongs to,
- * grouped by side (Business = owner or manager, Employee = employee), one click to open it as that
- * person. Other people's companies come from sessions already saved here; nobody is asked to sign.
- * Auditor seats stay in the company switcher above.
+ * grouped by side (Business = owner or manager, Employee = employee, and Auditor when someone here is
+ * one), one click to open it as that person. Other people's companies come from sessions already
+ * saved here; nobody is asked to sign.
  */
 function AccountMenu({
   onSwitch,
   onAdd,
   placement,
   compact = false,
-  trailing,
 }: {
   onSwitch: (pk: string) => Promise<void>;
   onAdd: () => Promise<void>;
   /** up: above the sidebar plate; side: right of the compact rail; down: below the top-bar avatar. */
   placement: "up" | "side" | "down";
   compact?: boolean;
-  /** Shown inside the plate after the person (the theme switch); wide variant only. */
-  trailing?: React.ReactNode;
 }) {
-  const { identity, workspace, memberships, switchIdentity, openWorkspace } = useSession();
+  const { identity, workspace, memberships, opening, switchIdentity, openWorkspace } = useSession();
   const nav = useNavigate();
   const toast = useToast();
   const [open, setOpen] = useState(false);
@@ -893,6 +1031,7 @@ function AccountMenu({
   const btn = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  const views = useRef(0); // counts the companies chosen here, so an earlier choice doesn't open over a later one
   useDismiss(open, () => setOpen(false), ref, btn);
   useEffect(() => {
     if (!open) return;
@@ -922,22 +1061,20 @@ function AccountMenu({
   }
   const business = rows.filter((r) => r.role === "owner" || r.role === "manager");
   const employee = rows.filter((r) => r.role === "employee");
+  const auditor = rows.filter((r) => r.role === "auditor");
   const isOn = (r: ViewRow) => r.pk === identity.publicKey && r.wsId === workspace?.id;
 
   const openView = async (r: ViewRow) => {
     setOpen(false);
     btn.current?.focus();
-    if (isOn(r)) return;
+    if (isOn(r) && !opening) return;
+    const view = ++views.current;
     try {
-      if (r.pk === identity.publicKey) {
-        await openWorkspace(r.wsId);
-        return nav("/");
-      }
-      const opened = switchIdentity(r.pk, r.wsId);
-      nav("/");
-      // Not in that company any more: opening it says so.
-      if (!(await opened).some((m) => m.workspace_id === r.wsId)) await openWorkspace(r.wsId);
+      if (r.pk !== identity.publicKey) await switchIdentity(r.pk);
+      if (activeKey() !== r.pk || views.current !== view) return; // somebody else or another company was chosen meanwhile
+      if ((await openWorkspace(r.wsId)) && !isOn(r)) nav("/");
     } catch (e) {
+      if (r.pk !== identity.publicKey) nav("/"); // the page they were on belonged to the person before
       toast({ tone: "error", text: `Couldn't open ${r.company} as ${r.person}. ${humanError(e)}` });
     }
   };
@@ -962,7 +1099,7 @@ function AccountMenu({
     >
       <KeyInitials name={r.company} size={24} shape="tile" />
       <span className="min-w-0 flex-1" aria-hidden>
-        <span className="block truncate leading-tight">{r.company}</span>
+        <span className="line-clamp-2 leading-tight break-words">{r.company}</span>
         <span className="mt-0.5 block truncate text-xs leading-tight text-ink-soft">
           {r.person}, {r.role}
         </span>
@@ -1001,6 +1138,12 @@ function AccountMenu({
             <div id={`${menuId}-emp`} className={menuHeadCls}>Employee</div>
             {employee.length ? employee.map(viewItem) : emptyItem("Join with an invite…", () => goTo("/join", "employee"))}
           </div>
+          {auditor.length ? (
+            <div role="group" aria-labelledby={`${menuId}-aud`} className="mt-1">
+              <div id={`${menuId}-aud`} className={menuHeadCls}>Auditor</div>
+              {auditor.map(viewItem)}
+            </div>
+          ) : null}
           <div className="mx-1 my-1.5 border-t border-rule" />
           <div role="group" aria-labelledby={`${menuId}-ppl`}>
             <div id={`${menuId}-ppl`} className={menuHeadCls}>People on this device</div>
@@ -1082,7 +1225,7 @@ function AccountMenu({
             setOpen(true);
           }
         }}
-        className={`shell-press group/acct flex items-center text-left ${compact ? "size-10 justify-center rounded-full" : "min-h-11 min-w-0 flex-1 gap-2.5 rounded-lg px-1.5 py-1"}`}
+        className={`shell-press group/acct flex items-center text-left ${compact ? "size-11 justify-center rounded-full md:size-10" : "min-h-11 min-w-0 flex-1 gap-2.5 rounded-lg px-1.5 py-1"}`}
       >
         <KeyInitials name={identity.name} size={compact ? 30 : 32} shape="disc" />
         <span className="sr-only">Acting as {identity.name}, switch person</span>
@@ -1095,7 +1238,6 @@ function AccountMenu({
           </span>
         )}
       </button>
-      {compact ? null : trailing}
     </div>
   );
 }

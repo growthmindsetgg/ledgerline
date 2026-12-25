@@ -1,6 +1,6 @@
 /**
  * The judges' sequence: one command that exercises Ledgerline's on-chain core
- * on Stellar testnet with real zero-knowledge proofs, then prints every tx.
+ * on Stellar testnet with real proofs, then prints every tx.
  *
  *   pnpm judge
  *
@@ -13,7 +13,7 @@
  *   1. Owner creates the workspace: confidential token + allowlist via the factory,
  *      workspace auditor key registered, AuditAnchor stream registered.
  *   2. Onboarding: owner, payroll operator, Ana, Ravi get a tUSDC trustline,
- *      are allowlisted, and register on the token (one ZK proof each).
+ *      are allowlisted, and register on the token (one proof each).
  *   3. Treasury: faucet 2,000 tUSDC to the owner; owner wraps it (public deposit).
  *   4. Payroll run signed by the owner: Ana 300, Ravi 250 (amounts hidden).
  *   5. Capped operator: owner grants the payroll operator a 600 allowance; the
@@ -109,13 +109,13 @@ async function main() {
     new ConfidentialWallet({ secret: kp.secret(), workspace: ws, deployments: d, provers, fromLedger: created.fromLedger, net });
   const W = { owner: wallet(people.owner), operator: wallet(people.operator), ana: wallet(people.ana), ravi: wallet(people.ravi) };
 
-  console.log("\n2. Onboarding (trustline, allowlist, register with a ZK proof)");
+  console.log("\n2. Onboarding (trustline, allowlist, register with a proof)");
   for (const [name, w] of Object.entries(W)) {
     record(`${name}: tUSDC trustline`, "added", await w.ensureTrustline());
     record(`${name}: allowlisted by owner`, "allowed", await allowMember(d, ws, ownerSigner, w.address, net));
     const t = Date.now();
     const regTx = await w.register();
-    record(`${name}: register on token`, `ZK proof + submit ${((Date.now() - t) / 1000).toFixed(1)}s`, regTx);
+    record(`${name}: register on token`, `proof + submit ${((Date.now() - t) / 1000).toFixed(1)}s`, regTx);
   }
 
   console.log("\n3. Treasury");

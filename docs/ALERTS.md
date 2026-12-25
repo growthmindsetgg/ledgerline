@@ -15,8 +15,8 @@ never how much. Alerts keep that promise. An alert says
   labels, categories, policy rule names, dates and roles. Amounts, salaries,
   balances and policy limits are never read.
 - Free text is never copied into an alert. That covers reject reasons, approval
-  notes and raw payment errors, because an operator error can quote the
-  remaining allowance. Failures are reduced to a fixed phrase such as
+  notes and raw payment errors, because they can quote an
+  amount. Failures are reduced to a fixed phrase such as
   "not enough money is set aside for automatic payments".
 - A final scrub replaces anything shaped like a money figure (`$480.00`,
   `1,234.56`, `12 USDC`) with `[amount hidden]`, in case a vendor or workspace
@@ -82,8 +82,11 @@ after the response -> flushAlerts -> Resend  POST https://api.resend.com/emails
 | `expense.submitted` | Claim uploaded: auto-approved, flagged for review, or rejected by policy; over-budget claims say so in the subject |
 | `expense.approved` / `rejected` / `paid` / `payment_failed` | Claim decision, reimbursement, or reimbursement waiting |
 | `expense.approval_cancelled` | Claim needs approval again: its approver was removed before it was paid |
+| `workspace.created` | Workspace created |
 | `invite.accepted` | Member joined as _role_ |
+| `member.approved` | Wallet approved to receive payments |
 | `member.offboarded` / `member.closed` | Member offboarded / account closed |
+| `member.reopened` | Closed account reopened so the person can cash out |
 | `report.exported` | Ledger report exported |
 | any kind matching `*.address_*`, `*.wallet_*`, `*.payout_*`, `*address_change*` | Security: payout address change requested / changed |
 
@@ -101,7 +104,7 @@ Example messages:
   limit, receipt missing. https://ledgerline-stellar.vercel.app/expenses
 - **Acme Studio: Payroll payment failed: January 2027.** A payroll payment for
   January 2027 failed: not enough money is set aside for automatic payments. 2 of 5 paid so far.
-  Retry from the Payroll page. https://ledgerline-stellar.vercel.app/treasury
+  Set more money aside on the Treasury page, then pay again from the Payroll page. https://ledgerline-stellar.vercel.app/treasury
 
 ## Environment variables
 

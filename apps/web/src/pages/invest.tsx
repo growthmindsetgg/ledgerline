@@ -12,23 +12,22 @@ import { useEffect, useRef, useState } from "react";
 import { readFeeds, readHoldings, readLendAccount, readLendPool, summarisePositions, type FeedPair, type SwapSide } from "@ledgerline/core";
 import { BorrowForm, type BorrowSide } from "../components/invest/borrow-form";
 import { LendForm, type LendSide } from "../components/invest/lend-form";
-import { AssetsCard, LendingCard, PositionsCard } from "../components/invest/positions";
+import { AssetsTable, LendingCard, PositionsCard } from "../components/invest/positions";
 import { RecurringBuys } from "../components/invest/recurring";
 import { TradeForm } from "../components/invest/trade-form";
 import type { Positions, SipConfig } from "../components/invest/types";
-import { Button, LoadError, Notice, PageHeader, Sheet, SkeletonRows, useLoad } from "../components/ui";
+import { Button, LoadError, Notice, PageHeader, Sheet, SkeletonRows, colMain, colSide, pageGrid, useLoad } from "../components/ui";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 import { WithdrawForm, useBalances } from "./money";
 
-type Open = { kind: "trade"; side: SwapSide; asset?: string } | { kind: "lend"; side: LendSide } | { kind: "borrow"; side: BorrowSide; asset?: string } | { kind: "withdraw"; back?: Open; amount?: bigint };
+type Open = { kind: "trade"; side: SwapSide; asset?: string } | { kind: "lend"; side: LendSide } | { kind: "borrow"; side: BorrowSide; asset?: string };
 
-const TITLES = { trade: "Buy or sell", lend: "Lend tUSDC", borrow: "Borrow or repay", withdraw: "Withdraw to public tUSDC" } as const;
+const TITLES = { trade: "Buy or sell", lend: "Lend tUSDC", borrow: "Borrow or repay" } as const;
 const ABOUT = {
   trade: "Simulated price. Others can see this trade.",
   lend: "Earn interest from borrowers. If a loan can't be covered, lenders share the loss.",
   borrow: "Lock a test asset and take tUSDC. You get it back when you repay.",
-  withdraw: undefined,
 } as const;
 
 /** Positions and prices are read again this often, without any sign of it on screen. */
@@ -68,6 +67,8 @@ export function Invest() {
   }, [cfg?.enabled, address, lendId]);
 
   const [sheet, setSheet] = useState<Open | null>(null);
+  // Withdraw opens on top of the trade, loan or plan it was needed for. That form stays open underneath with everything typed in it.
+  const [withdraw, setWithdraw] = useState<{ amount?: bigint } | null>(null);
   const [busy, setBusy] = useState(false);
   const refresh = async () => {
     await Promise.all([config.reload(), positions.reload(), reloadBalances()]);
@@ -125,17 +126,17 @@ export function Invest() {
           cfg,
           positions: pos,
           onBusy: setBusy,
+          // Not waited for: until it ended, a sheet opened next couldn't be closed.
           onDone: async () => {
             setSheet(null);
-            await refresh();
+            void refresh();
           },
-          // Back to the trade or loan it was needed for.
-          onWithdraw: () => setSheet((s) => ({ kind: "withdraw", back: s ?? undefined })),
+          onWithdraw: () => setWithdraw({}),
         }
       : null;
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader
         title="Invest"
         lede="Simulated prices. Amounts here are public."
@@ -164,61 +165,66 @@ export function Invest() {
         <Notice>Investing isn't available here yet.</Notice>
       ) : (
         <>
-          {!wallet ? <Notice>Unlock your wallet to buy, sell, lend or borrow.</Notice> : null}
-          {stale && pos ? <Notice>Can't update right now, so these figures may be a minute or more old. Still trying.</Notice> : null}
-          {positions.error && !pos ? <LoadError what="your position" error={positions.error} onRetry={() => void positions.reload()} /> : null}
+          {!wallet || (stale && pos) || (positions.error && !pos) ? (
+            <div className="mb-4 flex flex-col gap-2 sm:mb-6">
+              {!wallet ? <Notice>Unlock your wallet to buy, sell, lend or borrow.</Notice> : null}
+              {stale && pos ? <Notice tone="warn">Can't update right now, so these figures may be a minute or more old. Still trying.</Notice> : null}
+              {positions.error && !pos ? <LoadError what="your position" error={positions.error} onRetry={() => void positions.reload()} /> : null}
+            </div>
+          ) : null}
 
-          <div className="grid grid-cols-1 gap-3 sm:gap-6 xl:grid-cols-12">
-            <div className={`min-w-0 ${canLend ? "xl:col-span-8" : "xl:col-span-12"}`}>
+          <div className={pageGrid}>
+            <div className={canLend ? colMain : "min-w-0 xl:col-span-12"}>
               <PositionsCard assets={cfg.assets ?? []} positions={pos} canLend={canLend} />
             </div>
             {canLend ? (
-              <div className="grid min-w-0 xl:col-span-4">
+              <div className={colSide}>
                 <LendingCard pool={pos?.pool ?? undefined} supplied={pos?.account?.supplied} disabled={!ready} onLend={(side) => setSheet({ kind: "lend", side })} />
               </div>
             ) : null}
-            <div className="min-w-0 xl:col-span-12">
-              <AssetsCard
-                assets={cfg.assets ?? []}
-                positions={pos}
-                canTrade={ready}
-                canLend={canLend}
-                onTrade={(side, asset) => setSheet({ kind: "trade", side, asset })}
-                onBorrow={(side, asset) => setSheet({ kind: "borrow", side, asset })}
-              />
-            </div>
           </div>
 
-          <RecurringBuys cfg={cfg} balances={balances} onChanged={refresh} onWithdraw={(amount) => setSheet({ kind: "withdraw", amount })} />
+          <AssetsTable
+            assets={cfg.assets ?? []}
+            positions={pos}
+            canTrade={ready}
+            canLend={canLend}
+            onTrade={(side, asset) => setSheet({ kind: "trade", side, asset })}
+            onBorrow={(side, asset) => setSheet({ kind: "borrow", side, asset })}
+          />
+
+          <RecurringBuys cfg={cfg} balances={balances} onChanged={refresh} onWithdraw={(amount) => setWithdraw({ amount })} />
         </>
       )}
 
       <Sheet
         open={!!sheet}
-        side={sheet?.kind !== "withdraw"}
+        side
         onClose={close}
         title={sheet ? TITLES[sheet.kind] : ""}
         help={sheet ? helpFor(sheet.kind, pos) : undefined}
-        description={sheet ? ABOUT[sheet.kind] : undefined}
+        description={busy ? "Working… keep this open until it finishes." : sheet ? ABOUT[sheet.kind] : undefined}
       >
-        {!sheet ? null : sheet.kind === "withdraw" ? (
-          <WithdrawForm
-            balances={balances}
-            start={sheet.amount}
-            hint="Invest uses public tUSDC. Others can see the amount you move."
-            onBusy={setBusy}
-            onDone={async () => {
-              await refresh();
-              setSheet(sheet.back ?? null);
-            }}
-          />
-        ) : !shared ? null : sheet.kind === "trade" ? (
+        {!sheet || !shared ? null : sheet.kind === "trade" ? (
           <TradeForm {...shared} start={{ side: sheet.side, asset: sheet.asset }} />
         ) : sheet.kind === "lend" ? (
           <LendForm {...shared} start={sheet.side} />
         ) : (
           <BorrowForm {...shared} start={{ side: sheet.side, asset: sheet.asset }} />
         )}
+      </Sheet>
+      <Sheet open={!!withdraw} onClose={() => !busy && setWithdraw(null)} title="Withdraw to public tUSDC" description={busy ? "Working… keep this open until it finishes." : undefined}>
+        <WithdrawForm
+          balances={balances}
+          start={withdraw?.amount}
+          hint="Invest uses public tUSDC. Others can see the amount you move."
+          onBusy={setBusy}
+          // The new balance is read first, so the form underneath already counts it.
+          onDone={async () => {
+            await refresh();
+            setWithdraw(null);
+          }}
+        />
       </Sheet>
     </div>
   );

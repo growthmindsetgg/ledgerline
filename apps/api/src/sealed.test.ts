@@ -17,6 +17,7 @@ const { sep53Digest } = await import("./auth.ts");
 const { encrypt } = await import("./crypto.ts");
 const { setSealedChain } = await import("./sealed-service.ts");
 const { payWaitingClaims } = await import("./routes/expenses.ts");
+const { settleLostPayments } = await import("./routes/payroll.ts");
 
 const db = openDb(":memory:");
 const app = buildApp(db);
@@ -111,11 +112,6 @@ async function settled(id: string) {
   for (let i = 0; i < 100 && ["approved", "paying"].includes(row(id).status) && !row(id).payment_error; i++) await new Promise((r) => setTimeout(r, 10));
   return { ...row(id) }; // node:sqlite rows have no prototype
 }
-/** A payment that failed on the way stays approved, to be tried again by itself. */
-function assertTriedAgain(r: { status: string; payment_error: string | null }) {
-  assert.equal(r.status, "approved");
-  assert.match(r.payment_error ?? "", /^trying again \(1\): /);
-}
 const notices = (p: Person) => (db.prepare("SELECT count(*) AS n FROM notifications WHERE user_id = ? AND message LIKE '%for review%'").get(p.id) as { n: number }).n;
 
 test("a claim is paid only after the claimant and an approver both sign on chain", async () => {
@@ -188,7 +184,7 @@ test("an interrupted payment is settled from the chain and never paid twice", as
     chain.get(id)!.status = "approved";
     failNextPay = when;
     await call(manager, at(e.id, "approve"), {});
-    assertTriedAgain(await settled(e.id));
+    assert.equal((await settled(e.id)).status, "failed");
     assert.equal((await call(owner, at(e.id, "paid"), { tx: "ef".repeat(32) })).status, 409, "no second payment from the treasury");
     await call(manager, at(e.id, "pay"), {});
     const after = await settled(e.id);
@@ -205,7 +201,7 @@ test("removing the approver before the payment sends the claim back for approval
   chain.get(id)!.status = "approved";
   failNextPay = "before";
   await call(manager, at(e.id, "approve"), {});
-  assertTriedAgain(await settled(e.id));
+  assert.equal((await settled(e.id)).status, "failed");
 
   // The owner removes the manager on chain: the contract reports the claim as waiting again.
   chain.get(id)!.status = "requested";
@@ -282,7 +278,7 @@ async function waitingSealed(amount: string) {
   assert.equal((await call(manager, at(e.id, "approve"), {})).status, 200);
   const r = await settled(e.id);
   assert.equal(r.status, "approved");
-  assert.match(r.payment_error ?? "", /sealed claims operator's allowance doesn't cover/);
+  assert.match(r.payment_error ?? "", /sealed claims operator's allowance is too small/);
   sealedMoney = had;
   return { id: e.id, claimId };
 }
@@ -390,44 +386,47 @@ test("the sealed allowance isn't asked while the company's sealed account isn't 
   assert.equal(paymentsOf(claimId), 1);
 });
 
-test("the one-minute round settles an interrupted sealed payment by itself after a pause, and it is paid once", async () => {
-  for (const when of ["before", "after"] as const) {
-    await fresh();
-    const e = await submit("12", "travel");
-    const claimId = await file(e.id);
-    chain.get(claimId)!.status = "approved";
-    failNextPay = when;
-    await call(manager, at(e.id, "approve"), {});
-    const failed = await settled(e.id);
-    assertTriedAgain(failed);
+test("a sealed payment that never reached the contract is tried again after a pause, and paid once", async () => {
+  await fresh();
+  const e = await submit("12", "travel");
+  const claimId = await file(e.id);
+  chain.get(claimId)!.status = "approved";
+  failNextPay = "before";
+  await call(manager, at(e.id, "approve"), {});
+  const failed = await settled(e.id);
+  assert.equal(failed.status, "failed");
 
-    const lastTried = db.prepare("UPDATE expenses SET paying_since = ? WHERE id = ?");
-    const attempts = tried.sealed;
-    lastTried.run(new Date(Date.now() - 30_000).toISOString(), e.id);
-    await payWaitingClaims(db);
-    assert.deepEqual({ ...row(e.id) }, failed, "half a minute is too soon");
-    assert.equal(tried.sealed, attempts);
+  const lastTried = db.prepare("UPDATE expenses SET paying_since = ? WHERE id = ?");
+  const attempts = tried.sealed;
+  lastTried.run(new Date(Date.now() - 30_000).toISOString(), e.id);
+  await payWaitingClaims(db);
+  assert.deepEqual({ ...row(e.id) }, failed, "half a minute is too soon");
+  assert.equal(tried.sealed, attempts);
 
-    lastTried.run(new Date(Date.now() - 61_000).toISOString(), e.id);
-    await payWaitingClaims(db);
-    await payWaitingClaims(db);
-    assert.deepEqual({ ...row(e.id) }, { status: "paid", tx_hash: when === "after" ? LOST_TX : "ab".repeat(32), paid_via: "sealed-pay", payment_error: null });
-    assert.equal(paymentsOf(claimId), 1);
-  }
+  lastTried.run(new Date(Date.now() - 61_000).toISOString(), e.id);
+  await payWaitingClaims(db);
+  await payWaitingClaims(db);
+  assert.deepEqual({ ...row(e.id) }, { status: "paid", tx_hash: "ab".repeat(32), paid_via: "sealed-pay", payment_error: null });
+  assert.equal(paymentsOf(claimId), 1);
 });
 
-test("a sealed payment whose answer was lost is recorded, though too little is set aside by then", async () => {
+test("a sealed payment whose answer was lost is looked up, not sent again, though too little is set aside by then", async () => {
   await fresh();
   const e = await submit("12", "travel");
   const claimId = await file(e.id);
   chain.get(claimId)!.status = "approved";
   failNextPay = "after";
   await call(manager, at(e.id, "approve"), {});
-  assertTriedAgain(await settled(e.id));
+  assert.equal((await settled(e.id)).status, "failed");
 
   sealedMoney = { v: parseAmount("1"), status: "active" };
+  const attempts = tried.sealed;
+  await payWaitingClaims(db, WS);
+  assert.equal(row(e.id).status, "failed");
+  await settleLostPayments(db);
   await payWaitingClaims(db, WS);
   assert.deepEqual({ ...row(e.id) }, { status: "paid", tx_hash: LOST_TX, paid_via: "sealed-pay", payment_error: null });
+  assert.equal(tried.sealed, attempts, "nothing was sent again");
   assert.equal(paymentsOf(claimId), 1);
 });
 

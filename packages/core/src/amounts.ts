@@ -8,7 +8,9 @@ const SCALE = 10n ** BigInt(TOKEN_DECIMALS);
 
 /** Parse a user-entered decimal string ("1250.5") into base units. Rejects anything ambiguous. */
 export function parseAmount(input: string): bigint {
-  const s = input.trim().replace(/,/g, "");
+  const t = input.trim();
+  // Commas only where formatAmount (or 1,25,000) puts them: "2,50" may mean two and a half, so it is refused, not read as 250.
+  const s = /^\d{1,3}(,\d{2,3})*,\d{3}(\.\d+)?$/.test(t) ? t.replace(/,/g, "") : t;
   if (!/^\d+(\.\d+)?$/.test(s)) throw new Error(`invalid amount: "${input}"`);
   const [whole, frac = ""] = s.split(".") as [string, string?];
   if (frac.length > TOKEN_DECIMALS) throw new Error(`too many decimals (max ${TOKEN_DECIMALS}): "${input}"`);

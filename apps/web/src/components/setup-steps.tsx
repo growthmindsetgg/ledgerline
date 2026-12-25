@@ -2,7 +2,7 @@
  * On-chain setup shown as a few plain phases. Each phase runs several steps; the one running now is
  * named under its phase, and the full list with transaction links is folded under "Details".
  */
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Check, ChevronRight, Wallet } from "lucide-react";
 import { TxLink } from "./ui";
 
@@ -26,17 +26,12 @@ export function phaseOf(phases: Phase[], i: number): number {
   return i < 0 ? -1 : phases.findIndex((p) => i < (end += p.steps.length));
 }
 
-export function useSteps(defs: StepDef[], first?: Step[]) {
-  const [steps, setSteps] = useState<Step[]>(() => [...(first ?? []), ...defs.map((d) => ({ ...d, state: "todo" as const }))]);
-  // The latest list, for handing finished steps on to the next page.
-  const latest = useRef(steps);
-  const update = (fn: (s: Step[]) => Step[]) =>
-    setSteps((s) => {
-      latest.current = fn(s);
-      return latest.current;
-    });
-  /** Run step `i` (counted across the whole list) and show its state. */
-  const step = async <T,>(i: number, fn: () => Promise<T>, txOf?: (r: T) => string | null | undefined, detail?: (r: T) => string): Promise<T> => {
+export const todo = (defs: StepDef[]): Step[] => defs.map((d) => ({ ...d, state: "todo" as const }));
+
+/** Run step `i` (counted across the whole list) and show its state, through whatever keeps the list. */
+export const stepRunner =
+  (update: (fn: (s: Step[]) => Step[]) => void) =>
+  async <T,>(i: number, fn: () => Promise<T>, txOf?: (r: T) => string | null | undefined, detail?: (r: T) => string): Promise<T> => {
     update((s) => s.map((x, j) => (j === i ? { ...x, state: "doing" } : x)));
     try {
       const r = await fn();
@@ -47,12 +42,16 @@ export function useSteps(defs: StepDef[], first?: Step[]) {
       throw e;
     }
   };
-  return { steps, step, latest };
+
+export function useSteps(defs: StepDef[], first: Step[] = []) {
+  const [steps, setSteps] = useState<Step[]>(() => [...first, ...todo(defs)]);
+  return { steps, step: stepRunner(setSteps) };
 }
 
 const WORD = { todo: "", doing: " (in progress)", done: " (done)", error: " (failed)" } as const;
 
-export function SetupSteps({ phases, steps, walletAsks }: { phases: Phase[]; steps: Step[]; walletAsks: boolean }) {
+/** `gone`: what to do when the wallet's request can't be found any more. It depends on what the page around this can pick up again. */
+export function SetupSteps({ phases, steps, walletAsks, gone }: { phases: Phase[]; steps: Step[]; walletAsks: boolean; gone: string }) {
   let from = 0;
   const rows = phases.map((p) => {
     const mine = steps.slice(from, (from += p.steps.length));
@@ -101,7 +100,7 @@ export function SetupSteps({ phases, steps, walletAsks }: { phases: Phase[]; ste
                         Approve in your wallet when it asks.
                       </span>
                       <span className="mt-1 block">
-                        Can't see the request? Its window may be behind this one, or open your wallet from the browser toolbar. If it's gone, reload this page and choose Set up wallet again.
+                        Can't see the request? Its window may be behind this one, or open your wallet from the browser toolbar. {gone}
                       </span>
                     </>
                   )}

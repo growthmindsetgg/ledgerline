@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { DOCS, Ext, REPO } from "../components/landing/evidence";
 import { HeroLedger } from "../components/landing/hero-ledger";
 import { Site } from "../components/landing/site";
-import { usePageTitle } from "../components/ui";
+import { Button, PageHeader, Tabs, tabPanel, usePageTitle } from "../components/ui";
 import { openTour } from "../components/welcome-tour";
 import { useSession } from "../lib/session";
 
@@ -11,11 +11,17 @@ import { useSession } from "../lib/session";
  * /docs: how the app works, in two versions. "Simply" is one short page for the people using it;
  * "Technically" names the contracts, keys and code. Facts come from README.md,
  * docs/ARCHITECTURE.md, docs/SECURITY.md and the route permissions in apps/api.
- * Signed out it sits in the public frame; signed in, inside the app shell.
+ * Signed out it sits in the public frame; signed in, inside the app shell, with that shell's header and type sizes.
  */
 
 type Level = "plain" | "tech";
 const KEY = "ledgerline.docs.level";
+
+const LEVELS: { id: Level; label: string }[] = [
+  { id: "plain", label: "Simply" },
+  { id: "tech", label: "Technically" },
+];
+const LEDE = "Pay salaries and expenses on Stellar. Others can see who was paid, never how much.";
 
 const TECH_SECTIONS = [
   { id: "overview", title: "What Ledgerline is" },
@@ -60,32 +66,54 @@ export function Docs({ inApp = false }: { inApp?: boolean }) {
 
   const sections = level === "plain" ? SIMPLE_SECTIONS : TECH_SECTIONS;
   const body = (
-      <div className={inApp ? "mx-auto max-w-[1100px] pb-16" : "mx-auto max-w-[1200px] px-5 pt-12 pb-20 sm:px-6 lg:pt-16"}>
-        <header className="max-w-[46rem]">
-          <h1 className="text-[clamp(2rem,4vw,2.75rem)] leading-[1.08] font-medium tracking-[-0.03em]">How Ledgerline works</h1>
-          <p className="mt-3 text-ink-soft">Pay salaries and expenses on Stellar. Others can see who was paid, never how much.</p>
-          <LevelSwitch level={level} onChange={setLevel} />
-          {inApp && workspace ? (
-            <button type="button" onClick={openTour} className="mt-4 min-h-10 text-sm font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink">
-              Take the quick tour
-            </button>
-          ) : null}
-        </header>
+      <div className={inApp ? "max-w-[1100px] pb-16" : "mx-auto max-w-[1200px] px-5 pt-12 pb-20 sm:px-6 lg:pt-16"}>
+        {inApp ? (
+          <PageHeader
+            title="How Ledgerline works"
+            lede={LEDE}
+            actions={workspace ? <Button variant="quiet" onClick={openTour}>Take the quick tour</Button> : undefined}
+          />
+        ) : (
+          <header className="max-w-[46rem]">
+            <h1 className="text-[clamp(2rem,4vw,2.75rem)] leading-[1.08] font-medium tracking-[-0.03em]">How Ledgerline works</h1>
+            <p className="mt-3 text-ink-soft">{LEDE}</p>
+          </header>
+        )}
+        <div className={`flex flex-wrap items-center gap-3 max-sm:[&_[role=tab]]:min-h-11 ${inApp ? "" : "mt-6"}`}>
+          <span className="text-sm text-ink-soft" aria-hidden>Explain it</span>
+          <Tabs value={level} onChange={setLevel} label="Explain it" panel="docs-level" items={LEVELS} />
+        </div>
 
-        <div className={inApp ? "mt-10" : "mt-10 xl:grid xl:grid-cols-[12rem_minmax(0,1fr)] xl:gap-12"}>
-          <nav aria-label="On this page" className={inApp ? "hidden" : "hidden xl:block"}>
-            <ol className="sticky top-24 m-0 list-none space-y-0.5 border-l border-rule p-0 text-sm">
-              {sections.map((s) => (
-                <li key={s.id}>
-                  <a href={`#${s.id}`} className="-ml-px block border-l border-transparent py-1.5 pl-4 text-ink-soft hover:border-ink-faint hover:text-ink">
-                    {s.title}
-                  </a>
-                </li>
-              ))}
-            </ol>
-          </nav>
+        <div className={inApp ? "mt-4" : "mt-10 xl:grid xl:grid-cols-[12rem_minmax(0,1fr)] xl:gap-12"}>
+          {inApp ? (
+            <nav aria-label="On this page" className="mb-6 border-b border-rule">
+              {/* One line that scrolls sideways where the links don't fit. */}
+              <ol className="-mx-1 my-0 flex list-none gap-x-5 overflow-x-auto px-1 text-sm whitespace-nowrap [scrollbar-width:none] max-lg:pr-10 max-lg:[mask-image:linear-gradient(to_right,black_calc(100%-3rem),transparent)]">
+                {sections.map((s) => (
+                  <li key={s.id}>
+                    <a href={`#${s.id}`} className="inline-flex min-h-11 items-center text-ink-soft -outline-offset-2 hover:text-ink">{s.title}</a>
+                  </li>
+                ))}
+              </ol>
+            </nav>
+          ) : (
+            <nav aria-label="On this page" className="hidden xl:block">
+              <ol className="sticky top-24 m-0 flex list-none flex-col gap-0.5 border-l border-rule p-0 text-sm">
+                {sections.map((s) => (
+                  <li key={s.id}>
+                    <a href={`#${s.id}`} className="-ml-px block border-l border-transparent py-1.5 pl-4 text-ink-soft hover:border-ink-faint hover:text-ink">
+                      {s.title}
+                    </a>
+                  </li>
+                ))}
+              </ol>
+            </nav>
+          )}
 
-          <div className={`@container min-w-0 ${level === "plain" ? "space-y-12" : "space-y-16"}`}>
+          <div
+            {...tabPanel("docs-level", level)}
+            className={`@container flex min-w-0 flex-col ${inApp ? "gap-10 text-sm [&_table]:text-sm [&>section>h2]:text-[15px] [&>section>h2]:tracking-normal" : level === "plain" ? "gap-12" : "gap-16"}`}
+          >
             {level === "plain" ? <Simple inApp={inApp} /> : <Technical />}
           </div>
         </div>
@@ -98,8 +126,8 @@ export function Docs({ inApp = false }: { inApp?: boolean }) {
 function Simple({ inApp }: { inApp: boolean }) {
   const rows: [string, string, Tone][] = [
     ["Who was paid, and when", "Everyone", "plain"],
-    ["How much: pay and claims", "The person paid, the payer, the company's managers, your auditor and the Ledgerline server", "seal"],
-    ["A private balance", "Its owner and your auditor", "seal"],
+    ["How much: pay and claims", "The person paid, the owner and managers, the auditor and the Ledgerline server", "seal"],
+    ["A private balance", "The person who holds it, the company's owner and your auditor", "seal"],
     ["Money you add, withdraw or invest", "Everyone", "plain"],
   ];
   return (
@@ -153,6 +181,10 @@ function Simple({ inApp }: { inApp: boolean }) {
           <li><b>Checked by a person:</b> the receipt is missing or can't be read, it looks like a duplicate, or something doesn't add up.</li>
           <li><b>Rejected:</b> it's over a limit or the same receipt was already claimed. You see why.</li>
         </ul>
+        <P>
+          A claim within budget needs no manager. It's paid from money the owner has set aside; until there is enough, it waits and is then paid by itself. A
+          payment that doesn't go through is marked failed, the owner is told, and it is tried again by itself.
+        </P>
         <P>Nobody can approve their own claim. An owner's claim waits for someone else.</P>
       </Section>
 
@@ -209,32 +241,6 @@ function Technical() {
   );
 }
 
-function LevelSwitch({ level, onChange }: { level: Level; onChange: (l: Level) => void }) {
-  const opt = (l: Level, label: string) => (
-    <button
-      type="button"
-      aria-pressed={level === l}
-      onClick={() => onChange(l)}
-      className={`inline-flex min-h-10 items-center rounded-full px-4 text-sm font-medium transition-colors duration-[120ms] ${
-        level === l ? "bg-ink text-paper" : "text-ink-soft hover:text-ink"
-      }`}
-    >
-      {label}
-    </button>
-  );
-  return (
-    <div className="mt-6 flex flex-wrap items-center gap-3">
-      <span id="level-label" className="text-sm text-ink-soft">
-        Explain it
-      </span>
-      <div role="group" aria-labelledby="level-label" className="inline-flex rounded-full border border-edge bg-card p-1">
-        {opt("plain", "Simply")}
-        {opt("tech", "Technically")}
-      </div>
-    </div>
-  );
-}
-
 // ----- layout pieces ------------------------------------------------------------------
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
@@ -243,7 +249,7 @@ function Section({ id, title, children }: { id: string; title: string; children:
       <h2 id={`${id}-h`} className="text-[1.5rem] leading-tight font-medium tracking-[-0.02em]">
         {title}
       </h2>
-      <div className="mt-4 space-y-4">{children}</div>
+      <div className="mt-4 flex flex-col gap-4">{children}</div>
     </section>
   );
 }
@@ -387,7 +393,7 @@ function SystemMap() {
           [
             { tech: "Per company: compliant confidential token + allowlist (factory)", tone: "seal" },
             { tech: "Verifier, auditor registry (OZ suite v0.8.0)" },
-            { tech: "AuditAnchor contract (ours, Rust)" },
+            { tech: "Our own contracts (Rust): audit anchors, sealed claims, recurring buys, lending pool" },
           ],
           "chain",
         )}
@@ -420,7 +426,7 @@ function Roles() {
     {
       role: "Employee",
       does: "Gets paid privately, submits receipts, sees their own pay, withdraws to public tUSDC when they choose.",
-      cannot: "See anyone else's pay or the list of the team's wallet addresses, or approve claims.",
+      cannot: "See anyone else's pay or a list of the team's wallet addresses, or approve claims.",
     },
     {
       role: "Auditor",
@@ -556,9 +562,10 @@ function Expenses() {
   return (
     <Section id="expenses" title="Expense claims">
       <P>
-            Reading: when Claude (<code>claude-opus-5-5</code>, structured outputs) is configured, every receipt goes to it, typed text and digital PDFs included.
-            It returns the fields and a verbatim transcript, and code checks them. When it is off, fails or has used its daily budget, code reads typed text and the
-            text layer of digital PDFs on its own (PDFs via pdf.js). The same deterministic scan then runs on whichever text exists: instruction-like lines, refunds, totals that don't add up, currency, "Bill to". <code>evaluateExpense</code>{" "}
+            Reading: with an AI key, as on the live site, every receipt goes to Claude (<code>claude-opus-5-5</code>, structured outputs): photos, PDFs and
+            pasted text. It returns the fields and a verbatim transcript. Code then scans the receipt's own text (typed, or a digital PDF's text layer via
+            pdf.js), or the transcript for photos and scans: instruction-like lines, refunds, totals that don't add up, currency, "Bill to". It also compares
+            the total. Without a key, past the daily limit or if the call fails, code alone reads typed text and digital PDFs. <code>evaluateExpense</code>{" "}
             applies hard rules (reject) and soft rules (a person reviews).
           </P>
       <Figure
@@ -569,7 +576,7 @@ function Expenses() {
         <Flow
           steps={[
             { title: "Upload", tech: "Bytes sniffed for type; SHA-256 per workspace for duplicates." },
-            { title: "Read", tech: "Claude + transcript, checked in code. Without Claude: typed text / PDF text layer in code." },
+            { title: "Read", tech: "Claude reads it; code checks the typed text, PDF text layer or transcript. No AI: code reads text only." },
             { title: "Confirm", tech: "Edited fields are recorded on the claim as a note; they don't hold it." },
             { title: "Check", tech: "evaluateExpense: hard and soft checks with the company's policy." },
           ]}
@@ -578,7 +585,7 @@ function Expenses() {
         <ul className="m-0 grid list-none gap-2 p-0 @2xl:grid-cols-3">
           <li>
             <Box title="Paid automatically" tone="ok">
-              Claims within budget, when nothing looks wrong. auto_approve → expense operator pays from its capped allowance; a shortfall leaves it approved and unpaid, with the reason.
+              Claims within budget, when nothing looks wrong. auto_approve → expense operator pays from its capped allowance; a shortfall leaves it approved and unpaid, with the reason, until there is enough; a payment that didn't go through is tried again by itself with growing pauses.
             </Box>
           </li>
           <li>
@@ -605,7 +612,7 @@ function Expenses() {
             "it claims more than the receipt's total",
             "it is over an automatic limit the owner set, for the category or for one person's month",
             "it looks like an earlier claim, its invoice number was claimed before, or its totals don't add up",
-            "it may be one bill claimed in parts to stay under a limit, the automatic one included",
+            "it may be one bill claimed in parts to stay under a limit",
             "the receipt contains instructions aimed at a reviewer or the AI",
             "it is in another currency (the approver enters the amount in dollars), or billed to someone else",
             "the vendor typed isn't the one on the receipt, or the receipt reads as another category or month whose budget is used up",
@@ -636,10 +643,10 @@ function CheckList({ title, items }: { title: string; items: string[] }) {
 function Privacy() {
   const rows: [string, string, Tone, string][] = [
     ["Who paid whom, and when", "Public", "plain", "Anyone"],
-    ["Payroll and reimbursement amounts", "Encrypted", "seal", "The sender, the recipient and the company auditor"],
-    ["Private balances", "Encrypted", "seal", "The holder and the company auditor"],
+    ["Payroll and reimbursement amounts", "Encrypted", "seal", "The person paid, the owner and managers, the auditor and the Ledgerline server"],
+    ["Private balances", "Encrypted", "seal", "The holder, the auditor and the company's owner, who made the auditor key"],
     ["Amounts moved into or out of a private balance", "Public", "plain", "Anyone. Withdrawing a whole salary at once reveals it."],
-    ["Salaries and expense limits", "Not on chain", "plain", "The company (employees see only their own salary) and the Ledgerline server, which stores them encrypted with a server key"],
+    ["Salaries and expense limits", "Not on chain", "plain", "Salaries: the person paid, the owner and managers, and the auditor. Limits: everyone in the company. The Ledgerline server keeps both encrypted with its own key, so it can read them too."],
   ];
   return (
     <Section id="privacy" title="Who sees what">
@@ -699,7 +706,7 @@ function Audit() {
       <P>
             Each event stores <code>hash = sha256(prev_hash ‖ canonical_json(event))</code>. A cron job anchors the head through the AuditAnchor contract every 5
             minutes, so anyone can check the log was not rewritten. The auditor view decrypts on-chain amounts in the browser and matches each tx hash to its
-            payroll or expense row. The public RPC keeps events for about 7 days, so the server copies them every 5 minutes and the view reaches further back.
+            payroll or expense row. The public RPC keeps events for about 7 days, so the server copies them about every half hour and the view reaches further back.
           </P>
       <Figure
         caption={
@@ -765,7 +772,7 @@ function Testing() {
           Every proof made in the browser; about 2 minutes measured. Uses throwaway keys; open on /proof without an account.
         </Box>
         <Box title="Guides">
-          Tour per role, opened on request; guided demo with 11 steps checked against live data, copyable specimen receipts and identity switching between demo accounts.
+          Tour per role, opened on request; guided demo with 12 steps checked against live data, copyable specimen receipts and identity switching between demo accounts.
         </Box>
       </div>
       <p className="text-sm text-ink-soft">
@@ -782,12 +789,12 @@ function Testing() {
 function Stack() {
   const rows: [string, ReactNode][] = [
     ["Web app", "React 19, Vite 7, Tailwind v4. Proofs need cross-origin isolation (COOP/COEP)."],
-    ["API", "Hono on Node 24: sign-in, roles, payroll, expenses, scheduler, operator payments, audit anchoring."],
+    ["API", "Hono on Node (22 on the live site, 24 locally): sign-in, roles, payroll, expenses, scheduler, operator payments, audit anchoring."],
     ["Database", "node:sqlite locally; Turso (libSQL) on Vercel. Amounts and server keys encrypted with AES-256-GCM."],
-    ["Contracts", "OpenZeppelin confidential token suite v0.8.0 (verifier, auditor registry, factory, compliant token, allowlist) and AuditAnchor (Rust, ours)."],
+    ["Contracts", "OpenZeppelin confidential token suite v0.8.0 (verifier, auditor registry, factory, compliant token, allowlist), and four of our own in Rust: AuditAnchor, SealedPay, recurring buys and the lending pool."],
     ["Proofs", <>stellar-confidential-token-sdk (MIT) with bb.js 0.87, in the browser and in Node.</>],
     ["Receipts", "Rule-based parser, pdf.js for PDF text layers, optional Claude (claude-opus-5-5, structured outputs)."],
-    ["Hosting", "Vercel: static app, one Node function, crons for payroll (every minute) and anchoring (every 5 minutes)."],
+    ["Hosting", "Vercel: static app, one Node function, five timed jobs: payroll (every minute), recurring buys and unsafe loans (every 2 minutes), audit anchoring (every 5 minutes) and contract upkeep (every hour)."],
   ];
   return (
     <Section id="stack" title="Under the hood">
@@ -806,7 +813,7 @@ function Stack() {
         ))}
       </dl>
       <p className="text-sm text-ink-soft">
-        <Ext href={REPO}>Source on GitHub</Ext> · <Ext href={DOCS.architecture}>Architecture</Ext> · <Ext href={DOCS.security}>Security and keys</Ext>
+        Read more: <Ext href={REPO}>the source on GitHub</Ext>, <Ext href={DOCS.architecture}>the architecture</Ext>, and <Ext href={DOCS.security}>security and keys</Ext>.
       </p>
     </Section>
   );
@@ -823,10 +830,11 @@ function Limits() {
         </li>
         <li>Amounts moved into or out of a private balance are public. Withdrawing a whole salary at once reveals it.</li>
         <li>On the live site a Freighter wallet has joined a company and been paid a salary. Creating a company, sending payments and withdrawing were tested with demo accounts and a development wallet, not yet with a wallet extension.</li>
-        <li>The public Stellar network keeps events for about 7 days. Ledgerline copies them every 5 minutes so history lasts, but events dropped before it began copying a company's can't be recovered.</li>
+        <li>The public Stellar network keeps events for about 7 days. Ledgerline copies them about every half hour so history lasts, but events dropped before it began copying a company's can't be recovered.</li>
         <li>
-          On the live site Claude reads every receipt and code checks what it read. When Claude fails or has used its daily budget, code reads typed
-          receipts and digital PDFs. For a photo nobody could read, the employee types the details, and a manager checks the claim wherever a receipt is required.
+          On the live site every receipt (photo, PDF or pasted text) is sent to Claude, Anthropic's AI, to be read, up to a daily limit for each company.
+          Past it, typed receipts and digital PDFs are read by fixed rules on our server, for photos the employee types the details, and a manager checks
+          the claim wherever a receipt is required.
         </li>
         <li>Anyone can create a company on the live site. Treat everything on it as public test data.</li>
       </ul>
@@ -841,7 +849,7 @@ function Glossary() {
     ["Wallet", "An app or browser extension that holds your Stellar key and signs for you."],
     ["Trustline", "Permission for your account to hold a particular token, here tUSDC."],
     ["Allowlist", "The company's member list on chain. Only accounts on it can receive or withdraw the company token."],
-    ["Private balance", "A balance stored on chain in encrypted form. Only you and the company auditor can read it."],
+    ["Private balance", "A balance stored on chain in encrypted form. Only you, the auditor and the company's owner, who made the auditor key, can read it."],
     ["Proof", "Maths that shows a payment is valid without showing the amount. Your browser makes it; Stellar checks it. The version used here is not yet fully zero-knowledge; see Who sees what."],
     ["Wrap and unwrap", "Moving public tUSDC into a private balance, and back out. Both amounts are public."],
     ["Auditor key", "A read-only key that opens every amount on one company's token. It cannot spend."],
