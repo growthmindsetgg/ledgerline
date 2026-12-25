@@ -16,7 +16,8 @@ export function onLive(fn: () => void): () => void {
   listeners.add(fn);
   return () => void listeners.delete(fn);
 }
-const tell = () => {
+/** Have everything on screen load again, without a loading state. */
+export const reloadPages = () => {
   for (const fn of [...listeners]) fn();
 };
 
@@ -35,7 +36,7 @@ export function useLivePulse(workspaceId: string | null, onChange: () => void): 
     const fire = () => {
       toldAt = Date.now();
       change.current();
-      tell();
+      reloadPages();
     };
     const check = async () => {
       window.clearTimeout(timer);
@@ -50,8 +51,8 @@ export function useLivePulse(workspaceId: string | null, onChange: () => void): 
         if (changed || Date.now() - toldAt > ANYWAY_MS) fire();
       } catch (e) {
         if (stopped) return;
-        // No longer a member, or signed out elsewhere: let the session find out, then ask less often.
-        if (e instanceof ApiError && e.status === 403) change.current();
+        // No longer a member, or the session has ended: let the session deal with it, then ask less often.
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) change.current();
         wait = Math.min(wait * 2, MAX_WAIT_MS);
       } finally {
         running = false;
