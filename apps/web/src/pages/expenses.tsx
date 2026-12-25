@@ -36,6 +36,7 @@ import {
   useLoad,
   useToast,
 } from "../components/ui";
+import { editable } from "../lib/amount";
 import { api, apiFile } from "../lib/api";
 import { fitForUpload } from "../lib/receipt-file";
 import { approveCheckedClaim, checkClaimForApproval, signClaim, withdrawApproval, type CheckedClaim } from "../lib/sealed";
@@ -62,12 +63,14 @@ interface Policy { category: string; perClaimMax: string; monthlyMax: string; re
 type SubmitResult = { id: string; status: string; summary: string; checks: Check[]; sealed?: boolean };
 type TabId = "review" | "all";
 
-/** A typed amount as a plain decimal the API accepts ("12." -> "12", ".5" -> "0.5"); "" when it is not one. */
-function normAmount(text: string): string {
+/** A typed amount as a plain decimal the API accepts; "" when it is not one. */
+const normAmount = (text: string): string => parseAmountInput(text).value;
+
+/** What is wrong with a limit someone typed; 0 is fine, nothing is not. */
+const limitError = (text: string): string | null => {
   const { value, error } = parseAmountInput(text);
-  if (error || !value || value === ".") return "";
-  return value.replace(/^\./, "0.").replace(/\.$/, "");
-}
+  return error ?? (value === "" ? "Enter an amount, or 0." : null);
+};
 
 /** A typed amount in base units; null when empty, not a plain number, or zero. */
 function unitsOf(text: string): bigint | null {
@@ -980,9 +983,9 @@ function AutoMonthRow() {
   const { data, error, reload } = useLoad(() => api<AutoMonth>(`/api/workspaces/${workspace!.id}/auto-approval`), [workspace?.id]);
   const [typed, setTyped] = useState<string | null>(null);
   const value = typed ?? (data ? toText(data.monthMax) : "");
-  const invalid = typed === null ? null : (parseAmountInput(typed).error ?? (typed.trim() === "" ? "Enter an amount, or 0." : null));
+  const invalid = typed === null ? null : limitError(typed);
   const save = useAction(async () => {
-    await api(`/api/workspaces/${workspace!.id}/auto-approval`, { method: "PUT", body: { monthMax: normAmount(value) || "0" } });
+    await api(`/api/workspaces/${workspace!.id}/auto-approval`, { method: "PUT", body: { monthMax: normAmount(value) } });
     toast({ text: "Automatic approval limit saved." });
     await reload();
     setTyped(null);
@@ -1026,10 +1029,10 @@ const POLICY_FIELDS = [
 type PolicyText = Record<(typeof POLICY_FIELDS)[number][0], string>;
 type AutoMode = "budget" | "under" | "never";
 
-const toText = (u: string) => (Number(BigInt(u)) / 1e7).toString();
+const toText = (u: string) => editable(BigInt(u));
 const policyText = (p: Policy): PolicyText => ({ perClaimMax: toText(p.perClaimMax), monthlyMax: toText(p.monthlyMax), receiptRequiredOver: toText(p.receiptRequiredOver), autoApproveUnder: toText(p.autoApproveUnder) });
 const savePolicy = (ws: string, category: string, v: PolicyText) =>
-  api(`/api/workspaces/${ws}/expense-policies/${category}`, { method: "PUT", body: Object.fromEntries(POLICY_FIELDS.map(([k]) => [k, normAmount(v[k]) || "0"])) });
+  api(`/api/workspaces/${ws}/expense-policies/${category}`, { method: "PUT", body: Object.fromEntries(POLICY_FIELDS.map(([k]) => [k, normAmount(v[k])])) });
 
 function PolicyRow({ p, onDone }: { p: Policy; onDone: () => Promise<void> }) {
   const { workspace } = useSession();
@@ -1037,7 +1040,7 @@ function PolicyRow({ p, onDone }: { p: Policy; onDone: () => Promise<void> }) {
   const [v, setV] = useState(() => policyText(p));
   const [mode, setMode] = useState<AutoMode>(withinBudgetAuto(p) ? "budget" : BigInt(p.autoApproveUnder) > 0n ? "under" : "never");
   const fields = POLICY_FIELDS.filter(([k]) => k !== "autoApproveUnder" || mode === "under");
-  const errs = Object.fromEntries(fields.map(([k]) => [k, parseAmountInput(v[k]).error ?? (v[k].trim() === "" ? "Enter an amount, or 0." : null)])) as Partial<Record<keyof PolicyText, string | null>>;
+  const errs = Object.fromEntries(fields.map(([k]) => [k, limitError(v[k])])) as Partial<Record<keyof PolicyText, string | null>>;
   const invalid = Object.values(errs).some(Boolean);
   const save = useAction(async () => {
     await savePolicy(workspace!.id, p.category, { ...v, autoApproveUnder: mode === "budget" ? v.perClaimMax : mode === "never" ? "0" : v.autoApproveUnder });

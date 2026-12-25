@@ -13,7 +13,8 @@ import {
   firstBuyShort,
   formatAmount,
   horizonUrl,
-  parseAmount,
+  nextToSkip,
+  planLimit,
   plannedSpend,
   prepareInvoke,
   sipArgs,
@@ -26,8 +27,8 @@ import {
 import { signingText } from "../../pages/money";
 import { api } from "../../lib/api";
 import { useSession } from "../../lib/session";
-import { Amount, Button, Field, Input, LoadError, Notice, PanelTitle, Select, Sheet, SkeletonRows, StatusPill, TxLink, fmtDate, fmtDateTime, humanError, parseAmountInput, tableCls, tableWrap, td, th, useAction, useConfirm, useLoad, useToast } from "../ui";
-import { Advanced } from "./parts";
+import { Amount, Button, Field, Input, LoadError, Notice, PanelTitle, Select, Sheet, SkeletonRows, StatusPill, TxLink, fmtDate, fmtDateTime, humanError, tableCls, tableWrap, td, th, useAction, useConfirm, useLoad, useToast } from "../ui";
+import { Advanced, editable, readAmount } from "./parts";
 import { addToAccount, shortName, type SipAssetView, type SipConfig } from "./types";
 
 // ----- API shapes (bigints arrive as strings) ------------------------------------------------
@@ -274,6 +275,9 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
                 }}
                 allowanceLeft={allowanceLeft}
                 allowanceExpiresAt={allowance && !allowance.expired ? allowance.expiresAt : null}
+                others={(mine.data?.plans ?? [])
+                  .filter((p) => p.plan.status !== "cancelled" && (sheet.kind !== "edit" || p.plan.id !== sheet.plan.id))
+                  .map((p) => ({ ...p.plan, terms: termsOf(p.plan.terms) }))}
                 onBusy={setBusy}
                 onDone={async () => {
                   setSheet(null);
@@ -332,6 +336,7 @@ function PlanCard({
   const nowSecs = Math.floor(Date.now() / 1000);
   const ended = quote?.reason === 5 || t.endAt <= nowSecs;
   const stopped = plan.status === "cancelled";
+  const nextSkipped = plan.skipPeriod !== null && plan.skipPeriod === nextToSkip(plan, nowSecs);
   const status = statusWord(plan.status, ended);
   const amount = quote ? BigInt(quote.amount) : BigInt(t.amount);
   let next: ReactNode;
@@ -391,7 +396,7 @@ function PlanCard({
             <Button size="sm" disabled={busy} onClick={() => onAction(`Plan extended to ${fmtDate(yearOn * 1000)}`, "update", { ...termsOf(t), endAt: yearOn })}>Extend a year</Button>
           ) : null}
           <Button size="sm" variant="quiet" disabled={busy} onClick={onEdit}>Edit</Button>
-          <Button size="sm" variant="quiet" disabled={busy || plan.status !== "active" || ended} onClick={() => onAction("Next buy skipped", "skip_next")}>Skip next</Button>
+          <Button size="sm" variant="quiet" disabled={busy || plan.status !== "active" || ended || nextSkipped} onClick={() => onAction("Next buy skipped", "skip_next")}>Skip next</Button>
           {plan.status === "paused" ? (
             <Button size="sm" variant="quiet" disabled={busy} onClick={() => onAction("Plan resumed", "resume")}>Resume</Button>
           ) : (
@@ -443,6 +448,7 @@ function PlanForm({
   onAddMoney,
   allowanceLeft,
   allowanceExpiresAt,
+  others,
   onBusy,
   onDone,
 }: {
@@ -455,6 +461,8 @@ function PlanForm({
   onAddMoney: (units: bigint) => void;
   allowanceLeft: bigint;
   allowanceExpiresAt: string | null;
+  /** The person's other plans, which share the spending limit. */
+  others: Parameters<typeof plannedSpend>[0][];
   onBusy: (b: boolean) => void;
   onDone: () => Promise<void>;
 }) {
@@ -467,12 +475,12 @@ function PlanForm({
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   };
   const [asset, setAsset] = useState(t?.asset ?? assets[0]?.contractId ?? "");
-  const [amount, setAmount] = useState(t ? formatAmount(BigInt(t.amount)).replace(/,/g, "") : "25");
+  const [amount, setAmount] = useState(t ? editable(BigInt(t.amount)) : "25");
   const [period, setPeriod] = useState(t?.periodSecs ?? SIP_PERIODS[0].secs);
   const [slippage, setSlippage] = useState(((t?.maxSlippageBps ?? SIP_DEFAULT_SLIPPAGE_BPS) / 100).toString());
-  const [maxPrice, setMaxPrice] = useState(t?.maxPrice ? formatAmount(BigInt(t.maxPrice)).replace(/,/g, "") : "");
+  const [maxPrice, setMaxPrice] = useState(t?.maxPrice ? editable(BigInt(t.maxPrice)) : "");
   const [stepUp, setStepUp] = useState(t?.stepUpBps ? (t.stepUpBps / 100).toString() : "");
-  const [ceiling, setCeiling] = useState(t?.stepUpBps ? formatAmount(BigInt(t.maxAmount)).replace(/,/g, "") : "");
+  const [ceiling, setCeiling] = useState(t?.stepUpBps ? editable(BigInt(t.maxAmount)) : "");
   const [endDate, setEndDate] = useState(toDateInput(t?.endAt ?? Math.floor(Date.now() / 1000) + 365 * DAY));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -481,49 +489,54 @@ function PlanForm({
 
   const parsed = useMemo(() => {
     const errs: Record<string, string> = {};
-    const amt = parseAmountInput(amount);
-    let amountU = 0n;
+    const amt = readAmount(amount);
+    const amountU = amt.units ?? 0n;
     if (amt.error) errs.amount = amt.error;
-    else if (!amt.value) errs.amount = "Enter an amount.";
-    else {
-      amountU = parseAmount(amt.value);
-      if (amountU <= 0n) errs.amount = "Enter more than zero.";
-    }
-    const slip = Number(slippage);
+    else if (amt.units === null) errs.amount = "Enter an amount.";
+    else if (amountU === 0n) errs.amount = "Enter more than zero.";
+    const slip = slippage.trim() ? Number(slippage) : NaN;
     if (!Number.isFinite(slip) || slip < 0 || slip > SIP_MAX_SLIPPAGE_BPS / 100) errs.slippage = "Between 0% and 3%.";
     let maxPriceU: bigint | null = null;
     if (maxPrice.trim()) {
-      const mp = parseAmountInput(maxPrice);
-      if (mp.error || !mp.value) errs.maxPrice = mp.error ?? "Enter a price or leave it empty.";
-      else if ((maxPriceU = parseAmount(mp.value)) <= 0n) errs.maxPrice = "Enter more than zero.";
+      const mp = readAmount(maxPrice);
+      maxPriceU = mp.units;
+      if (mp.units === null) errs.maxPrice = mp.error ?? "Enter a price or leave it empty.";
+      else if (mp.units === 0n) errs.maxPrice = "Enter more than zero.";
     }
     let stepBps = 0;
     let ceilingU = 0n;
     if (stepUp.trim()) {
       const s = Number(stepUp);
-      if (!Number.isFinite(s) || s <= 0 || s > 50) errs.stepUp = "Between 0.1% and 50% a year, or leave it empty.";
+      if (!Number.isFinite(s) || s < 0.1 || s > 50) errs.stepUp = "Between 0.1% and 50% a year, or leave it empty.";
       else stepBps = Math.round(s * 100);
-      const c = parseAmountInput(ceiling);
-      if (c.error || !c.value) errs.ceiling = "Enter the highest amount it may reach.";
-      else if ((ceilingU = parseAmount(c.value)) < amountU) errs.ceiling = "This can't be below the amount per buy.";
+      const c = readAmount(ceiling);
+      ceilingU = c.units ?? 0n;
+      if (c.units === null) errs.ceiling = c.error ?? "Enter the highest amount it may reach.";
+      else if (ceilingU < amountU) errs.ceiling = "This can't be below the amount per buy.";
     }
-    const endAt = Math.floor(new Date(`${endDate}T23:59:59`).getTime() / 1000);
-    if (!Number.isFinite(endAt) || endAt <= Date.now() / 1000 + DAY) errs.endDate = "Pick a date at least a day from now.";
+    // An emptied date field is no date at all, which counts as 0 here.
+    const endAt = Math.floor(new Date(`${endDate}T23:59:59`).getTime() / 1000) || 0;
+    if (endAt <= Date.now() / 1000 + DAY) errs.endDate = "Pick a date at least a day from now.";
     return { errs, amountU, slipBps: Math.round(slip * 100), maxPriceU, stepBps, ceilingU, endAt };
   }, [amount, slippage, maxPrice, stepUp, ceiling, endDate]);
 
-  // The allowance this plan needs until the allowance's longest expiry (or the end date, if sooner).
-  const horizon = Math.min(parsed.endAt, Math.floor(Date.now() / 1000) + MAX_ALLOWANCE_DAYS * DAY);
-  const runs = Math.max(1, Math.ceil((horizon - Date.now() / 1000) / period));
-  const perRunMax = parsed.stepBps ? parsed.ceilingU : parsed.amountU;
-  const need = perRunMax * BigInt(runs);
+  // One spending limit covers all plans: what is suggested here never takes away from the others.
+  const nowSecs = Math.floor(Date.now() / 1000);
+  const limit = planLimit({
+    now: nowSecs,
+    maxDays: MAX_ALLOWANCE_DAYS,
+    next: { perBuy: parsed.stepBps ? parsed.ceilingU : parsed.amountU, periodSecs: period, endAt: parsed.endAt },
+    was: t ? { perBuy: BigInt(t.stepUpBps ? t.maxAmount : t.amount), periodSecs: t.periodSecs, endAt: t.endAt } : null,
+    others,
+    left: allowanceLeft,
+    leftUntil: allowanceExpiresAt ? Math.floor(Date.parse(allowanceExpiresAt) / 1000) : null,
+  });
   const [allowanceText, setAllowanceText] = useState<string | null>(null);
-  const suggested = plan ? (allowanceLeft >= need ? allowanceLeft : need) : allowanceLeft + need;
-  const allowanceU = allowanceText === null ? suggested : parseAmountInput(allowanceText).value ? parseAmount(parseAmountInput(allowanceText).value) : 0n;
-  const allowanceDays = Math.min(MAX_ALLOWANCE_DAYS, Math.ceil((parsed.endAt - Date.now() / 1000) / DAY));
-  const changeAllowance = allowanceU !== allowanceLeft || !allowanceExpiresAt;
-  const limitError = allowanceText !== null && allowanceU <= 0n ? "Enter more than zero." : null;
-  const limitEnds = changeAllowance || !allowanceExpiresAt ? Date.now() + allowanceDays * DAY * 1000 : allowanceExpiresAt;
+  const typedLimit = allowanceText === null ? null : readAmount(allowanceText);
+  const allowanceU = typedLimit ? (typedLimit.units ?? 0n) : limit.suggested;
+  const limitError = typedLimit ? (typedLimit.error ?? (allowanceU === 0n ? "Enter more than zero." : null)) : null;
+  const changeAllowance = allowanceU !== allowanceLeft || limit.renew;
+  const limitEnds = changeAllowance || !allowanceExpiresAt ? (nowSecs + limit.days * DAY) * 1000 : allowanceExpiresAt;
 
   // A new plan buys right away, so the money for that has to be there.
   const missing = plan ? 0n : firstBuyShort(parsed.amountU, inPublic);
@@ -547,7 +560,7 @@ function PlanForm({
       }
       if (changeAllowance && allowanceU > 0n) {
         setStep("Setting the spending limit…");
-        await approveAllowance(wallet, tusdc, sip, allowanceU, allowanceDays);
+        await approveAllowance(wallet, tusdc, sip, allowanceU, limit.days);
       }
       const now = Math.floor(Date.now() / 1000);
       const terms: SipTerms = {
@@ -612,7 +625,7 @@ function PlanForm({
       <Field label="End date" error={parsed.errs.endDate}>
         <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} disabled={busy} />
       </Field>
-      {limitError ? null : <p className="text-[13px] text-ink-soft">
+      {limitError || parsed.errs.amount || parsed.errs.endDate || parsed.errs.ceiling ? null : <p className="text-[13px] text-ink-soft">
         Your plans may spend up to <span className="font-medium text-ink tabular-nums">{formatAmount(allowanceU)} public tUSDC</span> in total until about {fmtDate(limitEnds)}.
       </p>}
       <Advanced force={["slippage", "maxPrice", "stepUp", "ceiling"].some((k) => parsed.errs[k]) || !!limitError}>
@@ -632,8 +645,8 @@ function PlanForm({
             <Input inputMode="decimal" value={ceiling} onChange={(e) => setCeiling(e.target.value)} disabled={busy || !stepUp.trim()} />
           </Field>
         </div>
-        <Field label="Spending limit for all your plans (tUSDC)" hint={`This plan needs about ${formatAmount(need)} by then.`} error={limitError}>
-          <Input inputMode="decimal" value={allowanceText ?? formatAmount(suggested).replace(/,/g, "")} onChange={(e) => setAllowanceText(e.target.value)} disabled={busy} />
+        <Field label="Spending limit for all your plans (tUSDC)" hint={parsed.errs.amount || parsed.errs.endDate || parsed.errs.ceiling ? undefined : `This plan needs about ${formatAmount(limit.need)} by then.`} error={limitError}>
+          <Input inputMode="decimal" value={allowanceText ?? editable(limit.suggested)} onChange={(e) => setAllowanceText(e.target.value)} disabled={busy} />
         </Field>
       </Advanced>
       {missing > 0n ? (
@@ -654,17 +667,18 @@ function PlanForm({
 function AllowanceForm({ sip, tusdc, current, suggested, onBusy, onDone }: { sip: string; tusdc: string; current: bigint; /** What the plans need by the longest end date, when the limit is being renewed. */ suggested?: bigint; onBusy: (b: boolean) => void; onDone: () => Promise<void> }) {
   const { wallet } = useSession();
   const toast = useToast();
-  const [amount, setAmount] = useState(formatAmount(suggested !== undefined && suggested > current ? suggested : current).replace(/,/g, ""));
+  const [amount, setAmount] = useState(editable(suggested !== undefined && suggested > current ? suggested : current));
   const [days, setDays] = useState(String(MAX_ALLOWANCE_DAYS));
+  const limit = readAmount(amount);
+  const amountError = limit.error ?? (limit.units === null ? "Enter an amount, or 0 to stop all buying." : null);
+  const d = /^\d{1,4}$/.test(days.trim()) ? Number(days) : 0;
+  const daysError = d >= 1 && d <= MAX_ALLOWANCE_DAYS ? null : `Enter a number of days from 1 to ${MAX_ALLOWANCE_DAYS}.`;
   const save = useAction(async () => {
-    if (!wallet) return;
-    const p = parseAmountInput(amount);
-    if (p.error || !p.value) throw new Error(p.error ?? "Enter an amount, or 0 to stop all buying.");
-    const d = Math.max(1, Math.min(MAX_ALLOWANCE_DAYS, Math.floor(Number(days) || 0)));
+    if (!wallet || limit.units === null || daysError) return;
     onBusy(true);
     try {
-      const hash = await approveAllowance(wallet, tusdc, sip, parseAmount(p.value), d);
-      toast({ text: parseAmount(p.value) === 0n ? "Limit removed. No plan can buy until you set one." : `Your plans may spend up to ${formatAmount(parseAmount(p.value))} tUSDC over about ${d} days.`, tx: hash });
+      const hash = await approveAllowance(wallet, tusdc, sip, limit.units, d);
+      toast({ text: limit.units === 0n ? "Limit removed. No plan can buy until you set one." : `Your plans may spend up to ${formatAmount(limit.units)} tUSDC over about ${d} ${d === 1 ? "day" : "days"}.`, tx: hash });
       await onDone();
     } finally {
       onBusy(false);
@@ -678,15 +692,15 @@ function AllowanceForm({ sip, tusdc, current, suggested, onBusy, onDone }: { sip
         void save.run();
       }}
     >
-      <Field label="Spending limit (tUSDC)" hint={suggested ? `Your plans need about ${formatAmount(suggested)} over the next ${MAX_ALLOWANCE_DAYS} days. 0 stops every plan from buying.` : "0 stops every plan from buying."}>
+      <Field label="Spending limit (tUSDC)" hint={suggested ? `Your plans need about ${formatAmount(suggested)} over the next ${MAX_ALLOWANCE_DAYS} days. 0 stops every plan from buying.` : "0 stops every plan from buying."} error={amountError}>
         <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} disabled={save.busy} autoFocus />
       </Field>
-      <Field label="Ends in (days)" hint={`At most ${MAX_ALLOWANCE_DAYS} days.`}>
+      <Field label="Ends in (days)" hint={`At most ${MAX_ALLOWANCE_DAYS} days.`} error={daysError}>
         <Input inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} disabled={save.busy} />
       </Field>
       {save.error ? <Notice tone="error">{save.error}</Notice> : null}
       <div className="flex justify-end">
-        <Button type="submit" busy={save.busy}>Save limit</Button>
+        <Button type="submit" busy={save.busy} disabled={!!amountError || !!daysError}>Save limit</Button>
       </div>
     </form>
   );

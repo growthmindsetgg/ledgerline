@@ -867,17 +867,6 @@ export const fmtDate = safely(DATE);
 export const fmtDateTime = safely(DATETIME);
 export const fmtDayMonth = safely(DAYMONTH);
 
-/**
- * Keep what someone types in an amount field honest: digits and one decimal point, at most 7 decimals
- * (tUSDC precision). Returns null when the text is not a plain positive number, so the caller can show
- * an error instead of silently rewriting "-5" to "5" or "1e3" to "13".
- */
-export function parseAmountInput(text: string): { value: string; error: string | null } {
-  const t = text.trim().replace(/,/g, "");
-  if (t === "") return { value: "", error: null };
-  if (!/^\d*\.?\d*$/.test(t)) return { value: text, error: "Enter a plain amount, like 250 or 12.50." };
-  if ((t.split(".")[1] ?? "").length > 7) return { value: text, error: "Use at most 7 decimal places." };
-  return { value: t, error: null };
-}
+export { parseAmountInput } from "../lib/amount";
 
 export const shortAddr = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;

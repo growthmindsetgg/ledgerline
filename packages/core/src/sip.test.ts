@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Address, Keypair, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { SIP_PERIODS, SIP_REASONS, firstBuyShort, plannedSpend, steppedAmount, planFromScVal, quoteFromScVal, sipErrorCode, sipReason, sipUnits, termsToScVal, type SipTerms } from "./sip.ts";
+import { SIP_PERIODS, SIP_REASONS, firstBuyShort, nextToSkip, planLimit, plannedSpend, steppedAmount, planFromScVal, quoteFromScVal, sipErrorCode, sipReason, sipUnits, termsToScVal, type SipTerms } from "./sip.ts";
 
 const asset = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 const terms: SipTerms = { asset, amount: 250_000_000n, periodSecs: 604_800, startAt: 1_800_000_000, endAt: 1_900_000_000, maxSlippageBps: 100, maxPrice: null, stepUpBps: 0, maxAmount: 0n };
@@ -100,4 +100,46 @@ test("the yearly step-up matches the contract and stops at the highest amount", 
   const at = (years: number, less = 0) => steppedAmount(t, t.startAt + years * YEAR - less);
   assert.deepEqual([at(0), at(1, 1), at(1), at(2), at(3), at(9)], [100n, 100n, 110n, 121n, 125n, 125n]);
   assert.equal(steppedAmount({ ...t, stepUpBps: 0 }, t.startAt + 5 * YEAR), 100n);
+});
+
+test("skip next names the period the contract would skip", () => {
+  const plan = { terms, lastPeriod: null as number | null };
+  const at = (period: number) => terms.startAt + period * terms.periodSecs + 60;
+  assert.equal(nextToSkip(plan, terms.startAt - 1), 0, "before the start");
+  assert.equal(nextToSkip(plan, at(3)), 3, "this period's buy hasn't happened");
+  assert.equal(nextToSkip({ ...plan, lastPeriod: 2 }, at(3)), 3);
+  assert.equal(nextToSkip({ ...plan, lastPeriod: 3 }, at(3)), 4, "this period's buy is done");
+});
+
+test("the suggested limit keeps what the other plans still need, and never ends before them", () => {
+  const DAY = 86_400;
+  const now = 1_800_000_000;
+  const week = 7 * DAY;
+  const maxDays = 180;
+  const other = { status: "active" as const, lastPeriod: 0, skipPeriod: null, terms: { ...terms, amount: 10n, startAt: now - 60, endAt: now + 300 * DAY } };
+  const inOther = plannedSpend(other, now, now + maxDays * DAY).total;
+  const next = { perBuy: 5n, periodSecs: week, endAt: now + 14 * DAY };
+
+  // A short new plan beside a long one: its need is added, and the limit still lasts as long as before.
+  const added = planLimit({ now, maxDays, next, was: null, others: [other], left: inOther, leftUntil: now + 175 * DAY });
+  assert.equal(added.need, 10n);
+  assert.equal(added.suggested, inOther + 10n);
+  assert.ok(added.days >= 175, `${added.days} days`);
+  assert.equal(added.renew, false);
+
+  // More is left than all plans need: nothing to change.
+  assert.equal(planLimit({ now, maxDays, next, was: null, others: [other], left: inOther + 1000n, leftUntil: now + 175 * DAY }).suggested, inOther + 1000n);
+
+  // Saving a plan without changing it leaves the limit alone; a higher amount adds the difference only.
+  const was = { perBuy: 10n, periodSecs: week, endAt: now + 100 * DAY };
+  const same = planLimit({ now, maxDays, next: was, was, others: [other], left: 200n, leftUntil: now + 90 * DAY });
+  assert.deepEqual({ suggested: same.suggested, renew: same.renew }, { suggested: 200n, renew: false });
+  assert.equal(planLimit({ now, maxDays, next: { ...was, perBuy: 12n }, was, others: [other], left: 200n, leftUntil: now + 90 * DAY }).suggested, 200n + 2n * 15n);
+
+  // The first plan, a later end date, and a limit that has run out all need a new one that lasts as long.
+  assert.deepEqual(planLimit({ now, maxDays, next, was: null, others: [], left: 0n, leftUntil: null }), { need: 10n, suggested: 10n, days: 14, renew: true });
+  assert.equal(planLimit({ now, maxDays, next: { ...was, endAt: now + 150 * DAY }, was, others: [], left: 200n, leftUntil: now + 90 * DAY }).renew, true);
+
+  // An emptied end date counts as 0 and must not throw.
+  assert.equal(planLimit({ now, maxDays, next: { ...next, endAt: 0 }, was: null, others: [], left: 0n, leftUntil: null }).days, 1);
 });

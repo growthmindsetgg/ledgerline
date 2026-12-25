@@ -141,6 +141,49 @@ export function plannedSpend(
   }
 }
 
+/** The period "skip next" would skip, by the contract's rule: the current one while it isn't used yet, otherwise the one after it. It remembers one at a time. */
+export function nextToSkip(plan: Pick<SipPlan, "lastPeriod"> & { terms: Pick<SipTerms, "startAt" | "periodSecs"> }, now: number): number {
+  if (now < plan.terms.startAt) return 0;
+  const p = Math.floor((now - plan.terms.startAt) / plan.terms.periodSecs);
+  return plan.lastPeriod !== null && plan.lastPeriod >= p ? p + 1 : p;
+}
+
+interface PlanSpend {
+  /** The most one buy may cost. */
+  perBuy: bigint;
+  periodSecs: number;
+  endAt: number;
+}
+
+/**
+ * The limit to suggest when a plan is created or changed. One limit covers every plan, so it keeps what the others may
+ * still spend, and never ends before them or before the limit that is there now. Times are unix seconds.
+ */
+export function planLimit(o: {
+  now: number;
+  maxDays: number;
+  next: PlanSpend;
+  /** The plan as it is now, when it is being changed. */
+  was: PlanSpend | null;
+  others: Parameters<typeof plannedSpend>[0][];
+  left: bigint;
+  leftUntil: number | null;
+}): { need: bigint; suggested: bigint; days: number; renew: boolean } {
+  const DAY = 86_400;
+  const cap = o.now + o.maxDays * DAY;
+  const spend = (p: PlanSpend) => p.perBuy * BigInt(Math.max(1, Math.ceil((Math.min(p.endAt, cap) - o.now) / p.periodSecs)));
+  const need = spend(o.next);
+  const was = o.was ? spend(o.was) : 0n;
+  const others = o.others.reduce((sum, p) => sum + plannedSpend(p, o.now, cap).total, 0n);
+  const grown = o.left + (need > was ? need - was : 0n);
+  const suggested = o.left >= need + others ? o.left : grown > need ? grown : need;
+  const until = Math.min(cap, Math.max(o.next.endAt, o.leftUntil ?? 0, ...o.others.map((p) => p.terms.endAt)));
+  const days = Math.max(1, Math.min(o.maxDays, Math.ceil((until - o.now) / DAY)));
+  // A new plan, or a later end date, needs a limit that lasts as long.
+  const renew = o.leftUntil === null || ((!o.was || o.next.endAt > o.was.endAt) && o.leftUntil < Math.min(o.next.endAt, cap) - DAY);
+  return { need, suggested, days, renew };
+}
+
 export interface SipQuote {
   ok: boolean;
   reason: number;

@@ -176,13 +176,14 @@ function Subscriptions() {
   const [f, setF] = useState(EMPTY_SUB);
   const [tried, setTried] = useState(false);
   const typed = parseAmountInput(f.amount);
-  const amount = typed.error ? "" : typed.value.replace(/^\./, "0.").replace(/\.$/, "");
+  const amount = typed.value;
+  const amountError = typed.error ?? ((amount.split(".")[1] ?? "").length > 2 ? "Use at most 2 decimal places." : null);
   const errors = {
-    vendor: f.vendor.trim() ? null : "Enter the vendor.",
-    amount: typed.error ?? (amount && Number(amount) > 0 ? null : "Enter the amount, above 0."),
+    vendor: !f.vendor.trim() ? "Enter the vendor." : f.vendor.trim().length > 60 ? "Use at most 60 characters." : null,
+    amount: amountError ?? (Number(amount) > 0 ? null : "Enter the amount, above 0."),
     nextRenewal: f.nextRenewal ? null : "Enter the next renewal date.",
   };
-  const show = (k: keyof typeof errors) => (k === "amount" && typed.error ? typed.error : tried ? errors[k] : null);
+  const show = (k: keyof typeof errors) => (k === "amount" && amountError ? amountError : tried ? errors[k] : null);
   const add = useAction(async () => {
     await api(`/api/workspaces/${ws}/subscriptions`, { body: { ...f, amount } });
     toast({ text: `Added ${f.vendor}, ${amount} tUSDC ${f.cycle === "yearly" ? "a year" : "a month"}.` });

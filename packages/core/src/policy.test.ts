@@ -192,6 +192,12 @@ test("one person's automatic approvals stop at a monthly total, whatever looks r
   assert.equal(defaultAutoApprove(A("60")), A("60"), "never above what a claim may be");
 });
 
+test("a decimal comma is refused, never read as a hundred times the amount", () => {
+  assert.equal(A("1,250.50"), A("1250.50"));
+  assert.equal(A("1,25,000"), A("125000"));
+  for (const typed of ["2,50", "12,5", "1.234,56", "1,", ",5"]) assert.throws(() => A(typed), /invalid amount/, typed);
+});
+
 test("a bill from the claimant's own firm goes to a person", () => {
   assert.ok(isOwnVendor("Jordan Vale Consulting", "Jordan Vale"));
   assert.ok(isOwnVendor("VALE, Jordan", "Jordan Vale"));
