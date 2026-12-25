@@ -21,7 +21,7 @@ import {
   buttonCls,
   claimStatus,
   fmtDate,
-  fmtDayMonth,
+  fmtPayday,
   pageGrid,
   plainReason,
   useChanged,
@@ -101,7 +101,7 @@ export function EmployeeHome() {
   const slips = pay.data;
   const pending = (claims.data ?? []).filter((c) => PENDING.includes(c.status));
   const { paid, unpaid } = moneyRows(slips ?? [], claims.data ?? []);
-  const payday = workspace.nextPayrollAt && !offboarding && new Date(workspace.nextPayrollAt).getTime() > Date.now() ? fmtDayMonth(workspace.nextPayrollAt) : null;
+  const payday = workspace.nextPayrollAt && !offboarding && new Date(workspace.nextPayrollAt).getTime() > Date.now() ? fmtPayday(workspace.nextPayrollAt, workspace.paydayZone) : null;
   // Two columns once there is enough for the side one; with a claim or two, rows of cards, so none is mostly empty.
   const columns = pending.length + unpaid.length + (buys ? 1 : 0) >= 5;
   const wide = !hasBalance ? "xl:col-span-12" : "";

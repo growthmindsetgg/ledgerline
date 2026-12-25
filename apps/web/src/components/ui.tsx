@@ -1427,6 +1427,17 @@ export const fmtDate = safely(DATE);
 export const fmtDateTime = safely(DATETIME);
 export const fmtDayMonth = safely(DAYMONTH);
 
+/** The payday as a date in the time zone it was picked in: here it may already be the day before or after. */
+export function fmtPayday(iso: string, zone?: string | null, year = false): string {
+  const here = year ? fmtDate : fmtDayMonth;
+  if (!zone) return here(iso);
+  try {
+    return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(year ? { year: "numeric" as const } : {}), timeZone: zone });
+  } catch {
+    return here(iso); // a zone this browser doesn't know
+  }
+}
+
 export { parseAmountInput } from "../lib/amount";
 
 export const shortAddr = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;

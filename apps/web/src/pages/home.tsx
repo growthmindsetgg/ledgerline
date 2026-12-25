@@ -19,6 +19,7 @@ import {
   TxLink,
   buttonCls,
   fmtDayMonth,
+  fmtPayday,
   pageGrid,
   useAction,
   useLoad,
@@ -102,7 +103,7 @@ export function Home() {
     needs.push(...waitingNeeds(summary?.waiting, runsToPay(runs.data ?? [], role === "owner", workspace.operatorsStatus === "ready"), role === "owner").map((n) => ({ ...n, tone: "warn" as const })));
   if ((role === "owner" || role === "manager") && workspace.nextPayrollAt && !workspace.payrollAuto) {
     const days = (new Date(workspace.nextPayrollAt).getTime() - Date.now()) / 86_400_000;
-    if (days <= 7) needs.push({ key: "payday", tone: "neutral", text: `Pay run due ${fmtDayMonth(workspace.nextPayrollAt)}`, to: "/payroll?prepare=1" });
+    if (days <= 7) needs.push({ key: "payday", tone: "neutral", text: `Pay run due ${fmtPayday(workspace.nextPayrollAt, workspace.paydayZone)}`, to: "/payroll?prepare=1" });
   }
   needs.sort(byOrder);
 
@@ -530,7 +531,7 @@ function ComingUp({
                 <span className="block truncate text-sm text-ink">{i.kind === "payday" ? "Payday" : i.vendor}</span>
                 <span className="block text-xs text-ink-faint">{i.kind === "payday" ? how : `Renews ${fmtDayMonth(i.date)}`}</span>
               </span>
-              {i.kind === "payday" ? <span className="text-sm text-ink tabular-nums">{fmtDayMonth(i.date)}</span> : <Amount units={i.amount} className="text-sm text-ink" />}
+              {i.kind === "payday" ? <span className="text-sm text-ink tabular-nums">{fmtPayday(i.date, workspace.paydayZone)}</span> : <Amount units={i.amount} className="text-sm text-ink" />}
             </li>
           ))}
         </ul>

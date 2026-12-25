@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { TESTNET } from "@ledgerline/core";
 import { AuditorKeyCopies, AuditorKeyPaste, KEY_WARNING } from "../components/auditor-key";
-import { Amount, Button, Card, CardLink, LoadError, PageHeader, PanelTitle, SkeletonRows, StatusPill, colMain, colSide, fmtDate, pageGrid, tableCls, tableWrap, td, th, useLoad } from "../components/ui";
+import { Amount, Button, Card, CardLink, LoadError, PageHeader, PanelTitle, SkeletonRows, StatusPill, colMain, colSide, fmtPayday, pageGrid, tableCls, tableWrap, td, th, useLoad } from "../components/ui";
 import { api } from "../lib/api";
 import { auditorKeyText, findAuditorKey } from "../lib/auditor-key";
 import { useSession, type WorkspaceInfo } from "../lib/session";
@@ -12,15 +12,6 @@ interface Policy { category: string; perClaimMax: string; monthlyMax: string; re
 
 /** The last cell a phone shows: the row's line stops level with its text, as it does in a table's real last cell. */
 const phoneEnd = "max-sm:[background-size:calc(100%-12px)_1px]";
-
-/** The payday as a date in the time zone it was picked in: here it may already be the day before or after. */
-function paydayDate(iso: string, zone?: string | null): string {
-  try {
-    return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: zone ?? undefined });
-  } catch {
-    return fmtDate(iso); // a zone this browser doesn't know
-  }
-}
 
 /** Up to what amount a claim in this category is approved without a person. */
 function Automatic({ p, phone = false }: { p: Policy; phone?: boolean }) {
@@ -99,7 +90,7 @@ export function Company() {
               <Detail label="Owner">{members ? named("owner") : unread}</Detail>
               <Detail label="Auditor">{members ? named("auditor") || <span className="text-ink-soft">Not added</span> : unread}</Detail>
               <Detail label="Next payday">
-                {workspace.nextPayrollAt ? `${paydayDate(workspace.nextPayrollAt, workspace.paydayZone)}${workspace.payrollAuto ? ", paid automatically" : ""}` : <span className="text-ink-soft">Not scheduled</span>}
+                {workspace.nextPayrollAt ? `${fmtPayday(workspace.nextPayrollAt, workspace.paydayZone, true)}${workspace.payrollAuto ? ", paid automatically" : ""}` : <span className="text-ink-soft">Not scheduled</span>}
               </Detail>
               {workspace.operatorsStatus !== "ready" ? (
                 <Detail label="Automatic payments"><StatusPill status={workspace.operatorsStatus === "pending" ? "setting_up" : "failed"} /></Detail>
