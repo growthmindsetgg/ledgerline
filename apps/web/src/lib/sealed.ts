@@ -176,7 +176,7 @@ export interface CheckedPayRun {
   leftOut: string[];
 }
 const runPath = (ws: string, run: string) => `/api/workspaces/${ws}/payroll/runs/${run}`;
-const offered = (ws: string, run: string, signing: boolean) => api<{ contract: string; slips: OfferedSlip[] }>(`${runPath(ws, run)}/approval`, { body: { signing } });
+const offered = (ws: string, run: string, signing: boolean) => api<{ contract: string; slips: OfferedSlip[]; offer?: string }>(`${runPath(ws, run)}/approval`, { body: { signing } });
 
 /** The same for each, eight at a time: every one asks the chain. */
 async function each<T, R>(list: T[], fn: (x: T) => Promise<R>): Promise<R[]> {
@@ -222,10 +222,17 @@ export async function approvePayRun(wallet: ConfidentialWallet, ws: WorkspaceInf
   for (let n = 0; n < parts; n++) {
     onPart?.(n + 1, parts);
     const part = todo.slice(n * PAYROLL_PART, (n + 1) * PAYROLL_PART);
-    const now = new Map((await offered(ws.id, runId, true)).slips.map((s) => [s.item, s]));
+    const { slips, offer } = await offered(ws.id, runId, true);
+    const now = new Map(slips.map((s) => [s.item, s]));
     if (part.some((s) => now.get(s.item)?.claimId !== s.claimId || now.get(s.item)?.commitment !== s.commitment)) throw new Error("This pay run changed while you were looking at it. Nothing more was signed. Open it again.");
     await checkSealedContract(wallet, ws, checked.contract);
-    await approvePayroll(wallet.client, wallet.signer, checked.contract, part);
+    try {
+      await approvePayroll(wallet.client, wallet.signer, checked.contract, part);
+    } catch (e) {
+      // They said no in their wallet: the server needn't hold these payslips as long as for a signature it hasn't seen.
+      if (offer && e instanceof Error && /^You declined/.test(e.message)) await api(`${runPath(ws.id, runId)}/approval/declined`, { body: { offer } }).catch(() => {});
+      throw e;
+    }
   }
   await api(`${runPath(ws.id, runId)}/approved`, { method: "POST" });
 }

@@ -94,7 +94,7 @@ With sealed claims and pay on, the owner approves a pay run with one signature o
 | Have the owner approve a month again | The browser works out each payslip's id from the person and the month, and the contract takes an id once |
 | Add someone, change a salary, or call a run extra pay before the owner signs | **Only the owner's own look at the list**: names, full addresses, amounts and total are shown, and extra pay is marked |
 
-An approved payslip stays payable until it is paid or the owner cancels it, which takes their signature. The server won't pay someone who has left since; a hacked one could, so cancel first.
+An approved payslip stays payable until it is paid or the owner cancels it, which takes their signature. For someone who has left since, the server pays it only when a person presses Pay, and never once their account is closed; a hacked server could, so cancel first.
 
 ## Privileged roles in the shared contracts
 

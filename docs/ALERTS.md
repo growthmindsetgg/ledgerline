@@ -104,7 +104,7 @@ Example messages:
   limit, receipt missing. https://ledgerline-stellar.vercel.app/expenses
 - **Acme Studio: Payroll payment failed: January 2027.** A payroll payment for
   January 2027 failed: not enough money is set aside for automatic payments. 2 of 5 paid so far.
-  Retry from the Payroll page. https://ledgerline-stellar.vercel.app/treasury
+  Set more money aside on the Treasury page, then pay again from the Payroll page. https://ledgerline-stellar.vercel.app/treasury
 
 ## Environment variables
 
