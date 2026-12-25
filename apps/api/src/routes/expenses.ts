@@ -468,6 +468,7 @@ interface ListedClaim {
   decision_reason: string | null;
   decision_reason_enc: string | null;
   payment_error: string | null;
+  created_at: string;
 }
 
 expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) => {
@@ -497,6 +498,7 @@ expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) 
       decision_reason: textOf(r.decision_reason, null, decision_reason_enc, of.claimText(r, "reason")),
       // Why a payment waits is between the owner and the company's money. Who claimed it only learns that it does.
       payment_error: own && r.payment_error ? "The owner will pay it." : r.payment_error,
+      by_hand: r.created_at < PAID_BY_ITSELF_SINCE,
     })),
   );
 });
@@ -814,6 +816,12 @@ export async function payExpense(db: DB, wsId: string, id: string, actor: string
 const PAY_FOR_MS = 45_000;
 const COMPANIES_A_ROUND = 10;
 
+/**
+ * Up to 22 December 2026 a payment wasn't noted before it was sent, so one whose answer got lost may have landed without
+ * a trace. Claims handed in before this day are paid only when a person pays them, never by payWaitingClaims.
+ */
+const PAID_BY_ITSELF_SINCE = "2026-12-23";
+
 /** Minutes until a payment that failed with nothing sent is tried again. After the last one it waits for a person. */
 const TRY_AGAIN_AFTER = [1, 5, 15, 60, 240];
 
@@ -844,7 +852,7 @@ export async function payWaitingClaims(db: DB, onlyWs?: string): Promise<void> {
       `SELECT e.id, e.workspace_id, e.employee_user_id, e.amount_enc, e.status, e.pay_tries, e.paying_since, s.expense_id IS NOT NULL AS sealed FROM expenses e
        JOIN workspaces w ON w.id = e.workspace_id LEFT JOIN sealed_claims s ON s.expense_id = e.id
        WHERE (e.status = 'approved' OR (e.status = 'failed' AND (e.pay_tries IS NOT NULL OR e.payment_error LIKE 'expense operator not ready%')))
-         AND e.sent_json IS NULL AND w.operators_status = 'ready'
+         AND e.sent_json IS NULL AND e.created_at >= '${PAID_BY_ITSELF_SINCE}' AND w.operators_status = 'ready'
          AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id = e.workspace_id AND m.user_id = e.employee_user_id AND m.status = 'offboarded') ${onlyWs ? "AND e.workspace_id = ?" : ""} ORDER BY e.created_at, e.rowid`,
     )
     .all(...(onlyWs ? [onlyWs] : [])) as WaitingClaim[];

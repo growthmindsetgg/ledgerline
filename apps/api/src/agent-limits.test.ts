@@ -1847,8 +1847,8 @@ test("waiting: when only one of two claims fits, the older is paid and the newer
   const c = await company(2);
   const newer = seed(c, c.staff[0]!, "40", "approved");
   const older = seed(c, c.staff[1]!, "40", "approved");
-  db.prepare("UPDATE expenses SET created_at = '2026-01-02T00:00:00.000Z' WHERE id = ?").run(newer);
-  db.prepare("UPDATE expenses SET created_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(older);
+  db.prepare("UPDATE expenses SET created_at = '2026-12-23T02:00:00.000Z' WHERE id = ?").run(newer);
+  db.prepare("UPDATE expenses SET created_at = '2026-12-23T01:00:00.000Z' WHERE id = ?").run(older);
   c.allowance.left = $("50");
   const tries = watch(t, c);
   await payWaitingClaims(db, c.id);
@@ -2064,6 +2064,34 @@ test("waiting: whoever has just set money aside doesn't wait for the next try", 
   assert.equal(row(id).status, "paid");
 });
 
+// Versions up to 22 December 2026 didn't note a payment before sending it, so an unpaid claim of theirs may be a paid one.
+const handedIn = (id: string, at: string) => db.prepare("UPDATE expenses SET created_at = ? WHERE id = ?").run(at, id);
+const listed = async (c: Company, id: string) =>
+  ((await call(c.manager, `/workspaces/${c.id}/expenses`)).json as unknown as { id: string; by_hand: boolean }[]).find((e) => e.id === id)!;
+
+test("waiting: a claim from before payments were noted is never paid by itself, only when a person pays it", async (t) => {
+  const c = await company(3);
+  const [short, failed, since] = [seed(c, c.staff[0]!, "40", "approved"), seed(c, c.staff[1]!, "30", "failed"), seed(c, c.staff[2]!, "20", "approved")];
+  db.prepare("UPDATE expenses SET pay_tries = 1, payment_error = 'fetch failed' WHERE id = ?").run(failed);
+  handedIn(short, "2026-12-22T23:59:59.999Z");
+  handedIn(failed, "2026-12-01T09:00:00.000Z");
+  handedIn(since, "2026-12-23T00:00:00.000Z");
+  onlyThese(c);
+  c.allowance.left = $("100");
+  const tries = watch(t, c);
+  await payWaitingClaims(db);
+  await payWaitingClaims(db, c.id);
+  assert.deepEqual([short, failed, since].map((id) => row(id).status), ["approved", "failed", "paid"]);
+  assert.equal(tries(), 1);
+  assert.deepEqual([(await listed(c, short)).by_hand, (await listed(c, failed)).by_hand, (await listed(c, since)).by_hand], [true, true, false]);
+
+  for (const id of [short, failed]) {
+    assert.equal((await pay(c, id)).status, 202);
+    assert.equal((await becomesPaid(c, id)).status, "paid");
+  }
+  assert.equal(out(c), $("90"));
+});
+
 const triesLeft = (id: string) => (db.prepare("SELECT pay_tries FROM expenses WHERE id = ?").get(id) as { pay_tries: number | null }).pay_tries;
 
 test("waiting: a payment is tried again after 1, 5, 15, 60 and 240 minutes, and then left to a person", async (t) => {
@@ -2190,7 +2218,7 @@ test("waiting: a claim whose amount can't be read is logged and doesn't stop the
   const c = await company(2);
   const broken = seed(c, c.staff[0]!, "40", "approved");
   const fine = seed(c, c.staff[1]!, "30", "approved");
-  db.prepare("UPDATE expenses SET amount_enc = 'spoilt', created_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(broken);
+  db.prepare("UPDATE expenses SET amount_enc = 'spoilt', created_at = '2026-12-23T00:00:00.000Z' WHERE id = ?").run(broken);
   c.allowance.left = $("100");
   const logged = t.mock.method(console, "error", () => {}).mock;
   await payWaitingClaims(db, c.id);
@@ -2214,7 +2242,7 @@ test("waiting: with more companies than one round looks at, the newest claim is 
   for (let i = 0; i < 13; i++) {
     const c = await company(1);
     const id = seed(c, c.staff[0]!, "40", "approved");
-    db.prepare("UPDATE expenses SET created_at = ? WHERE id = ?").run(new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), id);
+    db.prepare("UPDATE expenses SET created_at = ? WHERE id = ?").run(new Date(Date.UTC(2026, 11, 23, 0, i)).toISOString(), id);
     others.push(c);
   }
   const newest = await company(1);

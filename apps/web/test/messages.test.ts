@@ -46,6 +46,18 @@ test("a company still being set up, and a failure that isn't about money set asi
   assert.equal(claimPayProblem("The network was too busy.", { role: "owner", mine: false }), null);
 });
 
+test("nobody is told that a claim is paid by itself when only a person can pay it", () => {
+  const reasons = ["operator has no allowance", "operator's allowance has expired", "operator's allowance is too small for this payment", "operator not ready (failed: friendbot)", "operator not ready (pending)"];
+  for (const role of ["owner", "manager", "employee"] as const)
+    for (const mine of [true, false])
+      for (const why of reasons) {
+        const said = (byHand: boolean) => claimPayProblem(`the expense ${why}`, { role, mine, byHand })!;
+        assert.match(said(false), /paid by itself/);
+        assert.doesNotMatch(said(true), /by itself/);
+        assert.match(said(true), role === "owner" ? /then pay (it|this) on Expenses\.$|You can pay this after that\.$/ : /The owner can pay (it|this) after that\.$|Then you can pay it here\.$/);
+      }
+});
+
 test("a payment that failed for another reason: whoever can pay it reads why, the claimant only that it failed", () => {
   const mine = claimPayProblem("fetch failed", { role: "employee", mine: true })!;
   assert.match(mine, /didn't go through\. The owner can pay it again/);

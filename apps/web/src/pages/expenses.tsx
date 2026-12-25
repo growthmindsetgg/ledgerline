@@ -62,6 +62,8 @@ interface Expense {
   decision_reason: string | null; payment_error: string | null; decided_by_name: string | null; tx_hash: string | null; paid_via: string | null; file_name: string | null; checks: Check[];
   /** The address fixed when the claim was submitted (null on claims from before pinning). */
   payee_address?: string | null;
+  /** From before 23 December 2026: the server never pays it by itself. */
+  by_hand?: boolean;
   /** Set on claims paid through the SealedPay contract: 'offered' until the claimant signs it, then 'filed'. */
   sealed_status?: "offered" | "filed" | null;
   /** Set while the receipt's amount is in another currency; the approver enters it in USD. */
@@ -95,8 +97,8 @@ const inFlight = (e: Expense) => e.status === "paying" || (e.status === "approve
 const unpaid = (e: Expense) => e.status === "failed" || (e.status === "approved" && !!e.payment_error);
 
 /** Why a payment didn't go out, as a sentence: the server's own messages start in lower case. */
-const payProblem = (m: string, role: Role, mine: boolean) =>
-  claimPayProblem(m, { role, mine }) ?? sentence(humanError(m)).replace(/[^.!?]$/, "$&.");
+const payProblem = (m: string, role: Role, mine: boolean, byHand?: boolean) =>
+  claimPayProblem(m, { role, mine, byHand }) ?? sentence(humanError(m)).replace(/[^.!?]$/, "$&.");
 
 /**
  * Owner treasury payments that were sent but are not recorded yet, per claim. Kept in localStorage so a
@@ -198,7 +200,7 @@ export function Expenses() {
         toast({
           about: `claim-${e.id}`,
           tone: waits ? "info" : "error",
-          text: `${e.vendor} (${fmt(e.amount)} tUSDC) ${waits ? "is approved but not paid yet" : "was not paid"}. ${payProblem(e.payment_error ?? "The payment failed.", workspace!.me.role, mine)}`,
+          text: `${e.vendor} (${fmt(e.amount)} tUSDC) ${waits ? "is approved but not paid yet" : "was not paid"}. ${payProblem(e.payment_error ?? "The payment failed.", workspace!.me.role, mine, e.by_hand)}`,
         });
       }
     }
@@ -738,7 +740,7 @@ function ExpenseRow({
                   {e.decision_reason && !/^approved by supervisor$/i.test(e.decision_reason) && e.status !== "rejected" && !(e.status === "flagged" && e.checks.some((c) => !c.pass && c.severity !== "note")) && (
                     <p className="text-ink">{plainReason(e.decision_reason)}</p>
                   )}
-                  {e.payment_error && e.status !== "paid" && e.status !== "paying" && !kept && <p className={`mt-1 ${e.status === "failed" ? "text-alert" : "text-warn"}`}>{payProblem(e.payment_error, workspace!.me.role, mine)}</p>}
+                  {e.payment_error && e.status !== "paid" && e.status !== "paying" && !kept && <p className={`mt-1 ${e.status === "failed" ? "text-alert" : "text-warn"}`}>{payProblem(e.payment_error, workspace!.me.role, mine, e.by_hand)}</p>}
                   {e.checks.some((c) => !c.pass) && (
                     <ul className="mt-3 space-y-1.5 first:mt-0">
                       {e.checks.filter((c) => !c.pass).map((c) => (

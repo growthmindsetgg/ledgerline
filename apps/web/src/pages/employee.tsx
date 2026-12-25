@@ -51,6 +51,8 @@ interface Claim {
   status: string;
   decision_reason: string | null;
   payment_error: string | null;
+  /** From before 23 December 2026: the server never pays it by itself. */
+  by_hand?: boolean;
   tx_hash: string | null;
   /** Set while the amount is still the receipt's, in this currency and not in dollars. */
   foreign_currency: string | null;
@@ -62,7 +64,7 @@ const PAID_SHOWN = 5;
 
 /** What happens next with a claim, only where its status pill doesn't already say it. */
 function claimNote(c: Claim, role: Role): string {
-  if (c.status === "approved") return c.payment_error ? (claimPayProblem(c.payment_error, { role, mine: true }) ?? "The owner will pay it.") : "Payment on its way.";
+  if (c.status === "approved") return c.payment_error ? (claimPayProblem(c.payment_error, { role, mine: true, byHand: c.by_hand }) ?? "The owner will pay it.") : "Payment on its way.";
   if (c.status === "failed") return "Payment didn't go through. The owner can try again.";
   return "";
 }
