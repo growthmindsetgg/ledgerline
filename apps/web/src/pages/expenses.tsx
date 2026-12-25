@@ -335,6 +335,7 @@ export function Expenses() {
       {canClaim && <SubmitExpense open={claimOpen} onClose={() => setClaimOpen(false)} onSubmitted={() => setClaimOpen(false)} onDone={load} />}
       <ApproveSheet
         e={confirming}
+        claims={items}
         onClose={() => setConfirming(null)}
         onReject={setRejecting}
         onApproved={(x) => {
@@ -345,6 +346,7 @@ export function Expenses() {
       />
       <ApproveSealedSheet
         e={approving}
+        claims={items}
         onClose={() => setApproving(null)}
         onReject={setRejecting}
         onApproved={(x) => {
@@ -432,30 +434,27 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
   const x = proposal?.extraction;
   const units = unitsOf(form.amount);
   const written = usePolicy(workspace?.id);
-  const misc = form.category === "other";
   const policy = policies.data?.find((p) => p.category === form.category);
   const month = form.date.slice(0, 7) || monthOf(new Date());
   const monthLeft = policy && claims.data && user ? { month, left: leftIn(policy, spentIn(claims.data, user.id, policy.category, month)) } : null;
   // A manager puts the US dollar amount on a claim in another currency, except where the claimant's signature fixes the amount.
   const foreign = foreignOf(x, units);
   const fixed = workspace?.sealed?.status === "ready";
-  const amountWarning = foreign
-    ? fixed ? `This receipt is in ${foreign}. Enter what it is worth in US dollars, or the claim can't be approved.` : null
-    : policy ? overLimit(policy, units, monthLeft) : null;
+  const amountWarning = foreign && fixed ? `This receipt is in ${foreign}. Enter what it is worth in US dollars, or the claim can't be approved.` : null;
   const amountParse = parseCents(form.amount).error;
   const errors = {
     vendor: form.vendor.trim() ? null : "Enter the vendor.",
     amount: amountParse ?? (units ? null : "Enter the amount, above 0."),
     date: form.date ? null : "Enter the date on the receipt.",
-    // It fits no category, so whoever checks it has nothing else to go by.
-    description: misc && !form.description.trim() ? "Say what it was for." : null,
+    // A receipt says what was bought, not why. Without it nobody can tell a client dinner from a night out.
+    description: form.description.trim() ? null : "Say what it was for.",
   };
   const submit = useAction(async () => {
     // A receipt that was added but never read still goes with the claim, and is only uploaded once if sending fails.
     const mine = turn.current;
     const receipt = proposal ?? (file || text.trim() ? await upload(file) : null);
     if (mine === turn.current) setProposal(receipt);
-    const details = { ...form, amount: normAmount(form.amount), description: form.description || undefined };
+    const details = { ...form, amount: normAmount(form.amount), description: form.description.trim() };
     // By the receipt's contents, not its upload: the same file chosen again is still the same claim.
     const claim = JSON.stringify([workspace!.id, receipt?.sha256, details]);
     if (sent.current?.claim !== claim) sent.current = { claim, key: crypto.randomUUID() };
@@ -519,7 +518,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
       }
     >
       <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) void read(file); }} className="space-y-4">
-        <Field label="Receipt" hint="Photo, or a PDF up to 4 MB. Whoever reviews your claim, and the company auditor, can open it. When AI reading is on, the photo, PDF or text is sent to Anthropic's Claude to be read.">
+        <Field label="Receipt" hint="Photo, or a PDF up to 4 MB. Whoever reviews your claim, and the company auditor, can open it. When AI reading is on, it and your claim are sent to Anthropic's Claude to be read and checked.">
           <input data-autofocus type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); if (f) void read(f); else receiptChanged(); }} className="block w-full text-sm text-ink-soft file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-veil file:px-3.5 file:py-1.5 file:text-sm file:font-medium file:text-ink hover:file:bg-veil-2" />
         </Field>
         {showPaste ? (
@@ -582,7 +581,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
         ) : policies.error ? (
           <p className="-mt-1 text-xs text-ink-faint">Couldn't load the spending limits. They still apply.</p>
         ) : null}
-        <Field label="What was it for?" optional={!misc} error={show("description")}><Input value={form.description} onChange={set("description")} maxLength={200} /></Field>
+        <Field label="What was it for?" error={show("description")}><Input value={form.description} onChange={set("description")} maxLength={200} placeholder="Lunch with a client" /></Field>
       </form>
     </Sheet>
   );
@@ -928,10 +927,11 @@ function ReceiptButton({ e }: { e: Expense }) {
  * owner-approved wallet, then shows the approver the amount and the full address. Only "Sign approval"
  * signs, and only the claim that was checked.
  */
-function ApproveSealedSheet({ e, onClose, onReject, onApproved, onDone }: { e: Expense | null; onClose: () => void; onReject: (e: Expense) => void; onApproved: (e: Expense) => void; onDone: () => Promise<void> }) {
+function ApproveSealedSheet({ e, claims, onClose, onReject, onApproved, onDone }: { e: Expense | null; claims: Expense[] | undefined; onClose: () => void; onReject: (e: Expense) => void; onApproved: (e: Expense) => void; onDone: () => Promise<void> }) {
   const { workspace, wallet } = useSession();
   const toast = useToast();
   const [checked, setChecked] = useState<CheckedClaim | null>(null);
+  const limitNow = useLimitNow(e, checked ? BigInt(checked.amount) : null, claims);
   const showing = useRef<string | null>(null);
   const check = useAction(async (x: Expense) => {
     if (!wallet) throw new Error("Unlock your wallet first: approving a sealed claim takes your signature.");
@@ -978,6 +978,7 @@ function ApproveSealedSheet({ e, onClose, onReject, onApproved, onDone }: { e: E
       {e && (
         <div className="space-y-4">
           <ReceiptButton e={e} />
+          <Purpose e={e} />
           {check.busy && <p role="status" className="text-sm text-ink-soft">Checking the claim…</p>}
           {check.error && <Notice tone="error">{check.error}</Notice>}
           {checked && (
@@ -989,6 +990,7 @@ function ApproveSealedSheet({ e, onClose, onReject, onApproved, onDone }: { e: E
               <p className="text-xs leading-relaxed text-ink-soft">
                 This is the wallet the owner approved for {checked.claimant}. Once you sign, exactly this amount is paid to it, once.
               </p>
+              <LimitNow text={limitNow} />
               <ClaimCaps claimId={e.id} amount={BigInt(checked.amount)} />
             </>
           )}
@@ -999,10 +1001,26 @@ function ApproveSealedSheet({ e, onClose, onReject, onApproved, onDone }: { e: E
 }
 
 /**
+ * The category limit that approving a claim would go over right now. Its own checks say how things stood when it was sent,
+ * and others may have been approved since. Undefined until that is known; `amount` is null while nobody has said it in dollars.
+ */
+function useLimitNow(e: Expense | null, amount: bigint | null, claims: Expense[] | undefined): string | null | undefined {
+  const { workspace } = useSession();
+  const policies = useLoad(() => (e ? api<Policy[]>(`/api/workspaces/${workspace!.id}/expense-policies`) : Promise.resolve(undefined)), [workspace?.id, e?.id]);
+  if (!e || !claims || !policies.data) return undefined;
+  const p = policies.data.find((x) => x.category === e.category);
+  const month = e.expense_date.slice(0, 7);
+  return p ? overLimit(p, amount, { month, left: leftIn(p, spentIn(claims, e.employee_user_id, p.category, month)) }) : null;
+}
+/** The claimant's own words: what a reviewer weighs the receipt against. */
+const Purpose = ({ e }: { e: Expense }) => (e.description ? <p className="text-sm text-ink-soft [overflow-wrap:anywhere]">What it was for: <span className="text-ink">{e.description}</span></p> : null);
+const LimitNow = ({ text }: { text: string | null | undefined }) => (text ? <p className="text-sm font-medium text-warn">{text} Approving lets this one through.</p> : null);
+
+/**
  * The last look before a claim is paid: who gets how much, and every warning in full. A receipt in another
  * currency is paid at the USD amount entered here, since the number on it is not dollars.
  */
-function ApproveSheet({ e, onClose, onReject, onApproved, onDone }: { e: Expense | null; onClose: () => void; onReject: (e: Expense) => void; onApproved: (e: Expense) => void; onDone: () => Promise<void> }) {
+function ApproveSheet({ e, claims, onClose, onReject, onApproved, onDone }: { e: Expense | null; claims: Expense[] | undefined; onClose: () => void; onReject: (e: Expense) => void; onApproved: (e: Expense) => void; onDone: () => Promise<void> }) {
   const { workspace } = useSession();
   const toast = useToast();
   const [usd, setUsd] = useState("");
@@ -1025,7 +1043,9 @@ function ApproveSheet({ e, onClose, onReject, onApproved, onDone }: { e: Expense
   const go = async () => {
     if (e && (!foreign || (typed.value && !usdError)) && (await approve.run(e))) close();
   };
-  const warnings = e?.checks.filter((c) => !c.pass && c.severity !== "note") ?? [];
+  const amount = !e ? null : !foreign ? BigInt(e.amount) : typed.value && !usdError ? parseAmount(typed.value) : null;
+  const limitNow = useLimitNow(e, amount, claims);
+  const warnings = e?.checks.filter((c) => !c.pass && c.severity !== "note" && !(limitNow !== undefined && (c.rule === "per_claim_max" || c.rule === "monthly_max"))) ?? [];
   return (
     <Sheet
       open={e !== null}
@@ -1049,6 +1069,7 @@ function ApproveSheet({ e, onClose, onReject, onApproved, onDone }: { e: Expense
             Pay <strong className="font-medium">{e.employee_name}</strong>{" "}
             <strong className="font-medium tabular-nums">{foreign ? "for a receipt of " : ""}{money(e)}</strong>.
           </p>
+          <Purpose e={e} />
           {warnings.length > 0 && (
             <div>
               <p className="text-sm font-medium text-warn">Check before you pay</p>
@@ -1058,11 +1079,12 @@ function ApproveSheet({ e, onClose, onReject, onApproved, onDone }: { e: Expense
             </div>
           )}
           {foreign && (
-            <Field label="Amount to pay, in USD" hint={`What ${money(e)} is worth in dollars. The spending limits apply to this amount.`} error={usdError}>
+            <Field label="Amount to pay, in USD" hint={`What ${money(e)} is worth in dollars.`} error={usdError}>
               <Input inputMode="decimal" value={usd} onChange={(ev) => setUsd(ev.target.value)} placeholder="0.00" data-autofocus />
             </Field>
           )}
-          <ClaimCaps claimId={e.id} amount={foreign ? (typed.value && !usdError ? parseAmount(typed.value) : null) : BigInt(e.amount)} />
+          <LimitNow text={limitNow} />
+          <ClaimCaps claimId={e.id} amount={amount} />
         </form>
       )}
     </Sheet>
@@ -1199,7 +1221,7 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
       open={open}
       onClose={close}
       title="Spending limits"
-      help="By category, per person. A claim over a limit is rejected."
+      help="By category, per person. A claim over a limit goes to a manager."
       error={save.error}
       footer={
         <>

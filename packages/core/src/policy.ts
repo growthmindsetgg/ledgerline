@@ -5,11 +5,11 @@
  * automatically. It has no model calls, no randomness and no I/O, so the same
  * inputs always give the same decision and every decision is explainable.
  *
- * Hard limits (per-claim max, monthly max, duplicates) REJECT: no one can
- * approve past them in-app; an owner must change the policy first, which is
- * itself audited. A claim within budget is approved without a person, unless the
- * owner set a lower amount or a monthly total for each person, or a soft check
- * finds a sign of a problem: a claim past the person's weekly or monthly spending cap (caps.ts), a likely duplicate, an invoice number that was already claimed, one bill claimed in
+ * Three outcomes. REJECT: the same receipt again, a refund or nothing at all, and spending that isn't for work or that
+ * the company's own policy forbids. A PERSON decides: any claim past a limit, however small, because real costs come up
+ * after a limit is reached; and any claim with a sign of a problem. PAID without a person: the rest. The owner can set a
+ * lower amount or a monthly total for each person. Signs of a problem are
+ * a claim past the person's weekly or monthly spending cap (caps.ts), a likely duplicate, an invoice number that was already claimed, one bill claimed in
  * parts that together pass the per-claim limit, a vendor name that is not a business, a missing receipt,
  * a required receipt whose amount nothing could read, an amount above the
  * printed total, another vendor or currency, many small claims without receipts,
@@ -79,8 +79,10 @@ export interface ExpenseClaim {
   sameVendorAnyCategory?: { amount: bigint; largestLimit: bigint; undated?: boolean };
   /** Set when the receipt's line items + tax (+ tip) do not add up to the total, or it prints conflicting totals. */
   totalsIssue?: string | null;
-  /** How the claim compares with the company's own written policy. Left out when it has none. Anything but allowed goes to a person. */
-  companyPolicy?: { allowed: boolean; detail: string };
+  /** Is it a work expense, and one the company's own written policy allows? "ask" goes to a person. Left out when nothing checked it. */
+  companyPolicy?: { verdict: "allowed" | "ask" | "reject"; detail: string };
+  /** The day a claim like this one was rejected by the check above. Rewording a claim must not be a way to get it paid. */
+  rejectedBefore?: string | null;
   /** The receipt text contains instruction-like lines aimed at the reviewer or the AI. */
   receiptInstructions?: boolean;
   /** The receipt is a refund, credit note or has a negative total: money received, not spent. */
@@ -363,28 +365,27 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
     );
   }
 
-  if (claim.companyPolicy) add("company_policy", claim.companyPolicy.allowed, "soft", claim.companyPolicy.detail);
-  // Nobody has said what belongs here, so somebody has to look. The limits below still hold.
+  if (claim.companyPolicy) add("company_policy", claim.companyPolicy.verdict === "allowed", claim.companyPolicy.verdict === "reject" ? "hard" : "soft", claim.companyPolicy.detail);
+  if (claim.rejectedBefore) add("rejected_before", false, "soft", `A claim like this was rejected on ${claim.rejectedBefore}, so a manager must check this one`);
+  // Nobody has said what belongs here, so somebody has to look.
   if (claim.category === "other") add("miscellaneous", false, "soft", "Miscellaneous claims go to a manager");
 
   const p = ctx.policy;
   if (!p) {
     add("category_has_policy", false, "soft", `no policy for "${claim.category}"; a supervisor must review`);
   } else {
-    // A figure in another currency is not dollars: the dollar limits flag it for a person instead of rejecting.
-    // Approval re-checks them on the number that would actually be paid (expenses.ts approve route).
+    // Over a limit, a person decides, whatever the amount. A figure in another currency is not dollars, so it only hints.
     const foreign = claim.currency?.amountIsForeign ? claim.currency.code : null;
-    const limit: "hard" | "soft" = foreign ? "soft" : "hard";
     const inCur = foreign ? ` (the amount is in ${foreign}, not USD)` : "";
     add(
       "per_claim_max",
       claim.amount <= p.perClaimMax,
-      limit,
+      "soft",
       claim.amount <= p.perClaimMax
         ? `within per-claim limit of ${fmt(p.perClaimMax)}`
-        : `exceeds per-claim limit of ${fmt(p.perClaimMax)}${inCur}`,
+        : `Over the ${fmt(p.perClaimMax)} limit for one claim${inCur}`,
     );
-    // Two bills from one shop on one day are ordinary. Only a sum the limit would have refused is worth a look.
+    // Two bills from one shop on one day are ordinary. Only a sum over the limit is worth a look.
     const across = claim.sameVendorAnyCategory;
     const before = claim.sameVendorSameDay ?? 0n;
     const highest = across && across.largestLimit > 0n ? across.largestLimit : p.perClaimMax;
@@ -409,17 +410,17 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
     add(
       "monthly_max",
       after <= p.monthlyMax,
-      limit,
+      "soft",
       after <= p.monthlyMax
         ? `month total ${fmt(after)} within ${fmt(p.monthlyMax)}`
-        : `month total would be ${fmt(after)}, over the ${fmt(p.monthlyMax)} monthly limit${inCur}`,
+        : `This would bring the month to ${fmt(after)}, over the ${fmt(p.monthlyMax)} monthly limit${inCur}`,
     );
     if (ctx.pendingThisMonth !== undefined && ctx.pendingThisMonth > 0n) {
       const all = after + ctx.pendingThisMonth;
       add(
         "monthly_max_incl_pending",
         all <= p.monthlyMax,
-        "note", // approving a waiting claim checks the month again, so the limit holds either way
+        "note", // whoever approves the waiting ones sees where the month stands by then
         all <= p.monthlyMax
           ? `with ${fmt(ctx.pendingThisMonth)} waiting for review, the month total ${fmt(all)} is within ${fmt(p.monthlyMax)}`
           : `With ${fmt(ctx.pendingThisMonth)} already waiting for review, approving everything would take the month to ${fmt(all)}, over the ${fmt(p.monthlyMax)} limit`,

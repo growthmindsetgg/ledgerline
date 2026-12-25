@@ -115,8 +115,8 @@ const STEPS: {
     receipts: true,
     body: () => (
       <>
-        Copy the coffee receipt below. Choose <b>New claim</b>, then <b>Paste receipt text instead</b>, paste it and submit: it's paid automatically. Do the same
-        with the hotel folio: it waits for a person.
+        Copy the coffee receipt below. Choose <b>New claim</b>, then <b>Paste receipt text instead</b> and paste it. Choose <b>Read receipt</b>, say what it
+        was for, such as "Coffee with a client", and submit: it's paid automatically. Do the same with the hotel folio, for "Client visit in Austin": it waits for a person.
       </>
     ),
   },

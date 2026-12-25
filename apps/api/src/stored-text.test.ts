@@ -181,7 +181,7 @@ test("no claim, decision, payslip or failed payment leaves an amount readable in
   assert.equal(small.status, "approved", small.summary);
   await settled(db, small.id);
   const over = await claim(c, c.ana, "188.42");
-  assert.equal(over.status, "rejected");
+  assert.equal(over.status, "flagged");
   const dinner = await claim(c, c.ben, "84.25", { description: "Dinner, 84.25" });
   await step(c, `${EXPENSES}/${dinner.id}/reject`, { reason: "84.25 is too much for dinner; 64.80 at most" }, c.manager);
 
@@ -204,7 +204,7 @@ test("no claim, decision, payslip or failed payment leaves an amount readable in
   for (const r of [raised, small, over, dinner]) assert.deepEqual(shown(r.id).checks, r.checks);
   assert.match(JSON.stringify(shown(raised.id).checks), /The claim is for 71\.50, but the receipt's total reads 61\.50/);
   assert.deepEqual([shown(raised.id).description, shown(raised.id).decision_reason], ["Lunch with a client, 71.50 with the tip", "71.50 is fine this once"]);
-  assert.match(shown(over.id).decision_reason, /exceeds per-claim limit of 187\.31/);
+  assert.match(shown(over.id).decision_reason, /Over the 187\.31 limit for one claim/);
   assert.deepEqual([shown(dinner.id).description, shown(dinner.id).decision_reason], ["Dinner, 84.25", "84.25 is too much for dinner; 64.80 at most"]);
   assert.deepEqual([shown(small.id).description, shown(small.id).status, shown(small.id).payment_error], [null, "paid", null]);
   assert.deepEqual(Object.keys(shown(raised.id)).filter((k) => /^(amount|policy|description|decision_reason)_enc$|^policy_json$/.test(k)), []);

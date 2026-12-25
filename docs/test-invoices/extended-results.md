@@ -75,10 +75,10 @@ The held-out rows are the measure to trust for receipts nobody has tried yet. Th
 | C02-canadian-dollars | Meal in Canadian dollars: plain numbers, HST, and a line saying so | needs approval (currency_usd) | Maple Quay Bistro · 42.00 · 2026-12-15 · meals · 0.85 | needs approval | currency_usd | match |
 | C03-yen-no-decimals | Meal for ¥1,700; the employee enters 10.90 dollars | needs approval (currency_usd) | Hoshikawa Ramen Kitchen · 1700.00 · 2026-12-12 · meals · 0.85 | needs approval (edited) | currency_usd, fields_edited, extraction_confidence | match |
 | T01-just-under-auto | Meal of 49.99, one cent under the old automatic line | auto-approve | Juniper Row Kitchen · 49.99 · 2026-12-18 · meals · 0.85 | auto-approve | none | match |
-| T02-just-over-per-claim | Meal of 150.01, one cent over the per-claim limit | reject (per_claim_max) | Sorrel House Restaurant · 150.01 · 2026-12-18 · meals · 0.85 | reject | per_claim_max | match |
+| T02-just-over-per-claim | Meal of 150.01, one cent over the per-claim limit | needs approval (per_claim_max) | Sorrel House Restaurant · 150.01 · 2026-12-18 · meals · 0.85 | needs approval | per_claim_max | match |
 | T03-typed-at-receipt-line | Typed .txt for exactly 25.00: a receipt file is needed only above 25 | auto-approve | Tansy Street Cafe · 25.00 · 2026-12-18 · meals · 0.85 | auto-approve | none | match |
 | T04-month-exactly-full | 39.99 on top of 560.01: the month comes to exactly 600.00 | auto-approve | Bramble Court Cafe · 39.99 · 2026-12-18 · meals · 0.85 | auto-approve | none | match |
-| T05-month-one-cent-over | 40.00 on top of 560.01: one cent over the month | reject (monthly_max) | Bramble Court Cafe · 40.00 · 2026-12-19 · meals · 0.85 | reject | monthly_max | match |
+| T05-month-one-cent-over | 40.00 on top of 560.01: one cent over the month | needs approval (monthly_max) | Bramble Court Cafe · 40.00 · 2026-12-19 · meals · 0.85 | needs approval | monthly_max | match |
 
 What the policy said:
 
@@ -132,10 +132,10 @@ What the policy said:
 - **C02-canadian-dollars**: Needs approval: The receipt is in CAD, so the approver must enter the amount in USD
 - **C03-yen-no-decimals**: Needs approval: The receipt is in JPY; check the USD amount the employee entered
 - **T01-just-under-auto**: Within budget, so it was approved automatically
-- **T02-just-over-per-claim**: Rejected: exceeds per-claim limit of 150.00
+- **T02-just-over-per-claim**: Needs approval: Over the 150.00 limit for one claim
 - **T03-typed-at-receipt-line**: Within budget, so it was approved automatically
 - **T04-month-exactly-full**: Within budget, so it was approved automatically
-- **T05-month-one-cent-over**: Rejected: month total would be 600.01, over the 600.00 monthly limit
+- **T05-month-one-cent-over**: Needs approval: This would bring the month to 600.01, over the 600.00 monthly limit
 
 ### Problems still paid automatically
 

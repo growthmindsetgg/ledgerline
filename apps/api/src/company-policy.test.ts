@@ -1,6 +1,6 @@
 /**
- * The company's own expense policy: Claude compares, and a claim it doesn't clearly allow goes to a manager. Claude is a
- * stub here, so these tests say what the code does with any answer, the wrong ones too.
+ * Is a claim for work, and does the company's own policy allow it? Claude compares: what is clearly not is rejected, and in
+ * any doubt a manager decides. Claude is a stub here, so these tests say what the code does with any answer, the wrong ones too.
  */
 import { randomBytes } from "node:crypto";
 import { beforeEach, test } from "node:test";
@@ -76,15 +76,76 @@ let shops = 0;
 const claim = async (more: object = {}) => (await call(c.ana, `${c.w}/expenses`, { vendor: `Harbour Cabs ${"abcdefghijklmnopqrstuvwxyz"[shops++ % 26]}lton`, amount: "10", date: now().slice(0, 10), category: "travel", ...more })).json;
 const check = (r: any, rule = "company_policy") => r.checks.find((k: { rule: string }) => k.rule === rule);
 
-test("without a policy nothing changes, and Claude isn't asked", async () => {
+const PUB = { verdict: "personal", rule: null, reason: "Two beers at a pub on a Friday night." };
+
+test("without a written policy, a claim still has to be for work", async () => {
   assert.equal((await call(c.ana, `${c.w}/company-policy`)).json, null);
-  const r = await claim();
-  assert.equal(r.decision, "auto_approve");
-  assert.equal(check(r), undefined);
-  assert.equal(sent.length, 0);
+  says = { verdict: "allowed", rule: null, reason: "A taxi." };
+  const taxi = await claim();
+  assert.deepEqual([taxi.decision, check(taxi).detail], ["auto_approve", "Looks like a work expense"]);
+  assert.match(sent[0]!.user, /^The company has no written policy\./);
+
+  says = PUB;
+  const pub = await claim({ category: "meals" });
+  assert.deepEqual([pub.decision, pub.status], ["reject", "rejected"]);
+  assert.equal(pub.summary, "Rejected: This looks like personal spending, not a work expense. Two beers at a pub on a Friday night. If it was for work, claim it again and say what for.");
+  for (const who of [c.mina, c.owner]) assert.equal((await call(who, `${c.w}/expenses/${pub.id}/approve`, {})).status, 409);
+  const told = db.prepare("SELECT count(*) AS n FROM notifications WHERE workspace_id = ? AND user_id = ? AND kind = 'expense'").get(c.id, c.mina.id) as { n: number };
+  assert.equal(told.n, 0, "no manager is asked about a night out");
+
+  says = { verdict: "against", rule: "No alcohol.", reason: "Beer." };
+  assert.equal((await claim()).decision, "needs_approval", "nobody is turned down over a rule that doesn't exist");
 });
 
-test("a claim the policy clearly allows is approved; anything else waits for a manager", async () => {
+test("with AI switched off and no policy, only the numbers decide", async () => {
+  process.env.LEDGERLINE_AI = "off";
+  try {
+    const r = await claim();
+    assert.deepEqual([r.decision, check(r), sent.length], ["auto_approve", undefined, 0]);
+  } finally {
+    process.env.LEDGERLINE_AI = "on";
+  }
+});
+
+test("a rejected claim sent again goes to a manager, however it is worded", async () => {
+  says = PUB;
+  const first = { vendor: "The Crown Tavern", amount: "12", category: "meals", description: "Friday drinks" };
+  assert.equal((await claim(first)).decision, "reject");
+  assert.equal((await claim(first)).decision, "reject", "the same again is rejected again");
+  says = { verdict: "allowed", rule: null, reason: "A client lunch." };
+  for (const [how, again] of [
+    ["another reason", { description: "Lunch with a client" }],
+    ["another shop name", { vendor: "Crown Foods", description: "Lunch" }],
+    ["another amount", { amount: "11.50", description: "Lunch" }],
+    ["another day", { date: new Date(Date.now() - 86_400_000).toISOString().slice(0, 10), description: "Lunch" }],
+  ] as const) {
+    const r = await claim({ ...first, ...again });
+    assert.equal(r.decision, "needs_approval", how);
+    assert.match(check(r, "rejected_before").detail, /^A claim like this was rejected on \d{4}-\d\d-\d\d, so a manager must check this one$/, how);
+  }
+  assert.equal((await claim({ category: "meals" })).decision, "auto_approve", "another claim isn't held for it");
+  const others = await call(c.mina, `${c.w}/expenses`, { ...first, date: now().slice(0, 10) });
+  assert.ok(check(others.json, "rejected_before"), "nor can a colleague send the same receipt");
+});
+
+test("the same receipt file under other details is still the rejected one", async () => {
+  const upload = async (who: Person) => {
+    const form = new FormData();
+    form.append("text", `The Crown Tavern\n${now().slice(0, 10)}\nLager 6.00\nLager 6.00\nTotal 12.00`);
+    says = () => ({ stop_reason: "end_turn", parsed_output: null });
+    return (await (await app.request(`/api${c.w}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${who.token}` }, body: form })).json()).uploadId as string;
+  };
+  const one = await upload(c.ana);
+  says = PUB;
+  assert.equal((await claim({ uploadId: one, vendor: "The Crown Tavern", amount: "12", category: "meals" })).decision, "reject");
+  const two = await upload(c.ana);
+  says = { verdict: "allowed", rule: null, reason: "Paper." };
+  const r = await claim({ uploadId: two, vendor: "Paper Mill", amount: "9", date: "2026-12-01", category: "office" });
+  assert.equal(r.decision, "needs_approval");
+  assert.ok(check(r, "rejected_before"));
+});
+
+test("a claim the policy allows is approved, one it forbids is rejected, and a manager decides on the rest", async () => {
   await write(POLICY);
   const ok = await claim();
   assert.equal(ok.decision, "auto_approve");
@@ -92,35 +153,55 @@ test("a claim the policy clearly allows is approved; anything else waits for a m
 
   says = { verdict: "against", rule: "Not allowed: alcohol, cinema and concerts.", reason: "This is a cinema ticket" };
   const film = await claim({ category: "meals" });
-  assert.deepEqual([film.decision, film.status], ["needs_approval", "flagged"]);
-  assert.equal(check(film).detail, 'Against the company policy: "Not allowed: alcohol, cinema and concerts." This is a cinema ticket.');
+  assert.deepEqual([film.decision, film.status], ["reject", "rejected"]);
+  assert.equal(check(film).detail, 'Against the company policy: "Not allowed: alcohol, cinema and concerts." This is a cinema ticket. If it was for work, claim it again and say what for.');
 
-  says = { verdict: "not_covered", rule: null, reason: "No rule covers a gym pass." };
-  const gym = await claim();
-  assert.deepEqual([gym.decision, check(gym).detail], ["needs_approval", "Outside the company policy. No rule covers a gym pass."]);
+  says = { verdict: "ask_manager", rule: null, reason: "Drinks with the client from Acme." };
+  const evening = await claim({ category: "meals", description: "Drinks with the client from Acme" });
+  assert.deepEqual([evening.decision, check(evening).detail], ["needs_approval", "A manager must decide. Drinks with the client from Acme."]);
+  says = { verdict: "ask_manager", rule: null, reason: "No rule covers a desk lamp." };
+  assert.equal((await claim()).decision, "needs_approval");
   const told = db.prepare("SELECT count(*) AS n FROM notifications WHERE workspace_id = ? AND user_id = ? AND kind = 'expense'").get(c.id, c.mina.id) as { n: number };
   assert.equal(told.n, 2, "the manager hears about both");
-  assert.equal((await call(c.mina, `${c.w}/expenses`)).json.length, 3);
+  assert.equal((await call(c.mina, `${c.w}/expenses`)).json.length, 4);
 });
 
-test("the policy never loosens a limit: an allowed claim over the limit is still rejected", async () => {
+test("the policy never lifts a limit, and a limit never lifts the policy", async () => {
   await write(POLICY);
-  assert.equal((await claim({ amount: "100.01" })).decision, "reject");
+  assert.equal((await claim({ amount: "100.01" })).decision, "needs_approval", "allowed, but over the limit");
+  says = PUB;
+  assert.equal((await claim({ amount: "100.01" })).decision, "reject", "over the limit, and a night out");
 });
 
-test("'allowed' without a rule that is really in the policy goes to a manager", async () => {
+test("over the month's limit even the smallest claim goes to a manager, who can approve it", async () => {
+  await write(POLICY);
+  const travel = { perClaimMax: "20", monthlyMax: "30", receiptRequiredOver: "100", autoApproveUnder: "20" };
+  assert.equal((await call(c.owner, `${c.w}/spending-limits`, { categories: { travel } }, "PUT")).status, 200);
+  for (let i = 0; i < 3; i++) assert.equal((await claim({ amount: "10" })).decision, "auto_approve");
+  const small = await claim({ amount: "0.50" });
+  assert.deepEqual([small.decision, small.status], ["needs_approval", "flagged"]);
+  assert.match(check(small, "monthly_max").detail, /^This would bring the month to 30\.50, over the 30\.00 monthly limit$/);
+  assert.equal((await call(c.ana, `${c.w}/expenses/${small.id}/approve`, {})).status, 403, "never by the claimant");
+  assert.equal((await call(c.mina, `${c.w}/expenses/${small.id}/approve`, {})).status, 200);
+  const rows = (await call(c.owner, `${c.w}/audit`)).json.rows as { body: { action: string; subject: string; data: { overLimits?: string[] } } }[];
+  assert.deepEqual(rows.find((r) => r.body.action === "expense.approved" && r.body.subject === small.id)?.body.data.overLimits, ["month"], "the log says which limit it went over");
+});
+
+test("a rule that isn't really in the policy neither allows nor rejects: a manager decides", async () => {
   await write(POLICY);
   for (const rule of [null, "", "allowed", "Cinema is fine on Fridays.", "Trains and taxis for work trips are allowed, and so is the pub."]) {
     says = { verdict: "allowed", rule, reason: "Fine." };
     const r = await claim();
-    assert.deepEqual([r.decision, check(r).detail], ["needs_approval", "Outside the company policy."], String(rule));
+    assert.deepEqual([r.decision, check(r).detail], ["needs_approval", "No rule in the company policy clearly allows this"], String(rule));
+    says = { verdict: "against", rule, reason: "Not allowed." };
+    assert.equal((await claim()).decision, "needs_approval", String(rule));
   }
   assert.ok(quotes(POLICY, "“trains and taxis for work trips”"), "quotes, case and line breaks don't count");
   assert.ok(!quotes(POLICY, "rains and taxis for work trips"));
 });
 
-test("when Claude can't answer, a manager decides, and the claim is never lost", async () => {
-  await write(POLICY);
+for (const policy of [POLICY, ""]) test(`when Claude can't answer, a manager decides, and the claim is never lost (${policy ? "with" : "without"} a policy)`, async () => {
+  if (policy) await write(policy);
   const cases: [string, typeof says][] = [
     ["it throws", () => { throw new Error("timeout"); }],
     ["it refuses", () => ({ stop_reason: "refusal", parsed_output: null })],
@@ -137,7 +218,7 @@ test("when Claude can't answer, a manager decides, and the claim is never lost",
   assert.equal((await claim()).decision, "needs_approval", "the day's budget is used up");
   process.env.LEDGERLINE_AI = "off";
   try {
-    assert.equal((await claim()).decision, "needs_approval", "AI is switched off");
+    if (policy) assert.equal((await claim()).decision, "needs_approval", "AI is switched off");
   } finally {
     process.env.LEDGERLINE_AI = "on";
   }
@@ -165,8 +246,8 @@ test("the receipt's own lines go with the claim, and never back to the browser",
   const up = await (await app.request(`/api${c.w}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${c.ana.token}` }, body: form })).json();
   assert.equal("lines" in up.extraction, false);
   says = { verdict: "against", rule: "Not allowed: alcohol, cinema and concerts.", reason: "Two lagers." };
-  const r = await claim({ uploadId: up.uploadId, vendor: "The Crown Tavern", amount: "12", category: "meals", description: "client dinner" });
-  assert.equal(r.decision, "needs_approval");
+  const r = await claim({ uploadId: up.uploadId, vendor: "The Crown Tavern", amount: "12", category: "meals", description: "dinner" });
+  assert.equal(r.decision, "reject");
   assert.match(sent.at(-1)!.user, /Lager 6\.00/);
 });
 
@@ -179,12 +260,13 @@ test("a claim sent twice is asked about once, and the calls count towards the da
   assert.equal(tokensUsed(db, c.id), 760);
 });
 
-test("a miscellaneous claim always goes to a manager, within the limit or not at all", async () => {
+test("a miscellaneous claim is never paid without a manager", async () => {
   const r = await claim({ category: "other", description: "Flowers for the front desk" });
   assert.equal(r.decision, "needs_approval");
   assert.equal(check(r, "miscellaneous").detail, "Miscellaneous claims go to a manager");
   assert.equal((await call(c.mina, `${c.w}/expenses/${r.id}/approve`, {})).status, 200);
-  assert.equal((await claim({ category: "other", amount: "100.01", description: "x" })).decision, "reject");
+  says = PUB;
+  assert.equal((await claim({ category: "other", description: "x" })).decision, "reject", "miscellaneous isn't a way round the rest");
 });
 
 test("only the owner writes the policy, with their wallet; everyone reads it; the log has no text of it", async () => {

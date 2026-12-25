@@ -37,12 +37,13 @@ export const EMPTY_FORM = { vendor: "", amount: "", date: "", category: "other",
 
 /**
  * The form after a receipt was read. What it couldn't read keeps what the person typed, but not what the receipt
- * read before it (`last`) filled in: that belongs to the other receipt.
+ * read before it (`last`) filled in: that belongs to the other receipt. What it was for isn't on a receipt, so only the
+ * person can say it.
  */
 export function fillForm(was: typeof EMPTY_FORM, x: Extraction, last: Extraction | null): typeof EMPTY_FORM {
-  const field = (k: "vendor" | "amount" | "date" | "description") => x[k] ?? (last && was[k] === last[k] ? "" : was[k]);
+  const field = (k: "vendor" | "amount" | "date") => x[k] ?? (last && was[k] === last[k] ? "" : was[k]);
   const typedCategory = last && last.source !== "none" && was.category === last.category ? EMPTY_FORM.category : was.category;
-  return { vendor: field("vendor"), amount: field("amount"), date: field("date"), category: x.source === "none" ? typedCategory : x.category, description: field("description") };
+  return { vendor: field("vendor"), amount: field("amount"), date: field("date"), category: x.source === "none" ? typedCategory : x.category, description: was.description };
 }
 
 /** The form without what the last reading filled in: its receipt was replaced or removed. What the person typed stays. */
@@ -72,11 +73,11 @@ export const leftIn = (p: Policy, spent: bigint) => (spent < BigInt(p.monthlyMax
 
 const monthName = (month: string) => new Date(`${month}-01T00:00:00Z`).toLocaleString("en", { month: "long", year: "numeric", timeZone: "UTC" });
 
-/** Why a claim in US dollars will be rejected, or null. */
+/** The category limit a claim in US dollars goes over, or null. A manager decides on those. */
 export function overLimit(p: Policy, units: bigint | null, m: MonthLeft | null): string | null {
   if (!units) return null;
-  if (units > BigInt(p.perClaimMax)) return `Over the ${inText(p.category)} limit of ${fmt(p.perClaimMax)} tUSDC per claim. This claim will be rejected.`;
-  if (m && units > m.left) return `Only ${fmt(m.left)} tUSDC is left of the ${inText(p.category)} limit for ${monthName(m.month)}. This claim will be rejected.`;
+  if (units > BigInt(p.perClaimMax)) return `Over the ${inText(p.category)} limit of ${fmt(p.perClaimMax)} tUSDC per claim.`;
+  if (m && units > m.left) return `Only ${fmt(m.left)} tUSDC is left of the ${inText(p.category)} limit for ${monthName(m.month)}.`;
   return null;
 }
 
@@ -100,9 +101,10 @@ export function whatNext(
     const limits = `${categoryName(p.category)}: up to ${fmt(p.perClaimMax)} a claim, ${fmt(p.monthlyMax)} a month.`;
     return month ? `${limits} ${fmt(month.left)} is left for ${monthName(month.month)}.` : limits;
   }
-  if (overLimit(p, units, month)) return null; // the amount field already says so
   if (isOwner) return "A manager or another owner has to approve your own claims.";
-  if (p.category === "other") return "A manager checks every miscellaneous claim. Say what it was for.";
+  const limit = overLimit(p, units, month);
+  if (limit) return `${limit} You can still send this: a manager has to approve it.`;
+  if (p.category === "other") return "A manager checks every miscellaneous claim.";
   if (currency) return `This receipt is in ${currency}, so a manager checks the US dollar amount you entered.`;
   const over = caps ? capsOver(caps, units) : [];
   if (caps && over.length) return `${capLeftLine(over, caps)} You can still send this: a manager has to approve it.`;
@@ -110,5 +112,5 @@ export function whatNext(
   if (units > BigInt(p.receiptRequiredOver) && unread) return "We couldn't read the amount on this receipt, so a manager checks this one.";
   if (units >= BigInt(p.autoApproveUnder) && !withinBudgetAuto(p)) return "A manager checks this one.";
   if (auto && auto.monthMax !== null && BigInt(auto.used) + units > BigInt(auto.monthMax)) return "You've reached what is paid automatically each month, so a manager checks this one.";
-  return about.companyPolicy ? "Paid automatically if the expense policy allows it. If not, a manager checks it." : "Paid automatically, unless something looks wrong.";
+  return about.companyPolicy ? "Paid automatically if the expense policy allows it. Personal spending is rejected." : "Paid automatically, unless something looks wrong.";
 }

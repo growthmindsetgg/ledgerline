@@ -38,7 +38,7 @@ Someone joining on their own device chooses **Log in as Employee** on the sign-i
 
 ## 4. Employee: claims that pay themselves, and claims that don't (2 min)
 
-As Ana, on her **Overview** choose **New claim** (also on **Expenses**), then **Paste receipt text instead**, paste this receipt and choose **Read receipt**, then **Submit claim**:
+As Ana, on her **Overview** choose **New claim** (also on **Expenses**), then **Paste receipt text instead**, paste this receipt and choose **Read receipt**. Under **What was it for?** write "Coffee with a client", then **Submit claim**:
 
 ```
 Blue Bottle Coffee
@@ -50,7 +50,7 @@ TOTAL $18.40
 
 The claim is within the meals budget and nothing looks wrong, so the **expense operator pays it from its allowance**. Its status goes from `paying` to `paid`.
 
-Then choose **New claim** again and paste a hotel folio:
+Then choose **New claim** again and paste a hotel folio, for "Client visit in Austin":
 
 ```
 Hilton Garden Inn Austin Downtown
@@ -63,7 +63,7 @@ TOTAL DUE $400.96
 
 Submit it. It goes to review, and shows under **Claims in progress** on her Overview: lodging always needs a receipt file, and pasted text isn't one. With the same receipt as a PDF it would be approved automatically: it is within the 800 limit. The expanded claim lists each check.
 
-To see a hard limit, submit a claim of 5,000 in "equipment". It is rejected outright.
+To see a limit, submit a claim of 5,000 in "equipment". It isn't paid by itself: a manager has to approve it, and the review says which limit it goes over. To see a rejection (with AI on), claim 10 for beers at a pub with "Friday night out" as the reason.
 
 ## 5. Owner: review, and watch the on-chain cap hold (2 min)
 

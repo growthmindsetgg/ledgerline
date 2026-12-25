@@ -57,7 +57,7 @@ export function Company() {
             <PanelTitle
               id="limits-title"
               title="Spending limits"
-              help="Per person. A claim over a limit is rejected."
+              help="Per person. A claim over a limit goes to a manager."
               aside={isOwner ? <CardLink to="/expenses?policy=1">Edit limits</CardLink> : undefined}
             />
             {limits.error && !limits.data ? (

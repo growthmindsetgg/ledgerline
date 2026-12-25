@@ -356,7 +356,7 @@ test("Claude extraction: structured output is normalised; a refusal falls back t
   }
 });
 
-test("expense routes: hard limits reject, duplicates reject, nobody approves their own claim", async () => {
+test("expense routes: over a limit waits, duplicates reject, nobody approves their own claim", async () => {
   const owner = await signIn(Keypair.random(), "Owner");
   const ws = fakeWorkspace(owner.userId, "ws_exp");
   const join = async (name: string, role: string) => {
@@ -406,10 +406,11 @@ test("expense routes: hard limits reject, duplicates reject, nobody approves the
   assert.equal(dup.status, "rejected");
   assert.ok(dup.checks.some((k) => !k.pass && /duplicate/i.test(k.rule)));
 
-  // over the per-claim limit: rejected, and no supervisor can approve it
+  assert.equal((await call(`/api/workspaces/${ws}/expenses/${dup.id}/approve`, { token: owner.token, body: {} })).status, 409, "nobody approves a duplicate");
+
+  // over the per-claim limit: it waits for a person
   const big = await submit(ana.token, { vendor: "Steakhouse", amount: "150" });
-  assert.equal(big.status, "rejected");
-  assert.equal((await call(`/api/workspaces/${ws}/expenses/${big.id}/approve`, { token: owner.token, body: {} })).status, 409);
+  assert.equal(big.status, "flagged");
 
   const statuses = db.prepare("SELECT status FROM expenses WHERE workspace_id = ?").all(ws) as { status: string }[];
   assert.ok(statuses.every((s) => s.status !== "paying" && s.status !== "paid"));
@@ -721,7 +722,7 @@ test("where the owner approves everything within budget, a claim doesn't wait un
   assert.equal(pasted.status, "flagged");
   assert.match(pasted.summary, /No amount could be read from the receipt/);
   assert.equal((await claim({ vendor: "Harbour Hotel", amount: "210" })).status, "flagged", "no receipt still needs a person");
-  assert.equal((await claim({ uploadId: (await photo(2)).uploadId, vendor: "Grand Hotel", amount: "800.01" })).status, "rejected");
+  assert.equal((await claim({ uploadId: (await photo(2)).uploadId, vendor: "Grand Hotel", amount: "800.01" })).status, "flagged");
 
   // An owner's "review everything" is kept, even though older untouched limits follow the new default.
   await put("lodging", "0");
@@ -877,7 +878,7 @@ test("a renewal date that doesn't exist is refused, and so is a file too large f
   assert.match(((await heic.json()) as { error: string }).error, /save it as a JPEG/);
 });
 
-test("expense gaps: pending claims, foreign currency, billed-to, odd vendors and edits; approval re-checks the limits", async () => {
+test("expense gaps: pending claims, foreign currency, billed-to, odd vendors and edits; approval says which limits it goes over", async () => {
   const owner = await signIn(Keypair.random(), "Owner");
   const ws = fakeWorkspace(owner.userId, "ws_gaps2"); // workspace name "Acme"
   const inv = (await (await call(`/api/workspaces/${ws}/invites`, { token: owner.token, body: { role: "employee" } })).json()) as { code: string };
@@ -919,12 +920,11 @@ test("expense gaps: pending claims, foreign currency, billed-to, odd vendors and
   assert.equal(a.status, "flagged");
   assert.equal(b.status, "flagged");
   assert.ok(failed(b, "monthly_max_incl_pending"), b.summary);
-  //    Approving the first is fine (20 approved + 120 = 140); approving the second too would make 260 > 250.
+  //    Approving the first is within it (20 approved + 120 = 140); approving the second too makes 260 > 250, and the log says so.
+  const passed = (id: string) => (JSON.parse((db.prepare("SELECT body_json FROM audit_events WHERE body_json LIKE ? AND body_json LIKE '%\"expense.approved\"%'").get(`%"${id}"%`) as { body_json: string }).body_json) as { data: { overLimits?: string[] } }).data.overLimits;
   assert.equal((await approve(a.id)).status, 200);
-  const over = await approve(b.id);
-  assert.equal(over.status, 409);
-  assert.match(((await over.json()) as { error: string }).error, /to 260\.00, over the 250\.00 limit/);
-  assert.equal((db.prepare("SELECT status FROM expenses WHERE id = ?").get(b.id) as { status: string }).status, "flagged");
+  assert.equal((await approve(b.id)).status, 200);
+  assert.deepEqual([passed(a.id), passed(b.id)], [undefined, ["month"]]);
 
   // Foreign currency: EUR amounts are never auto-approved, and a decimal comma reads as 1234.56, not 1.23.
   const eur = await submit(await extract(["Maison Gravelle Brasserie", `Date: ${today}`, "Menu du jour EUR 38,00", "Total EUR 42,00"].join("\n")), { amount: "42.00" });
@@ -933,23 +933,25 @@ test("expense gaps: pending claims, foreign currency, billed-to, odd vendors and
   const license = await extract(["Vossberg Software", `Invoice date: ${today}`, "Annual license, 1 seat EUR 1.234,56", "Total EUR 1.234,56"].join("\n"));
   assert.equal(license.extraction.amount, "1234.56");
   const lic = await submit(license);
-  assert.equal(lic.status, "flagged", "a euro figure over the dollar cap goes to a person, not an automatic reject");
+  assert.equal(lic.status, "flagged", "a euro figure goes to a person");
   assert.ok(failed(lic, "currency_usd") && failed(lic, "per_claim_max"));
-  //    Nobody approves a euro number as dollars: the approver enters the USD amount, and the limits apply to that.
+  //    Nobody approves a euro number as dollars: the approver enters the USD amount, and the limits are checked on that.
   const bare = await approve(eur.id);
   assert.equal(bare.status, 400);
   assert.match(((await bare.json()) as { error: string }).error, /receipt is in EUR; enter the amount in USD/);
-  assert.equal((await approve(lic.id, { amount: "1340.00" })).status, 409, "1340.00 is over the 500 cap");
+  assert.equal((await approve(lic.id, { amount: "1340.00" })).status, 200);
+  assert.deepEqual(passed(lic.id), ["claim"], "1340.00 is over the 500 for one claim");
   assert.equal((await approve(eur.id, { amount: "0" })).status, 400);
   assert.equal((await approve(eur.id, { amount: "45.60" })).status, 200);
   const converted = (await (await call(`/api/workspaces/${ws}/expenses`, { token: owner.token })).json()) as { id: string; amount: string; foreign_currency: string | null }[];
   assert.deepEqual(converted.filter((x) => x.id === eur.id).map((x) => [x.amount, x.foreign_currency]), [["456000000", null]]);
-  assert.equal((await approve(b.id, { amount: "1.00" })).status, 400, "a dollar claim's amount can't be changed by the approver");
-  //    The employee entering the USD figure instead makes the dollar limits hard again.
+  const dollars = await submit(await extract(lunch("Tamarisk Canteen", "60.00")));
+  assert.equal((await approve(dollars.id, { amount: "1.00" })).status, 400, "a dollar claim's amount can't be changed by the approver");
+  //    The employee entering the USD figure instead is held against the dollar limits.
   const licUsd = await submit(await extract(["Vossberg Software", `Invoice date: ${today}`, "Annual license, 1 seat EUR 1.234,56", "Total EUR 1.234,56", " "].join("\n")), { amount: "1340.00" });
-  assert.equal(licUsd.status, "rejected");
+  assert.equal(licUsd.status, "flagged");
   assert.ok(failed(licUsd, "per_claim_max") && failed(licUsd, "fields_edited"));
-  assert.match(licUsd.summary, /exceeds per-claim limit of 500\.00$/);
+  assert.match(licUsd.summary, /Over the 500\.00 limit for one claim/);
 
   // Billed to someone else; billed to the company's name passes.
   const other = await submit(await extract(["Lumenstack Cloud", `Invoice date: ${today}`, "Bill to: Priya Halden, Marrowgate Design LLC", "Pro plan 42.12", "Total 42.12"].join("\n")));
@@ -1442,7 +1444,9 @@ test("AI spend cap: past the workspace's daily token budget Claude is skipped an
 
     // The log: one row per call, counts and outcome only.
     const rows = db.prepare("SELECT * FROM ai_usage WHERE workspace_id = ? ORDER BY id").all(ws) as Record<string, unknown>[];
-    assert.deepEqual(rows.map((r) => r.outcome), ["ok", "refused", "fallback"]);
+    // The last one is the claim's own check, skipped for the same reason: a manager looks instead.
+    assert.deepEqual(rows.map((r) => r.outcome), ["ok", "refused", "fallback", "fallback"]);
+    assert.equal((db.prepare("SELECT status FROM expenses WHERE id = ?").get(id) as { status: string }).status, "flagged");
     assert.deepEqual(Object.keys(rows[0]!).sort(), ["created_at", "day", "id", "input_tokens", "latency_ms", "model", "outcome", "output_tokens", "workspace_id"]);
     assert.equal(rows[0]!.model, "claude-opus-5-5");
     assert.ok(Number(rows[0]!.latency_ms) >= 0);
@@ -1456,8 +1460,8 @@ test("AI spend cap: past the workspace's daily token budget Claude is skipped an
     assert.equal(u.used, 1605);
     assert.equal(u.remaining, 0);
     assert.equal(u.capReached, true);
-    assert.deepEqual(u.calls, { ok: 1, refused: 1, error: 0, fallback: 1 });
-    assert.equal(u.recent.length, 3);
+    assert.deepEqual(u.calls, { ok: 1, refused: 1, error: 0, fallback: 2 });
+    assert.equal(u.recent.length, 4);
     assert.equal((await callFrom(ip, `/api/workspaces/${ws}/admin/ai-usage`, { token: ana.token })).status, 403);
 
     // Without any AI key nothing is called and nothing is logged.
@@ -1465,7 +1469,7 @@ test("AI spend cap: past the workspace's daily token budget Claude is skipped an
     const plain = await extract("Corner Deli\nDate: 2026-12-15\nTOTAL $7.25\n");
     assert.equal(plain.extraction.source, "rules");
     assert.equal(plain.extraction.fallback, undefined);
-    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM ai_usage WHERE workspace_id = ?").get(ws) as { n: number }).n, 3);
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM ai_usage WHERE workspace_id = ?").get(ws) as { n: number }).n, 4);
   } finally {
     setExtractionClient(null);
     for (const [k, v] of [["LEDGERLINE_AI", prev.ai], ["AI_DAILY_TOKEN_CAP", prev.cap]] as const) {

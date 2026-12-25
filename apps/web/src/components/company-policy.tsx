@@ -14,7 +14,7 @@ Travel: trains, taxis and economy flights for work trips.
 Hotels: up to $200 a night on work trips.
 Software and office supplies needed for work are allowed.
 Not allowed: alcohol, cinema, concerts, sports events, gifts, fines and personal shopping.
-Team events need a manager's approval first.`;
+Team events and client evenings need a manager's approval.`;
 
 export const usePolicy = (ws: string | undefined) => useLoad(() => (ws ? api<CompanyPolicy | null>(`/api/workspaces/${ws}/company-policy`) : Promise.resolve(null)), [ws]);
 
@@ -32,7 +32,7 @@ export function CompanyPolicyCard() {
       <PanelTitle
         id="policy-title"
         title="Expense policy"
-        help="AI compares every claim with this text. A claim it doesn't clearly allow goes to a manager."
+        help="AI checks every claim against this. It rejects what the policy forbids and personal spending. If it isn't sure, a manager decides."
         aside={isOwner && policy.data !== undefined ? <Button variant="quiet" size="sm" className="max-sm:min-h-11" onClick={() => setEditing(true)}>{p ? "Edit" : "Add policy"}</Button> : undefined}
       />
       {policy.error && p === undefined ? (

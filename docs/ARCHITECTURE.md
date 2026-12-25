@@ -72,8 +72,8 @@ Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what m
 
 **D2. The AI cannot bypass limits.** Three layers enforce this:
 1. Claude only proposes fields. The deterministic policy engine (`packages/core/src/policy.ts`) decides:
-   - Hard rules reject: per-claim limit, monthly limit, duplicate receipt, non-positive amount.
-   - Soft rules send the claim to a human: over the person's weekly or monthly cap, no receipt file where required, a likely duplicate, an amount above the printed total, totals that don't add up, another currency, a date outside the policy window, an invoice number already claimed, one bill claimed in parts, a shop name that looks made up, no category policy.
+   - Hard rules reject: personal spending or something the company's policy forbids (as Claude read it), duplicate receipt, non-positive amount.
+   - Soft rules send the claim to a human: over the category's per-claim or monthly limit, over the person's weekly or monthly cap, no receipt file where required, a likely duplicate, an amount above the printed total, totals that don't add up, another currency, a date outside the policy window, an invoice number already claimed, one bill claimed in parts, a shop name that looks made up, no category policy.
    - A claim above the automatic amount for its category, or past the person's monthly automatic total, goes to a human. By default the automatic amount is the category's whole per-claim limit and there is no monthly total, so a claim within budget that passes the checks is approved without a manager. The owner can lower the one and set the other.
    - Anything else is approved. Edited or hand-entered details are recorded on the claim as a note.
    - Nobody approves their own claim.

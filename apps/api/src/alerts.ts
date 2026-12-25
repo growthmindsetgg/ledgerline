@@ -137,7 +137,8 @@ const RULE_WORDS: Record<string, string> = {
   billed_to_matches: "receipt billed to someone else",
   vendor_plausible: "vendor name looks made up",
   fields_edited: "fields changed from the receipt",
-  company_policy: "not clearly allowed by the company policy",
+  company_policy: "it may be personal, or outside the company policy",
+  rejected_before: "a claim like it was rejected before",
   miscellaneous: "miscellaneous",
 };
 const OVER_BUDGET = new Set(["per_claim_max", "monthly_max", "monthly_max_incl_pending"]);
@@ -268,8 +269,9 @@ export function messageFor(
         return { subject: "Expense claim uploaded", body: `${claim}. It is within budget and was approved automatically.`, path: "/expenses" };
       if (d.decision === "reject")
         return {
-          subject: over ? "Over-budget expense claim rejected" : "Expense claim rejected by policy",
-          body: `${claim}. Policy rejected it${reasons ? `: ${reasons}` : ""}.`,
+          subject: "Expense claim rejected automatically",
+          // Whatever else was noticed, this is what it was rejected for.
+          body: `${claim}. It was rejected${failed.includes("company_policy") && !failed.includes("not_duplicate") && !failed.includes("positive_amount") ? " as personal spending or against the company policy" : reasons ? `: ${reasons}` : ""}.`,
           path: "/expenses",
         };
       return {
