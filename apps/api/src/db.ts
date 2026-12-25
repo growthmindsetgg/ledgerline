@@ -492,6 +492,22 @@ const JOINED_NAME = [
   "UPDATE memberships SET joined_name = (SELECT display_name FROM users WHERE id = memberships.user_id)",
 ];
 
+/** An allowance error used to say how much was left (operatorPaymentError, util.ts). */
+const noAmountLeft = (table: string, error: string) =>
+  `UPDATE ${table} SET ${error} = substr(${error}, 1, instr(${error}, ' allowance has ')) || 'allowance doesn''t cover this payment'
+  || substr(${error}, instr(${error}, ' left; ') + 5) WHERE ${error} GLOB 'the * operator''s allowance has * left; *'`;
+
+/** A payment from the owner's browser that failed used to say what the company holds. */
+const saysBalance = (error: string) => `${error} LIKE '%private balance%is available%' OR ${error} LIKE '%insufficient confidential balance%'`;
+
+/** Payment errors without amounts: the claimant reads one of them, managers and auditors the other. */
+const NO_AMOUNTS = [
+  noAmountLeft("expenses", "payment_error"),
+  noAmountLeft("payroll_items", "error"),
+  `UPDATE expenses SET payment_error = 'the owner''s payment didn''t go through' WHERE ${saysBalance("payment_error")}`,
+  `UPDATE payroll_items SET error = 'the company''s private balance doesn''t cover this payment' WHERE ${saysBalance("error")}`,
+].join(";\n");
+
 function migrate(db: DB): void {
   db.exec(SCHEMA);
   // Columns added after the first schema; ignore "duplicate column" on databases that already have them.
@@ -506,6 +522,7 @@ function migrate(db: DB): void {
       for (const sql of once) db.exec(sql);
     } catch {}
   }
+  db.exec(NO_AMOUNTS);
   sealOldAmounts(db);
 }
 

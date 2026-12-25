@@ -84,3 +84,53 @@ test("an older database: amounts are sealed to their rows, tokens go, and old de
     try { rmSync(dir, { recursive: true, force: true }); } catch {} // Windows keeps the open file until the process ends
   }
 });
+
+test("an older database: payment errors no longer say any amount, and other errors stay as they were", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ledgerline-upgrade-"));
+  const file = join(dir, "old.db");
+  try {
+    let db = openDb(file);
+    db.prepare("INSERT INTO users (id, stellar_address, display_name, created_at) VALUES ('boss', ?, 'boss', ?)").run(Keypair.random().publicKey(), now());
+    const k = encrypt("k");
+    db.prepare("INSERT INTO workspaces (id, name, owner_user_id, token_contract, policy_contract, auditor_id, from_ledger, agent_secret_enc, payroll_operator_secret_enc, expense_operator_secret_enc, created_at) VALUES ('ws', 'Acme', 'boss', 'C', 'C', 1, 1, ?, ?, ?, ?)").run(k, k, k, now());
+    db.prepare("INSERT INTO payroll_runs (id, workspace_id, period_label, status, created_by, created_at) VALUES ('r1', 'ws', 'Dec', 'partial', 'boss', ?)").run(now());
+    // As older versions wrote them, and what a claim and a payslip should each read now (null: letter for letter as before).
+    const both = (old: string, next: string) => [old, next, next] as const;
+    const kept = (old: string | null) => [old, null, null] as const;
+    const balance = (old: string) => [old, "the owner's payment didn't go through", "the company's private balance doesn't cover this payment"] as const;
+    const errors = [
+      both(
+        "the expense operator's allowance has 12.34 tUSDC left; pay from the treasury or grant a larger allowance on the Treasury page",
+        "the expense operator's allowance doesn't cover this payment; pay from the treasury or grant a larger allowance on the Treasury page",
+      ),
+      both(
+        "the sealed claims operator's allowance has 0.00 left; grant a larger allowance on the Treasury page",
+        "the sealed claims operator's allowance doesn't cover this payment; grant a larger allowance on the Treasury page",
+      ),
+      balance("Not enough in the private balance: this needs 40.00 tUSDC and 12.34 is available. Add funds on Treasury first."),
+      balance("insufficient confidential balance: need 400000000, have 123400000"),
+      kept("the expense operator's allowance has expired; replace it on the Treasury page"),
+      kept("the sealed claims operator's allowance has expired; replace it on the Treasury page"),
+      kept("the expense operator has no allowance; grant one on the Treasury page"),
+      kept("simulate pay failed: 3 entries left; try again"),
+      kept("You declined the request in your wallet."),
+      kept(null),
+    ];
+    errors.forEach(([old], i) => {
+      db.prepare("INSERT INTO expenses (id, workspace_id, employee_user_id, amount_enc, category, ai_source, policy_decision, ai_confidence, policy_json, status, created_at, payment_error) VALUES (?, 'ws', 'boss', ?, 'meals', 'manual', 'auto_approve', 1, '[]', 'approved', ?, ?)").run(`x${i}`, encrypt("5"), now(), old);
+      db.prepare("INSERT INTO users (id, stellar_address, display_name, created_at) VALUES (?, ?, 'u', ?)").run(`u${i}`, Keypair.random().publicKey(), now());
+      db.prepare("INSERT INTO employees (id, workspace_id, user_id, title, salary_enc, pay_frequency, created_at) VALUES (?, 'ws', ?, 't', ?, 'monthly', ?)").run(`e${i}`, `u${i}`, encrypt("5"), now());
+      db.prepare("INSERT INTO payroll_items (id, run_id, employee_id, recipient_address, amount_enc, status, error) VALUES (?, 'r1', ?, 'G', ?, 'failed', ?)").run(`p${i}`, `e${i}`, encrypt("5"), old);
+    });
+    const read = () =>
+      ["SELECT payment_error AS e FROM expenses ORDER BY id", "SELECT error AS e FROM payroll_items ORDER BY id"].map((sql) => (db.prepare(sql).all() as { e: string | null }[]).map((r) => r.e));
+    const expected = [1, 2].map((column) => errors.map((row) => row[column] ?? row[0]));
+
+    db = openDb(file);
+    assert.deepEqual(read(), expected);
+    db = openDb(file);
+    assert.deepEqual(read(), expected, "opening it again changes nothing");
+  } finally {
+    try { rmSync(dir, { recursive: true, force: true }); } catch {} // Windows keeps the open file until the process ends
+  }
+});

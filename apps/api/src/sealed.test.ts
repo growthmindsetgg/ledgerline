@@ -3,10 +3,11 @@
  * keeps the contract's rules, so these tests are about what the API refuses.
  * The real contract and proofs run in `pnpm judge:sealed`.
  */
+import "./made-up-deployment.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Keypair } from "@stellar/stellar-sdk";
-import { newClaimId, opensTo, sealAmount, sealWith, type SealedClaim } from "@ledgerline/core";
+import { Keypair, StrKey } from "@stellar/stellar-sdk";
+import { ConfidentialWallet, InsufficientBalanceError, newClaimId, opensTo, parseAmount, sealAmount, sealWith, type SealedClaim } from "@ledgerline/core";
 process.env.LEDGERLINE_DB = ":memory:";
 process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 process.env.LEDGERLINE_AI = "off";
@@ -15,6 +16,7 @@ const { buildApp } = await import("./app.ts");
 const { sep53Digest } = await import("./auth.ts");
 const { encrypt } = await import("./crypto.ts");
 const { setSealedChain } = await import("./sealed-service.ts");
+const { payWaitingClaims } = await import("./routes/expenses.ts");
 
 const db = openDb(":memory:");
 const app = buildApp(db);
@@ -22,14 +24,35 @@ const chain = new Map<string, SealedClaim>();
 const payments: { claimId: string; payee: string; amount: bigint }[] = [];
 let failNextPay: "before" | "after" | null = null;
 const LOST_TX = "9f".repeat(32);
-setSealedChain({
+/** What is set aside: for sealed claims in the SealedPay contract, and for plain ones with the expense operator. */
+type Money = { v: bigint; status: string } | null;
+const plenty = (): Money => ({ v: parseAmount("100000"), status: "active" });
+let sealedMoney = plenty();
+let plainMoney = plenty();
+const tried = { sealed: 0, plain: 0 };
+function take(money: Money, amount: bigint) {
+  if (!money || amount > money.v) throw new InsufficientBalanceError(amount, money?.v ?? 0n);
+  money.v -= amount;
+}
+ConfidentialWallet.prototype.allowanceFrom = async function () {
+  return plainMoney as Awaited<ReturnType<ConfidentialWallet["allowanceFrom"]>>;
+};
+ConfidentialWallet.prototype.payFromAllowance = async function (_owner: string, _to: string, amount: bigint) {
+  tried.plain++;
+  take(plainMoney, amount);
+  return "12".repeat(32);
+};
+const sealedFake: NonNullable<Parameters<typeof setSealedChain>[0]> = {
+  allowance: async () => sealedMoney,
   readClaim: async (_ws, _contract, id) => chain.get(id) ?? null,
   pay: async (_ws, _account, _owner, claimId, payee, amount, blinding) => {
+    tried.sealed++;
     const c = chain.get(claimId)!;
     if (c.status !== "approved" || c.payee !== payee || !opensTo(c.commitment, amount, blinding)) throw new Error("simulate pay failed: Error(Contract, #4007)");
     const fail = failNextPay;
     failNextPay = null;
     if (fail === "before") throw new Error("network down");
+    take(sealedMoney, amount);
     c.status = "paid";
     payments.push({ claimId, payee, amount });
     if (fail === "after") throw new Error(`pay confirmation timed out (tx ${LOST_TX})`);
@@ -37,7 +60,10 @@ setSealedChain({
   },
   // The hash from the lost answer is the one that paid.
   paidTx: async (_ws, _contract, id, hint) => (chain.get(id)?.status === "paid" && hint === LOST_TX ? hint : null),
-});
+};
+setSealedChain(sealedFake);
+/** The same fake, typed as one that can be asked, so that asking can be watched. */
+const askable = sealedFake as Required<typeof sealedFake>;
 
 type Person = { kp: Keypair; token: string; id: string };
 const call = async (who: Person | null, path: string, body?: unknown, method = body === undefined ? "GET" : "POST") => {
@@ -84,6 +110,11 @@ const row = (id: string) => db.prepare("SELECT status, tx_hash, paid_via, paymen
 async function settled(id: string) {
   for (let i = 0; i < 100 && ["approved", "paying"].includes(row(id).status) && !row(id).payment_error; i++) await new Promise((r) => setTimeout(r, 10));
   return { ...row(id) }; // node:sqlite rows have no prototype
+}
+/** A payment that failed on the way stays approved, to be tried again by itself. */
+function assertTriedAgain(r: { status: string; payment_error: string | null }) {
+  assert.equal(r.status, "approved");
+  assert.match(r.payment_error ?? "", /^trying again \(1\): /);
 }
 const notices = (p: Person) => (db.prepare("SELECT count(*) AS n FROM notifications WHERE user_id = ? AND message LIKE '%for review%'").get(p.id) as { n: number }).n;
 
@@ -157,7 +188,7 @@ test("an interrupted payment is settled from the chain and never paid twice", as
     chain.get(id)!.status = "approved";
     failNextPay = when;
     await call(manager, at(e.id, "approve"), {});
-    assert.equal((await settled(e.id)).status, "failed");
+    assertTriedAgain(await settled(e.id));
     assert.equal((await call(owner, at(e.id, "paid"), { tx: "ef".repeat(32) })).status, 409, "no second payment from the treasury");
     await call(manager, at(e.id, "pay"), {});
     const after = await settled(e.id);
@@ -174,7 +205,7 @@ test("removing the approver before the payment sends the claim back for approval
   chain.get(id)!.status = "approved";
   failNextPay = "before";
   await call(manager, at(e.id, "approve"), {});
-  assert.equal((await settled(e.id)).status, "failed");
+  assertTriedAgain(await settled(e.id));
 
   // The owner removes the manager on chain: the contract reports the claim as waiting again.
   chain.get(id)!.status = "requested";
@@ -227,4 +258,218 @@ test("only active owners and managers with an owner-approved wallet are offered 
   db.prepare("UPDATE memberships SET status = 'offboarding' WHERE workspace_id = ? AND user_id = ?").run(WS, manager.id);
   assert.equal(offered(await offers(), manager), false);
   db.prepare("UPDATE memberships SET status = 'active' WHERE workspace_id = ? AND user_id = ?").run(WS, manager.id);
+});
+
+// ===== sealed claims that wait for money to be set aside ================================================
+
+/** Nothing else is waiting, both kinds of money are plentiful, and the travel limits are out of the way. */
+async function fresh() {
+  // The expense operator's wallet is only built for a well-formed contract address.
+  const contract = StrKey.encodeContract(Buffer.alloc(32, 1));
+  db.prepare("UPDATE workspaces SET token_contract = ?, policy_contract = ? WHERE id = ?").run(contract, contract, WS);
+  db.prepare("UPDATE expenses SET status = 'rejected' WHERE status != 'paid'").run();
+  [sealedMoney, plainMoney] = [plenty(), plenty()];
+  const wide = { perClaimMax: "1000", monthlyMax: "100000", receiptRequiredOver: "1000", autoApproveUnder: "0" };
+  assert.equal((await call(owner, `/workspaces/${WS}/expense-policies/travel`, wide, "PUT")).status, 200);
+}
+/** A sealed claim both have signed, approved in the app while too little is set aside for it. */
+async function waitingSealed(amount: string) {
+  const had = sealedMoney;
+  sealedMoney = { v: parseAmount("1"), status: "active" };
+  const e = await submit(amount, "travel");
+  const claimId = await file(e.id);
+  chain.get(claimId)!.status = "approved";
+  assert.equal((await call(manager, at(e.id, "approve"), {})).status, 200);
+  const r = await settled(e.id);
+  assert.equal(r.status, "approved");
+  assert.match(r.payment_error ?? "", /sealed claims operator's allowance doesn't cover/);
+  sealedMoney = had;
+  return { id: e.id, claimId };
+}
+/** The same for a claim paid by the expense operator: filed while sealed claims aren't ready. */
+async function waitingPlain(amount: string) {
+  const had = plainMoney;
+  plainMoney = { v: parseAmount("1"), status: "active" };
+  db.prepare("UPDATE sealed_accounts SET status = 'pending' WHERE workspace_id = ?").run(WS);
+  const e = await submit(amount, "travel");
+  db.prepare("UPDATE sealed_accounts SET status = 'ready' WHERE workspace_id = ?").run(WS);
+  assert.equal(e.sealed, false);
+  assert.equal((await call(manager, at(e.id, "approve"), {})).status, 200);
+  assert.equal((await settled(e.id)).status, "approved");
+  plainMoney = had;
+  return e.id;
+}
+const paymentsOf = (claimId: string) => payments.filter((p) => p.claimId === claimId).length;
+
+test("a sealed claim that was short of money is paid by itself once enough is set aside, and only once", async () => {
+  await fresh();
+  const { id, claimId } = await waitingSealed("20");
+  const before = { ...row(id) };
+  const attempts = tried.sealed;
+
+  sealedMoney = { v: parseAmount("19.99"), status: "active" };
+  await payWaitingClaims(db, WS);
+  assert.deepEqual({ ...row(id) }, before);
+  assert.equal(tried.sealed, attempts, "not tried while it is a cent short");
+
+  sealedMoney = { v: parseAmount("20"), status: "active" };
+  await Promise.all([payWaitingClaims(db, WS), payWaitingClaims(db, WS)]);
+  await payWaitingClaims(db, WS);
+  assert.deepEqual({ ...row(id) }, { status: "paid", tx_hash: "ab".repeat(32), paid_via: "sealed-pay", payment_error: null });
+  assert.equal(paymentsOf(claimId), 1);
+  assert.equal(tried.sealed, attempts + 1);
+  const log = db.prepare("SELECT body_json FROM audit_events WHERE workspace_id = ?").all(WS) as { body_json: string }[];
+  const paid = log.map((l) => JSON.parse(l.body_json)).filter((a) => a.action === "expense.paid" && a.subject === id);
+  assert.deepEqual(paid.map((a) => a.actor), ["expense-agent (money set aside)"]);
+});
+
+/** One claim of each kind, both waiting, filed in the order named. */
+async function oneOfEach(first: "sealed" | "plain") {
+  await fresh();
+  if (first === "plain") {
+    const plain = await waitingPlain("15");
+    return { sealed: (await waitingSealed("15")).id, plain };
+  }
+  const sealed = (await waitingSealed("15")).id;
+  return { sealed, plain: await waitingPlain("15") };
+}
+
+test("money set aside for one kind of claim doesn't pay the other kind, whichever was filed first", async () => {
+  const little = (): Money => ({ v: parseAmount("1"), status: "active" });
+  for (const first of ["sealed", "plain"] as const) {
+    for (const funded of ["sealed", "plain"] as const) {
+      const ids = await oneOfEach(first);
+      [sealedMoney, plainMoney] = funded === "sealed" ? [plenty(), little()] : [little(), plenty()];
+      const attempts = { ...tried };
+      await payWaitingClaims(db, WS);
+      const name = `${first} filed first, money for ${funded}`;
+      assert.equal(row(ids.sealed).status, funded === "sealed" ? "paid" : "approved", name);
+      assert.equal(row(ids.plain).status, funded === "plain" ? "paid" : "approved", name);
+      assert.deepEqual(tried, { ...attempts, [funded]: attempts[funded] + 1 }, "the one without money isn't even tried");
+    }
+  }
+});
+
+test("when one amount set aside can't be read, claims of the other kind are still paid and the failure is logged", async (t) => {
+  const errors = t.mock.method(console, "error", () => {});
+  const down = async (): Promise<never> => {
+    throw new Error("no answer from the network");
+  };
+  for (const unread of ["sealed", "plain"] as const) {
+    // The one that can't be read is filed first, so it is in the way of the other.
+    const ids = await oneOfEach(unread);
+    const broken = unread === "sealed" ? t.mock.method(askable, "allowance", down) : t.mock.method(ConfidentialWallet.prototype, "allowanceFrom", down);
+    errors.mock.resetCalls();
+    await payWaitingClaims(db, WS);
+    broken.mock.restore();
+    assert.equal(row(ids[unread]).status, "approved", unread);
+    assert.equal(row(ids[unread === "sealed" ? "plain" : "sealed"]).status, "paid", unread);
+    assert.match(errors.mock.calls.map((c) => c.arguments.join(" ")).join("\n"), /ws_sealed.*no answer from the network/);
+  }
+});
+
+test("the sealed allowance isn't asked while the company's sealed account isn't ready", async (t) => {
+  await fresh();
+  const { id, claimId } = await waitingSealed("20");
+  const before = { ...row(id) };
+  const attempts = tried.sealed;
+  const asked = t.mock.method(askable, "allowance");
+  const account = db.prepare("UPDATE sealed_accounts SET status = ? WHERE workspace_id = ?");
+  account.run("pending", WS);
+  try {
+    await payWaitingClaims(db, WS);
+    assert.equal(asked.mock.callCount(), 0);
+    assert.equal(tried.sealed, attempts);
+    assert.deepEqual({ ...row(id) }, before);
+  } finally {
+    account.run("ready", WS);
+  }
+  await payWaitingClaims(db, WS);
+  assert.equal(asked.mock.callCount(), 1);
+  assert.equal(row(id).status, "paid");
+  assert.equal(paymentsOf(claimId), 1);
+});
+
+test("the one-minute round settles an interrupted sealed payment by itself after a pause, and it is paid once", async () => {
+  for (const when of ["before", "after"] as const) {
+    await fresh();
+    const e = await submit("12", "travel");
+    const claimId = await file(e.id);
+    chain.get(claimId)!.status = "approved";
+    failNextPay = when;
+    await call(manager, at(e.id, "approve"), {});
+    const failed = await settled(e.id);
+    assertTriedAgain(failed);
+
+    const lastTried = db.prepare("UPDATE expenses SET paying_since = ? WHERE id = ?");
+    const attempts = tried.sealed;
+    lastTried.run(new Date(Date.now() - 30_000).toISOString(), e.id);
+    await payWaitingClaims(db);
+    assert.deepEqual({ ...row(e.id) }, failed, "half a minute is too soon");
+    assert.equal(tried.sealed, attempts);
+
+    lastTried.run(new Date(Date.now() - 61_000).toISOString(), e.id);
+    await payWaitingClaims(db);
+    await payWaitingClaims(db);
+    assert.deepEqual({ ...row(e.id) }, { status: "paid", tx_hash: when === "after" ? LOST_TX : "ab".repeat(32), paid_via: "sealed-pay", payment_error: null });
+    assert.equal(paymentsOf(claimId), 1);
+  }
+});
+
+test("a sealed payment whose answer was lost is recorded, though too little is set aside by then", async () => {
+  await fresh();
+  const e = await submit("12", "travel");
+  const claimId = await file(e.id);
+  chain.get(claimId)!.status = "approved";
+  failNextPay = "after";
+  await call(manager, at(e.id, "approve"), {});
+  assertTriedAgain(await settled(e.id));
+
+  sealedMoney = { v: parseAmount("1"), status: "active" };
+  await payWaitingClaims(db, WS);
+  assert.deepEqual({ ...row(e.id) }, { status: "paid", tx_hash: LOST_TX, paid_via: "sealed-pay", payment_error: null });
+  assert.equal(paymentsOf(claimId), 1);
+});
+
+test("a waiting sealed claim is left alone when nothing is set aside, it has expired, or it can't be asked", async (t) => {
+  await fresh();
+  const { id, claimId } = await waitingSealed("20");
+  const before = { ...row(id) };
+  const attempts = tried.sealed;
+  const errors = t.mock.method(console, "error", () => {});
+  const ask = sealedFake.allowance!;
+  const cases: [string, () => void][] = [
+    ["no way to ask", () => delete sealedFake.allowance],
+    ["nothing set aside", () => (sealedMoney = null)],
+    ["expired", () => (sealedMoney = { v: parseAmount("1000"), status: "expired" })],
+  ];
+  try {
+    for (const [name, arrange] of cases) {
+      sealedFake.allowance = ask;
+      sealedMoney = plenty();
+      arrange();
+      await payWaitingClaims(db, WS);
+      assert.deepEqual({ ...row(id) }, before, name);
+      assert.equal(tried.sealed, attempts, name);
+    }
+    assert.equal(errors.mock.callCount(), 0, "and the round doesn't fail");
+  } finally {
+    sealedFake.allowance = ask;
+  }
+  sealedMoney = plenty();
+  await payWaitingClaims(db, WS);
+  assert.equal(row(id).status, "paid");
+  assert.equal(paymentsOf(claimId), 1);
+});
+
+test("a waiting sealed claim whose approver was removed meanwhile goes back to review instead of being paid", async () => {
+  await fresh();
+  const { id, claimId } = await waitingSealed("20");
+  // The owner removes the approver on chain: the contract reports the claim as waiting again.
+  chain.get(claimId)!.status = "requested";
+  await payWaitingClaims(db, WS);
+  assert.deepEqual({ ...row(id) }, { status: "flagged", tx_hash: null, paid_via: null, payment_error: null });
+  await payWaitingClaims(db, WS);
+  assert.equal(row(id).status, "flagged");
+  assert.equal(paymentsOf(claimId), 0);
 });

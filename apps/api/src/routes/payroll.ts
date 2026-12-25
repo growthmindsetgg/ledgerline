@@ -29,7 +29,7 @@ import { approvedName, background, body, errMsg, membersWithRole, newId, notify,
 import { checkOwnerPayment, landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
 import { getWorkspace, operatorWallet, ownerAddress, type WorkspaceRow } from "../workspace-service.ts";
 import { OFFER_MS, paySealed, payrollAccount, sealedPaid, sealedPayslip, type SealedPayslipRow } from "../sealed-service.ts";
-import { recordIfLanded } from "./expenses.ts";
+import { payWaitingClaims, recordIfLanded } from "./expenses.ts";
 
 export const payrollRoutes = new Hono<AppEnv>();
 
@@ -416,8 +416,10 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/items/:item/result", requi
     appendAudit(db, ws.id, actorOf(c), "payroll.item_paid", item.id, { run: item.run_id, to: item.recipient_address, tx: b.tx, method: "owner_signed" });
     notifyPaid(db, ws.id, item);
   } else {
-    db.prepare("UPDATE payroll_items SET status = 'failed', error = ? WHERE id = ?").run(b.error ?? "failed in browser", item.id);
-    appendAudit(db, ws.id, actorOf(c), "payroll.item_failed", item.id, { run: item.run_id, error: b.error ?? null });
+    // The owner's browser says how much the company has left; managers and auditors read this.
+    const error = /(private|confidential) balance/i.test(b.error ?? "") ? "the company's private balance doesn't cover this payment" : b.error;
+    db.prepare("UPDATE payroll_items SET status = 'failed', error = ? WHERE id = ?").run(error ?? "failed in browser", item.id);
+    appendAudit(db, ws.id, actorOf(c), "payroll.item_failed", item.id, { run: item.run_id, error: error ?? null });
   }
   return c.json({ status: refreshRunStatus(db, item.run_id) });
 });
@@ -596,7 +598,8 @@ export function startPayrollScheduler(db: DB, everyMs = 60_000): () => void {
   const h = setInterval(() => {
     const round = async () => {
       recoverInterruptedPayments(db, STALE_PAYMENT_MS);
-      const r = await Promise.allSettled([settleLostPayments(db), payrollTick(db)]);
+      const r: PromiseSettledResult<unknown>[] = await Promise.allSettled([settleLostPayments(db), payrollTick(db)]);
+      r.push(...(await Promise.allSettled([payWaitingClaims(db)]))); // last, so claims never hold up a payday
       for (const x of r) if (x.status === "rejected") console.error("[scheduler]", x.reason);
       return r.filter((x) => x.status === "rejected").length;
     };

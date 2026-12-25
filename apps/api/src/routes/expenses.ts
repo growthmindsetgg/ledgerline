@@ -18,7 +18,8 @@
  *   per-claim and monthly limits, so claims waiting together cannot overshoot the month.
  * - Nobody approves their own claim.
  * - Payment goes through the expense operator's confidential allowance, which
- *   the owner sets on chain; the contract refuses anything beyond it.
+ *   the owner sets on chain; the contract refuses anything beyond it. An approved claim it
+ *   doesn't cover waits, and is paid by itself once it does (payWaitingClaims).
  * - With sealed claims on (routes/sealed.ts), a claim a person must approve is
  *   paid through the SealedPay contract instead, which refuses it without that
  *   person's own signature over the amount.
@@ -39,8 +40,8 @@ import { CATEGORIES, extractReceipt, type Extraction } from "../extract.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
 import { keepReceipt, readReceipt } from "../receipt-files.ts";
 import { checkOwnerPayment, landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
-import { paySealed, sealedAccount, sealedClaim, sealedPaid, type SealedClaimRow } from "../sealed-service.ts";
-import { approvedName, background, body, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
+import { paySealed, sealedAccount, sealedAllowance, sealedClaim, sealedPaid, type SealedClaimRow } from "../sealed-service.ts";
+import { approvedName, background, body, errMsg, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
 import { getWorkspace, operatorWallet, ownerAddress, publicKeyOf, type WorkspaceRow } from "../workspace-service.ts";
 import { requireChainApproval, requireNoChainApproval } from "./sealed.ts";
 
@@ -434,6 +435,10 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
 expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) => {
   const m = c.get("member");
   const own = m.role === "employee";
+  const who = [c.req.param("ws"), ...(own ? [m.user_id] : [])];
+  const whose = `workspace_id = ?${own ? " AND employee_user_id = ?" : ""}`;
+  // The claims that aren't settled, however old, because somebody still has to act on them: those waiting for a decision
+  // first, then the newest, up to 1,000, which is more than anyone reads. Then the newest 200 of the rest.
   const rows = c
     .get("db")
     .prepare(
@@ -441,9 +446,11 @@ expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) 
          EXISTS (SELECT 1 FROM receipt_files r WHERE r.upload_id = e.upload_id) AS receipt_kept FROM expenses e
        JOIN users u ON u.id = e.employee_user_id LEFT JOIN users d ON d.id = e.decided_by LEFT JOIN expense_payees p ON p.expense_id = e.id
        LEFT JOIN sealed_claims s ON s.expense_id = e.id
-       WHERE e.workspace_id = ? ${own ? "AND e.employee_user_id = ?" : ""} ORDER BY e.created_at DESC LIMIT 200`,
+       WHERE e.id IN (SELECT id FROM expenses WHERE ${whose} AND status NOT IN ('paid','rejected') ORDER BY status = 'flagged' DESC, created_at DESC LIMIT 1000)
+         OR e.id IN (SELECT id FROM expenses WHERE ${whose} AND status IN ('paid','rejected') ORDER BY created_at DESC LIMIT 200)
+       ORDER BY e.created_at DESC`,
     )
-    .all(...[c.req.param("ws"), ...(own ? [m.user_id] : [])]) as ({ id: string; employee_user_id: string; amount_enc: string; policy_json: string; decision_reason: string | null } & Record<string, unknown>)[];
+    .all(...who, ...who) as ({ id: string; employee_user_id: string; amount_enc: string; policy_json: string; decision_reason: string | null } & Record<string, unknown>)[];
   return c.json(
     rows.map(({ amount_enc, policy_json, decision_reason, ...r }) => ({
       ...r,
@@ -513,12 +520,15 @@ const UNDATED = "(read_amount_enc IS NOT NULL AND read_date IS NULL)";
 /** Claims with no receipt that proves them, and that no person has approved. Rows from before has_receipt existed say so by their file. */
 const UNRECEIPTED = "COALESCE(has_receipt, file_name IS NOT NULL AND file_name != 'pasted-text.txt') = 0 AND decided_by IS NULL";
 
-/** An employee's claims in one category and calendar month (of `date`) with one of `statuses`, summed. */
+/**
+ * An employee's claims in one category and calendar month (of `date`) with one of `statuses`, summed. One in another
+ * currency isn't dollars until somebody approves it with an amount in dollars, so it is left out until then.
+ */
 function monthTotal(db: DB, wsId: string, userId: string, category: string, date: string, statuses: string[], exceptId?: string, unreceiptedOnly = false): bigint {
   const rows = db
     .prepare(
       `SELECT id, employee_user_id, amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND category = ? AND substr(expense_date, 1, 7) = ?
-       AND status IN (${statuses.map(() => "?").join(",")}) AND id != ?${unreceiptedOnly ? ` AND ${UNRECEIPTED}` : ""}`,
+       AND foreign_currency IS NULL AND status IN (${statuses.map(() => "?").join(",")}) AND id != ?${unreceiptedOnly ? ` AND ${UNRECEIPTED}` : ""}`,
     )
     .all(wsId, userId, category, date.slice(0, 7), ...statuses, exceptId ?? "") as { id: string; employee_user_id: string; amount_enc: string }[];
   return rows.reduce((s, r) => s + decAmount(r.amount_enc, of.claim(r)), 0n);
@@ -587,7 +597,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/reject", requireUser, requireMe
   if (await recordIfLanded(db, c.req.param("ws"), e.id, actorOf(c))) throw new HTTPException(409, { message: "this claim was already paid" });
   // Only from a state where no payment is under way: one may have started since the check above.
   const r = db
-    .prepare("UPDATE expenses SET status = 'rejected', decided_by = ?, decision_reason = ? WHERE id = ? AND status IN ('flagged','approved','failed')")
+    .prepare("UPDATE expenses SET status = 'rejected', decided_by = ?, decision_reason = ?, payment_error = NULL WHERE id = ? AND status IN ('flagged','approved','failed')")
     .run(c.get("user").id, encText(reason, of.why(e)), e.id);
   if (r.changes === 0) throw new HTTPException(409, { message: `expense is ${loadExpense(db, c.req.param("ws"), e.id).status}` });
   appendAudit(db, c.req.param("ws"), actorOf(c), "expense.rejected", e.id, { reason });
@@ -596,6 +606,12 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/reject", requireUser, requireMe
 });
 
 const SEALED_NOT_DIRECT = "a sealed claim is paid through its contract; paying it from the treasury too would pay it twice";
+
+/** The owner has just set money aside: pay the claims that were waiting for it now, rather than within a minute. */
+expenseRoutes.post("/workspaces/:ws/expenses/pay-waiting", requireUser, requireMember("owner", "manager"), (c) => {
+  background(payWaitingClaims(c.get("db"), c.req.param("ws")));
+  return c.json({ started: true }, 202);
+});
 
 /** Retry an approved/failed payment through the expense operator. */
 expenseRoutes.post("/workspaces/:ws/expenses/:id/pay", requireUser, requireMember("owner", "manager"), (c) => {
@@ -635,8 +651,8 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/direct/sent", requireUser, requ
 expenseRoutes.post("/workspaces/:ws/expenses/:id/direct/failed", requireUser, requireMember("owner"), async (c) => {
   const db = c.get("db");
   const e = loadExpense(db, c.req.param("ws"), c.req.param("id"));
-  const { error } = await body(c, z.object({ error: z.string().max(300) }));
-  db.prepare("UPDATE expenses SET status = 'approved', payment_error = ? WHERE id = ? AND status = 'paying' AND paid_via = 'owner'").run(error, e.id);
+  // Without the reason: it comes from the owner's browser, it can hold what the company has left, and the claimant reads this.
+  db.prepare("UPDATE expenses SET status = 'approved', payment_error = 'the owner''s payment didn''t go through' WHERE id = ? AND status = 'paying' AND paid_via = 'owner'").run(e.id);
   return c.json({ ok: true });
 });
 
@@ -690,18 +706,25 @@ export async function recordIfLanded(db: DB, wsId: string, id: string, actor: st
   return true;
 }
 
-/** Reimburse through the expense operator's allowance, or the SealedPay contract for a sealed claim. Leaves the claim approved (owner can pay directly) if the allowance is short. */
-export async function payExpense(db: DB, wsId: string, id: string, actor: string): Promise<void> {
+/**
+ * Reimburse through the expense operator's allowance, or the SealedPay contract for a sealed claim. A claim the allowance
+ * doesn't cover stays approved: payWaitingClaims pays it once it does (`again`), or the owner pays it directly. So does
+ * one that failed on the way, for example because the network didn't answer.
+ */
+export async function payExpense(db: DB, wsId: string, id: string, actor: string, again = false): Promise<void> {
   const ws = getWorkspace(db, wsId);
+  const notReady = ws.operators_status !== "ready";
   const claimed = db.prepare("UPDATE expenses SET status = 'paying', paying_since = ?, paid_via = NULL WHERE id = ? AND status IN ('approved','failed')").run(now(), id);
   if (claimed.changes === 0) return;
   const e = db.prepare("SELECT e.* FROM expenses e WHERE e.id = ?").get(id) as { id: string; amount_enc: string; employee_user_id: string; payment_error: string | null };
   const sealed = sealedClaim(db, id);
+  let ready = false;
   try {
-    if (ws.operators_status !== "ready") throw new Error(`expense operator not ready (${ws.operators_status})`);
+    if (notReady) throw new Error(`expense operator not ready (${ws.operators_status})`);
     // Paid to the address pinned at submission, checked against the owner-approved wallet: never the live users row.
     const to = payeeFor(db, wsId, id, e.employee_user_id);
     const amount = decAmount(e.amount_enc, of.claim(e));
+    ready = true;
     const { hash, via } = sealed
       ? { hash: await payClaim(db, ws, sealed, to, amount, e.payment_error), via: "sealed-pay" }
       : await payFromOperator(db, ws, id, to, amount);
@@ -716,10 +739,115 @@ export async function payExpense(db: DB, wsId: string, id: string, actor: string
       return;
     }
     const { msg, stop: short } = operatorPaymentError(err, sealed ? "sealed claims" : "expense");
-    // Allowance missing, short or expired: refused before anything was sent, so the claim stays approved and payable.
-    // Other errors: mark failed for review.
-    db.prepare("UPDATE expenses SET status = ?, payment_error = ? WHERE id = ?").run(short ? "approved" : "failed", msg, id);
+    const tries = triesOf(e.payment_error) + 1;
+    const { sent_json: sent } = db.prepare("SELECT sent_json FROM expenses WHERE id = ?").get(id) as { sent_json: string | null };
+    // Most likely the network. What the contract refuses gets one more try: the allowance may have changed under the proof.
+    const most = /\bError\(\w+, /.test(msg) ? 1 : TRY_AGAIN_AFTER.length;
+    if (ready && !short && !sent && tries <= most) {
+      // payWaitingClaims tries it again, and the owner hears of it if that doesn't help.
+      db.prepare("UPDATE expenses SET status = 'approved', payment_error = ? WHERE id = ?").run(`trying again (${tries}): ${msg}`, id);
+      return;
+    }
+    // Allowance missing, short or expired, or the company's wallets not set up yet: refused before anything was sent, so
+    // the claim stays approved and waits. Other errors: mark failed for review.
+    db.prepare("UPDATE expenses SET status = ?, payment_error = ? WHERE id = ?").run(short || notReady ? "approved" : "failed", msg, id);
+    if (again && msg === e.payment_error) return; // the owner has been told
     appendAudit(db, wsId, actor, "expense.payment_failed", id, { error: msg });
     notify(db, wsId, membersWithRole(db, wsId, "owner"), "expense", `Expense reimbursement waiting: ${msg}`, "/expenses");
   }
+}
+
+/** How long one round goes on starting payments, and how many companies it looks at: the next is a minute away. */
+const PAY_FOR_MS = 45_000;
+const COMPANIES_A_ROUND = 10;
+
+/**
+ * Minutes until a payment that failed is tried again, if nothing was sent or if it is a sealed claim, which its contract
+ * pays only once. After the last one it waits for a person.
+ */
+const TRY_AGAIN_AFTER = [1, 5, 15, 60, 240];
+
+/** The count stands in the stored text, so whatever else becomes of the claim starts it again. */
+const triesOf = (error: string | null) => Number(/^trying again \((\d+)\): /.exec(error ?? "")?.[1] ?? 0);
+
+const resting = (e: { payment_error: string | null; paying_since: string | null }) => {
+  const tries = triesOf(e.payment_error);
+  return tries > 0 && Date.now() - Date.parse(e.paying_since ?? "") < TRY_AGAIN_AFTER[tries - 1]! * 60_000;
+};
+
+interface WaitingClaim {
+  id: string;
+  workspace_id: string;
+  employee_user_id: string;
+  amount_enc: string;
+  payment_error: string | null;
+  paying_since: string | null;
+  sealed: number;
+}
+
+/**
+ * Pay the approved claims the allowance now covers: the oldest first, and a smaller one where the next is too large.
+ * Runs every minute, and as soon as the owner has set money aside. Also tries again what failed before (TRY_AGAIN_AFTER).
+ * After any other failure the claim stays for a person; one approved before the company's wallets were ready used to be
+ * marked failed, so it counts here.
+ */
+export async function payWaitingClaims(db: DB, onlyWs?: string): Promise<void> {
+  const found = db
+    .prepare(
+      `SELECT e.id, e.workspace_id, e.employee_user_id, e.amount_enc, e.payment_error, e.paying_since, s.expense_id IS NOT NULL AS sealed FROM expenses e
+       JOIN workspaces w ON w.id = e.workspace_id LEFT JOIN sealed_claims s ON s.expense_id = e.id
+       WHERE (e.status = 'approved' OR (e.status = 'failed' AND e.payment_error LIKE 'expense operator not ready%'))
+         AND e.sent_json IS NULL AND w.operators_status = 'ready' ${onlyWs ? "AND e.workspace_id = ?" : ""} ORDER BY e.created_at, e.rowid`,
+    )
+    .all(...(onlyWs ? [onlyWs] : [])) as WaitingClaim[];
+  const waiting = found.filter((w) => onlyWs || !resting(w)); // whoever has just set money aside doesn't wait for the next try
+  // Half the round goes to the companies with the newest claims, so many old ones without money don't keep a new one
+  // waiting. The other half starts at any of the rest, so none of them is left out for good.
+  const all = [...new Set(waiting.map((w) => w.workspace_id).reverse())];
+  const newest = all.slice(0, COMPANIES_A_ROUND / 2);
+  const rest = all.slice(newest.length);
+  const first = Math.floor(Math.random() * rest.length);
+  const until = Date.now() + PAY_FOR_MS;
+  for (const wsId of [...newest, ...rest.slice(first), ...rest.slice(0, first)].slice(0, COMPANIES_A_ROUND)) {
+    try {
+      const ws = getWorkspace(db, wsId);
+      const left = new Map<number, bigint | null>(); // sealed claims have money of their own; null: not used in this round
+      for (const e of waiting.filter((w) => w.workspace_id === wsId)) {
+        if (Date.now() > until) return;
+        let amount: bigint;
+        try {
+          amount = decAmount(e.amount_enc, of.claim(e));
+        } catch (err) {
+          console.error(`[claims] ${e.id}: its amount can't be read:`, errMsg(err)); // the others are still paid
+          continue;
+        }
+        if (!left.has(e.sealed)) {
+          left.set(e.sealed, null); // stands if it can't be read this time
+          try {
+            left.set(e.sealed, await setAside(db, ws, !!e.sealed));
+          } catch (err) {
+            console.error(`[claims] ${wsId}: what is set aside can't be read this time:`, errMsg(err));
+          }
+        }
+        const had = left.get(e.sealed) ?? null;
+        if (had === null) continue;
+        const short = amount > had;
+        // One that failed before is looked at in any case: it may have been paid after all, and if it wasn't, the owner
+        // has to hear that money is missing.
+        if (short && !triesOf(e.payment_error)) continue;
+        await payExpense(db, wsId, e.id, "expense-agent (money set aside)", true);
+        const { status } = db.prepare("SELECT status FROM expenses WHERE id = ?").get(e.id) as { status: string };
+        // 'paying': somebody else got to it first, and it uses the same money. Not paid: the rest waits for the next round.
+        if (!short) left.set(e.sealed, status === "paid" || status === "paying" ? had - amount : null);
+      }
+    } catch (e) {
+      console.error(`[claims] ${wsId}: what is waiting couldn't be paid this time:`, errMsg(e));
+    }
+  }
+}
+
+/** What the owner has set aside for claims and is still there. Nothing, once it has expired. */
+async function setAside(db: DB, ws: WorkspaceRow, sealed: boolean): Promise<bigint> {
+  const a = sealed ? await sealedAllowance(db, ws) : await (await operatorWallet(ws, "expense", db)).allowanceFrom(ownerAddress(db, ws));
+  return a && a.status !== "expired" ? a.v : 0n;
 }

@@ -80,6 +80,19 @@ export function listAudit(db: DB, workspaceId: string): AuditRow[] {
   return rows.map((r) => ({ seq: r.seq, body: JSON.parse(r.body_json), hash: r.hash, anchoredTx: r.anchored_tx }));
 }
 
+/**
+ * An entry as it may be shown. The reason of a failed payment used to say how much was set aside or what the company
+ * held, and managers and auditors read this log. The stored text stays as it is, because the hash covers it.
+ */
+export function withoutAmounts(row: AuditRow): AuditRow {
+  const data = row.body.data as { error?: unknown } | null;
+  if (typeof data?.error !== "string") return row;
+  const error = /private balance.*is available|insufficient confidential balance/i.test(data.error)
+    ? "the company's private balance doesn't cover this payment"
+    : data.error.replace(/ operator's allowance has .* left; /, " operator's allowance doesn't cover this payment; ");
+  return { ...row, body: { ...row.body, data: { ...data, error } } };
+}
+
 /** Recompute the chain; returns the first broken seq, or null if intact. */
 export function verifyAudit(db: DB, workspaceId: string): { ok: boolean; brokenAt: number | null; head: string } {
   let prev = AUDIT_GENESIS;

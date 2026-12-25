@@ -11,7 +11,7 @@ import "./made-up-deployment.ts";
 process.env.LEDGERLINE_DB = ":memory:";
 process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 process.env.LEDGERLINE_AI = "off";
-const { openDb, now, leaseStore } = await import("./db.ts");
+const { openDb, now, leaseStore, tx } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
 const { sep53Digest } = await import("./auth.ts");
 const { appendAudit, unanchoredWorkspaces, verifyAudit, verifySinceAnchor } = await import("./audit.ts");
@@ -20,7 +20,8 @@ const { extractWithRules, extractReceipt, setExtractionClient } = await import("
 const { textPdf } = await import("./pdf.ts");
 /** A receipt as a digital PDF (text layer = the given text): typed .txt uploads no longer count as receipt files. */
 const pdfFile = (text: string, name = "receipt.pdf") => new File([new Uint8Array(textPdf(text.split("\n")))], name.replace(/\.txt$/, ".pdf"), { type: "application/pdf" });
-const { encrypt } = await import("./crypto.ts");
+const { encrypt, encAmount, encText, of } = await import("./crypto.ts");
+const { parseAmount } = await import("@ledgerline/core");
 const { useLeases, withLock } = await import("./chain.ts");
 const { recoverInterruptedPayments } = await import("./routes/payroll.ts");
 const { csvCell } = await import("./routes/misc.ts");
@@ -1420,4 +1421,231 @@ test("a crash answers with a reference, never the internal message", async () =>
   }
   assert.equal((await call("/api/chain/faucet", { body: { address: "nope", amount: "1" } })).status, 400);
   assert.equal((await app.request("/api/chain/auditor-keys", { method: "POST", body: "{" })).status, 400);
+});
+
+// ----- long claim lists, the report's numbers and the CSV -------------------------------
+
+/** A company whose claims are written straight to the database, so many of them, in any state, stay quick. */
+async function claimsCompany(ws: string, ip: string) {
+  const owner = await signInFrom(ip, Keypair.random(), "Olive Owner");
+  fakeWorkspace(owner.userId, ws);
+  const join = async (role: "manager" | "employee", name: string) => {
+    const user = await signInFrom(ip, Keypair.random(), name);
+    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, onchain_status, created_at) VALUES (?, ?, ?, 'registered', ?)").run(ws, user.userId, role, now());
+    return user;
+  };
+  return { owner, join };
+}
+
+interface Claim {
+  status: "flagged" | "approved" | "paying" | "paid" | "failed" | "rejected";
+  amount?: string;
+  date?: string;
+  currency?: string;
+  error?: string;
+  tx?: string;
+  /** Minutes into 2025: a larger number is a newer claim. */
+  at?: number;
+}
+
+function putClaim(ws: string, userId: string, id: string, c: Claim): string {
+  const me = { id, employee_user_id: userId };
+  db.prepare(
+    `INSERT INTO expenses (id, workspace_id, employee_user_id, vendor, expense_date, amount_enc, category, ai_source, edited, policy_decision, ai_confidence, policy_json, status,
+       decision_reason, payment_error, tx_hash, foreign_currency, created_at) VALUES (?, ?, ?, 'Corner Cafe', ?, ?, 'meals', 'manual', 0, 'needs_review', 1, '[]', ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id, ws, userId, c.date ?? "2026-03-10", encAmount(parseAmount(c.amount ?? "12.00"), of.claim(me)), c.status,
+    encText(`note on ${id}`, of.why(me)), c.error ?? null, c.tx ?? null, c.currency ?? null, new Date(Date.UTC(2025, 0, 1, 0, c.at ?? 0)).toISOString(),
+  );
+  return id;
+}
+
+test("the claim list keeps every unfinished claim however old, then the newest 200 settled ones; an employee sees only their own", async () => {
+  const ws = "ws_longlist";
+  const { owner, join } = await claimsCompany(ws, "203.0.113.90");
+  const ana = await join("employee", "Ana Long");
+  const ben = await join("employee", "Ben Long");
+  type Row = { id: string; userId: string; at: number; settled: boolean };
+  const rows: Row[] = [];
+  const add = (userId: string, id: string, status: Claim["status"], at: number, error?: string) => {
+    putClaim(ws, userId, id, { status, at, error });
+    rows.push({ id, userId, at, settled: status === "paid" || status === "rejected" });
+  };
+  // Older than every settled claim.
+  add(ana.userId, "ana_flagged", "flagged", 1);
+  add(ana.userId, "ana_waiting", "approved", 2, "the expense operator's allowance doesn't cover this payment");
+  add(ana.userId, "ana_failed", "failed", 3, "network error");
+  add(ana.userId, "ana_approved", "approved", 4);
+  add(ana.userId, "ana_paying", "paying", 5);
+  add(ben.userId, "ben_flagged", "flagged", 6);
+  for (let i = 0; i < 205; i++) add(ana.userId, `ana_done_${i}`, i % 2 ? "rejected" : "paid", 100 + i * 2);
+  // Newer than most of Ana's, so they would use up some of her 200 if the limit counted everybody's.
+  for (let i = 0; i < 8; i++) add(ben.userId, `ben_done_${i}`, "paid", 451 + i * 2);
+
+  const expected = (mine: Row[]) => {
+    const newestFirst = [...mine].sort((a, b) => b.at - a.at);
+    const kept = new Set(newestFirst.filter((r) => r.settled).slice(0, 200));
+    return newestFirst.filter((r) => !r.settled || kept.has(r)).map((r) => r.id);
+  };
+  type Listed = { id: string; status: string; amount: string; decision_reason: string };
+  const list = async (token: string) => (await (await call(`/api/workspaces/${ws}/expenses`, { token })).json()) as Listed[];
+  const settled = (l: Listed[]) => l.filter((x) => x.status === "paid" || x.status === "rejected").length;
+
+  const all = await list(owner.token);
+  assert.deepEqual(all.map((x) => x.id), expected(rows));
+  assert.equal(settled(all), 200);
+  assert.deepEqual([all.at(-1)!.id, all.at(-1)!.amount, all.at(-1)!.decision_reason], ["ana_flagged", "120000000", "note on ana_flagged"]);
+
+  const hers = await list(ana.token);
+  assert.deepEqual(hers.map((x) => x.id), expected(rows.filter((r) => r.userId === ana.userId)));
+  assert.equal(settled(hers), 200);
+  assert.equal(hers.length, 205);
+});
+
+test("the claim list holds 1,000 unfinished claims: those to review first, then the newest; and never another company's", async () => {
+  const ws = "ws_fulllist";
+  const { owner, join } = await claimsCompany(ws, "203.0.113.93");
+  const ana = await join("employee", "Ana Full");
+  const ben = await join("employee", "Ben Full");
+  const other = fakeWorkspace(owner.userId, "ws_fulllist_other");
+  const ids = (who: string, from: number, to: number) => Array.from({ length: to - from }, (_, i) => `${who}_${from + i}`);
+  tx(db, () => {
+    for (let i = 0; i < 3; i++) putClaim(ws, ben.userId, `full_ben_${i}`, { status: "flagged", at: i });
+    for (let i = 0; i < 1002; i++) putClaim(ws, ana.userId, `full_ana_${i}`, { status: "approved", at: 10 + i });
+    putClaim(ws, ana.userId, "full_ana_paid", { status: "paid", at: 2000 });
+    // Ana's, in another company: to review, or settled and newer. Either would take a place if it counted here.
+    putClaim(other, ana.userId, "full_other_open", { status: "flagged", at: 3000 });
+    putClaim(other, ana.userId, "full_other_paid", { status: "paid", at: 3000 });
+  });
+
+  const list = async (token: string) => ((await (await call(`/api/workspaces/${ws}/expenses`, { token })).json()) as { id: string }[]).map((x) => x.id);
+  const newestFirst = (oldestFirst: string[]) => ["full_ana_paid", ...oldestFirst.reverse()];
+  assert.deepEqual(await list(owner.token), newestFirst([...ids("full_ben", 0, 3), ...ids("full_ana", 5, 1002)]));
+  assert.deepEqual(await list(ana.token), newestFirst(ids("full_ana", 2, 1002)));
+});
+
+test("an old audit entry about a failed payment is shown without its amounts, and the log still verifies", async () => {
+  const ws = "ws_oldaudit";
+  const { owner } = await claimsCompany(ws, "203.0.113.95");
+  const neutral = "the company's private balance doesn't cover this payment";
+  const cases = [
+    ["Not enough in the private balance: this needs 40.00 tUSDC and 12.34 is available. Add funds on Treasury first.", neutral],
+    ["insufficient confidential balance: need 400000000, have 123400000", neutral],
+    [
+      "the expense operator's allowance has 12.34 left; the owner can pay it from the treasury, or grant a larger allowance on the Treasury page",
+      "the expense operator's allowance doesn't cover this payment; the owner can pay it from the treasury, or grant a larger allowance on the Treasury page",
+    ],
+    ["You declined the request in your wallet.", "You declined the request in your wallet."],
+  ] as const;
+  for (const [i, [stored]] of cases.entries()) appendAudit(db, ws, owner.userId, "expense.payment_failed", `old_${i}`, { error: stored, try: i });
+  const audit = (await (await call(`/api/workspaces/${ws}/audit`, { token: owner.token })).json()) as {
+    verify: { ok: boolean };
+    rows: { body: { subject: string; data: { error?: string; try?: number } } }[];
+  };
+  assert.equal(audit.verify.ok, true);
+  const shown = new Map(audit.rows.map((r) => [r.body.subject, r.body.data]));
+  for (const [i, [, text]] of cases.entries()) assert.deepEqual(shown.get(`old_${i}`), { error: text, try: i });
+});
+
+test("a failed payslip payment is kept and logged without the company's balance, and any other reason as it is", async () => {
+  const ws = "ws_payfail";
+  const { owner, join } = await claimsCompany(ws, "203.0.113.94");
+  db.prepare("INSERT INTO payroll_runs (id, workspace_id, period_label, status, created_by, created_at) VALUES ('run_payfail', ?, 'R', 'in_progress', ?, ?)").run(ws, owner.userId, now());
+  const neutral = "the company's private balance doesn't cover this payment";
+  const declined = "You declined the request in your wallet.";
+  const cases = [
+    ["Not enough in the private balance: this needs 40.00 tUSDC and 12.34 is available. Add funds on Treasury first.", neutral],
+    ["insufficient confidential balance: need 400000000, have 123400000", neutral],
+    [declined, declined],
+  ] as const;
+  for (const [i, [sent, kept]] of cases.entries()) {
+    const id = `payfail_${i}`;
+    const user = await join("employee", `Payee ${i}`);
+    db.prepare("INSERT INTO employees (id, workspace_id, user_id, title, salary_enc, pay_frequency, created_at) VALUES (?, ?, ?, 't', ?, 'monthly', ?)").run(`emp_${id}`, ws, user.userId, encrypt("1"), now());
+    db.prepare("INSERT INTO payroll_items (id, run_id, employee_id, recipient_address, amount_enc, status) VALUES (?, 'run_payfail', ?, 'GX', ?, 'paying')").run(id, `emp_${id}`, encrypt("1"));
+    const res = await call(`/api/workspaces/${ws}/payroll/runs/run_payfail/items/${id}/result`, { token: owner.token, body: { error: sent } });
+    assert.equal(res.status, 200);
+    assert.deepEqual({ ...(db.prepare("SELECT status, error FROM payroll_items WHERE id = ?").get(id) as object) }, { status: "failed", error: kept });
+    const audit = (await (await call(`/api/workspaces/${ws}/audit`, { token: owner.token })).json()) as { rows: { body: { action: string; subject: string; data?: { error?: string } } }[] };
+    const logged = audit.rows.map((r) => r.body).filter((b) => b.subject === id);
+    assert.equal(logged.length, 1);
+    assert.ok(JSON.stringify(logged[0]).includes(JSON.stringify(kept)), "the log has the same words");
+    assert.doesNotMatch(JSON.stringify(logged), /12\.34|123400000/);
+  }
+});
+
+test("the report counts what is waiting this month, and what needs somebody from any month, for the person looking", async () => {
+  const ws = "ws_summary";
+  const { owner, join } = await claimsCompany(ws, "203.0.113.91");
+  const mgr = await join("manager", "Mo Manager");
+  const emp = await join("employee", "Eli Employee");
+  let n = 0;
+  const put = (userId: string, c: Claim) => putClaim(ws, userId, `sum_${++n}`, c);
+  const sealed = (expenseId: string, status: "offered" | "filed") =>
+    db.prepare("INSERT INTO sealed_claims (expense_id, claim_id, status) VALUES (?, ?, ?)").run(expenseId, `chain_${expenseId}`, status);
+  const short = "the expense operator's allowance doesn't cover this payment";
+
+  // March.
+  put(emp.userId, { status: "flagged", amount: "10.00" });
+  put(emp.userId, { status: "approved", amount: "20.00", error: short });
+  put(emp.userId, { status: "paying", amount: "40.00" });
+  put(emp.userId, { status: "failed", amount: "80.00", error: "network error" });
+  put(emp.userId, { status: "approved", amount: "0.50" });
+  put(emp.userId, { status: "flagged", amount: "2500.00", currency: "JPY" });
+  put(emp.userId, { status: "flagged", amount: "90.00", currency: "CHF" });
+  put(mgr.userId, { status: "flagged", amount: "160.00" });
+  put(owner.userId, { status: "flagged", amount: "7.00" });
+  sealed(put(emp.userId, { status: "flagged", amount: "320.00" }), "offered");
+  sealed(put(emp.userId, { status: "flagged", amount: "5.00" }), "filed");
+  put(emp.userId, { status: "paid", amount: "640.00" });
+  put(emp.userId, { status: "rejected", amount: "1280.00" });
+  put(emp.userId, { status: "rejected", amount: "33.00", currency: "EUR" });
+  // February.
+  const date = "2026-02-10";
+  put(emp.userId, { date, status: "flagged", amount: "1.00" });
+  put(emp.userId, { date, status: "flagged", amount: "44.00", currency: "GBP" });
+  put(mgr.userId, { date, status: "flagged", amount: "4.00" });
+  put(emp.userId, { date, status: "approved", amount: "2.00", error: short });
+  put(mgr.userId, { date, status: "failed", amount: "3.00", error: "network error" });
+  // Another company's claims are none of this one's business.
+  const other = fakeWorkspace(owner.userId, "ws_summary_other");
+  putClaim(other, emp.userId, "sum_other_1", { status: "flagged" });
+  putClaim(other, emp.userId, "sum_other_2", { status: "failed" });
+
+  const summary = (token: string) => call(`/api/workspaces/${ws}/reports/summary?month=2026-03`, { token });
+  const numbers = async (token: string) => {
+    const s = (await (await summary(token)).json()) as Record<string, unknown>;
+    return {
+      expensesPending: s.expensesPending,
+      expensesPendingForeign: s.expensesPendingForeign,
+      expensesPendingCount: s.expensesPendingCount,
+      claimsToReview: s.claimsToReview,
+      claimsUnpaid: s.claimsUnpaid,
+    };
+  };
+  // 10 + 20 + 40 + 80 + 0.50 + 160 + 7 + 320 + 5 dollars; the yen and francs are only counted.
+  const march = { expensesPending: "6425000000", expensesPendingForeign: 2, expensesPendingCount: 7 };
+  // Ten flagged in all, one not signed yet; of the other nine the owner claimed one and the manager two.
+  assert.deepEqual(await numbers(owner.token), { ...march, claimsToReview: 8, claimsUnpaid: 4 });
+  assert.deepEqual(await numbers(mgr.token), { ...march, claimsToReview: 7, claimsUnpaid: 4 });
+  assert.equal((await summary(emp.token)).status, 403);
+});
+
+test("the CSV puts a claim in another currency in its own column, never under the dollar amount", async () => {
+  const ws = "ws_csv";
+  const { owner, join } = await claimsCompany(ws, "203.0.113.92");
+  const emp = await join("employee", "Cleo Csv");
+  putClaim(ws, emp.userId, "csv_usd", { status: "paid", amount: "1234.50", date: "2026-03-12", tx: "abc123" });
+  putClaim(ws, emp.userId, "csv_jpy", { status: "flagged", amount: "2500.00", currency: "JPY", date: "2026-03-11" });
+
+  const res = await call(`/api/workspaces/${ws}/reports/ledger.csv`, { token: owner.token });
+  assert.equal(res.status, 200);
+  assert.equal(
+    await res.text(),
+    [
+      "date,kind,party,category,amount_tusdc,status,tx_hash,amount_other_currency",
+      "2026-03-12,expense,Cleo Csv,meals,1234.50,paid,abc123,",
+      "2026-03-11,expense,Cleo Csv,meals,,flagged,,2500.00 JPY",
+    ].join("\n") + "\n",
+  );
 });

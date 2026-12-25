@@ -6,7 +6,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { parseAmount, formatAmount, isCalendarDate } from "@ledgerline/core";
-import { anchorWorkspace, appendAudit, listAudit, verifyAudit } from "../audit.ts";
+import { anchorWorkspace, appendAudit, listAudit, verifyAudit, withoutAmounts } from "../audit.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { decAmount, encAmount, of } from "../crypto.ts";
 import { now, type DB } from "../db.ts";
@@ -75,6 +75,8 @@ interface LedgerLine {
   amount: bigint;
   status: string;
   tx: string | null;
+  /** Set while a claim is in another currency: its amount isn't dollars, so it belongs in no total. */
+  currency: string | null;
 }
 
 function ledger(db: DB, wsId: string): LedgerLine[] {
@@ -86,9 +88,9 @@ function ledger(db: DB, wsId: string): LedgerLine[] {
     .all(wsId) as { date: string; party: string; id: string; employee_id: string; recipient_address: string; amount_enc: string; status: string; tx_hash: string | null; period_label: string }[];
   const exp = db
     .prepare(
-      `SELECT e.expense_date AS date, ${approvedName("e.workspace_id")} AS party, e.id, e.employee_user_id, e.category, e.amount_enc, e.status, e.tx_hash FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.workspace_id = ?`,
+      `SELECT e.expense_date AS date, ${approvedName("e.workspace_id")} AS party, e.id, e.employee_user_id, e.category, e.amount_enc, e.status, e.tx_hash, e.foreign_currency FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.workspace_id = ?`,
     )
-    .all(wsId) as { date: string; party: string; id: string; employee_user_id: string; category: string; amount_enc: string; status: string; tx_hash: string | null }[];
+    .all(wsId) as { date: string; party: string; id: string; employee_user_id: string; category: string; amount_enc: string; status: string; tx_hash: string | null; foreign_currency: string | null }[];
   const subs = db.prepare("SELECT id, vendor, amount_enc, cycle, next_renewal, status FROM subscriptions WHERE workspace_id = ?").all(wsId) as {
     id: string;
     vendor: string;
@@ -98,9 +100,9 @@ function ledger(db: DB, wsId: string): LedgerLine[] {
     status: string;
   }[];
   return [
-    ...pay.map((p) => ({ date: p.date.slice(0, 10), kind: "payroll" as const, party: p.party, category: p.period_label, amount: decAmount(p.amount_enc, of.payslip(p)), status: p.status, tx: p.tx_hash })),
-    ...exp.map((e) => ({ date: e.date, kind: "expense" as const, party: e.party, category: e.category, amount: decAmount(e.amount_enc, of.claim(e)), status: e.status, tx: e.tx_hash })),
-    ...subs.map((s) => ({ date: s.next_renewal, kind: "subscription" as const, party: s.vendor, category: s.cycle, amount: decAmount(s.amount_enc, of.subscription(s)), status: s.status, tx: null })),
+    ...pay.map((p) => ({ date: p.date.slice(0, 10), kind: "payroll" as const, party: p.party, category: p.period_label, amount: decAmount(p.amount_enc, of.payslip(p)), status: p.status, tx: p.tx_hash, currency: null })),
+    ...exp.map((e) => ({ date: e.date, kind: "expense" as const, party: e.party, category: e.category, amount: decAmount(e.amount_enc, of.claim(e)), status: e.status, tx: e.tx_hash, currency: e.foreign_currency })),
+    ...subs.map((s) => ({ date: s.next_renewal, kind: "subscription" as const, party: s.vendor, category: s.cycle, amount: decAmount(s.amount_enc, of.subscription(s)), status: s.status, tx: null, currency: null })),
   ].sort((a, b) => b.date.localeCompare(a.date));
 }
 
@@ -112,6 +114,16 @@ miscRoutes.get("/workspaces/:ws/reports/summary", requireUser, requireMember("ow
   const sum = (ls: LedgerLine[]) => ls.reduce((s, l) => s + l.amount, 0n).toString();
   const paidPayroll = inMonth.filter((l) => l.kind === "payroll" && l.status === "paid");
   const exp = inMonth.filter((l) => l.kind === "expense");
+  const waiting = exp.filter((e) => ["flagged", "approved", "paying", "failed"].includes(e.status));
+  // Whatever month they are from: these need somebody. Not to review yet, or not by this person: a claim its claimant
+  // still has to sign, and their own.
+  const todo = db
+    .prepare(
+      `SELECT count(CASE WHEN e.status = 'flagged' AND e.employee_user_id != ? AND coalesce(s.status, '') != 'offered' THEN 1 END) AS review,
+         count(CASE WHEN e.status = 'failed' OR (e.status = 'approved' AND e.payment_error IS NOT NULL) THEN 1 END) AS unpaid
+       FROM expenses e LEFT JOIN sealed_claims s ON s.expense_id = e.id WHERE e.workspace_id = ?`,
+    )
+    .get(c.get("user").id, c.req.param("ws")) as { review: number; unpaid: number };
   const byCategory: Record<string, string> = {};
   for (const l of exp.filter((e) => e.status === "paid")) byCategory[l.category] = (BigInt(byCategory[l.category] ?? "0") + l.amount).toString();
   const activeSubs = lines.filter((l) => l.kind === "subscription" && l.status === "active");
@@ -129,8 +141,11 @@ miscRoutes.get("/workspaces/:ws/reports/summary", requireUser, requireMember("ow
     payrollPaid: sum(paidPayroll),
     payrollPeople: new Set(paidPayroll.map((l) => l.party)).size,
     expensesPaid: sum(exp.filter((e) => e.status === "paid")),
-    expensesPending: sum(exp.filter((e) => e.status === "flagged" || e.status === "approved")),
+    expensesPending: sum(waiting.filter((e) => !e.currency)),
     expensesPendingCount: exp.filter((e) => e.status === "flagged").length,
+    expensesPendingForeign: waiting.filter((e) => e.currency).length,
+    claimsToReview: Number(todo.review),
+    claimsUnpaid: Number(todo.unpaid),
     expensesByCategory: byCategory,
     subscriptionsMonthly: monthlyBurn.toString(),
     subscriptionsActive: activeSubs.length,
@@ -149,13 +164,15 @@ export function csvCell(s: string): string {
 }
 
 miscRoutes.get("/workspaces/:ws/reports/ledger.csv", requireUser, requireMember("owner", "manager", "auditor"), (c) => {
-  const rows = ledger(c.get("db"), c.req.param("ws")).map((l) =>
-    [l.date, l.kind, l.party, l.category, formatAmount(l.amount).replace(/,/g, ""), l.status, l.tx ?? ""].map(csvCell).join(","),
-  );
+  const rows = ledger(c.get("db"), c.req.param("ws")).map((l) => {
+    const amount = formatAmount(l.amount).replace(/,/g, "");
+    const [dollars, other] = l.currency ? ["", `${amount} ${l.currency}`] : [amount, ""];
+    return [l.date, l.kind, l.party, l.category, dollars, l.status, l.tx ?? "", other].map(csvCell).join(",");
+  });
   appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "report.exported", "ledger.csv", { rows: rows.length });
   c.header("content-type", "text/csv; charset=utf-8");
   c.header("content-disposition", `attachment; filename="ledgerline-${c.req.param("ws")}.csv"`);
-  return c.body(["date,kind,party,category,amount_tusdc,status,tx_hash", ...rows].join("\n") + "\n");
+  return c.body(["date,kind,party,category,amount_tusdc,status,tx_hash,amount_other_currency", ...rows].join("\n") + "\n");
 });
 
 // ----- audit log ------------------------------------------------------------------
@@ -164,7 +181,7 @@ miscRoutes.get("/workspaces/:ws/audit", requireUser, requireMember("owner", "man
   const db = c.get("db");
   const rows = listAudit(db, c.req.param("ws"));
   const lastAnchored = [...rows].reverse().find((r) => r.anchoredTx);
-  return c.json({ verify: verifyAudit(db, c.req.param("ws")), lastAnchored: lastAnchored ? { seq: lastAnchored.seq, tx: lastAnchored.anchoredTx, hash: lastAnchored.hash } : null, rows: rows.reverse() });
+  return c.json({ verify: verifyAudit(db, c.req.param("ws")), lastAnchored: lastAnchored ? { seq: lastAnchored.seq, tx: lastAnchored.anchoredTx, hash: lastAnchored.hash } : null, rows: rows.reverse().map(withoutAmounts) });
 });
 
 miscRoutes.post("/workspaces/:ws/audit/anchor", requireUser, requireMember("owner", "auditor"), async (c) => {

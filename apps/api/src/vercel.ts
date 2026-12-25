@@ -18,6 +18,7 @@ import { archiveTick } from "./event-archive.ts";
 import { recordJob } from "./jobs.ts";
 import { loansTick } from "./loans.ts";
 import { keepAliveTick } from "./keepalive.ts";
+import { payWaitingClaims } from "./routes/expenses.ts";
 import { STALE_PAYMENT_MS, payrollTick, recoverInterruptedPayments, settleLostPayments } from "./routes/payroll.ts";
 import { sipTick } from "./sip.ts";
 
@@ -34,8 +35,12 @@ const app = buildApp(db, (app) => {
     if (!fromCron(c.req.header("authorization"))) return c.json({ error: "cron only" }, 401);
     await recordJob(db, "payroll", async () => {
       recoverInterruptedPayments(db, STALE_PAYMENT_MS);
-      await settleLostPayments(db);
-      await payrollTick(db);
+      try {
+        await settleLostPayments(db);
+        await payrollTick(db);
+      } finally {
+        await payWaitingClaims(db); // last, so claims never hold up a payday, and whatever went wrong before
+      }
     });
     return c.json({ ok: true });
   });

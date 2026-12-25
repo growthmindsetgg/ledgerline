@@ -10,6 +10,7 @@ process.env.LEDGERLINE_DB = ":memory:";
 process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 const { basePriceUnits, cacheRun, eachDuePlan, keeperKeys, newsFor, nextSimulatedPrice, rescheduleFromQuote, sipDeploymentFor, tellPlanOwner } = await import("./sip.ts");
 const { openDb } = await import("./db.ts");
+const { errMsg } = await import("./util.ts");
 const { buildApp } = await import("./app.ts");
 const hosted = (await import("../../../deployments/sip-testnet.json", { with: { type: "json" } })).default;
 
@@ -31,6 +32,15 @@ test("simulated prices stay within 0.3% of base, so two feeds never differ by mo
   // Even from a wild starting point, the next price is back inside the band.
   const wild = nextSimulatedPrice(base * 3n, base, () => 1);
   assert.ok(wild * 1000n <= base * 1003n);
+});
+
+test("an error reads as its own words, also when it is the plain object the Stellar RPC client throws", () => {
+  assert.equal(errMsg({ code: -32603, message: "ledger range not found" }), "ledger range not found");
+  assert.equal(errMsg(new Error("simulate quote failed: HostError\nEvent log: a long list")), "simulate quote failed: HostError");
+  assert.equal(errMsg("fetch failed"), "fetch failed");
+  assert.equal(errMsg(null), "null");
+  assert.equal(errMsg(undefined), "undefined");
+  assert.equal(errMsg(new Error("x".repeat(500))).length, 300);
 });
 
 test("the SIP deployment is chosen by the tUSDC it spends", () => {
