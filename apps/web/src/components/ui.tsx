@@ -1,4 +1,4 @@
-import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SelectHTMLAttributes } from "react";
+import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SelectHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUpRight } from "lucide-react";
 import { InsufficientBalanceError, TESTNET, formatAmount } from "@ledgerline/core";
@@ -361,31 +361,6 @@ export function Person({ name, meta, size = 28 }: { name: string; meta?: ReactNo
         {meta ? <span className="block text-xs text-ink-faint">{meta}</span> : null}
       </span>
     </span>
-  );
-}
-
-export type LifeStep = { title: string; meta?: ReactNode; state: "done" | "current" | "todo" };
-
-/** A lifecycle as equal 3px segments with a title and a meta line under each (done ink, current yellow, upcoming veil). */
-export function Lifecycle({ steps, label }: { steps: LifeStep[]; label: string }) {
-  const word = { done: "Done", current: "Current step", todo: "Not yet" };
-  return (
-    <ol
-      aria-label={label}
-      className="m-0 grid list-none grid-cols-2 gap-x-2 gap-y-5 p-0 md:[grid-template-columns:repeat(var(--n),minmax(0,1fr))]"
-      style={{ "--n": steps.length } as CSSProperties}
-    >
-      {steps.map((s, i) => (
-        <li key={i} aria-current={s.state === "current" ? "step" : undefined} className="min-w-0">
-          <span aria-hidden className={`block h-[3px] rounded-full ${s.state === "done" ? "bg-ink" : s.state === "current" ? "bg-intaglio" : "bg-veil-2"}`} />
-          <div className={`mt-3 text-[13px] font-medium ${s.state === "todo" ? "text-ink-soft" : "text-ink"}`}>
-            {s.title}
-            <span className="sr-only">, {word[s.state]}</span>
-          </div>
-          {s.meta ? <div className="mt-0.5 text-xs text-ink-faint">{s.meta}</div> : null}
-        </li>
-      ))}
-    </ol>
   );
 }
 

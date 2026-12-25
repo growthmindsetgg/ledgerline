@@ -210,10 +210,3 @@ export function SetupProgress({ setup }: { setup: SetupState }) {
     </section>
   );
 }
-
-/** The checklist on its own (kept for any page that shows it without the Overview). */
-export function SetupChecklist(props: { balances?: Balances | null }) {
-  const setup = useSetupTasks({ ...props, runs: usePayRuns() });
-  if (!setup?.incomplete) return null;
-  return <SetupProgress setup={setup} />;
-}

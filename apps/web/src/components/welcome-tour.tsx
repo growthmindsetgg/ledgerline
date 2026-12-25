@@ -110,7 +110,7 @@ function cardsFor(role: string, company: string): Card[] {
             icon: FileCheck2,
             text: <>On <b>Audit</b>, choose <b>Show amounts</b> to match each payment to the records.</>,
           },
-          { icon: ShieldCheck, text: <>The <b>Tamper check</b> shows whether anyone changed a past entry.</> },
+          { icon: ShieldCheck, text: <>The <b>Tamper check</b> compares the log with its last stamp on Stellar.</> },
         ],
       },
       PRIVACY,
