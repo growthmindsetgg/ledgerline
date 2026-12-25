@@ -889,7 +889,7 @@ function showSheet(d: HTMLDialogElement) {
   // showModal focuses the Close button. Start at what the page marked, else in the first field, else on the first
   // button of the footer (Cancel), so Enter never repeats something by accident.
   requestAnimationFrame(() => {
-    for (const s of ["[data-autofocus]", "input:not([type=file]):not([type=checkbox]):not([type=radio]), select, textarea", "[data-sheet-footer] :is(button, a[href])"]) {
+    for (const s of ["[data-autofocus]", ":is(input:not([type=file]):not([type=checkbox]):not([type=radio]), select, textarea):not(:disabled)", "[data-sheet-footer] :is(button:not(:disabled), a[href])"]) {
       const el = d.querySelector<HTMLElement>(s);
       if (el) return el.focus();
     }
@@ -991,7 +991,7 @@ export function Sheet({
               </div>
               {description ? <div className="mt-1 text-sm text-ink-soft">{description}</div> : null}
             </div>
-            <button type="button" onClick={onClose} aria-label="Close" className="-mr-2 grid size-9 shrink-0 place-items-center rounded-full text-ink-soft transition-colors duration-[120ms] hover:bg-veil hover:text-ink">
+            <button type="button" onClick={onClose} aria-label="Close" className="-mr-2 grid size-11 shrink-0 max-sm:-mt-1 sm:size-9 place-items-center rounded-full text-ink-soft transition-colors duration-[120ms] hover:bg-veil hover:text-ink">
               <svg viewBox="0 0 16 16" className="size-4" stroke="currentColor" strokeWidth="1.6" aria-hidden><path d="M4 4l8 8M12 4l-8 8" /></svg>
             </button>
           </div>

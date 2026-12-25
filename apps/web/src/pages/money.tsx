@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Asset, Operation, StrKey } from "@stellar/stellar-sdk";
 import { InsufficientBalanceError, formatAmount, horizonUrl, parseAmount, submitOperations, unitsToDecimal, type Allowance, type Balances, type ConfidentialWallet } from "@ledgerline/core";
 import { StackedBars } from "../components/charts";
 import {
+  Address,
   Amount,
+  AmountInput,
   BalanceFigure,
   Button,
   Card,
@@ -19,10 +21,15 @@ import {
   Select,
   Sheet,
   SkeletonRows,
+  Status,
   StatusPill,
   TxLink,
+  colMain,
+  colSide,
+  cols,
   fmtDate,
   humanError,
+  pageGrid,
   parseAmountInput,
   rowHover,
   tableCls,
@@ -30,8 +37,10 @@ import {
   td,
   th,
   useAction,
-  useRise,
+  useChanged,
+  useConfirm,
   useLoad,
+  useRise,
   useToast,
 } from "../components/ui";
 import { api } from "../lib/api";
@@ -47,6 +56,8 @@ const LEDGERS_PER_DAY = 17_280; // ~5 s per ledger
 const FAUCET_MAX = 10_000n * 10_000_000n;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const fmt = (u: bigint) => formatAmount(u);
+/** An amount as someone would type it: 100, 12.5. */
+const typedAmount = (u: bigint) => unitsToDecimal(u).replace(/\.?0+$/, "");
 
 /** A typed amount in base units; null when empty, not a plain number, or zero. */
 function unitsOf(text: string): bigint | null {
@@ -153,7 +164,7 @@ export function BalanceHero({
   const rises = useRise(spendable);
   const rows: { label: string; units: bigint | null | undefined }[] = [
     // Before the private wallet is set up the balance cannot be read: show a dash, not a zero.
-    { label: "Private balance", units: balances ? spendable : undefined },
+    { label: title === "Private balance" ? "Available" : "Private balance", units: balances ? spendable : undefined },
     ...(parts ?? []),
     { label: "Public balance", units: balances ? balances.publicBalance : undefined },
   ];
@@ -204,6 +215,14 @@ export function BalanceHero({
                 <span className="text-right font-medium tabular-nums">{r.units === null ? <span className="text-ink-faint">Couldn't read it</span> : <Amount units={r.units} />}</span>
               </li>
             )))}
+            {/* No total while one of them couldn't be read: it would be too low. */}
+            {rows.every((r) => r.units !== null) ? (
+              <li className="flex min-h-11 items-center gap-2.5 text-sm font-medium">
+                <span className="size-2 shrink-0" aria-hidden />
+                <span className="min-w-0 flex-1">Total</span>
+                <Amount units={total} className="text-right" />
+              </li>
+            ) : null}
           </ul>
         </div>
       ) : null}
@@ -214,7 +233,8 @@ export function BalanceHero({
 
 /**
  * One amount and its action. The amount is checked as typed (no silent rewriting) and against `check`
- * before anything is sent; while the action runs, `busyText` says what is happening.
+ * before anything is sent; while the action runs, `busyText` says what is happening. With `formId` it draws
+ * no button and no failure: the sheet around it has both, right above and in its footer.
  */
 function AmountForm({
   label,
@@ -223,6 +243,7 @@ function AmountForm({
   hint,
   primary = false,
   check,
+  others,
   busyText,
   onBusy,
   blocked = false,
@@ -230,6 +251,8 @@ function AmountForm({
   wallet,
   text,
   onText,
+  formId,
+  onFailed,
 }: {
   label: string;
   action: (units: bigint) => Promise<unknown>;
@@ -238,6 +261,8 @@ function AmountForm({
   primary?: boolean;
   /** An error sentence if this amount can't be used, else null. */
   check?: (units: bigint) => string | null;
+  /** Asked when they press the button: are the other fields right? Each says on its own field what is missing. */
+  others?: () => boolean;
   busyText?: ReactNode;
   onBusy?: (busy: boolean) => void;
   /** Another action in the same sheet is running. */
@@ -249,13 +274,15 @@ function AmountForm({
   /** The typed text, when the page keeps it (to carry it over to another form). */
   text?: string;
   onText?: (text: string) => void;
+  formId?: string;
+  onFailed?: (failed: { text: string; tx: string | null } | null) => void;
 }) {
   const id = useId();
   const [own, setOwn] = useState("");
   const v = text ?? own;
   const setV = onText ?? setOwn;
   useEffect(() => {
-    if (fill) setV(unitsToDecimal(fill.units).replace(/\.?0+$/, ""));
+    if (fill) setV(typedAmount(fill.units));
   }, [fill]); // eslint-disable-line react-hooks/exhaustive-deps
   const [tried, setTried] = useState(false);
   const [waiting, setWaiting] = useState(false);
@@ -271,37 +298,44 @@ function AmountForm({
       onBusy?.(false);
     }
   });
+  const failed = useRef(onFailed);
+  failed.current = onFailed;
+  useEffect(() => failed.current?.(a.error ? { text: a.error, tx: a.tx } : null), [a.error, a.tx]);
   // Not while it runs: the money has left the balance by then, so a payment that worked would look like a mistake.
   const fieldError = a.busy ? null : (typed ?? (units ? (check?.(units) ?? null) : tried ? "Enter an amount above 0." : null));
   const describedBy = [fieldError ? `${id}-err` : null, hint ? `${id}-hint` : null].filter(Boolean).join(" ") || undefined;
   return (
     <form
+      id={formId}
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
         setTried(true);
-        if (units && !check?.(units) && !blocked) void a.run(units);
+        const othersFine = others?.() ?? true;
+        if (units && !check?.(units) && othersFine && !blocked) void a.run(units);
       }}
     >
       <label className="block text-[13px] font-medium text-ink-soft" htmlFor={`${id}-amt`}>{label}</label>
-      <div className="mt-1.5 flex gap-2">
-        <Input
+      {/* On a phone the button goes under the field and what is said about it, over the full width. */}
+      <div className={`mt-1.5 grid grid-cols-1 gap-x-2 ${formId ? "" : "sm:grid-cols-[minmax(0,1fr)_auto]"}`}>
+        <AmountInput
           id={`${id}-amt`}
-          className="min-w-0 flex-1 text-right"
-          inputMode="decimal"
           value={v}
           onChange={(e) => setV(e.target.value)}
-          placeholder="0.00"
           aria-invalid={fieldError ? true : undefined}
           aria-describedby={describedBy}
           disabled={a.busy || blocked}
         />
-        <Button variant={primary ? "primary" : "quiet"} className="whitespace-nowrap" busy={a.busy} disabled={blocked}>{cta}</Button>
+        <div className={formId ? "" : "sm:col-span-2 sm:row-start-2"}>
+          {fieldError && <p id={`${id}-err`} role="alert" className="mt-1 text-xs text-alert">{fieldError}</p>}
+          {hint && <p id={`${id}-hint`} className="mt-1 text-xs text-ink-faint">{hint}</p>}
+          {a.busy && (waiting || busyText) ? <p role="status" className="mt-2 text-xs text-ink-soft">{waiting ? WAITING_TEXT : busyText}</p> : null}
+        </div>
+        {formId ? null : (
+          <Button variant={primary ? "primary" : "quiet"} className="whitespace-nowrap max-sm:mt-4 max-sm:min-h-11 sm:col-start-2 sm:row-start-1" busy={a.busy} disabled={blocked}>{cta}</Button>
+        )}
       </div>
-      {fieldError && <p id={`${id}-err`} role="alert" className="mt-1 text-xs text-alert">{fieldError}</p>}
-      {hint && <p id={`${id}-hint`} className="mt-1 text-xs text-ink-faint">{hint}</p>}
-      {a.busy && (waiting || busyText) ? <p role="status" className="mt-2 text-xs text-ink-soft">{waiting ? WAITING_TEXT : busyText}</p> : null}
-      {a.error && <p role="alert" className="mt-1 text-sm text-alert">{a.error}{a.tx && <> <TxLink hash={a.tx} label="See the transaction on Stellar" /></>}</p>}
+      {a.error && !formId ? <div className="mt-4"><Notice tone="error" tx={a.tx}>{a.error}</Notice></div> : null}
     </form>
   );
 }
@@ -397,6 +431,8 @@ export function TransferForm({
   const [to, setTo] = useState("");
   const [address, setAddress] = useState("");
   const [memo, setMemo] = useState("");
+  /** They pressed Send: say on its own field what is still missing. */
+  const [tried, setTried] = useState(false);
   const ws = workspace?.id;
   const team = useLoad(() => (ws ? api<TeamMember[]>(`/api/workspaces/${ws}/members`) : Promise.resolve([] as TeamMember[])), [ws]);
   // The team list has no addresses for an employee, so the chosen person's is asked for. It says whose it is: while
@@ -434,15 +470,15 @@ export function TransferForm({
     <div className="space-y-5">
       <fieldset>
         <legend className="text-[13px] font-medium text-ink-soft">Send</legend>
-        <div className="seg-track mt-1.5 inline-flex flex-wrap rounded-[10px] bg-lift p-0.5">
+        <div className="seg-track mt-1.5 grid w-full grid-cols-2 rounded-[10px] bg-lift p-0.5">
           {modes.map((m) => (
             <label
               key={m.id}
-              className={`choice-key inline-flex min-h-9 cursor-pointer items-center rounded-lg px-3 text-sm font-medium transition-colors duration-[120ms] ${
+              className={`choice-key flex min-h-9 cursor-pointer items-center justify-center rounded-lg px-1.5 text-center text-[13px] font-medium transition-colors max-sm:min-h-10 sm:text-sm duration-[120ms] ${
                 mode === m.id ? "seg-key bg-lift-2 text-ink" : "text-ink-soft hover:text-ink"
               }`}
             >
-              <input type="radio" name={modeName} className="sr-only" checked={mode === m.id} disabled={busy} onChange={() => { setMode(m.id); setMadePublic(m.id === "address" && amount.trim() !== ""); }} />
+              <input type="radio" name={modeName} data-autofocus={mode === m.id || undefined} className="sr-only" checked={mode === m.id} disabled={busy} onChange={() => { setMode(m.id); setTried(false); setMadePublic(m.id === "address" && amount.trim() !== ""); }} />
               {m.label}
             </label>
           ))}
@@ -453,6 +489,7 @@ export function TransferForm({
         <>
           <Field
             label="Teammate"
+            error={!tried || busy ? null : !mate ? "Choose a teammate first." : !mateAddress && !wanted.error ? "Still looking up their wallet. Try again in a moment." : null}
             hint={
               team.data && mates.length === 0
                 ? "Nobody else here has set up a private wallet yet."
@@ -486,26 +523,30 @@ export function TransferForm({
                 Available: <Amount units={avail} />. The amount stays private.
               </>
             }
-            check={(u) =>
-              !mate ? "Choose a teammate first." : !mateAddress ? "Still looking up their wallet. Try again in a moment." : avail !== null && u > avail ? `You have ${fmt(avail)} tUSDC in the private balance. Enter that or less.` : null
-            }
+            check={(u) => (avail !== null && u > avail ? `You have ${fmt(avail)} tUSDC in the private balance. Enter that or less.` : null)}
+            others={() => {
+              setTried(true);
+              return !!mate && !!mateAddress;
+            }}
             busyText={signingText(identity.kind, { proof: "payment", n: 2, upTo: true, steps: "collecting money you received if needed, then the payment" })}
             onBusy={busyNow}
             action={async (u) => {
               const name = mate!.display_name;
               const tx = await wallet.pay(mateAddress!, u);
               toast({ text: `Sent ${fmt(u)} tUSDC to ${name}. The amount stays private.`, tx });
+              setTried(false);
               await onDone();
             }}
           />
         </>
       ) : (
         <>
-          <Field label="Stellar address" error={addrError}>
+          <Field label="Stellar address" error={addrError ?? (tried && !busy && !addr ? "Enter the Stellar address to send to." : null)}>
             <Input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="G…" autoComplete="off" spellCheck={false} disabled={busy} className="font-mono text-[13px]" />
           </Field>
           <Field
-            label="Memo (optional)"
+            label="Memo"
+            optional
             hint="Sending to an exchange? Paste the memo it gave you, or the money may not reach your account there. Anyone can read it."
             error={memoError}
           >
@@ -536,16 +577,16 @@ export function TransferForm({
               </>
             }
             check={(u) =>
-              !addr || addrError
-                ? "Enter the Stellar address to send to."
-                : memoError
-                  ? memoError
-                : pub === null || pub === 0n
-                  ? "You have no public tUSDC. Withdraw from your private balance first."
-                  : u > pub
-                    ? `You have ${fmt(pub)} public tUSDC. Enter that or less, or withdraw more first.`
-                    : null
+              pub === null || pub === 0n
+                ? "You have no public tUSDC. Withdraw from your private balance first."
+                : u > pub
+                  ? `You have ${fmt(pub)} public tUSDC. Enter that or less, or withdraw more first.`
+                  : null
             }
+            others={() => {
+              setTried(true);
+              return !!addr && !addrError && !memoError;
+            }}
             busyText={signingText(identity.kind, { proof: false, n: 1, upTo: false, steps: "the payment" })}
             onBusy={busyNow}
             action={async (u) => {
@@ -555,6 +596,7 @@ export function TransferForm({
               if (!line.authorized) throw new Error("That account isn't allowed to receive tUSDC, so nothing was sent.");
               const r = await submitOperations(wallet.signer, [Operation.payment({ destination: addr, asset, amount: unitsToDecimal(u) })], wallet.net, memo.trim());
               toast({ text: `Sent ${fmt(u)} tUSDC to ${addr.slice(0, 4)}…${addr.slice(-4)}. Anyone can see this payment.`, tx: r.hash });
+              setTried(false);
               if (pub !== null) await untilPublic(wallet, (now) => now <= pub - u);
               await onDone();
               setAddress("");
@@ -577,7 +619,7 @@ export function NetworkFees({ wsId, onlyLow = false }: { wsId: string; onlyLow?:
   const s = data?.sponsor;
   if (onlyLow && !s?.low) return null;
   return (
-    <section className={`surface rounded-[14px] p-5 min-[1600px]:p-6 ${onlyLow ? "mt-4 sm:mt-6" : ""}`} aria-labelledby="fees-title">
+    <Card as="section" aria-labelledby="fees-title">
       <PanelTitle
         id="fees-title"
         title="Network fees"
@@ -604,7 +646,7 @@ export function NetworkFees({ wsId, onlyLow = false }: { wsId: string; onlyLow?:
           )}
         </>
       )}
-    </section>
+    </Card>
   );
 }
 
@@ -620,7 +662,7 @@ async function whereDeposit(wallet: ConfidentialWallet, before: Balances | null,
   return moved;
 }
 
-/** Owner: company balance, faucet, wrap/unwrap, and the money set aside for automatic payments. */
+/** Owner: the private balance, faucet, wrap/unwrap, and the money set aside for automatic payments. */
 export function Treasury() {
   const { workspace, wallet, identity } = useSession();
   const toast = useToast();
@@ -633,11 +675,14 @@ export function Treasury() {
   /** Add funds stopped between its two transactions: this much is in the private balance, still to be collected. */
   const [unfinished, setUnfinished] = useState<bigint | null>(null);
   const [checking, setChecking] = useState(false);
+  const [wrapFailed, setWrapFailed] = useState<{ text: string; tx: string | null } | null>(null);
+  const wrapForm = useId();
   const [finishWaiting, setFinishWaiting] = useState(false);
   const closeFund = () => {
     setToMove(null);
     setUnfinished(null);
     finish.setError(null);
+    setWrapFailed(null);
     setFundOpen(false);
   };
   const finish = useAction(async (u: bigint) => {
@@ -658,6 +703,15 @@ export function Treasury() {
   const seenPayroll = useCallback((a: Allowance | null | undefined, f: boolean) => seen("Payroll")(a, f), [seen]);
   const seenSealed = useCallback((a: Allowance | null | undefined, f: boolean) => seen("Sealed claims")(a, f), [seen]);
   const seenExpense = useCallback((a: Allowance | null | undefined, f: boolean) => seen("Expenses")(a, f), [seen]);
+  // "Add funds" elsewhere links here with ?add=1: open the dialog once, then take it out of the address.
+  const [params, setParams] = useSearchParams();
+  const asked = params.get("add") === "1" && !!workspace && !!wallet && !!identity;
+  const isOwner = workspace?.me.role === "owner";
+  useEffect(() => {
+    if (!asked) return;
+    if (isOwner) setFundOpen(true);
+    setParams((p) => { const next = new URLSearchParams(p); next.delete("add"); return next; }, { replace: true, preventScrollReset: true });
+  }, [asked, isOwner, setParams]);
   if (!workspace || !wallet || !identity) return null;
   const changed = async () => {
     await reload();
@@ -670,56 +724,64 @@ export function Treasury() {
     <div>
       <PageHeader
         title="Treasury"
-        actions={
-          <>
-            <Button variant="quiet" onClick={() => setWithdrawOpen(true)} disabled={balances?.registered === false}>Withdraw</Button>
-          </>
-        }
+        actions={<Button variant="quiet" onClick={() => setWithdrawOpen(true)} disabled={balances?.registered === false}>Withdraw</Button>}
         primary={<Button onClick={() => setFundOpen(true)}>Add funds</Button>}
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
-        <div className="min-w-0 xl:col-span-8">
+      <div className={pageGrid}>
+        <div className={colMain}>
           <BalanceHero
-            title="Company balance"
+            title="Private balance"
             balances={balances}
             error={error}
             parts={[{ label: "Set aside for automatic payments", units: setAside }]}
           />
         </div>
-        <section className="surface min-w-0 self-start rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-4" aria-labelledby="allow-title">
-          <PanelTitle
-            id="allow-title"
-            title="Automatic payments"
-            help="Set money aside once, and pay or approved claims go out without your signature. Take it back any time."
-          />
-          <div className="mt-2 divide-y divide-rule">
-            <AllowanceRow label="Payroll" spender={workspace.payrollOperator} ready={workspace.operatorsStatus} available={privateTotal(balances)} onChanged={changed} onLoaded={seenPayroll} />
-            <AllowanceRow label="Expenses" spender={workspace.expenseOperator} ready={workspace.operatorsStatus} available={privateTotal(balances)} onChanged={changed} onLoaded={seenExpense} />
-            {/* Optional and off for most companies: tucked away until it is on. */}
-            {workspace.sealed?.status === "ready" ? (
-              <SealedClaims available={privateTotal(balances)} onChanged={changed} onLoaded={seenSealed} />
-            ) : (
-              <details className="pt-3">
-                <summary className="cursor-pointer text-[13px] text-ink-soft hover:text-ink">Advanced</summary>
+        <div className={colSide}>
+          <Card as="section" aria-labelledby="allow-title">
+            <PanelTitle
+              id="allow-title"
+              title="Automatic payments"
+              help="Set money aside once, and pay or approved claims go out without your signature. Take it back any time."
+            />
+            <div className="mt-2 divide-y divide-rule">
+              <AllowanceRow label="Payroll" spender={workspace.payrollOperator} ready={workspace.operatorsStatus} available={privateTotal(balances)} onChanged={changed} onLoaded={seenPayroll} />
+              <AllowanceRow label="Expenses" spender={workspace.expenseOperator} ready={workspace.operatorsStatus} available={privateTotal(balances)} onChanged={changed} onLoaded={seenExpense} />
+              {/* Optional and off for most companies: tucked away until it is on. */}
+              {workspace.sealed?.status === "ready" ? (
                 <SealedClaims available={privateTotal(balances)} onChanged={changed} onLoaded={seenSealed} />
-              </details>
-            )}
-          </div>
-        </section>
+              ) : (
+                <details className="pt-3">
+                  <summary className="cursor-pointer text-[13px] text-ink-soft hover:text-ink">Advanced</summary>
+                  <SealedClaims available={privateTotal(balances)} onChanged={changed} onLoaded={seenSealed} />
+                </details>
+              )}
+            </div>
+          </Card>
+          <NetworkFees wsId={workspace.id} onlyLow />
+        </div>
       </div>
-      <NetworkFees wsId={workspace.id} onlyLow />
 
       <Sheet
         open={fundOpen}
         onClose={() => !fundBusy && closeFund()}
         title="Add funds"
         description={fundBusy ? "Working… keep this open until it finishes." : undefined}
+        error={finish.error ? `${finish.error} The money is still safe in your private balance.` : wrapFailed?.text}
+        tx={finish.error ? finish.tx : wrapFailed?.tx}
+        footer={
+          <>
+            <Button variant="quiet" className="max-sm:basis-20!" disabled={fundBusy} onClick={closeFund}>Cancel</Button>
+            {/* Yellow once there is something to add; before that, asking for test dollars is the step to take. */}
+            <Button type="submit" form={wrapForm} className="max-sm:basis-auto!" variant={pub === 0n || unfinished !== null ? "quiet" : "primary"} busy={wrapBusy} disabled={faucetBusy || finish.busy}>Add to private balance</Button>
+          </>
+        }
       >
         <div className="space-y-6">
           <AmountForm
             label="1. Get test dollars"
             cta="Request tUSDC"
+            primary={pub === 0n && unfinished === null}
             hint="Free, up to 10,000 at a time."
             check={(u) => (u > FAUCET_MAX ? "Request at most 10,000 tUSDC at a time." : null)}
             busyText="This can take up to a minute."
@@ -752,12 +814,12 @@ export function Treasury() {
                 {finish.busy && <p className="mt-2 text-xs">{finishWaiting ? WAITING_TEXT : signingText(identity.kind, { proof: false, n: 1, upTo: false, steps: "adding the money to the private balance" })}</p>}
               </Notice>
             )}
-            {finish.error && <Notice tone="error">{finish.error} The money is still safe in your private balance.</Notice>}
             <AmountForm
               wallet={wallet}
               label="2. Move into your private balance"
               cta="Add to private balance"
-              primary
+              formId={wrapForm}
+              onFailed={setWrapFailed}
               hint={<>Available: <Amount units={balances ? pub : null} />. This amount is public; what you pay out isn't.</>}
               check={(u) =>
                 pub !== null && u > pub ? (pub > 0n ? `You have ${fmt(pub)} public tUSDC. Enter that or less.` : "You have no public tUSDC yet. Request some above first.") : null
@@ -839,7 +901,10 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
   const setup = useAction(async () => {
     const started = await inTurn(wallet!, () => startSealedSetup(wallet!, workspace!), setWaiting);
     if (started.changes.length === 0) await finish(started.contract, []);
-    else setReview({ contract: started.contract, changes: started.changes, setup: true });
+    else {
+      confirm.setError(null);
+      setReview({ contract: started.contract, changes: started.changes, setup: true });
+    }
   });
   const confirm = useAction(async () => {
     if (!review) return;
@@ -856,19 +921,22 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
       onClose={() => !confirm.busy && setReview(null)}
       title="Check the approver changes"
       description="Approvers can approve claims that then get paid. Check each address with the person before you sign."
+      error={confirm.error}
+      tx={confirm.tx}
+      footer={
+        <>
+          <Button variant="quiet" disabled={confirm.busy} onClick={() => setReview(null)}>Cancel</Button>
+          <Button busy={confirm.busy} onClick={() => void confirm.run()}>
+            {`Sign ${review?.changes.length ?? 0} change${review?.changes.length === 1 ? "" : "s"}`}
+          </Button>
+        </>
+      }
     >
       {review && (
         <div className="space-y-4">
           <ApproverChangeList changes={review.changes} />
           {review.setup && <p className="text-xs leading-relaxed text-ink-soft">Sealed claims turn on once you sign.</p>}
           {confirm.busy && waiting && <p role="status" className="text-xs text-ink-soft">{WAITING_TEXT}</p>}
-          {confirm.error && <Notice tone="error" tx={confirm.tx}>{confirm.error}</Notice>}
-          <div className="flex flex-wrap gap-2">
-            <Button busy={confirm.busy} onClick={() => void confirm.run()}>
-              {`Sign ${review.changes.length} change${review.changes.length === 1 ? "" : "s"}`}
-            </Button>
-            <Button variant="quiet" disabled={confirm.busy} onClick={() => setReview(null)}>Cancel</Button>
-          </div>
         </div>
       )}
     </Sheet>
@@ -876,7 +944,7 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
   if (!contract)
     return (
       <div className="py-4 last:pb-0">
-        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
           <h3 className="text-sm font-medium">Sealed claims and pay</h3>
           <Button variant="quiet" busy={setup.busy} disabled={workspace.operatorsStatus !== "ready"} onClick={() => void setup.run()}>Turn on</Button>
         </div>
@@ -897,13 +965,11 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
     <div>
       <AllowanceRow label={workspace.sealed?.payroll ? "Sealed claims and pay" : "Sealed claims"} turnOn="Set money aside" off="Nothing set aside" spender={contract} ready="ready" available={available} onChanged={onChanged} onLoaded={onLoaded} />
       {changes.length > 0 && (
-        <div className="mb-4 rounded-xl border border-warn/30 bg-warn-soft px-3.5 py-3 text-sm">
-          <p className="text-ink">
-            {changes.map((c) => `${c.name} ${c.allowed ? "can't approve sealed claims yet" : "can still approve sealed claims"}`).join(". ")}.
-          </p>
-          <div className="mt-2.5">
-            <Button size="sm" variant="quiet" onClick={() => setReview({ contract, changes, setup: false })}>Update approvers</Button>
-          </div>
+        <div className="mb-4">
+          <Notice tone="warn">
+            <p>{changes.map((c) => `${c.name} ${c.allowed ? "can't approve sealed claims yet" : "can still approve sealed claims"}`).join(". ")}.</p>
+            <Button size="sm" variant="quiet" className="mt-2.5" onClick={() => { confirm.setError(null); setReview({ contract, changes, setup: false }); }}>Update approvers</Button>
+          </Notice>
         </div>
       )}
       {sheet}
@@ -927,7 +993,7 @@ function ApproverChangeList({ changes }: { changes: ApproverChange[] }) {
               {c.allowed ? "Add as approver" : "Remove as approver"}
             </span>
           </div>
-          <div className="well mt-2 rounded-[8px] px-2.5 py-2 font-mono text-xs leading-relaxed break-all text-ink">{c.address}</div>
+          <div className="mt-2"><Address value={c.address} /></div>
         </li>
       ))}
     </ul>
@@ -964,8 +1030,10 @@ function AllowanceRow({
   const [days, setDays] = useState("30");
   const [tried, setTried] = useState(false);
   const [open, setOpen] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [ask, askDialog] = useConfirm();
   const [waiting, setWaiting] = useState(false);
+  const known = useMemo(() => (allowance === undefined ? null : [allowance]), [allowance]);
+  const flash = useChanged(known, () => "it", (a) => (a ? `${a.v} ${a.status}` : "off")).size > 0;
   /** One read of the allowance; undefined when the read failed (never shown as "Off"). */
   const read = useCallback(async (): Promise<Allowance | null | undefined> => {
     if (!wallet) return undefined;
@@ -1047,7 +1115,7 @@ function AllowanceRow({
       setOpen(false);
       await onChanged();
     } catch (e) {
-      if (revoked && !granted) throw new Error(`${humanError(e)} What was set aside before is back in the company balance. Set the new amount again.`);
+      if (revoked && !granted) throw new Error(`${humanError(e)} What was set aside before is back in the private balance. Set the new amount again.`);
       throw e;
     } finally {
       if (!granted) await load(); // if the revoke landed but the grant failed, show that there is no allowance now
@@ -1072,10 +1140,9 @@ function AllowanceRow({
       changing.current = false;
       throw e;
     });
-    setConfirming(false);
     // The transaction landed, so the allowance is gone even if the RPC still reports it for a few seconds.
     setAllowance(null);
-    toast({ text: `${label}: automatic payments are off.${left !== null ? ` ${fmt(left)} tUSDC went back to the company balance.` : ""}`, tx });
+    toast({ text: `${label}: automatic payments are off.${left !== null ? ` ${fmt(left)} tUSDC went back to the private balance.` : ""}`, tx });
     await onChanged();
     for (let i = 0; i < 10; i++) {
       const a = await read();
@@ -1087,8 +1154,8 @@ function AllowanceRow({
   const cta = allowance ? "Change" : turnOn;
   const formId = `grant-${spender}`;
   return (
-    <div className="py-4 last:pb-0">
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+    <div className={`py-2 last:pb-0 ${flash ? "row-changed" : ""}`}>
+      <div className="-mx-2 grid min-h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 rounded-lg px-2 py-1.5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <h3 className="text-sm font-medium">{label}</h3>
@@ -1101,7 +1168,7 @@ function AllowanceRow({
               "Reading…"
             ) : allowance ? (
               <>
-                <span className="text-ink"><Sealed units={allowance.v} /></span> left, {allowance.status === "expired" ? "expired" : `for about ${Math.max(0, Math.round(allowance.ledgersRemaining / LEDGERS_PER_DAY))} more days`}
+                <span className="text-ink"><Sealed units={allowance.v} /></span> left, {allowance.status === "expired" ? "expired" : `about ${Math.max(0, Math.round(allowance.ledgersRemaining / LEDGERS_PER_DAY))} days`}
               </>
             ) : (
               off
@@ -1109,36 +1176,28 @@ function AllowanceRow({
           </div>
           {ready !== "ready" && <p className="mt-1 text-xs text-ink-faint">{ready.startsWith("failed") ? "Setup didn't finish. Try again from Overview." : "Still being set up. This takes about a minute."}</p>}
         </div>
-        <div className="flex flex-wrap gap-2">
-          {readError && allowance === undefined ? (
-            <Button variant="quiet" onClick={() => void load()}>Try again</Button>
-          ) : (
-            <Button
-              variant="quiet"
-              aria-label={`${cta}: ${label}`}
-              disabled={ready !== "ready" || allowance === undefined || revoke.busy}
-              onClick={() => {
-                grant.setError(null);
-                setTried(false);
-                setOpen(true);
-              }}
-            >
-              {cta}
-            </Button>
-          )}
-          {allowance && !confirming && <Button type="button" variant="danger" aria-label={`Turn off: ${label}`} onClick={() => { revoke.setError(null); setConfirming(true); }}>Turn off</Button>}
-        </div>
+        {readError && allowance === undefined ? (
+          <Button variant="quiet" className="max-sm:min-h-11" onClick={() => void load()}>Try again</Button>
+        ) : (
+          <Button
+            variant="quiet"
+            className="max-sm:min-h-11"
+            aria-label={`${cta}: ${label}`}
+            // Money already set aside can be taken back whatever the set-up says; setting more aside can't (below).
+            disabled={allowance === undefined || revoke.busy || (ready !== "ready" && !allowance)}
+            onClick={() => {
+              grant.setError(null);
+              revoke.setError(null);
+              setTried(false);
+              setAmount(allowance && allowance.v > 0n ? typedAmount(allowance.v) : "");
+              setOpen(true);
+            }}
+          >
+            {cta}
+          </Button>
+        )}
       </div>
-      {confirming && allowance && (
-        <div role="group" aria-label={`Turn off: ${label}`} className="mt-3 rounded-xl border border-alert/30 bg-alert-soft px-3.5 py-3 text-sm">
-          <p className="text-ink">Automatic payments stop now. What's left goes back to the company balance.</p>
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            <Button size="sm" variant="danger" busy={revoke.busy} onClick={() => void revoke.run()}>Turn off</Button>
-            <Button size="sm" variant="ghost" disabled={revoke.busy} onClick={() => setConfirming(false)}>Keep it</Button>
-          </div>
-          {revoke.busy && (waiting || identity?.kind === "wallet") && <p role="status" className="mt-2 text-xs text-ink-soft">{waiting ? WAITING_TEXT : "Approve this once in your wallet…"}</p>}
-        </div>
-      )}
+      {revoke.busy && <p role="status" className="mt-1 text-xs text-ink-soft">{waiting ? WAITING_TEXT : identity?.kind === "wallet" ? "Approve this once in your wallet…" : "Turning off…"}</p>}
       {revoke.error && <div className="mt-3"><Notice tone="error" tx={revoke.tx}>{revoke.error}</Notice></div>}
       {readError && allowance !== undefined && <p role="alert" className="mt-2 text-xs text-alert">Couldn't refresh this. {readError}</p>}
       <Sheet
@@ -1146,8 +1205,31 @@ function AllowanceRow({
         onClose={() => !grant.busy && setOpen(false)}
         title={`Automatic payments: ${label.toLowerCase()}`}
         description={grant.busy ? "Working… keep this open until it finishes." : allowance ? "Replaces what's set aside now." : "How much may be paid out for you, and for how long."}
+        error={grant.error}
+        tx={grant.tx}
         footer={
           <>
+            {allowance ? (
+              <Button
+                type="button"
+                variant="danger"
+                className="mr-auto"
+                aria-label={`Turn off: ${label}`}
+                disabled={grant.busy || revoke.busy}
+                onClick={() => {
+                  setOpen(false);
+                  ask({
+                    title: "Turn off automatic payments?",
+                    body: `${label}: automatic payments stop now. What's left goes back to the private balance.`,
+                    yes: "Turn off",
+                    no: "Keep it",
+                    onYes: () => void revoke.run(),
+                  });
+                }}
+              >
+                Turn off
+              </Button>
+            ) : null}
             <Button type="button" variant="quiet" disabled={grant.busy} onClick={() => setOpen(false)}>Cancel</Button>
             <Button type="submit" form={formId} busy={grant.busy} disabled={ready !== "ready"}>Set aside</Button>
           </>
@@ -1163,9 +1245,9 @@ function AllowanceRow({
             if (units && !amountError && !daysError && days !== "") void grant.run(units, Number(days));
           }}
         >
-          <div className="grid grid-cols-[1fr_7rem] gap-3">
+          <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-3 sm:grid-cols-[minmax(0,1fr)_7rem]">
             <Field label="Amount" error={amountError} hint={<>Available: <Amount units={available} /></>}>
-              <Input inputMode="decimal" className="text-right" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" autoFocus disabled={grant.busy} />
+              <AmountInput value={amount} onChange={(e) => setAmount(e.target.value)} disabled={grant.busy} />
             </Field>
             <Field label="Days" error={daysError}>
               <Input inputMode="numeric" className="text-right" value={days} onChange={(e) => setDays(e.target.value.trim())} disabled={grant.busy} />
@@ -1178,9 +1260,9 @@ function AllowanceRow({
                 : { proof: "allowance", n: 2, upTo: true, steps: "collecting money you received, then setting the money aside" })}
             </p>
           )}
-          {grant.error && <Notice tone="error" tx={grant.tx}>{grant.error}</Notice>}
         </form>
       </Sheet>
+      {askDialog}
     </div>
   );
 }
@@ -1211,11 +1293,13 @@ export function Wallet() {
   const [withdrawBusy, setWithdrawBusy] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
   const [sendBusy, setSendBusy] = useState(false);
+  const changed = useChanged(payLoad.data, (p) => p.id, (p) => p.status);
   if (!workspace || !wallet) return null;
   const pay = payLoad.data;
   const months = lastSixMonths();
   const paid = (pay ?? []).filter((p) => p.status === "paid");
   const perMonth = months.map((m) => paid.filter((p) => monthOf(new Date(paidOn(p)!)) === m).reduce((a, p) => a + BigInt(p.amount), 0n));
+  const chart = perMonth.filter((v) => v > 0n).length > 1;
   return (
     <div>
       <PageHeader
@@ -1230,54 +1314,58 @@ export function Wallet() {
 
       <BalanceHero
         title="My balance"
-        help={balanceHelp(workspace.me.role === "owner")}
+        help={`${balanceHelp(workspace.me.role === "owner")}${feesCovered(workspace.me.role) ? ` ${workspace.name} pays your network fees.` : ""}`}
         balances={balances}
         error={error}
         emptyText="Nothing here yet. Your pay and reimbursements land here."
         unregisteredText="Set up your private wallet to get paid here."
       />
-      {feesCovered(workspace.me.role) && <p className="mt-3 text-[13px] text-ink-soft">{workspace.name} pays your network fees.</p>}
 
-      <section className="mt-10" aria-labelledby="pay-title">
-        <PanelTitle id="pay-title" title="My pay" />
+      {pay && chart ? (
+        <Card as="section" className="mt-4 sm:mt-6" aria-labelledby="chart-title">
+          <PanelTitle id="chart-title" title="My pay, last 6 months" aside={<span className="text-sm font-medium whitespace-nowrap tabular-nums">{fmt(perMonth.reduce((a, b) => a + b, 0n))} tUSDC</span>} />
+          <div className="mt-4">
+            <StackedBars months={months} series={[{ key: "pay", label: "My pay", color: "seal" }]} values={[perMonth]} empty={null} />
+          </div>
+        </Card>
+      ) : null}
+
+      <section className={chart ? "mt-6" : "mt-8"} aria-labelledby="pay-title">
+        {/* Under the chart, whose title already says it, the table needs no second heading on screen. */}
+        {chart ? <h2 id="pay-title" className="sr-only">My pay</h2> : <PanelTitle id="pay-title" title="My pay" />}
         {payLoad.error && !pay ? (
           <div className="mt-3"><LoadError what="your pay" error={payLoad.error} onRetry={() => void payLoad.reload()} /></div>
         ) : !pay ? (
           <div className="mt-3"><SkeletonRows rows={3} label="Loading your pay" /></div>
         ) : pay.length === 0 ? (
           <p className="mt-3 text-sm text-ink-soft">No pay yet.</p>
-        ) : perMonth.filter((v) => v > 0n).length > 1 ? (
-          <div className="surface mt-3 rounded-[14px] p-5 min-[1600px]:p-6">
-            <StackedBars months={months} series={[{ key: "pay", label: "Last 6 months", color: "seal" }]} values={[perMonth]} empty={null} />
-          </div>
         ) : null}
         {pay && pay.length > 0 && (
-          <div className={`${tableWrap} mt-6`}>
+          <div className={`${tableWrap} ${chart ? "" : "mt-2"}`}>
             <table className={tableCls}>
               <thead>
                 <tr>
-                  <th className={th}>Period</th>
-                  <th className={`${th} hidden sm:table-cell`}>Date</th>
-                  <th className={`${th} text-right`}>Amount</th>
-                  <th className={`${th} hidden sm:table-cell`}>Status</th>
-                  <th className={`${th} hidden sm:table-cell`}><span className="sr-only">Transaction</span></th>
+                  <th scope="col" className={`${th} ${cols.name}`}>Period</th>
+                  <th scope="col" className={`${th} ${cols.extra}`}>Date</th>
+                  <th scope="col" className={`${th} ${cols.amount}`}>Amount</th>
+                  <th scope="col" className={`${th} ${cols.status}`}>Status</th>
+                  <th scope="col" className={`${th} ${cols.slot} max-sm:w-14`}><span className="sr-only">Transaction</span></th>
                 </tr>
               </thead>
               <tbody>
                 {pay.map((p) => (
-                  <tr key={p.id} className={rowHover}>
-                    <td className={td}>
-                      <div className="font-medium">{p.period_label}</div>
-                      <div className="text-xs text-ink-faint tabular-nums sm:hidden">{paidDate(p)}</div>
+                  <tr key={p.id} className={`${rowHover} ${changed.has(p.id) ? "row-changed" : ""}`}>
+                    <td className={`${td} ${cols.name}`}>
+                      <div className="truncate font-medium">{p.period_label}</div>
+                      <div className="text-xs text-ink-faint tabular-nums xl:hidden">{paidDate(p)}</div>
                     </td>
-                    <td className={`${td} hidden text-ink-soft tabular-nums sm:table-cell`}>{paidDate(p)}</td>
-                    <td className={`${td} text-right`}>
+                    <td className={`${td} ${cols.extra} text-ink-soft tabular-nums`}>{paidDate(p)}</td>
+                    <td className={`${td} ${cols.amount}`}>
                       <div className="font-medium tabular-nums"><Amount units={p.amount} /></div>
-                      <div className="mt-1 sm:hidden"><StatusPill status={p.status} /></div>
-                      {p.tx_hash && <div className="mt-1 text-xs sm:hidden"><TxLink hash={p.tx_hash} label="View" /></div>}
+                      <div className="mt-0.5 lg:hidden"><Status status={p.status} /></div>
                     </td>
-                    <td className={`${td} hidden sm:table-cell`}><StatusPill status={p.status} /></td>
-                    <td className={`${td} hidden text-right sm:table-cell`}><TxLink hash={p.tx_hash} label="View" /></td>
+                    <td className={`${td} ${cols.status}`}><Status status={p.status} /></td>
+                    <td className={`${td} ${cols.slot} max-sm:w-14`}><TxLink hash={p.tx_hash} label="View" /></td>
                   </tr>
                 ))}
               </tbody>

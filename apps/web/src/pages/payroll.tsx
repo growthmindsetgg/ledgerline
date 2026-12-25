@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { formatAmount } from "@ledgerline/core";
 import {
+  Address,
   Amount,
   Button,
+  Card,
   Empty,
   Field,
   FigureText,
@@ -13,16 +15,22 @@ import {
   PageHeader,
   PanelTitle,
   Person,
+  RowEnd,
   Select,
   Sheet,
   Skeleton,
   SkeletonRows,
+  Status,
   StatusPill,
   TxLink,
   buttonCls,
+  colMain,
+  colSide,
+  cols,
   fmtDate,
   fmtDateTime,
   humanError,
+  pageGrid,
   rowHover,
   sentence,
   tableCls,
@@ -31,6 +39,7 @@ import {
   th,
   txHashIn,
   useAction,
+  useChanged,
   useConfirm,
   useLoad,
   useToast,
@@ -162,6 +171,12 @@ export function Payroll() {
   const { workspace, wallet } = useSession();
   const toast = useToast();
   const [sheet, setSheet] = useState<"prepare" | "schedule" | null>(null);
+  /** Goes up with each opening, so a dialog always starts afresh. */
+  const [opening, setOpening] = useState(0);
+  const openSheet = useCallback((which: "prepare" | "schedule") => {
+    setOpening((n) => n + 1);
+    setSheet(which);
+  }, []);
   const ws = workspace?.id;
   const runsQ = useLoad(() => (ws ? api<Run[]>(`/api/workspaces/${ws}/payroll/runs`) : new Promise<Run[]>(() => {})), [ws]);
   const teamQ = useLoad(
@@ -182,24 +197,48 @@ export function Payroll() {
     const h = setInterval(() => void reloadRuns(), 3000);
     return () => clearInterval(h);
   }, [runs, reloadRuns]);
+  const changed = useChanged(runs, (r) => r.id, (r) => r.status);
+
+  const list = runs ?? [];
+  // A run still being prepared or paid blocks a new one: finishing it is the next step.
+  const moving = list.find((r) => r.status === "draft" || r.status === "in_progress");
+  // The unfinished run is on the plate, the newest first. One that gets finished here stays until the page is left.
+  const unfinished = list.filter((r) => r.status !== "completed");
+  const [plate, setPlate] = useState<string | null>(null);
+  const current = list.find((r) => r.id === plate) ?? unfinished[0];
+  const currentId = current?.id;
+  useEffect(() => {
+    if (currentId) setPlate(currentId);
+  }, [currentId]);
+
+  // Links here with ?prepare=1 or ?payday=1 open that dialog once, for someone who may use it, then leave the address.
+  const [params, setParams] = useSearchParams();
+  const asked = !workspace || !wallet ? null : params.get("payday") === "1" ? "schedule" : params.get("prepare") === "1" && runs !== undefined ? "prepare" : null;
+  const allowed = asked === "schedule" ? isOwner : !moving;
+  useEffect(() => {
+    if (!asked) return;
+    if (allowed) openSheet(asked);
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        next.delete("payday");
+        next.delete("prepare");
+        return next;
+      },
+      { replace: true, preventScrollReset: true },
+    );
+  }, [asked, allowed, openSheet, setParams]);
 
   if (!workspace || !wallet) return null;
-  const list = runs ?? [];
   const team = teamQ.data;
   const nobodyToPay = !!team && team.included.length === 0;
   // One primary action per view: an unpaid run owns it; otherwise the header does.
   const runNeedsPaying = list.some((r) => unpaidOf(r).length > 0);
-  // A run still being prepared or paid blocks a new one: finishing it is the next step.
-  const moving = list.find((r) => r.status === "draft" || r.status === "in_progress");
-  const thisMonthPaid = list.some((r) => isRegular(r) && monthOf(r) === monthFrom(0) && r.status === "completed");
-  const prepareIsPrimary = runs !== undefined && !nobodyToPay && !runNeedsPaying && !moving && !thisMonthPaid;
+  const prepareIsPrimary = runs !== undefined && !nobodyToPay && !runNeedsPaying && !moving;
   const closeSheet = () => setSheet(null);
-  // The newest run and anything unfinished stay open; older completed runs collapse to one line each.
-  const open = list.filter((r, i) => i === 0 || r.status !== "completed");
-  const earlier = list.filter((r) => !open.includes(r));
-  const current = open[0];
-  const others = open.slice(1);
-  const prepare = <Button variant={prepareIsPrimary ? "primary" : "quiet"} onClick={() => setSheet("prepare")}>Prepare pay run</Button>;
+  const others = unfinished.filter((r) => r !== current);
+  const earlier = list.filter((r) => r.status === "completed" && r !== current);
+  const prepare = <Button variant={prepareIsPrimary ? "primary" : "quiet"} onClick={() => openSheet("prepare")}>Prepare pay run</Button>;
   const setPay = <Link to="/people" className={buttonCls("primary")}>Set pay on Team</Link>;
   const primary = runs === undefined || moving ? undefined : prepareIsPrimary ? prepare : nobodyToPay && !runNeedsPaying ? setPay : undefined;
 
@@ -217,7 +256,7 @@ export function Payroll() {
         }
         actions={
           <>
-            {isOwner && <Button variant="quiet" onClick={() => setSheet("schedule")}>Set payday</Button>}
+            {isOwner && <Button variant="quiet" onClick={() => openSheet("schedule")}>Set payday</Button>}
             {runs !== undefined && !moving && !prepareIsPrimary ? prepare : null}
           </>
         }
@@ -229,14 +268,13 @@ export function Payroll() {
           <LoadError what="pay runs" error={runsQ.error} onRetry={() => void reloadRuns()} />
         </div>
       ) : null}
-      {current && current.status !== "completed" ? <RunLifecycle run={current} /> : null}
 
-      <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
-        <div className="min-w-0 xl:col-span-8">
+      <div className={pageGrid}>
+        <div className={colMain}>
           {current ? (
-            <CurrentRun run={current} isOwner={isOwner} reload={reloadRuns} allowance={allowance} />
+            <CurrentRun key={current.id} run={current} isOwner={isOwner} reload={reloadRuns} allowance={allowance} />
           ) : (
-            <section className="surface h-full rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="run-title">
+            <Card as="section" className="flex-1" aria-labelledby="run-title">
               <PanelTitle id="run-title" title="Pay runs" />
               {runs === undefined ? (
                 <div className="mt-3 space-y-3" role="status" aria-label="Loading pay runs">
@@ -245,63 +283,70 @@ export function Payroll() {
                 </div>
               ) : (
                 <p className="mt-2 text-sm text-ink-soft">
-                  {nobodyToPay ? "No pay runs yet. First set pay on Team for someone whose wallet is set up." : "No pay runs yet."}
+                  {list.length > 0 ? "No open pay run." : "No pay runs yet."}
+                  {nobodyToPay ? " First set pay on Team for someone whose wallet is set up." : ""}
                 </p>
               )}
-            </section>
+            </Card>
           )}
         </div>
-        <ScheduleCard workspace={workspace} isOwner={isOwner} allowance={allowance.read} />
+        <div className={colSide}>
+          <ScheduleCard workspace={workspace} isOwner={isOwner} allowance={allowance.read} />
+        </div>
       </div>
 
       {current && current.items.length > 0 && (
-        <section className="mt-10" aria-labelledby="slips-title">
-          <PanelTitle id="slips-title" title={`Payslips, ${current.period_label}`} />
-          <div className="mt-2"><PayslipTable items={current.items} /></div>
+        <section key={current.id} className="mt-6" aria-labelledby="slips-title">
+          {/* The plate above names the run. */}
+          <h2 id="slips-title" className="sr-only">Payslips, {current.period_label}</h2>
+          <PayslipTable items={current.items} />
         </section>
       )}
 
-      {others.map((r) => (
-        <RunBlock key={r.id} run={r} isOwner={isOwner} reload={reloadRuns} allowance={allowance} />
+      {others.map((r, i) => (
+        <RunBlock key={r.id} run={r} main={i === 0 && current?.status === "completed"} isOwner={isOwner} reload={reloadRuns} allowance={allowance} />
       ))}
 
       {earlier.length > 0 && (
         <section className="mt-10" aria-labelledby="earlier-title">
           <PanelTitle id="earlier-title" title="Earlier runs" />
-          <div className={`${tableWrap} mt-2 border-t border-rule`}>
-            {earlier.map((r) => <RunRow key={r.id} run={r} />)}
+          <div className={`${tableWrap} mt-2`}>
+            <table className={tableCls}>
+              <thead>
+                <tr>
+                  <th scope="col" className={`${th} ${cols.name}`}>Run</th>
+                  <th scope="col" className={`${th} ${cols.extra}`}>Paid on</th>
+                  <th scope="col" className={`${th} ${cols.amount}`}>Amount</th>
+                  <th scope="col" className={`${th} ${cols.status}`}>Status</th>
+                  <th scope="col" className={`${th} ${cols.slot}`}><span className="sr-only">Payslips</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {earlier.map((r) => <RunRow key={r.id} run={r} changed={changed.has(r.id)} />)}
+              </tbody>
+            </table>
           </div>
         </section>
       )}
 
-      <Sheet open={sheet === "prepare"} onClose={closeSheet} title="Prepare pay run">
-        {sheet === "prepare" && (
-          <PrepareForm
-            ws={workspace.id}
-            isOwner={isOwner}
-            runs={list}
-            team={team}
-            teamError={teamQ.error}
-            onRetryTeam={() => void teamQ.reload()}
-            onDone={async (run) => {
-              await reloadRuns();
-              closeSheet();
-              toast({ text: `Prepared ${run.period_label}: ${run.items.length} ${run.items.length === 1 ? "payslip" : "payslips"}, ${formatAmount(BigInt(run.total))} tUSDC.`, tone: "info" });
-            }}
-            onCancel={closeSheet}
-          />
-        )}
-      </Sheet>
-      {isOwner && (
-        <Sheet
-          open={sheet === "schedule"}
-          onClose={closeSheet}
-          title="Payday"
-          help="Automatic payment uses the money you set aside on Treasury. Without it, you get a reminder."
-        >
-          <ScheduleForm onDone={closeSheet} onCancel={closeSheet} />
-        </Sheet>
-      )}
+      <PrepareForm
+        key={`prepare-${opening}`}
+        open={sheet === "prepare"}
+        ws={workspace.id}
+        isOwner={isOwner}
+        runs={list}
+        team={team}
+        teamError={teamQ.error}
+        onRetryTeam={() => void teamQ.reload()}
+        onDone={async (run) => {
+          await reloadRuns();
+          setPlate(run.id);
+          closeSheet();
+          toast({ text: `Prepared ${run.period_label}: ${run.items.length} ${run.items.length === 1 ? "payslip" : "payslips"}, ${formatAmount(BigInt(run.total))} tUSDC.`, tone: "info" });
+        }}
+        onCancel={closeSheet}
+      />
+      {isOwner && <ScheduleForm key={`schedule-${opening}`} open={sheet === "schedule"} onDone={closeSheet} onCancel={closeSheet} />}
     </div>
   );
 }
@@ -317,7 +362,7 @@ function RunSteps({ steps, label }: { steps: Step[]; label: string }) {
   return (
     <ol
       aria-label={label}
-      className="m-0 mb-8 grid list-none gap-x-2 p-0 [grid-template-columns:repeat(var(--n),minmax(0,1fr))]"
+      className="m-0 mt-5 grid list-none gap-x-2 p-0 [grid-template-columns:repeat(var(--n),minmax(0,1fr))]"
       style={{ "--n": steps.length } as CSSProperties}
     >
       {steps.map((s, i) => (
@@ -357,7 +402,7 @@ function runStatusText(run: Run) {
   return `Paid ${run.items.filter((i) => i.status === "paid").length} of ${run.items.length}`;
 }
 function RunStatus({ run }: { run: Run }) {
-  return run.status === "partial" ? <Pill tone="warn">{runStatusText(run)}</Pill> : <StatusPill status={run.status} />;
+  return run.status === "partial" ? <Pill tone="warn">{runStatusText(run)}</Pill> : <Status status={run.status} />;
 }
 
 /** The current run as the hero: total, progress and the ways to pay it. */
@@ -374,8 +419,17 @@ function CurrentRun({
 }) {
   const pay = useRunPayment(run, isOwner, reload, allowance);
   const completed = run.status === "completed";
+  // The light crosses the plate once when everyone gets paid while the page is open: not for a finished run that is
+  // opened, nor for one closed with people left out.
+  const [shine, setShine] = useState(0);
+  const before = useRef(run);
+  useEffect(() => {
+    const was = before.current;
+    before.current = run;
+    if (was.status !== "completed" && run.status === "completed" && was.items.length === run.items.length) setShine((n) => n + 1);
+  }, [run]);
   return (
-    <section className="surface h-full rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="run-title">
+    <Card raised as="section" shine={shine} className="flex-1" aria-labelledby="run-title">
       <PanelTitle id="run-title" title={run.period_label} aside={<RunStatus run={run} />} />
       <div className="mt-3 flex flex-wrap items-baseline gap-x-2 text-[2rem] leading-10 font-medium tracking-[-0.03em] sm:text-[2.5rem] sm:leading-[48px]">
         <FigureText text={formatAmount(BigInt(run.total))} suffix="tUSDC" />
@@ -384,9 +438,20 @@ function CurrentRun({
         {people(run.items.length)}
         {completed ? `, paid ${fmtDate(run.completed_at ?? run.created_at)}` : null}
       </p>
+      {completed ? null : <RunLifecycle run={run} />}
       {pay.controls}
-    </section>
+    </Card>
   );
+}
+
+/** A payday picked in another time zone is shown in that one ("1 May 2027, 09:00 Sydney Time"): here it may be the day before or after. */
+function paydayText(iso: string, zone?: string | null): string {
+  if (!zone || zone === Intl.DateTimeFormat().resolvedOptions().timeZone) return fmtDateTime(iso);
+  try {
+    return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: zone, timeZoneName: "shortGeneric" }).format(new Date(iso));
+  } catch {
+    return fmtDateTime(iso); // a zone this browser doesn't know
+  }
 }
 
 /** Next payday and how runs get paid. While automatic payments are off, their row links to where they are turned on. */
@@ -400,37 +465,38 @@ function ScheduleCard({ workspace, isOwner, allowance }: { workspace: WorkspaceI
     pill = (
       <span className="flex items-center gap-3">
         <span className="text-ink-faint">{allowance.state === "none" ? "Off" : "Ended"}</span>
-        <Link to="/treasury" className="text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink">Turn on</Link>
+        <Link to="/treasury" className="relative text-ink underline decoration-ink/30 underline-offset-2 before:absolute before:-inset-x-2 before:-inset-y-3 hover:decoration-ink">Turn on</Link>
       </span>
     );
   } else if (allowance.state === "reading") pill = <span className="text-xs text-ink-faint">Checking…</span>;
   else pill = <StatusPill status="registered" />;
   return (
-    <section className="surface min-w-0 self-start rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-4" aria-labelledby="sched-title">
+    <Card as="section" aria-labelledby="sched-title">
       <PanelTitle id="sched-title" title="Payday" />
-      <dl className="mt-3 text-sm">
-        <div className="flex min-h-12 items-center justify-between gap-4 border-b border-rule last:border-b-0">
+      <dl className="mt-2 text-sm">
+        <div className="flex min-h-11 items-center justify-between gap-4 border-b border-rule py-2 last:border-b-0">
           <dt className="text-ink-soft">Next payday</dt>
-          <dd className="text-right font-medium">{workspace.nextPayrollAt ? fmtDateTime(workspace.nextPayrollAt) : <span className="font-normal text-ink-faint">Not scheduled</span>}</dd>
+          <dd className="text-right font-medium">{workspace.nextPayrollAt ? paydayText(workspace.nextPayrollAt, workspace.paydayZone) : <span className="font-normal text-ink-faint">Not scheduled</span>}</dd>
         </div>
         {workspace.nextPayrollAt ? (
-          <div className="flex min-h-12 items-center justify-between gap-4 border-b border-rule last:border-b-0">
+          <div className="flex min-h-11 items-center justify-between gap-4 border-b border-rule py-2 last:border-b-0">
             <dt className="text-ink-soft">On payday</dt>
             <dd className="text-right">{workspace.payrollAuto ? (isOwner && workspace.sealed?.payroll && allowance.state !== "live" ? "You approve, then it's paid" : "Paid automatically") : isOwner ? "You get a reminder" : "Paid by hand"}</dd>
           </div>
         ) : null}
         {pill ? (
-          <div className="flex min-h-12 items-center justify-between gap-4">
+          <div className="flex min-h-11 items-center justify-between gap-4 py-2">
             <dt className="text-ink-soft">Automatic payments</dt>
             <dd>{pill}</dd>
           </div>
         ) : null}
       </dl>
-    </section>
+    </Card>
   );
 }
 
 function PrepareForm({
+  open,
   ws,
   isOwner,
   runs,
@@ -440,6 +506,7 @@ function PrepareForm({
   onDone,
   onCancel,
 }: {
+  open: boolean;
   ws: string;
   isOwner: boolean;
   runs: Run[];
@@ -449,6 +516,7 @@ function PrepareForm({
   onDone: (run: Run) => Promise<void>;
   onCancel: () => void;
 }) {
+  const id = useId();
   // Last month to five ahead, starting on the first one from now on that has no run yet. A manager prepares this month's
   // pay only (the server refuses the rest): their own pay is in it.
   const months = Array.from({ length: 7 }, (_, i) => monthFrom(i - 1));
@@ -471,105 +539,114 @@ function PrepareForm({
   });
   const total = included.reduce((a, p) => a + BigInt(p.amount), 0n);
   return (
-    <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void create.run(); }}>
-      {isOwner ? (
+    <Sheet
+      open={open}
+      onClose={onCancel}
+      title="Prepare pay run"
+      error={create.error}
+      footer={
         <>
-          <Field label="Month">
-            <Select value={month} onChange={(e) => setMonth(e.target.value)} autoFocus>
-              {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
-            </Select>
-          </Field>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" checked={bonus} onChange={(e) => setBonus(e.target.checked)} className="mt-0.5 size-4" />
-            This is an extra run, on top of the month's pay
-          </label>
+          <Button type="button" variant="quiet" onClick={onCancel} disabled={create.busy}>Cancel</Button>
+          <Button type="submit" form={id} busy={create.busy} disabled={!team || included.length === 0}>Prepare pay run</Button>
         </>
-      ) : (
-        <p className="text-sm text-ink-soft">Pay for {monthLabel(month)}. The owner prepares extra pay and other months.</p>
-      )}
-      {bonus && (
-        <>
-          <Field label="Name on the payslip" optional>
-            <Input value={bonusName} onChange={(e) => setBonusName(e.target.value)} placeholder={`${monthLabel(month)} bonus`} maxLength={40} />
-          </Field>
-          <Notice tone="error">Everyone listed gets a full month's pay again, even if {monthLabel(month)} is already paid.</Notice>
-        </>
-      )}
-      {allPaid && <Notice tone="info">Everyone already has a payslip for {monthLabel(month)}.{isOwner ? " Choose another month, or make this an extra run." : ""}</Notice>}
-      <div>
-        {teamError ? (
-          <LoadError what="who is on payroll" error={teamError} onRetry={onRetryTeam} />
-        ) : !team ? (
-          <SkeletonRows rows={2} label="Loading who is on payroll" />
-        ) : noTeam ? (
-          <Empty action={<Link to="/people" className={buttonCls("quiet", "sm")}>Open Team</Link>}>No one can be paid yet. Set pay on Team for someone whose wallet is set up.</Empty>
-        ) : (
+      }
+    >
+      <form id={id} className="space-y-5" onSubmit={(e) => { e.preventDefault(); if (team && included.length > 0) void create.run(); }}>
+        {isOwner ? (
           <>
-            <h3 className="text-[13px] font-medium text-ink-soft">Included ({included.length})</h3>
-            <ul className="m-0 mt-1 list-none divide-y divide-rule p-0 text-sm">
-              {included.map((p) => (
-                <li key={p.id} className="flex min-h-10 items-center justify-between gap-4">
-                  <span className="min-w-0 truncate">{p.name}</span>
-                  <span className="font-medium tabular-nums"><Amount units={p.amount} /></span>
-                </li>
-              ))}
-              <li className="flex min-h-10 items-center justify-between gap-4 text-ink-soft">
-                <span>Total</span>
-                <span className="tabular-nums"><span className="font-medium text-ink"><Amount units={total} /></span> tUSDC</span>
-              </li>
-            </ul>
-            {excluded.length > 0 && (
-              <>
-                <h3 className="mt-5 text-[13px] font-medium text-ink-soft">Not included ({excluded.length})</h3>
-                <ul className="m-0 mt-1 list-none divide-y divide-rule p-0 text-sm">
-                  {excluded.map((p) => (
-                    <li key={p.id} className="flex min-h-10 items-center justify-between gap-4">
-                      <span className="min-w-0 truncate text-ink-soft">{p.name}</span>
-                      <span className="text-xs text-ink-faint">{p.reason}</span>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
+            <Field label="Month">
+              <Select value={month} onChange={(e) => setMonth(e.target.value)} autoFocus>
+                {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
+              </Select>
+            </Field>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" checked={bonus} onChange={(e) => setBonus(e.target.checked)} className="mt-0.5 size-4" />
+              This is an extra run, on top of the month's pay
+            </label>
+          </>
+        ) : (
+          <p className="text-sm text-ink-soft">Pay for {monthLabel(month)}. The owner prepares extra pay and other months.</p>
+        )}
+        {bonus && (
+          <>
+            <Field label="Name on the payslip" optional>
+              <Input value={bonusName} onChange={(e) => setBonusName(e.target.value)} placeholder={`${monthLabel(month)} bonus`} maxLength={40} />
+            </Field>
+            <Notice tone="warn">Everyone listed gets a full month's pay again, even if {monthLabel(month)} is already paid.</Notice>
           </>
         )}
-      </div>
-      {create.error && <Notice tone="error">{create.error}</Notice>}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="quiet" onClick={onCancel} disabled={create.busy}>Cancel</Button>
-        <Button type="submit" busy={create.busy} disabled={!team || included.length === 0}>Prepare pay run</Button>
-      </div>
-    </form>
+        {allPaid && <Notice tone="info">Everyone already has a payslip for {monthLabel(month)}.{isOwner ? " Choose another month, or make this an extra run." : ""}</Notice>}
+        <div>
+          {teamError ? (
+            <LoadError what="who is on payroll" error={teamError} onRetry={onRetryTeam} />
+          ) : !team ? (
+            <SkeletonRows rows={2} label="Loading who is on payroll" />
+          ) : noTeam ? (
+            <Empty action={<Link to="/people" className={buttonCls("quiet", "sm")}>Open Team</Link>}>No one can be paid yet. Set pay on Team for someone whose wallet is set up.</Empty>
+          ) : (
+            <>
+              <h3 className="text-[13px] font-medium text-ink-soft">Included ({included.length})</h3>
+              <ul className="m-0 mt-1 list-none divide-y divide-rule p-0 text-sm">
+                {included.map((p) => (
+                  <li key={p.id} className="flex min-h-10 items-center justify-between gap-4">
+                    <span className="min-w-0 truncate">{p.name}</span>
+                    <span className="font-medium tabular-nums"><Amount units={p.amount} /></span>
+                  </li>
+                ))}
+                <li className="flex min-h-10 items-center justify-between gap-4 text-ink-soft">
+                  <span>Total</span>
+                  <span className="tabular-nums"><span className="font-medium text-ink"><Amount units={total} /></span> tUSDC</span>
+                </li>
+              </ul>
+              {excluded.length > 0 && (
+                <>
+                  <h3 className="mt-5 text-[13px] font-medium text-ink-soft">Not included ({excluded.length})</h3>
+                  <ul className="m-0 mt-1 list-none divide-y divide-rule p-0 text-sm">
+                    {excluded.map((p) => (
+                      <li key={p.id} className="flex min-h-10 items-center justify-between gap-4">
+                        <span className="min-w-0 truncate text-ink-soft">{p.name}</span>
+                        <span className="text-xs text-ink-faint">{p.reason}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </>
+          )}
+        </div>
+      </form>
+    </Sheet>
   );
 }
 
-/** The payslips of a run: calm table, initials avatars, two-line rows; stacked on a phone. */
+/** The payslips of a run, in the columns of the earlier runs they can open under. */
 function PayslipTable({ items }: { items: Item[] }) {
+  const changed = useChanged(items, (i) => i.id, (i) => i.status);
   return (
     <div className={tableWrap}>
       <table className={tableCls}>
         <thead>
           <tr>
-            <th className={th}>Employee</th>
-            <th className={`${th} text-right`}>Amount</th>
-            <th className={`${th} hidden sm:table-cell`}>Status</th>
-            <th className={`${th} hidden md:table-cell`}><span className="sr-only">Transaction</span></th>
+            <th scope="col" className={`${th} ${cols.name}`}>Employee</th>
+            <th scope="col" className={`${th} ${cols.amount}`}>Amount</th>
+            <th scope="col" className={`${th} ${cols.status}`}>Status</th>
+            <th scope="col" className={`${th} ${cols.slot} max-sm:w-14`}><span className="sr-only">Transaction</span></th>
           </tr>
         </thead>
         <tbody>
           {items.map((i) => (
-            <tr key={i.id} className={rowHover}>
-              <td className={`${td} h-[60px]`}>
-                <Person name={i.display_name} />
-                {i.error && <div className="mt-1 max-w-72 pl-10 text-xs text-alert">{humanError(i.error)}</div>}
-                {i.tx_hash && <div className="mt-1 pl-10 text-xs text-ink-soft md:hidden"><TxLink hash={i.tx_hash} label="View" /></div>}
+            <tr key={i.id} className={`${rowHover} ${changed.has(i.id) ? "row-changed" : ""}`}>
+              <td className={`${td} ${cols.name}`}>
+                <Person name={i.display_name}>
+                  {i.error ? <div className="mt-0.5 text-xs text-alert">{humanError(i.error)}</div> : null}
+                </Person>
               </td>
-              <td className={`${td} text-right`}>
+              <td className={`${td} ${cols.amount}`}>
                 <div className="font-medium tabular-nums"><Amount units={i.amount} /></div>
-                <div className="mt-1 sm:hidden"><StatusPill status={i.status} /></div>
+                <div className="mt-0.5 lg:hidden"><Status status={i.status} /></div>
               </td>
-              <td className={`${td} hidden sm:table-cell`}><StatusPill status={i.status} /></td>
-              <td className={`${td} hidden text-right text-ink-soft md:table-cell`}><TxLink hash={i.tx_hash} label="View" /></td>
+              <td className={`${td} ${cols.status}`}><Status status={i.status} /></td>
+              <td className={`${td} ${cols.slot} max-sm:w-14`}><TxLink hash={i.tx_hash} label="View" /></td>
             </tr>
           ))}
         </tbody>
@@ -579,25 +656,43 @@ function PayslipTable({ items }: { items: Item[] }) {
 }
 
 /** A completed earlier run as one line; expands to its payslips. */
-function RunRow({ run }: { run: Run }) {
-  const [toggled, setToggled] = useState(false);
+function RunRow({ run, changed }: { run: Run; changed: boolean }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const toggle = () => setOpen((t) => !t);
+  const paidOn = fmtDate(run.completed_at ?? run.created_at);
   return (
-    <div className="border-b border-rule">
-      <button
-        type="button"
-        aria-expanded={toggled}
-        onClick={() => setToggled((t) => !t)}
-        className="flex min-h-[52px] w-full flex-wrap items-center gap-x-6 gap-y-1 px-3 py-2.5 text-left text-sm transition-colors duration-[120ms] hover:bg-lift"
-      >
-        <svg viewBox="0 0 16 16" className={`size-3.5 shrink-0 text-ink-faint transition-transform ${toggled ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
-          <path d="M6 4l4 4-4 4" />
-        </svg>
-        <span className="min-w-36 flex-1 font-medium">{run.period_label}</span>
-        <span className="font-medium tabular-nums"><Amount units={run.total} /></span>
-        <RunStatus run={run} />
-        <span className="hidden w-28 text-right text-ink-faint tabular-nums sm:inline">{fmtDate(run.completed_at ?? run.created_at)}</span>
-      </button>
-      {toggled && <div className="px-3 pb-4"><PayslipTable items={run.items} /></div>}
+    <>
+      <tr data-open={open || undefined} onClick={toggle} className={`${rowHover} cursor-pointer ${changed ? "row-changed" : ""}`}>
+        <td className={`${td} ${cols.name}`}>
+          <div className="truncate font-medium">{run.period_label}</div>
+          <div className="text-xs text-ink-faint tabular-nums xl:hidden">{paidOn}</div>
+        </td>
+        <td className={`${td} ${cols.extra} text-ink-soft tabular-nums`}>{paidOn}</td>
+        <td className={`${td} ${cols.amount}`}>
+          <div className="font-medium tabular-nums"><Amount units={run.total} /></div>
+          <div className="mt-0.5 lg:hidden"><RunStatus run={run} /></div>
+        </td>
+        <td className={`${td} ${cols.status}`}><RunStatus run={run} /></td>
+        <td className={`${td} ${cols.slot}`}><RowEnd name={run.period_label} open={open} onToggle={toggle} controls={id} /></td>
+      </tr>
+      {open ? (
+        <tr>
+          <td id={id} colSpan={5} className="px-3">
+            <div className="fold"><div className="pb-4 [&_tbody>tr:last-child>td]:bg-none!"><PayslipTable items={run.items} /></div></div>
+          </td>
+        </tr>
+      ) : null}
+    </>
+  );
+}
+
+/** How far a payment run is: a thin bar under the words that say it. */
+function PaidBar({ items }: { items: Item[] }) {
+  const paid = items.filter((i) => i.status === "paid").length;
+  return (
+    <div aria-hidden className="mt-2 h-1 overflow-hidden rounded-full bg-veil-2">
+      <div className="run-fill h-full bg-intaglio" style={{ transform: `scaleX(${items.length ? paid / items.length : 0})` }} />
     </div>
   );
 }
@@ -608,7 +703,7 @@ type Method = "treasury" | "operator";
  * Paying a run: the owner signs each payslip here, or the payroll operator pays from its allowance.
  * Both start from a review of who gets paid, the total and what it is paid from.
  */
-function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] | undefined>, allowance: OperatorAllowance) {
+function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] | undefined>, allowance: OperatorAllowance, main = true) {
   const { workspace, wallet } = useSession();
   const toast = useToast();
   const [progress, setProgress] = useState<string | null>(null);
@@ -797,7 +892,9 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
 
   const busy = paySigned.busy || payOperator.busy || payApproved.busy || recordAgain.busy || closeRun.busy || !!watch;
   const watched = watch ? run.items.filter((i) => watch.ids.includes(i.id)) : [];
-  const error = paySigned.error ?? payOperator.error ?? payApproved.error ?? recordAgain.error ?? closeRun.error;
+  const failed = [paySigned, payOperator, payApproved, recordAgain, closeRun].find((a) => a.error);
+  /** One yellow button per screen: the run on the plate has it, or once that is paid, the next one. */
+  const lead = main ? "primary" : "quiet";
 
   const controls = (
     <>
@@ -815,14 +912,14 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
         </div>
       )}
       {unpaid.length > 0 && (
-        <div className="mt-5 flex flex-wrap items-center gap-2">
-          {approves && signedFor.length < unpaid.length && <Button onClick={() => setApproving(true)} disabled={busy}>Approve and pay {people(unpaid.length)}</Button>}
-          {approves && signedFor.length === unpaid.length && <Button onClick={() => void payApproved.run()} busy={payApproved.busy || !!watch} disabled={busy}>Pay {people(unpaid.length)}</Button>}
-          {isOwner && !approves && <Button onClick={() => setReview("treasury")} busy={paySigned.busy} disabled={busy}>Pay {people(unpaid.length)}</Button>}
+        <div className="mt-5 flex flex-wrap items-center gap-2 max-sm:*:min-h-11">
+          {approves && signedFor.length < unpaid.length && <Button variant={lead} onClick={() => setApproving(true)} disabled={busy}>Approve and pay {people(unpaid.length)}</Button>}
+          {approves && signedFor.length === unpaid.length && <Button variant={lead} onClick={() => void payApproved.run()} busy={payApproved.busy || !!watch} disabled={busy}>Pay {people(unpaid.length)}</Button>}
+          {isOwner && !approves && <Button variant={lead} onClick={() => setReview("treasury")} busy={paySigned.busy} disabled={busy}>Pay {people(unpaid.length)}</Button>}
           {approves && !signedFor.length && <Button variant="quiet" onClick={() => setReview("treasury")} busy={paySigned.busy} disabled={busy}>Pay from the treasury</Button>}
           {/* The owner sees this only with money set aside; a manager can't read that, so it is always there. */}
           {!isOwner || (!signedFor.length && allowance.read.state !== "none" && allowance.read.state !== "expired") ? (
-            <Button variant={isOwner ? "quiet" : "primary"} onClick={() => setReview("operator")} busy={payOperator.busy || !!watch} disabled={busy}>Pay from set-aside money</Button>
+            <Button variant={isOwner ? "quiet" : lead} onClick={() => setReview("operator")} busy={payOperator.busy || !!watch} disabled={busy}>Pay from set-aside money</Button>
           ) : null}
           <Button
             variant="ghost"
@@ -842,18 +939,24 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
         </div>
       )}
       {progress && paySigned.busy && (
-        <p className="mt-3 text-sm text-ink-soft" role="status">
-          {progress}
-          {/* Only while a payment's proof is being made, not while it is recorded. */}
-          {progress.startsWith("Paying ") && <span className="mt-1 block">{PROOF_WHY.payment}</span>}
-        </p>
+        <div className="mt-4">
+          <p className="text-sm text-ink-soft" role="status">
+            {progress}
+            {/* Only while a payment's proof is being made, not while it is recorded. */}
+            {progress.startsWith("Paying ") && <span className="mt-1 block">{PROOF_WHY.payment}</span>}
+          </p>
+          <PaidBar items={run.items} />
+        </div>
       )}
       {watch && (
-        <p className="mt-3 text-sm text-ink-soft" role="status">
-          Paying… {watched.filter((i) => i.status === "paid").length} of {watched.length} paid
-        </p>
+        <div className="mt-4">
+          <p className="text-sm text-ink-soft" role="status">
+            Paying… {watched.filter((i) => i.status === "paid").length} of {watched.length} paid
+          </p>
+          <PaidBar items={watched} />
+        </div>
       )}
-      {error && <div className="mt-3"><Notice tone="error">{error}</Notice></div>}
+      {failed ? <div className="mt-4"><Notice tone="error" tx={failed.tx}>{failed.error}</Notice></div> : null}
       {dialog}
       {approves && (
         <ApprovePay
@@ -954,8 +1057,8 @@ function ReviewPay({
       }
       footer={
         <>
-          <Button variant="quiet" onClick={onClose}>Cancel</Button>
-          <Button onClick={onConfirm} disabled={items.length === 0 || (treasury && (balance === undefined || short !== null))}>
+          <Button variant="quiet" className="max-sm:basis-20!" onClick={onClose}>Cancel</Button>
+          <Button className="max-sm:basis-auto!" onClick={onConfirm} disabled={items.length === 0 || (treasury && (balance === undefined || short !== null))}>
             Pay {formatAmount(total)} tUSDC
           </Button>
         </>
@@ -1036,17 +1139,18 @@ function ApprovePay({ open, run, onClose, onApproved }: { open: boolean; run: Ru
       onClose={() => !sign.busy && onClose()}
       title={`Approve ${run.period_label}`}
       description="Once you sign, exactly these people are paid exactly these amounts."
+      error={sign.error ?? check.error}
+      tx={sign.error ? sign.tx : check.tx}
       footer={
         <>
-          <Button variant="quiet" disabled={sign.busy} onClick={onClose}>Cancel</Button>
-          <Button busy={sign.busy} disabled={!checked || checked.slips.length === 0 || short !== null} onClick={() => checked && void sign.run(checked)}>
+          <Button variant="quiet" className="max-sm:basis-20!" disabled={sign.busy} onClick={onClose}>Cancel</Button>
+          <Button className="max-sm:basis-auto!" busy={sign.busy} disabled={!checked || checked.slips.length === 0 || short !== null} onClick={() => checked && void sign.run(checked)}>
             {checked ? `Approve ${formatAmount(total)} tUSDC` : "Approve"}
           </Button>
         </>
       }
     >
       {check.busy && <p role="status" className="text-sm text-ink-soft">Checking every payslip…</p>}
-      {check.error && <Notice tone="error">{check.error}</Notice>}
       {checked && (
         <>
           <ul className="m-0 list-none divide-y divide-rule p-0 text-sm">
@@ -1056,7 +1160,7 @@ function ApprovePay({ open, run, onClose, onApproved }: { open: boolean; run: Ru
                   <span className="min-w-0 truncate">{s.name}</span>
                   <span className="font-medium tabular-nums"><Amount units={s.amount} /></span>
                 </div>
-                <div className="mt-0.5 font-mono text-xs leading-relaxed break-all text-ink-faint">{s.payee}</div>
+                <div className="mt-2"><Address value={s.payee} /></div>
               </li>
             ))}
           </ul>
@@ -1082,16 +1186,15 @@ function ApprovePay({ open, run, onClose, onApproved }: { open: boolean; run: Ru
         </>
       )}
       {sign.busy && <p role="status" className="mt-3 text-sm text-ink-soft">{identity?.kind === "wallet" ? `Approve this in your wallet${part ?? ""}…` : `Signing${part ?? ""}…`}</p>}
-      {sign.error && <div className="mt-3"><Notice tone="error">{sign.error}</Notice></div>}
     </Sheet>
   );
 }
 
 /** Another unfinished run: its payslips and, while anything is unpaid, the ways to pay it. */
-function RunBlock({ run, isOwner, reload, allowance }: { run: Run; isOwner: boolean; reload: () => Promise<Run[] | undefined>; allowance: OperatorAllowance }) {
-  const pay = useRunPayment(run, isOwner, reload, allowance);
+function RunBlock({ run, main, isOwner, reload, allowance }: { run: Run; main: boolean; isOwner: boolean; reload: () => Promise<Run[] | undefined>; allowance: OperatorAllowance }) {
+  const pay = useRunPayment(run, isOwner, reload, allowance, main);
   return (
-    <section className="mt-10" aria-labelledby={`run-${run.id}`}>
+    <Card as="section" className="mt-4 sm:mt-6" aria-labelledby={`run-${run.id}`}>
       <PanelTitle
         id={`run-${run.id}`}
         title={run.period_label}
@@ -1104,17 +1207,23 @@ function RunBlock({ run, isOwner, reload, allowance }: { run: Run; isOwner: bool
       />
       <div className="mt-2"><PayslipTable items={run.items} /></div>
       {pay.controls}
-    </section>
+    </Card>
   );
 }
 
-function ScheduleForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+function ScheduleForm({ open, onDone, onCancel }: { open: boolean; onDone: () => void; onCancel: () => void }) {
+  const id = useId();
   const { workspace, refresh } = useSession();
   const toast = useToast();
   const [date, setDate] = useState(() => toLocalInput(workspace?.nextPayrollAt));
   const [auto, setAuto] = useState(workspace?.payrollAuto ?? false);
+  const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // Saved in another time zone, the time here differs from the one on the card: say whose it is.
+  const elsewhere = !!workspace?.nextPayrollAt && !!workspace.paydayZone && workspace.paydayZone !== own;
   const save = useAction(async () => {
-    await api(`/api/workspaces/${workspace!.id}/payroll/schedule`, { method: "PUT", body: { nextPayrollAt: date ? new Date(date).toISOString() : null, auto } });
+    // With the time zone, so the server keeps the day and hour picked here. A browser that can't tell its zone sends none: UTC.
+    const timeZone = own === "Etc/Unknown" ? undefined : own;
+    await api(`/api/workspaces/${workspace!.id}/payroll/schedule`, { method: "PUT", body: { nextPayrollAt: date ? new Date(date).toISOString() : null, auto, timeZone } });
     await refresh();
     onDone();
     toast({
@@ -1122,18 +1231,27 @@ function ScheduleForm({ onDone, onCancel }: { onDone: () => void; onCancel: () =
     });
   });
   return (
-    <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void save.run(); }}>
-      <Field label="Next payday" hint="Repeats every month."><Input type="datetime-local" min={toLocalInput(new Date().toISOString())} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="size-4" />
-        Pay automatically
-      </label>
-      {save.error && <Notice tone="error">{save.error}</Notice>}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="quiet" onClick={onCancel} disabled={save.busy}>Cancel</Button>
-        <Button type="submit" busy={save.busy}>Save</Button>
-      </div>
-    </form>
+    <Sheet
+      open={open}
+      onClose={onCancel}
+      title="Payday"
+      help="Automatic payment uses the money you set aside on Treasury. Without it, you get a reminder."
+      error={save.error}
+      footer={
+        <>
+          <Button type="button" variant="quiet" onClick={onCancel} disabled={save.busy}>Cancel</Button>
+          <Button type="submit" form={id} busy={save.busy}>Save</Button>
+        </>
+      }
+    >
+      <form id={id} className="space-y-5" onSubmit={(e) => { e.preventDefault(); void save.run(); }}>
+        <Field label="Next payday" hint={elsewhere ? `Repeats every month. This is your own time, ${own.replaceAll("_", " ")}.` : "Repeats every month."}><Input type="datetime-local" min={toLocalInput(new Date().toISOString())} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="size-4" />
+          Pay automatically
+        </label>
+      </form>
+    </Sheet>
   );
 }
 
