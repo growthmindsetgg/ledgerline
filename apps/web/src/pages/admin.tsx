@@ -74,6 +74,8 @@ interface Job {
   lastOkAt: string | null;
   ok: boolean;
   problems: number;
+  /** What the server can say about it in plain words: work it skipped, payments that failed. */
+  note?: string | null;
   late: boolean;
 }
 const JOB: Record<Job["name"], { title: string; what: string }> = {
@@ -90,6 +92,7 @@ function jobState(j: Job): { text: string; cls: string } {
   if (!j.lastRunAt) return { text: "Not run yet", cls: "text-ink-soft" };
   if (j.late) return { text: "Late", cls: "text-alert" };
   if (!j.ok) return { text: "Failed", cls: "text-alert" };
+  if (j.note) return { text: j.note, cls: "text-warn" };
   if (j.problems) return { text: j.problems === 1 ? "1 problem" : `${j.problems} problems`, cls: "text-warn" };
   return { text: "OK", cls: "text-ok" };
 }
@@ -170,7 +173,7 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
         </Card>
       ) : (
         <>
-          <div className="admin-score surface mb-4 flex flex-wrap items-center gap-x-8 gap-y-3 rounded-[14px] px-5 py-4">
+          <div className="admin-score pane mb-4 flex flex-wrap items-center gap-x-8 gap-y-3 rounded-[14px] px-5 py-4">
             <p className="text-sm text-ink-soft">
               <span className="mr-1.5 text-2xl font-semibold tracking-tight text-ink tabular-nums">{pass} of {cases.length}</span>
               handled as expected
@@ -220,7 +223,7 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
                   const isOpen = open === k.id;
                   return (
                     <Fragment key={k.id}>
-                      <tr className={`${rowHover} cursor-pointer`} onClick={() => setOpen(isOpen ? null : k.id)}>
+                      <tr data-open={isOpen ? "" : undefined} className={`${rowHover} cursor-pointer`} onClick={() => setOpen(isOpen ? null : k.id)}>
                         <td className={td}>
                           <button
                             className="flex items-start gap-2 text-left"
@@ -246,7 +249,7 @@ function InvoiceChecks({ wsId }: { wsId: string }) {
                       </tr>
                       {isOpen && (
                         <tr id={`case-${k.id}`}>
-                          <td colSpan={5} className="border-b border-rule px-3 pt-1 pb-5">
+                          <td colSpan={5} className="px-3 pt-1 pb-5">
                             <div className="grid gap-4 pl-6 xl:grid-cols-[minmax(0,1fr)_auto]">
                               <div className="min-w-0 space-y-3 text-sm">
                                 <p className="text-ink-soft"><span className="font-medium text-ink">Why: </span>{sentence(k.why)}.</p>

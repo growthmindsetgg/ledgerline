@@ -743,6 +743,12 @@ function ExpenseRow({
                   )}
                 </div>
                 <div className="space-y-3">
+                  {e.description && (
+                    <div>
+                      <p className="text-xs text-ink-faint">What it was for</p>
+                      <p className="mt-0.5 break-words">{e.description}</p>
+                    </div>
+                  )}
                   <p className="text-xs leading-relaxed text-ink-faint">
                     {receipt}
                     {e.decided_by_name && ` Decided by ${e.decided_by_name}.`}

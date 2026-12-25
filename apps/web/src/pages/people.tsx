@@ -1,21 +1,29 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Check, Copy } from "lucide-react";
 import { formatAmount, parseAmount } from "@ledgerline/core";
 import {
+  Address,
   Amount,
+  AmountInput,
   Button,
+  Card,
+  CardLink,
+  CardRow,
   Field,
   Input,
   LoadError,
+  MoreMenu,
   Notice,
   PageHeader,
   PanelTitle,
   Person,
+  RowEnd,
   Select,
   Sheet,
+  Skeleton,
   SkeletonRows,
-  StatusPill,
+  Status,
+  cols,
   humanError,
   parseAmountInput,
   rowHover,
@@ -24,11 +32,14 @@ import {
   td,
   th,
   useAction,
+  useChanged,
   useConfirm,
   useLoad,
   useToast,
+  type MenuItem,
 } from "../components/ui";
 import { api } from "../lib/api";
+import { editable } from "../lib/amount";
 import { findAuditorKey } from "../lib/auditor-key";
 import { listIdentities } from "../lib/identity";
 import { needsApproval } from "../lib/members";
@@ -63,26 +74,23 @@ const settingUp = (m: Member) =>
 
 const roleName = (r: string) => r.charAt(0).toUpperCase() + r.slice(1);
 
+/** Waiting for something, then active, then leaving, then gone. The names keep the server's order inside each. */
+const place = (m: Member) => (m.status === "offboarding" ? 2 : m.status !== "active" ? 3 : needsApproval(m) || settingUp(m) ? 0 : 1);
+
+/** Pending invites shown before "Show all". */
+const FEW = 3;
+
 export function People() {
-  const { workspace, identity, wallet, memberships, switchIdentity, openWorkspace } = useSession();
+  const { workspace, identity, memberships, switchIdentity, openWorkspace } = useSession();
   const nav = useNavigate();
   const toast = useToast();
   const [search, setSearch] = useSearchParams();
-  const [dialog, setDialog] = useState<Dialog | null>(null);
-  const [saving, setSaving] = useState(false);
+  // `n` makes each opening a fresh dialog. It stays there after it closes, so the browser gives the focus back.
+  const [sheet, setSheet] = useState<{ n: number; open: boolean; show: Dialog } | null>(null);
+  const setDialog = (show: Dialog) => setSheet((s) => ({ n: (s?.n ?? 0) + 1, open: true, show }));
+  const [allInvites, setAllInvites] = useState(false);
   const ws = workspace?.id;
   const sealedContract = workspace?.sealed?.status === "ready" ? workspace.sealed.contract : null;
-  // Offboarding doesn't touch the SealedPay contract: an approver stays one on chain until the owner signs the removal.
-  const [approverOnChain, setApproverOnChain] = useState(false);
-  const offboarding = dialog?.kind === "offboard" ? dialog.member : null;
-  useEffect(() => {
-    setApproverOnChain(false);
-    if (!offboarding || !sealedContract) return;
-    if (!wallet) return setApproverOnChain(offboarding.role === "manager");
-    isOnChainApprover(wallet, sealedContract, offboarding.stellar_address!)
-      .then(setApproverOnChain)
-      .catch(() => setApproverOnChain(offboarding.role === "manager")); // can't tell: say it anyway for a manager
-  }, [offboarding, sealedContract, wallet]);
   const manages = workspace?.me.role === "owner" || workspace?.me.role === "manager";
   const team = useLoad(async () => {
     if (!ws) return new Promise<{ ws: string; members: Member[]; employees: Employee[] }>(() => {});
@@ -94,7 +102,12 @@ export function People() {
   }, [ws]);
   // On their own, so the team still shows when only the invites fail. Only owners and managers may list them.
   const invited = useLoad(async () => (ws && manages ? api<Invite[]>(`/api/workspaces/${ws}/invites`) : []), [ws, manages]);
-  // Playing both sides in one browser: a member who still has to set up is saved here too, so offer to switch to them.
+  const payOf = (m: Member) => team.data?.employees.find((e) => e.user_id === m.user_id);
+  const changed = useChanged(
+    team.data?.members,
+    (m) => m.user_id,
+    (m) => [m.role, m.status, m.onchain_status, m.approved_address, payOf(m)?.title, payOf(m)?.salary, payOf(m)?.active].join("|"),
+  );
   const [ask, confirmDialog] = useConfirm();
   const cancelInvite = useAction(async (code: string) => {
     // Refused means it was used or cancelled in the meantime, so the list is out of date then too.
@@ -128,6 +141,7 @@ export function People() {
     else toast({ text: `${member.display_name}'s wallet has no approval waiting.` });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkApprove, linkCompany, ws, isOwnerHere, memberships, team.data]);
+  // Playing both sides in one browser: a member who still has to set up is saved here too, so offer to switch to them.
   const goSetUp = useAction(async (pk: string) => {
     await switchIdentity(pk);
     if (ws) await openWorkspace(ws);
@@ -137,25 +151,34 @@ export function People() {
   const { members = [], employees = [] } = team.data ?? {};
   const isOwner = workspace.me.role === "owner";
   const canManage = can(workspace, "owner", "manager");
+  // An employee sees who works here, and only their own pay: in their own row, which comes first.
+  const seesPay = workspace.me.role !== "employee";
+  const isMe = (m: Member) => m.stellar_address === identity.publicKey;
+  const rows = [...members].sort((a, b) => (seesPay ? 0 : Number(isMe(b)) - Number(isMe(a))) || place(a) - place(b));
   const auditorSecret = findAuditorKey(identity.publicKey, workspace);
   const inviteLink = (i: { code: string; role: string }) => `${location.origin}/join/${i.code}${i.role === "auditor" && auditorSecret ? `#k=${auditorSecret}` : ""}`;
   const pending = (invited.data ?? []).filter((i) => !i.accepted_by);
   const mayHold = (m: Member) => mayHoldMoney(m, employees, invited.data);
-  const close = () => setDialog(null);
-  // Not while something is being saved: the sheet would take its error with it.
-  const dismiss = () => {
-    if (!saving) close();
-  };
   const reload = async () => {
     await Promise.all([team.reload(), invited.reload()]);
   };
+  const close = () => setSheet((s) => s && { ...s, open: false });
   const afterChange = async () => {
     await reload();
     close();
   };
+  const copyAddress = async (m: Member) => {
+    try {
+      await navigator.clipboard.writeText(m.stellar_address!); // no clipboard at all on a page without https
+      toast({ text: `Copied ${m.display_name}'s wallet address.` });
+    } catch {
+      toast({ tone: "error", text: <>Your browser didn't allow copying. {m.display_name}'s wallet address is <span className="break-all">{m.stellar_address}</span></> });
+    }
+  };
 
   const demoHere = new Set(listIdentities().flatMap((i) => (i.kind === "demo" && i.publicKey !== identity.publicKey ? [i.publicKey] : [])));
-  const showInvites = canManage && pending.length > 0;
+  const failed = goSetUp.error ?? cancelInvite.error;
+  const show = sheet?.show;
 
   return (
     <div>
@@ -164,254 +187,241 @@ export function People() {
         primary={canManage ? <Button onClick={() => setDialog({ kind: "invite" })}>Add team member</Button> : undefined}
       />
 
-      {team.error ? (
-        <div className="mb-6">
+      <div className="mb-4 space-y-3 empty:hidden sm:mb-6">
+        {team.error ? (
           <LoadError what="the team" error={team.error} onRetry={() => void reload()} />
-        </div>
-      ) : invited.error ? (
-        <div className="mb-6">
+        ) : invited.error ? (
           <LoadError what="the pending invites" error={invited.error} onRetry={() => void invited.reload()} />
-        </div>
-      ) : null}
+        ) : null}
+        {failed && <Notice tone="error">{failed}</Notice>}
+      </div>
 
-      <div className="grid grid-cols-1 gap-8 xl:grid-cols-12 xl:gap-6">
-        <div className={`${tableWrap} min-w-0 ${showInvites ? "xl:col-span-8" : "xl:col-span-12"}`}>
-          <table className={tableCls}>
-            <thead>
-              <tr>
-                <th className={th}>Name</th>
-                <th className={`${th} hidden sm:table-cell`}>Role</th>
-                <th className={`${th} text-right`}>Pay</th>
-                <th className={`${th} hidden sm:table-cell`}>Status</th>
-                {canManage && <th className={`${th} hidden sm:table-cell`}><span className="sr-only">Actions</span></th>}
-              </tr>
-            </thead>
-            <tbody>
-              {members.map((m) => {
-                const emp = employees.find((e) => e.user_id === m.user_id);
-                const active = m.status === "active";
-                // Without a job title the role stands in for it, which the row already says.
-                const title = emp && emp.title !== roleName(m.role) ? emp.title : null;
-                // Add pay for active members with no pay record, change it for anyone on payroll. Auditors are never paid (they hold no wallet).
-                const payAction = canManage && active && (isOwner || m.role === "employee") ? (emp?.active ? "Change pay" : m.role === "auditor" ? null : "Set pay") : null; // someone who came back keeps an inactive pay record
-                // Only the owner sets pay for managers (the server refuses it too).
-                const approve = isOwner && (needsApproval(m) || (!!sealedContract && needsSealedApproval(m)));
-                const switchTo = settingUp(m) && !!m.stellar_address && demoHere.has(m.stellar_address);
-                const actions = canManage ? (
-                  <>
-                    {approve && <Button size="sm" onClick={() => setDialog({ kind: "approve", member: m, unpaid: !emp })}>Approve wallet</Button>}
-                    {switchTo && (
-                      <Button size="sm" busy={goSetUp.busy} onClick={() => void goSetUp.run(m.stellar_address!)}>Switch to {m.display_name}</Button>
-                    )}
-                    {/* One next step at a time: approving a wallet can set the pay too. */}
-                    {payAction && !(approve && !emp) && (
-                      <Button variant="quiet" size="sm" onClick={() => setDialog({ kind: "pay", member: m, employee: emp })}>
-                        {payAction}
-                      </Button>
-                    )}
-                    {isOwner && m.role !== "owner" && active && (
-                      <Button variant="ghost" size="sm" onClick={() => setDialog({ kind: "offboard", member: m })}>Offboard</Button>
-                    )}
-                    {isOwner && m.status === "offboarding" && (
-                      <Button variant="quiet" size="sm" onClick={() => setDialog({ kind: "close", member: m })}>Close account</Button>
-                    )}
-                    {isOwner && m.status === "offboarded" && mayHold(m) && (
-                      <Button variant="ghost" size="sm" onClick={() => setDialog({ kind: "reopen", member: m })}>Reopen account</Button>
-                    )}
-                  </>
-                ) : null;
-                return (
-                  <tr key={m.user_id} className={`group ${rowHover} ${active ? "" : "text-ink-soft"}`}>
-                    <td className={`${td} h-[60px]`}>
-                      <span className="flex min-w-0 items-center gap-1">
-                        <Person name={m.display_name} meta={<span className="sm:hidden">{roleName(m.role)}{title ? `, ${title}` : ""}</span>} />
-                        {m.stellar_address && <CopyAddress name={m.display_name} address={m.stellar_address} />}
-                      </span>
-                      {m.same_name && needsApproval(m) && <div className="mt-1 pl-10 text-xs text-warn">Same name as someone else here</div>}
-                      {/* On a phone the row's actions sit under the name, still visible. */}
-                      {actions && <div className="mt-2 flex flex-wrap gap-1.5 pl-10 empty:hidden sm:hidden">{actions}</div>}
-                    </td>
-                    <td className={`${td} hidden sm:table-cell`}>
-                      <div>{roleName(m.role)}</div>
-                      {title && <div className="mt-0.5 text-xs text-ink-faint">{title}</div>}
-                    </td>
-                    <td className={`${td} text-right whitespace-nowrap`}>
-                      {emp && emp.active ? (
+      {canManage && pending.length > 0 && (
+        <Card as="section" aria-labelledby="invites-title" className="mb-4 sm:mb-6">
+          <PanelTitle
+            id="invites-title"
+            title={`Pending invites (${pending.length})`}
+            aside={
+              pending.length > FEW ? (
+                <Button variant="ghost" size="sm" className="-mr-2" aria-expanded={allInvites} onClick={() => setAllInvites((a) => !a)}>
+                  {allInvites ? "Show fewer" : `Show all ${pending.length}`}
+                </Button>
+              ) : undefined
+            }
+          />
+          <div className="mt-2 -mb-2">
+            {(allInvites ? pending : pending.slice(0, FEW)).map((i) => {
+              const whose = i.label ? `${i.label}'s` : "this";
+              return (
+                <CardRow key={i.code} label={<span className="block truncate font-medium">{i.label ?? "Unnamed"}</span>} meta={roleName(i.role)}>
+                  <span className="flex items-center gap-2 sm:gap-3">
+                    <CopyLink url={inviteLink(i)} whose={whose} />
+                    <MoreMenu
+                      name={i.label ?? "this invite"}
+                      items={[
+                        {
+                          label: "Cancel invite",
+                          danger: true,
+                          disabled: cancelInvite.busy,
+                          onSelect: () => ask({ title: `Cancel ${whose} invite?`, body: "The link stops working.", yes: "Cancel invite", no: "Keep invite", onYes: () => void cancelInvite.run(i.code) }),
+                        },
+                      ]}
+                    />
+                  </span>
+                </CardRow>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
+      <div className={tableWrap}>
+        <table className={tableCls} aria-label="Team">
+          <thead>
+            <tr>
+              <th scope="col" className={`${th} ${cols.name}`}>Name</th>
+              <th scope="col" className={`${th} ${cols.extra}`}>Role</th>
+              {seesPay ? (
+                <>
+                  <th scope="col" className={`${th} ${cols.amount}`}>Pay a month</th>
+                  <th scope="col" className={`${th} ${cols.status}`}>Status</th>
+                  <th scope="col" className={`${th} ${canManage ? cols.end : cols.slot}`}><span className="sr-only">Actions</span></th>
+                </>
+              ) : (
+                <th scope="col" className={`${th} w-36 text-right`}>Status</th>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((m) => {
+              const emp = employees.find((e) => e.user_id === m.user_id);
+              const active = m.status === "active";
+              const role = roleName(m.role);
+              // Without a job title the role stands in for it, which the row already says.
+              const title = emp && emp.title !== role ? emp.title : null;
+              const me = isMe(m) && "You";
+              // Only the owner sets pay for managers (the server refuses it too). Auditors are never paid (they hold no
+              // wallet). Someone who came back keeps an inactive pay record, so theirs is set again.
+              const mayPay = canManage && active && (isOwner || m.role === "employee");
+              const approve = isOwner && (needsApproval(m) || (!!sealedContract && needsSealedApproval(m)));
+              const switchTo = canManage && settingUp(m) && !!m.stellar_address && demoHere.has(m.stellar_address);
+              const pay = () => setDialog({ kind: "pay", member: m, employee: emp });
+              // What the row waits for, first; its button is the first one that applies and the rest go in the menu.
+              // One next step at a time: approving a wallet can set the pay too, so "Set pay" waits for it.
+              const steps: Step[] = [
+                approve && { label: "Approve wallet", onSelect: () => setDialog({ kind: "approve", member: m, unpaid: !emp }) },
+                switchTo && { label: `Switch to ${m.display_name}`, busy: goSetUp.busy, onSelect: () => void goSetUp.run(m.stellar_address!) },
+                mayPay && !emp?.active && m.role !== "auditor" && !(approve && !emp) && { label: "Set pay", onSelect: pay },
+                isOwner && m.status === "offboarding" && { label: "Close account", onSelect: () => setDialog({ kind: "close", member: m }) },
+              ].filter((s) => !!s);
+              const change = mayPay && !!emp?.active;
+              const step = steps[0];
+              const more: MenuItem[] = [
+                ...steps.slice(1).map(({ label, onSelect, busy }) => ({ label, onSelect, disabled: busy })),
+                ...(change ? [{ label: "Change pay", onSelect: pay, phoneOnly: !step }] : []),
+                ...(isOwner && m.status === "offboarded" && mayHold(m) ? [{ label: "Reopen account", onSelect: () => setDialog({ kind: "reopen", member: m }) }] : []),
+                ...(m.stellar_address ? [{ label: "Copy wallet address", onSelect: () => void copyAddress(m) }] : []),
+                ...(isOwner && m.role !== "owner" && active ? [{ label: "Offboard", danger: true, onSelect: () => setDialog({ kind: "offboard", member: m }) }] : []),
+              ];
+              return (
+                <tr key={m.user_id} className={`${rowHover} ${active ? "" : "text-ink-soft"} ${changed.has(m.user_id) ? "row-changed" : ""}`}>
+                  <td className={`${td} ${cols.name}`}>
+                    <Person
+                      name={m.display_name}
+                      meta={
                         <>
-                          <span className="font-medium tabular-nums"><Amount units={emp.salary} /></span> <span className="text-xs text-ink-faint">{emp.pay_frequency}</span>
+                          <span className="xl:hidden">{[me, role, title].filter(Boolean).join(", ")}</span>
+                          <span className="hidden xl:inline">{[me, title].filter(Boolean).join(", ")}</span>
                         </>
-                      ) : emp ? (
-                        <span className="text-xs text-ink-faint">off payroll</span>
-                      ) : (
-                        <span className="text-ink-faint">–</span>
-                      )}
-                      <div className="mt-1 sm:hidden"><MemberStatus member={m} /></div>
-                    </td>
-                    <td className={`${td} hidden sm:table-cell`}><MemberStatus member={m} /></td>
-                    {canManage && (
-                      <td className={`${td} hidden text-right sm:table-cell`}>
-                        <span className="inline-flex flex-wrap justify-end gap-1.5">{actions}</span>
-                      </td>
-                    )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {team.loading ? <SkeletonRows rows={3} label="Loading the team" /> : null}
-        </div>
-
-        {showInvites && (
-          <section className="surface min-w-0 self-start rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-4" aria-labelledby="invites-title">
-            <PanelTitle id="invites-title" title={`Pending invites (${pending.length})`} />
-            <ul className="m-0 mt-2 list-none divide-y divide-rule p-0">
-              {pending.map((i) => (
-                <li key={i.code} className="flex flex-wrap items-center gap-x-3 py-2.5 text-sm last:pb-0">
-                  <span className="min-w-36 flex-1">
-                    <span className="block truncate font-medium">{i.label ?? "Unnamed"}</span>
-                    <span className="block text-xs text-ink-faint">{roleName(i.role)}</span>
-                  </span>
-                  <span className="ml-auto flex shrink-0 items-center gap-3">
-                    <button
-                      type="button"
-                      className="min-h-10 text-[13px] text-ink-soft hover:text-alert"
-                      aria-label={`Cancel ${i.label ? `${i.label}'s` : "this"} invite`}
-                      onClick={() => {
-                        ask({ title: `Cancel ${i.label ? `${i.label}'s` : "this"} invite?`, body: "The link stops working.", yes: "Cancel invite", no: "Keep invite", onYes: () => void cancelInvite.run(i.code) });
-                      }}
+                      }
                     >
-                      Cancel
-                    </button>
-                    <CopyLink url={inviteLink(i)} />
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+                      {!seesPay && emp?.active ? <span className="block text-xs text-ink-soft">Your pay: <Amount units={emp.salary} /> a month</span> : null}
+                      {m.same_name && needsApproval(m) && <span className="block text-xs text-warn">Same name as someone else here</span>}
+                      {/* On a phone the step this row waits for sits under the name, still visible. */}
+                      {step && <StepButton step={step} name={m.display_name} className="mt-2 min-h-11 sm:hidden" />}
+                    </Person>
+                  </td>
+                  <td className={`${td} ${cols.extra}`}>{role}</td>
+                  {seesPay ? (
+                    <>
+                      <td className={`${td} ${cols.amount} whitespace-nowrap`}>
+                        {emp && emp.active ? (
+                          <>
+                            <span className="font-medium"><Amount units={emp.salary} /></span>
+                            {emp.pay_frequency !== "monthly" && <span className="block text-xs text-ink-faint">{emp.pay_frequency}</span>}
+                          </>
+                        ) : emp ? (
+                          <span className="text-xs text-ink-faint">Off payroll</span>
+                        ) : (
+                          <span className="text-ink-faint">–</span>
+                        )}
+                        <div className="mt-0.5 lg:hidden"><MemberStatus member={m} /></div>
+                      </td>
+                      <td className={`${td} ${cols.status}`}><MemberStatus member={m} /></td>
+                      <td className={`${td} ${canManage ? cols.end : cols.slot}`}>
+                        <RowEnd
+                          name={m.display_name}
+                          action={
+                            step ? (
+                              <StepButton step={step} name={m.display_name} />
+                            ) : change ? (
+                              <StepButton step={{ label: "Change pay", onSelect: pay }} name={m.display_name} />
+                            ) : undefined
+                          }
+                          menu={more}
+                        />
+                      </td>
+                    </>
+                  ) : (
+                    <td className={`${td} w-36 text-right`}><MemberStatus member={m} /></td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {team.loading ? <SkeletonRows rows={3} label="Loading the team" /> : null}
       </div>
       {confirmDialog}
-      {(goSetUp.error ?? cancelInvite.error) && <div className="mt-4"><Notice tone="error">{goSetUp.error ?? cancelInvite.error}</Notice></div>}
 
-      <Sheet open={dialog?.kind === "invite"} onClose={dismiss} title="Add team member">
-        <InviteForm ws={workspace.id} isOwner={isOwner} auditorKeyMissing={!auditorSecret} linkFor={inviteLink} onCreated={reload} onClose={close} onBusy={setSaving} />
-      </Sheet>
-
-      <Sheet
-        side
-        open={dialog?.kind === "pay"}
-        onClose={dismiss}
-        title={dialog?.kind === "pay" ? `${dialog.employee?.active ? "Change" : "Set"} pay for ${dialog.member.display_name}` : "Pay"}
-      >
-        {dialog?.kind === "pay" && <EmployeeForm ws={workspace.id} member={dialog.member} existing={dialog.employee} onDone={afterChange} onCancel={close} onBusy={setSaving} />}
-      </Sheet>
-
-      <Sheet
-        open={dialog?.kind === "approve"}
-        onClose={dismiss}
-        title={dialog?.kind === "approve" ? `Approve ${dialog.member.display_name}'s wallet?` : "Approve wallet"}
-        description="Check this address with them first. Only this wallet can be paid."
-      >
-        {dialog?.kind === "approve" && (
-          <ApproveForm ws={workspace.id} member={dialog.member} withPay={dialog.unpaid} onSaved={reload} onDone={afterChange} onCancel={close} onBusy={setSaving} />
-        )}
-      </Sheet>
-
-      <Sheet
-        open={dialog?.kind === "offboard"}
-        onClose={dismiss}
-        title={dialog?.kind === "offboard" ? `Offboard ${dialog.member.display_name}?` : "Offboard"}
-        description={dialog?.kind === "offboard" ? offboardWords(dialog.member).before : undefined}
-      >
-        {dialog?.kind === "offboard" && approverOnChain && (
-          <div className="mb-4">
-            <Notice tone="info">
-              {dialog.member.display_name} can still approve sealed claims after this. To stop that, open Treasury and choose Update approvers.
-              Approvals already given stay valid until you reject the claim.
-            </Notice>
-          </div>
-        )}
-        {dialog?.kind === "offboard" && dialog.member.role === "manager" && (!invited.data || pending.some((i) => i.role === "employee")) && (
-          <p className="mb-4 text-sm text-ink-soft">Unused employee invites stop working too, because {dialog.member.display_name} could have copied them. Send new ones after this.</p>
-        )}
-        {dialog?.kind === "offboard" && (
-          <ConfirmAction
-            path={`/api/workspaces/${workspace.id}/members/${dialog.member.user_id}/offboard`}
-            confirmLabel="Confirm offboarding"
-            keepLabel="Keep"
-            doneText={`${offboardWords(dialog.member).after}${approverOnChain ? " They can still approve sealed claims: open Treasury and choose Update approvers." : ""}`}
-            onDone={afterChange}
-            onCancel={close}
-            onBusy={setSaving}
-          />
-        )}
-      </Sheet>
-
-      <Sheet
-        open={dialog?.kind === "close"}
-        onClose={dismiss}
-        title={dialog?.kind === "close" ? `Close ${dialog.member.display_name}'s account?` : "Close account"}
-        description={
-          dialog?.kind !== "close"
-            ? undefined
-            : `${
-                mayHold(dialog.member)
-                  ? `Ask ${dialog.member.display_name} to cash out first. Once closed, anything left in their balance is locked until you reopen the account.`
-                  : `${dialog.member.display_name} won't be able to open this company any more.`
-              }${dialog.member.role === "auditor" ? " If they have the auditor key, they can still read this company's amounts." : ""}`
-        }
-      >
-        {dialog?.kind === "close" && (
-          <ConfirmAction
-            path={`/api/workspaces/${workspace.id}/members/${dialog.member.user_id}/close`}
-            mustConfirm={mayHold(dialog.member) ? `${dialog.member.display_name} has cashed out, or has nothing left to cash out` : undefined}
-            confirmLabel="Close account"
-            keepLabel="Keep open"
-            doneText={`Closed ${dialog.member.display_name}'s account.`}
-            onDone={afterChange}
-            onCancel={close}
-            onBusy={setSaving}
-          />
-        )}
-      </Sheet>
-
-      <Sheet
-        open={dialog?.kind === "reopen"}
-        onClose={dismiss}
-        title={dialog?.kind === "reopen" ? `Reopen ${dialog.member.display_name}'s account?` : "Reopen account"}
-        description="They can cash out what's left. They stay off payroll. To bring them back to work, send a new invite instead."
-      >
-        {dialog?.kind === "reopen" && (
-          <ConfirmAction
-            path={`/api/workspaces/${workspace.id}/members/${dialog.member.user_id}/reopen`}
-            confirmLabel="Reopen account"
-            confirmTone="primary"
-            keepLabel="Keep closed"
-            doneText={`Reopened ${dialog.member.display_name}'s account. They can cash out from My wallet.`}
-            onDone={afterChange}
-            onCancel={close}
-            onBusy={setSaving}
-          />
-        )}
-      </Sheet>
+      {show?.kind === "invite" && (
+        <InviteSheet key={sheet!.n} open={sheet!.open} ws={workspace.id} isOwner={isOwner} auditorKeyMissing={!auditorSecret} linkFor={inviteLink} onCreated={reload} onClose={close} />
+      )}
+      {show?.kind === "pay" && <PaySheet key={sheet!.n} open={sheet!.open} ws={workspace.id} member={show.member} existing={show.employee} onDone={afterChange} onClose={close} />}
+      {show?.kind === "approve" && (
+        <ApproveSheet key={sheet!.n} open={sheet!.open} ws={workspace.id} member={show.member} withPay={show.unpaid} onSaved={reload} onDone={afterChange} onClose={close} />
+      )}
+      {show?.kind === "offboard" && (
+        <OffboardSheet
+          key={sheet!.n}
+          open={sheet!.open}
+          ws={workspace.id}
+          member={show.member}
+          sealedContract={sealedContract}
+          endsInvites={show.member.role === "manager" && (!invited.data || pending.some((i) => i.role === "employee"))}
+          onDone={afterChange}
+          onClose={close}
+        />
+      )}
+      {show?.kind === "close" && (
+        <ConfirmSheet
+          key={sheet!.n}
+          open={sheet!.open}
+          title={`Close ${show.member.display_name}'s account?`}
+          description={`${
+            mayHold(show.member)
+              ? `Ask ${show.member.display_name} to cash out first. Once closed, anything left in their balance is locked until you reopen the account.`
+              : `${show.member.display_name} won't be able to open this company any more.`
+          }${show.member.role === "auditor" ? " If they have the auditor key, they can still read this company's amounts." : ""}`}
+          path={`/api/workspaces/${workspace.id}/members/${show.member.user_id}/close`}
+          mustConfirm={mayHold(show.member) ? `${show.member.display_name} has cashed out, or has nothing left to cash out` : undefined}
+          confirmLabel="Close account"
+          keepLabel="Keep open"
+          doneText={`Closed ${show.member.display_name}'s account.`}
+          onDone={afterChange}
+          onClose={close}
+        >
+          {sheet!.open && <StillOwed ws={workspace.id} member={show.member} closing />}
+        </ConfirmSheet>
+      )}
+      {show?.kind === "reopen" && (
+        <ConfirmSheet
+          key={sheet!.n}
+          open={sheet!.open}
+          title={`Reopen ${show.member.display_name}'s account?`}
+          description="They can cash out what's left. They stay off payroll. To bring them back to work, send a new invite instead."
+          path={`/api/workspaces/${workspace.id}/members/${show.member.user_id}/reopen`}
+          confirmLabel="Reopen account"
+          confirmTone="primary"
+          keepLabel="Keep closed"
+          doneText={`Reopened ${show.member.display_name}'s account. They can cash out from My wallet.`}
+          onDone={afterChange}
+          onClose={close}
+        />
+      )}
     </div>
+  );
+}
+
+/** One thing the owner or a manager can do for a person. */
+interface Step { label: string; onSelect: () => void; busy?: boolean }
+
+/** A long "Switch to …" is cut off inside the column; the full name is in the label. */
+function StepButton({ step, name, className = "" }: { step: Step; name: string; className?: string }) {
+  const { label, onSelect, busy } = step;
+  return (
+    <Button variant="quiet" size="sm" busy={busy} className={`max-w-32 ${className}`} title={label.startsWith("Switch") ? label : undefined} aria-label={label.includes(name) ? label : `${label} for ${name}`} onClick={onSelect}>
+      <span className="truncate">{label}</span>
+    </Button>
   );
 }
 
 /** One status per person: membership first, then wallet registration (auditors need no wallet). */
 function MemberStatus({ member: m }: { member: Member }) {
-  if (m.status !== "active") return <StatusPill status={m.status} />;
-  if (needsApproval(m)) return <StatusPill status="needs_approval" />;
-  if (m.role !== "auditor" && m.onchain_status !== "registered") return <StatusPill status={m.onchain_status === "removed" ? "removed" : "setting_up"} />;
-  return <StatusPill status="active" />;
-}
-
-/** Tells the page while a form in a sheet is saving, so the sheet stays open until it's done. */
-function useSaving(busy: boolean, onBusy: (busy: boolean) => void) {
-  useEffect(() => {
-    onBusy(busy);
-    return () => onBusy(false);
-  }, [busy, onBusy]);
+  if (m.status !== "active") return <Status status={m.status} />;
+  if (needsApproval(m)) return <Status status="needs_approval" />;
+  if (m.role !== "auditor" && m.onchain_status !== "registered") return <Status status={m.onchain_status === "removed" ? "removed" : "setting_up"} />;
+  return <Status status="active" />;
 }
 
 /** "Copied" for two seconds after a copy, then back to the label. `onBlocked` says what to do when the browser refuses. */
@@ -433,59 +443,45 @@ function useCopied(onBlocked: () => void) {
   return { copied, copy };
 }
 
-/** A quiet copy button for the wallet address: it appears with the row's hover or keyboard focus, and always where there is no hover. */
-function CopyAddress({ name, address }: { name: string; address: string }) {
-  const toast = useToast();
-  const { copied, copy } = useCopied(() =>
-    toast({ tone: "error", text: <>Your browser didn't allow copying. {name}'s wallet address is <span className="break-all">{address}</span></> }),
-  );
-  const Icon = copied ? Check : Copy;
-  return (
-    <button
-      type="button"
-      title={copied ? "Copied" : "Copy wallet address"}
-      aria-label={copied ? "Copied" : `Copy ${name}'s wallet address`}
-      onClick={() => void copy(address)}
-      className={`relative hidden size-6 shrink-0 place-items-center rounded-full text-ink-faint transition-opacity duration-[120ms] before:absolute before:-inset-2 before:content-[''] hover:bg-veil hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 sm:grid [@media(hover:none)]:opacity-100 ${copied ? "" : "opacity-0"}`}
-    >
-      <Icon className="size-3.5" aria-hidden />
-    </button>
-  );
-}
-
 /** An invite link without the auditor's key on screen. */
 const shownLink = (url: string) => url.replace(/#k=.*/, "#k=…");
 const COPY_BY_HAND = "Your browser didn't allow copying. Press and hold the link, or right-click it, and copy it from the menu.";
 
-function CopyLink({ url }: { url: string }) {
+function CopyLink({ url, whose }: { url: string; whose: string }) {
   const toast = useToast();
   const { copied, copy } = useCopied(() => toast({ tone: "error", text: COPY_BY_HAND }));
   return (
-    <span className="flex shrink-0 items-center gap-3">
-      <a className="text-[13px] whitespace-nowrap text-ink-soft underline decoration-ink/25 underline-offset-[3px] hover:text-ink" href={url}>Open link</a>
-      <Button type="button" variant="quiet" size="sm" className="shrink-0" onClick={() => void copy(url)}>
+    <>
+      <a
+        className="inline-flex min-h-11 items-center text-[13px] whitespace-nowrap text-ink-soft underline decoration-ink/25 underline-offset-[3px] hover:text-ink sm:min-h-8"
+        aria-label={`Open link for ${whose} invite`}
+        href={url}
+      >
+        Open link
+      </a>
+      <Button type="button" variant="quiet" size="sm" className="max-sm:min-h-11" aria-label={copied ? "Copied" : `Copy ${whose} invite link`} onClick={() => void copy(url)}>
         {copied ? "Copied" : "Copy"}
       </Button>
-    </span>
+    </>
   );
 }
 
-function InviteForm({
+function InviteSheet({
+  open,
   ws,
   isOwner,
   auditorKeyMissing,
   linkFor,
   onCreated,
   onClose,
-  onBusy,
 }: {
+  open: boolean;
   ws: string;
   isOwner: boolean;
   auditorKeyMissing: boolean;
   linkFor: (i: { code: string; role: string }) => string;
   onCreated: () => Promise<void>;
   onClose: () => void;
-  onBusy: (busy: boolean) => void;
 }) {
   const [role, setRole] = useState("employee");
   const [label, setLabel] = useState("");
@@ -501,11 +497,39 @@ function InviteForm({
     setBlocked(false);
     await onCreated();
   });
-  useSaving(a.busy && !created, onBusy);
+  // The button that was pressed is gone after each step, so the focus moves to what comes next.
+  const [stepped, setStepped] = useState(false);
+  useEffect(() => {
+    if (created) setStepped(true);
+    if (created || stepped) document.getElementById(created ? "invite-copy" : "invite-name")?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [created]);
 
-  if (created) {
-    return (
-      <div className="space-y-5">
+  return (
+    <Sheet
+      open={open}
+      // Not while it is being saved: the sheet would take its error, or the new link, with it.
+      onClose={() => {
+        if (!a.busy || created) onClose();
+      }}
+      title="Add team member"
+      error={created ? (blocked ? COPY_BY_HAND : null) : a.error}
+      footer={
+        created ? (
+          <>
+            <Button key="done" variant="quiet" onClick={onClose}>Done</Button>
+            <Button key="another" variant="quiet" onClick={() => setCreated(null)}>Add another</Button>
+            <Button key="copy" id="invite-copy" onClick={() => { setBlocked(false); void copy(created.url); }}>{copied ? "Copied" : "Copy link"}</Button>
+          </>
+        ) : (
+          <>
+            <Button key="cancel" variant="quiet" onClick={onClose} disabled={a.busy}>Cancel</Button>
+            <Button key="create" type="submit" form="invite-form" busy={a.busy} disabled={!label.trim()}>Create invite link</Button>
+          </>
+        )
+      }
+    >
+      {created ? (
         <div>
           <p className="text-[13px] font-medium text-ink-soft">Invite link for {created.label}</p>
           <div className="mt-1.5 truncate rounded-[10px] border border-rule bg-lift px-3 py-2.5 text-sm">
@@ -519,33 +543,20 @@ function InviteForm({
                 : "Anyone with this link can read every amount, so send it privately. The key inside can't be changed later: removing them from the team doesn't take it back."}
           </p>
         </div>
-        {blocked && <Notice tone="error">{COPY_BY_HAND}</Notice>}
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="quiet" onClick={onClose}>Done</Button>
-          <Button type="button" variant="quiet" onClick={() => setCreated(null)}>Add another</Button>
-          <Button type="button" onClick={() => { setBlocked(false); void copy(created.url); }}>{copied ? "Copied" : "Copy link"}</Button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void a.run(); }}>
-      <Field label="Name"><Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Ana Ruiz" maxLength={40} autoFocus /></Field>
-      <Field label="Role">
-        <Select value={role} onChange={(e) => setRole(e.target.value)}>
-          <option value="employee">Employee</option>
-          {isOwner && <option value="manager">Manager</option>}
-          {isOwner && <option value="auditor">Auditor</option>}
-        </Select>
-      </Field>
-      {role === "auditor" && auditorKeyMissing && <Notice>This browser doesn't have the auditor key, so this link won't let them read amounts.</Notice>}
-      {a.error && <Notice tone="error">{a.error}</Notice>}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="quiet" onClick={onClose} disabled={a.busy}>Cancel</Button>
-        <Button type="submit" busy={a.busy} disabled={!label.trim()}>Create invite link</Button>
-      </div>
-    </form>
+      ) : (
+        <form id="invite-form" className="space-y-5" onSubmit={(e) => { e.preventDefault(); void a.run(); }}>
+          <Field label="Name"><Input id="invite-name" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Ana Ruiz" maxLength={40} /></Field>
+          <Field label="Role">
+            <Select value={role} onChange={(e) => setRole(e.target.value)}>
+              <option value="employee">Employee</option>
+              {isOwner && <option value="manager">Manager</option>}
+              {isOwner && <option value="auditor">Auditor</option>}
+            </Select>
+          </Field>
+          {role === "auditor" && auditorKeyMissing && <Notice>This browser doesn't have the auditor key, so this link won't let them read amounts.</Notice>}
+        </form>
+      )}
+    </Sheet>
   );
 }
 
@@ -561,34 +572,28 @@ const payText = (value: string) => `${formatAmount(parseAmount(value))} tUSDC a 
  * so a new person needs one visit here, not two. Approving is only ever the button: Enter in the pay
  * field does nothing, and the address is what gets focus.
  */
-function ApproveForm({
+function ApproveSheet({
+  open,
   ws,
   member,
   withPay,
   onSaved,
   onDone,
-  onCancel,
-  onBusy,
+  onClose,
 }: {
+  open: boolean;
   ws: string;
   member: Member;
   withPay: boolean;
   onSaved: () => Promise<void>;
   onDone: () => Promise<void>;
-  onCancel: () => void;
-  onBusy: (busy: boolean) => void;
+  onClose: () => void;
 }) {
   const toast = useToast();
   const [payInput, setPayInput] = useState("");
   // Set when the wallet was approved but the pay failed, so trying again only saves the pay.
   const [approved, setApproved] = useState(false);
   const pay = readPay(payInput);
-  const address = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    // After the sheet's own focus (its next frame), which would skip past the address to the pay field.
-    let raf = requestAnimationFrame(() => (raf = requestAnimationFrame(() => address.current?.focus())));
-    return () => cancelAnimationFrame(raf);
-  }, []);
   const a = useAction(async () => {
     if (!approved) await api(`/api/workspaces/${ws}/members/${member.user_id}/approve`, { body: { address: member.stellar_address } });
     if (withPay && pay.value) {
@@ -607,47 +612,58 @@ function ApproveForm({
     toast({ text: `Approved ${member.display_name}'s wallet${withPay && pay.value ? ` and set pay to ${payText(pay.value)}` : ""}. ${next}` });
     await onDone();
   });
-  useSaving(a.busy, onBusy);
   return (
-    <div className="space-y-5">
-      {member.same_name && (
-        <Notice tone="error">Someone else on Team has the same name. Call the person you invited and check this address with them.</Notice>
-      )}
-      <div
-        ref={address}
-        tabIndex={-1}
-        role="group"
-        aria-label={`${member.display_name}'s wallet address`}
-        className="well mt-1 rounded-[10px] px-3 py-2.5 font-mono text-xs leading-relaxed break-all text-ink"
-      >
-        {member.stellar_address}
+    <Sheet
+      open={open}
+      onClose={() => {
+        if (!a.busy) onClose();
+      }}
+      title={`Approve ${member.display_name}'s wallet?`}
+      description="Check this address with them first. Only this wallet can be paid."
+      error={a.error}
+      footer={
+        <>
+          <Button variant="quiet" disabled={a.busy} onClick={onClose}>{approved ? "Close" : "Not now"}</Button>
+          <Button busy={a.busy} disabled={withPay && !!pay.error} onClick={() => void a.run()}>{approved ? "Save pay" : "Approve wallet"}</Button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        {member.same_name && (
+          <Notice tone="error">Someone else on Team has the same name. Call the person you invited and check this address with them.</Notice>
+        )}
+        {/* Focused first, before the pay field: the address is what has to be checked. */}
+        <div data-autofocus="" tabIndex={-1} role="group" aria-label={`${member.display_name}'s wallet address`} className="mt-1 rounded-xl">
+          <Address value={member.stellar_address ?? ""} />
+        </div>
+        {withPay && (
+          <Field label="Pay a month" optional error={pay.error}>
+            <AmountInput value={payInput} onChange={(e) => setPayInput(e.target.value)} disabled={a.busy} />
+          </Field>
+        )}
       </div>
-      {withPay && (
-        <Field label="Pay a month, in tUSDC" optional error={pay.error}>
-          <Input inputMode="decimal" value={payInput} onChange={(e) => setPayInput(e.target.value)} placeholder="0.00" disabled={a.busy} />
-        </Field>
-      )}
-      {a.error && <Notice tone="error">{a.error}</Notice>}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="quiet" disabled={a.busy} onClick={onCancel}>{approved ? "Close" : "Not now"}</Button>
-        <Button type="button" busy={a.busy} disabled={withPay && !!pay.error} onClick={() => void a.run()}>{approved ? "Save pay" : "Approve wallet"}</Button>
-      </div>
-    </div>
+    </Sheet>
   );
 }
 
-function EmployeeForm({ ws, member, existing, onDone, onCancel, onBusy }: { ws: string; member: Member; existing?: Employee; onDone: () => Promise<void>; onCancel: () => void; onBusy: (busy: boolean) => void }) {
+/** Sets or changes someone's pay and job title. A change starts from what is saved, and only what differs is sent. */
+function PaySheet({ open, ws, member, existing, onDone, onClose }: { open: boolean; ws: string; member: Member; existing?: Employee; onDone: () => Promise<void>; onClose: () => void }) {
   const toast = useToast();
-  const [title, setTitle] = useState("");
-  const [salaryText, setSalaryText] = useState("");
-  const salary = readPay(salaryText);
   const returning = !!existing && !existing.active; // back on a new invite: their old record is switched on with new pay
+  const change = !!existing && !returning;
+  // Without a job title the role is saved in its place; it isn't one to edit.
+  const oldTitle = existing && existing.title !== roleName(member.role) ? existing.title : "";
+  const [title, setTitle] = useState(oldTitle);
+  const [salaryText, setSalaryText] = useState(change ? editable(BigInt(existing.salary)) : "");
+  const salary = readPay(salaryText);
+  const newTitle = title.trim() !== oldTitle ? title.trim() || roleName(member.role) : undefined;
+  const newSalary = !salary.error && salary.value && !(change && parseAmount(salary.value) === BigInt(existing.salary)) ? salary.value : undefined;
   const a = useAction(async () => {
-    if (existing) await api(`/api/workspaces/${ws}/employees/${existing.id}`, { method: "PATCH", body: { title: title.trim() || undefined, salary: salary.value || undefined, ...(returning ? { active: true } : {}) } });
+    if (existing) await api(`/api/workspaces/${ws}/employees/${existing.id}`, { method: "PATCH", body: { title: newTitle, salary: newSalary, ...(returning ? { active: true } : {}) } });
     else await api(`/api/workspaces/${ws}/employees`, { body: { userId: member.user_id, title: title.trim() || roleName(member.role), salary: salary.value, payFrequency: "monthly" } });
-    const amount = salary.value ? payText(salary.value) : null;
+    const amount = newSalary ? payText(newSalary) : null;
     toast({
-      text: existing && !returning
+      text: change
         ? amount
           ? `Changed ${member.display_name}'s pay to ${amount}.`
           : `Updated ${member.display_name}'s details. Pay stays the same.`
@@ -655,28 +671,147 @@ function EmployeeForm({ ws, member, existing, onDone, onCancel, onBusy }: { ws: 
     });
     await onDone();
   });
-  useSaving(a.busy, onBusy);
   return (
-    <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void a.run(); }}>
-      {existing && !returning && (
-        <p className="text-sm text-ink-soft">
-          Now <span className="text-ink"><Amount units={existing.salary} /></span> {existing.pay_frequency}. Empty fields stay the same.
-        </p>
-      )}
-      <Field label="Pay a month, in tUSDC" error={salary.error}>
-        <Input inputMode="decimal" value={salaryText} onChange={(e) => setSalaryText(e.target.value)} placeholder="0.00" autoFocus />
-      </Field>
-      <Field label="Job title" optional><Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={existing?.title ?? "Engineer"} maxLength={60} /></Field>
-      {a.error && <Notice tone="error">{a.error}</Notice>}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="quiet" onClick={onCancel} disabled={a.busy}>Cancel</Button>
-        <Button type="submit" busy={a.busy} disabled={!!salary.error || (existing && !returning ? !salary.value && !title.trim() : !salary.value)}>{existing && !returning ? "Update pay" : "Add to payroll"}</Button>
-      </div>
-    </form>
+    <Sheet
+      open={open}
+      onClose={() => {
+        if (!a.busy) onClose();
+      }}
+      title={`${change ? "Change" : "Set"} pay for ${member.display_name}`}
+      error={a.error}
+      footer={
+        <>
+          <Button variant="quiet" onClick={onClose} disabled={a.busy}>Cancel</Button>
+          <Button type="submit" form="pay-form" busy={a.busy} disabled={!salary.value || !!salary.error || (change && !newSalary && !newTitle)}>{change ? "Update pay" : "Add to payroll"}</Button>
+        </>
+      }
+    >
+      <form id="pay-form" className="space-y-5" onSubmit={(e) => { e.preventDefault(); void a.run(); }}>
+        <Field label="Pay a month" error={salary.error}>
+          <AmountInput value={salaryText} onChange={(e) => setSalaryText(e.target.value)} />
+        </Field>
+        <Field label="Job title" optional><Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Engineer" maxLength={60} /></Field>
+      </form>
+    </Sheet>
   );
 }
 
-function ConfirmAction({
+interface Owed {
+  payslips: { id: string; runId: string; period: string; status: string; amount: string }[];
+  claims: { id: string; vendor: string | null; status: "flagged" | "approved" | "paying" | "failed"; amount: string }[];
+}
+const OWED_STATUS: Record<string, string> = { flagged: "Needs review", approved: "Approved, not paid yet", paying: "Being paid now", failed: "Payment failed" };
+
+/**
+ * What someone who is leaving is still owed. It never stops the owner: with nothing owed it says nothing, and when it
+ * can't be read it says so.
+ */
+function StillOwed({ ws, member, closing = false }: { ws: string; member: Member; closing?: boolean }) {
+  const { data, error, loading } = useLoad(() => api<Owed>(`/api/workspaces/${ws}/members/${member.user_id}/unpaid`), [ws, member.user_id]);
+  if (error && !data) return <p className="text-sm text-ink-soft">Couldn't check if {member.display_name} is still owed anything.</p>;
+  if (loading || !data) return <Skeleton className="h-5 w-2/3" />;
+  const { payslips, claims } = data;
+  if (!payslips.length && !claims.length) return null;
+  return (
+    <div role="status" className="space-y-4">
+      {closing && <p className="text-sm text-ink">These can't be paid while the account is closed, so pay or reject them first. Reopening the account makes them payable again.</p>}
+      {payslips.length > 0 && (
+        <OwedList title="Unpaid payslips" link={<CardLink to="/payroll">Open Payroll</CardLink>} rows={payslips.map((p) => ({ id: p.id, label: p.period, meta: OWED_STATUS[p.status], amount: p.amount }))}>
+          {!closing && "Pay these first. Scheduled payroll skips people who have left."}
+        </OwedList>
+      )}
+      {claims.length > 0 && (
+        <OwedList title="Open claims" link={<CardLink to="/expenses">Open Expenses</CardLink>} rows={claims.map((e) => ({ id: e.id, label: e.vendor ?? "Claim", meta: OWED_STATUS[e.status], amount: e.amount }))} />
+      )}
+    </div>
+  );
+}
+
+function OwedList({ title, link, rows, children }: { title: string; link: ReactNode; rows: { id: string; label: string; meta?: string; amount: string }[]; children?: ReactNode }) {
+  const shown = rows.length > FEW + 1 ? rows.slice(0, FEW) : rows;
+  return (
+    <div>
+      <div className="flex min-h-8 items-center justify-between gap-4">
+        <h3 className="text-sm font-medium text-ink">{title}</h3>
+        {link}
+      </div>
+      {children ? <p className="text-[13px] text-ink-soft">{children}</p> : null}
+      {shown.map((r) => (
+        <CardRow key={r.id} label={<span className="block truncate">{r.label}</span>} meta={r.meta}>
+          <Amount units={r.amount} />
+        </CardRow>
+      ))}
+      {shown.length < rows.length && <p className="pt-2 text-[13px] text-ink-soft">And {rows.length - shown.length} more</p>}
+    </div>
+  );
+}
+
+function OffboardSheet({
+  open,
+  ws,
+  member,
+  sealedContract,
+  endsInvites,
+  onDone,
+  onClose,
+}: {
+  open: boolean;
+  ws: string;
+  member: Member;
+  sealedContract: string | null;
+  endsInvites: boolean;
+  onDone: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const { wallet } = useSession();
+  // Offboarding doesn't touch the SealedPay contract: an approver stays one on chain until the owner signs the removal.
+  const [approverOnChain, setApproverOnChain] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setApproverOnChain(false);
+    if (!sealedContract) return;
+    if (!wallet) return setApproverOnChain(member.role === "manager");
+    let gone = false;
+    isOnChainApprover(wallet, sealedContract, member.stellar_address!)
+      .catch(() => member.role === "manager") // can't tell: say it anyway for a manager
+      .then((is) => {
+        if (!gone) setApproverOnChain(is);
+      });
+    return () => {
+      gone = true;
+    };
+  }, [open, member, sealedContract, wallet]);
+  const words = offboardWords(member);
+  return (
+    <ConfirmSheet
+      open={open}
+      title={`Offboard ${member.display_name}?`}
+      description={words.before}
+      path={`/api/workspaces/${ws}/members/${member.user_id}/offboard`}
+      confirmLabel="Confirm offboarding"
+      keepLabel="Keep"
+      doneText={`${words.after}${approverOnChain ? " They can still approve sealed claims: open Treasury and choose Update approvers." : ""}`}
+      onDone={onDone}
+      onClose={onClose}
+    >
+      {open && <StillOwed ws={ws} member={member} />}
+      {approverOnChain && (
+        <Notice tone="info">
+          {member.display_name} can still approve sealed claims after this. To stop that, open Treasury and choose Update approvers.
+          Approvals already given stay valid until you reject the claim.
+        </Notice>
+      )}
+      {endsInvites && (
+        <p className="text-sm text-ink-soft">Unused employee invites stop working too, because {member.display_name} could have copied them. Send new ones after this.</p>
+      )}
+    </ConfirmSheet>
+  );
+}
+
+function ConfirmSheet({
+  open,
+  title,
+  description,
   path,
   mustConfirm,
   confirmTone = "danger",
@@ -684,9 +819,12 @@ function ConfirmAction({
   keepLabel,
   doneText,
   onDone,
-  onCancel,
-  onBusy,
+  onClose,
+  children,
 }: {
+  open: boolean;
+  title: string;
+  description: string;
   path: string;
   /** A statement the owner has to tick first, for something they can't check on screen. */
   mustConfirm?: string;
@@ -695,8 +833,8 @@ function ConfirmAction({
   keepLabel: string;
   doneText: string;
   onDone: () => Promise<void>;
-  onCancel: () => void;
-  onBusy: (busy: boolean) => void;
+  onClose: () => void;
+  children?: ReactNode;
 }) {
   const toast = useToast();
   const [ticked, setTicked] = useState(false);
@@ -705,20 +843,31 @@ function ConfirmAction({
     toast({ text: doneText });
     await onDone();
   });
-  useSaving(a.busy, onBusy);
   return (
-    <div className="space-y-4">
-      {mustConfirm && (
-        <label className="flex min-h-10 items-center gap-2.5 text-sm">
-          <input type="checkbox" className="size-4 accent-current" checked={ticked} disabled={a.busy} onChange={(e) => setTicked(e.target.checked)} />
-          {mustConfirm}
-        </label>
-      )}
-      {a.error && <Notice tone="error">{a.error}</Notice>}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="quiet" disabled={a.busy} onClick={onCancel}>{keepLabel}</Button>
-        <Button type="button" variant={confirmTone} busy={a.busy} disabled={!!mustConfirm && !ticked} onClick={() => a.run()}>{confirmLabel}</Button>
+    <Sheet
+      open={open}
+      onClose={() => {
+        if (!a.busy) onClose();
+      }}
+      title={title}
+      description={description}
+      error={a.error}
+      footer={
+        <>
+          <Button variant="quiet" disabled={a.busy} onClick={onClose}>{keepLabel}</Button>
+          <Button variant={confirmTone} busy={a.busy} disabled={!!mustConfirm && !ticked} onClick={() => void a.run()}>{confirmLabel}</Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {children}
+        {mustConfirm && (
+          <label className="flex min-h-11 items-center gap-2.5 text-sm">
+            <input type="checkbox" className="size-4 shrink-0 accent-current" checked={ticked} disabled={a.busy} onChange={(e) => setTicked(e.target.checked)} />
+            {mustConfirm}
+          </label>
+        )}
       </div>
-    </div>
+    </Sheet>
   );
 }

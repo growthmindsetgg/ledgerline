@@ -181,7 +181,7 @@ const STEPS: {
     body: (c) => (
       <>
         As {nm(c.employee, "the employee")}, choose <b>Withdraw</b> and take out 100. That amount becomes public. Then, as {nm(c.owner, "the owner")}, on Team,
-        choose <b>Offboard</b>, then <b>Close account</b>.
+        open <b>More</b> on that person's row and choose <b>Offboard</b>, then <b>Close account</b> on the row.
       </>
     ),
   },

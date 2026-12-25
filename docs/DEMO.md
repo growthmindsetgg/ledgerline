@@ -90,5 +90,5 @@ Open Priya's auditor link (from **Team**, **Pending invites**); as before, the p
 
 1. As Ana, on her **Overview** (or **My wallet**), her balance is decrypted locally. Choose **Withdraw** and move 100 to her public balance; that amount becomes public.
    - Optional: **Transfer**, **Teammate (private)** sends from her private balance to another member with a set-up wallet; the chain shows who paid whom, not how much. **Any address (public)** sends public tUSDC (the 100 just withdrawn) to any testnet address with a tUSDC trustline; amount and addresses are public.
-2. As Olivia, on **Team**, choose **Offboard** on Ana's row and confirm. She is taken off payroll and her access is limited to cashing out, while she stays on the allowlist.
+2. As Olivia, on **Team**, open **More** (the three dots) on Ana's row, choose **Offboard** and confirm. She is taken off payroll and her access is limited to cashing out, while she stays on the allowlist.
 3. **Close account** (confirm again) removes her from the allowlist on chain. After that the token refuses any withdrawal or payment involving her account; `pnpm judge` shows both refusals.

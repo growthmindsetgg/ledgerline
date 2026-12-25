@@ -329,7 +329,7 @@ export function TxLink({ hash, label }: { hash?: string | null; label?: string }
   if (!hash) return null;
   return (
     <a
-      className={`${label ? "" : "font-mono text-[0.92em]"} relative inline-block before:absolute before:-inset-x-1 before:-inset-y-2.5 tabular-nums text-ink underline decoration-ink/25 underline-offset-[3px] hover:decoration-ink`}
+      className={`${label ? "" : "font-mono text-[0.92em]"} relative inline-block before:absolute before:-inset-x-1 before:-inset-y-2.5 max-sm:before:-inset-y-3 tabular-nums text-ink underline decoration-ink/25 underline-offset-[3px] hover:decoration-ink`}
       href={TESTNET.explorerTx(hash)}
       target="_blank"
       rel="noreferrer"
@@ -508,7 +508,7 @@ export function PanelTitle({ id, title, icon, help, aside }: { id?: string; titl
 /** The quiet link at the right of a card's title: "Open treasury". Give it as PanelTitle's `aside`. */
 export function CardLink({ to, children }: { to: string; children: ReactNode }) {
   return (
-    <Link to={to} className="-mr-2 inline-flex min-h-8 shrink-0 items-center gap-0.5 rounded-full px-2 text-[13px] whitespace-nowrap text-ink-soft transition-colors duration-[120ms] hover:bg-veil hover:text-ink">
+    <Link to={to} className="relative -mr-2 inline-flex min-h-8 shrink-0 before:absolute before:inset-x-0 before:-inset-y-1.5 sm:before:hidden items-center gap-0.5 rounded-full px-2 text-[13px] whitespace-nowrap text-ink-soft transition-colors duration-[120ms] hover:bg-veil hover:text-ink">
       {children}
       <ChevronRight className="size-3.5" aria-hidden />
     </Link>
@@ -798,7 +798,7 @@ export function Info({ label, children, align = "start" }: { label: string; chil
           e.stopPropagation();
           setOpen((o) => !o);
         }}
-        className="relative grid size-6 place-items-center rounded-full text-ink-faint transition-colors duration-[120ms] before:absolute before:-inset-2 before:rounded-full before:content-[''] hover:bg-veil hover:text-ink aria-expanded:bg-veil aria-expanded:text-ink"
+        className="relative grid size-6 place-items-center rounded-full text-ink-faint transition-colors duration-[120ms] before:absolute before:-inset-2.5 before:rounded-full before:content-[''] hover:bg-veil hover:text-ink aria-expanded:bg-veil aria-expanded:text-ink"
       >
         <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
           <circle cx="8" cy="8" r="6.25" />
