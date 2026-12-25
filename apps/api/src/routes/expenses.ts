@@ -382,7 +382,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
     const reviewers = membersWithRole(db, wsId, "owner", "manager").filter((u) => u !== user.id);
     if (status === "flagged" && !sealed) notify(db, wsId, reviewers, "expense", `${joinedName} submitted an expense for review`, "/expenses");
     if (status === "approved") notify(db, wsId, membersWithRole(db, wsId, "owner").filter((u) => u !== user.id), "expense", `${joinedName}'s ${b.category} claim was within budget and was approved automatically`, "/expenses");
-    if (status === "flagged" && !reviewers.length) result.summary += ". Nobody else here can approve it yet: invite a manager on the People page";
+    if (status === "flagged" && !reviewers.length) result.summary += ". Nobody else here can approve it yet: invite a manager on the Team page";
     return { result, status, sealed };
   });
   if (status === "approved") background(payExpense(db, wsId, id, "expense-agent (policy auto-approval)"));

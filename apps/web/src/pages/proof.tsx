@@ -69,7 +69,7 @@ export function Proof() {
                 <PrivRow info="Payroll and reimbursement amounts" chain="Encrypted" tone="sealed" who="The sender, the recipient and the company auditor" />
                 <PrivRow info="Confidential balances" chain="Encrypted" tone="sealed" who="The holder and the company auditor" />
                 <PrivRow info="Amounts moved into or out of a private balance" chain="Public" tone="public" who="Anyone. Withdrawing a whole salary at once reveals it." />
-                <PrivRow info="Salaries and policy limits" chain="Not on chain" tone="off" who="The Ledgerline server, which stores them encrypted with a server key" />
+                <PrivRow info="Salaries and policy limits" chain="Not on chain" tone="off" who="The company (employees see only their own salary) and the Ledgerline server, which stores them encrypted with a server key" />
               </tbody>
             </table>
           </div>

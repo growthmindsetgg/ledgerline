@@ -7,7 +7,7 @@ Ledgerline has one AI component and four automated actors. None of them can move
 | Actor | What it is | What it can do | What it cannot do |
 |---|---|---|---|
 | **Receipt reader** (AI) | Claude (`claude-opus-5-5`, effort low, structured output) when credentials are set; otherwise a rule-based text parser. Code: `apps/api/src/extract.ts` | Propose vendor, amount, date, category and description for a receipt | Approve, reject or pay anything. Its output only pre-fills a form the employee confirms |
-| **Expense policy** | Deterministic code, no model calls. Code: `packages/core/src/policy.ts` (28 tests) | Decide reject, needs approval, or auto-approve, from the owner's numbers | Be influenced by receipt text: it only sees amounts, dates, flags and confidence |
+| **Expense policy** | Deterministic code, no model calls. Code: `packages/core/src/policy.ts` | Decide reject, needs approval, or auto-approve, from the owner's numbers | Be influenced by receipt text: it only sees amounts, dates, flags and confidence |
 | **Expense operator** | A server-held Stellar key per company | Pay approved claims from the confidential allowance the owner granted it on chain | Spend past the allowance, after it expires or is revoked, or to anyone off the company allowlist. The token contract enforces all of this |
 | **Payroll operator** | A second server-held key per company | Pay payroll runs (manually triggered, or on the schedule when the owner turns auto-pay on) from its own allowance | Same on-chain limits as the expense operator |
 | **Workspace agent** | A third server-held key per company | Add and remove people on the company allowlist; write audit-log anchors | Move funds of any kind |
@@ -19,7 +19,7 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 **AI scope**
 - The model returns only the fields in a fixed schema. Receipt content is treated as untrusted data; the system prompt tells it to ignore instructions written on receipts.
 - A non-USD currency, a total the reader couldn't confirm, a refund hint, or a claim above the printed total goes to a person. A field the employee typed or corrected is noted on the claim and doesn't hold it.
-- Turn the AI off entirely with `LEDGERLINE_AI=off`; the rule parser takes over. The live demo runs without Claude.
+- Turn the AI off entirely with `LEDGERLINE_AI=off`; the rule parser takes over. The live demo runs with Claude on.
 - Uploads are capped at 4 MB, because Vercel refuses requests over 4.5 MB. The web app shrinks larger photos before sending them.
 
 **AI spend cap**
@@ -45,7 +45,7 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 
 **Approval requirements**
 - Hard limits reject outright and cannot be approved in the app: over the per-claim maximum, over the monthly maximum, duplicate receipt, non-positive amount.
-- Soft failures need an owner or manager: no receipt file where required, a required receipt whose amount couldn't be read, a likely duplicate, an amount above the receipt's total, totals that don't add up, a vendor that isn't the one on the receipt, small claims without a receipt that add up over the month, an owner's own claim, another currency (the approver enters the amount in USD), someone else's bill, text aimed at the reviewer, date older than 90 days or in the future, no policy for the category, or at or above the automatic limit if the owner set one below the per-claim maximum.
+- Soft failures need an owner or manager: no receipt file where required, a required receipt whose amount couldn't be read, a likely duplicate, an invoice number already claimed, one bill claimed in parts to stay under a limit, a shop name that looks made up, an amount above the receipt's total, totals that don't add up, a vendor that isn't the one on the receipt, small claims without a receipt that add up over the month, an owner's own claim, another currency (the approver enters the amount in USD), someone else's bill, text aimed at the reviewer, date older than 90 days or in the future, no policy for the category, or at or above the automatic limit if the owner set one below the per-claim maximum.
 - Nobody can approve their own claim. By default every claim within the per-claim and monthly limits is approved automatically when nothing looks wrong. The owner can set a lower amount per category, or "Never", and a monthly total per person across all categories, counted by when the claim was sent.
 
 **Spending caps**
@@ -76,7 +76,7 @@ Not built yet:
 ## Recommended operating model
 
 **Default posture: everything off until the owner turns it on.**
-- New companies start with no operator allowances, so nothing can be paid automatically until the owner grants one (the one-click test company on /demo grants a 100 tUSDC expense allowance for 30 days, as a demo). Each company starts with an automatic amount of 100 per claim and 300 a month per person (`packages/core/src/policy.ts`). A production build should seed every threshold at 0 and let the owner opt in.
+- New companies start with no operator allowances, so nothing can be paid automatically until the owner grants one (the one-click test company on /demo grants a 100 tUSDC expense allowance for 30 days, as a demo). Each company starts with the automatic amount equal to each category's per-claim limit, and with no monthly total per person (`packages/core/src/policy.ts`). A production build should seed every threshold at 0 and let the owner opt in.
 - Allowances: size each to one cycle (one month of payroll, about two weeks of expected claims), with an expiry no longer than the cycle. Re-grant each cycle rather than granting large, long allowances.
 - Auto-approve only low-value, high-volume categories (meals, office), with a threshold well under the per-claim maximum.
 

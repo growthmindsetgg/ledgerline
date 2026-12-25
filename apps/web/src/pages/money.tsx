@@ -791,7 +791,7 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
             ? identity?.kind === "wallet"
               ? "Approve the setup in your wallet. Then you check who can approve claims."
               : "This takes about a minute."
-            : "You approve each claim and pay run once. Then only those people can be paid, and only those amounts. Not audited yet."}
+            : "You approve each pay run, and each claim that needs a look, once. Then only those people can be paid, and only those amounts. Claims within your limits are still paid automatically. Not audited yet."}
         </p>
         {setup.error && <div className="mt-3"><Notice tone="error">{setup.error}</Notice></div>}
         {sheet}

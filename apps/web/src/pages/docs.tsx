@@ -98,7 +98,7 @@ export function Docs({ inApp = false }: { inApp?: boolean }) {
 function Simple({ inApp }: { inApp: boolean }) {
   const rows: [string, string, Tone][] = [
     ["Who was paid, and when", "Everyone", "plain"],
-    ["How much: pay and claims", "The person paid, the payer, your auditor and the Ledgerline server", "seal"],
+    ["How much: pay and claims", "The person paid, the payer, the company's managers, your auditor and the Ledgerline server", "seal"],
     ["A private balance", "Its owner and your auditor", "seal"],
     ["Money you add, withdraw or invest", "Everyone", "plain"],
   ];
@@ -420,7 +420,7 @@ function Roles() {
     {
       role: "Employee",
       does: "Gets paid privately, submits receipts, sees their own pay, withdraws to public tUSDC when they choose.",
-      cannot: "See anyone else's pay or the team's wallet addresses, or approve claims.",
+      cannot: "See anyone else's pay or the list of the team's wallet addresses, or approve claims.",
     },
     {
       role: "Auditor",
@@ -556,9 +556,9 @@ function Expenses() {
   return (
     <Section id="expenses" title="Expense claims">
       <P>
-            Reading: typed text and the text layer of digital PDFs are parsed in code (PDFs via pdf.js); photos and scanned PDFs go to Claude (
-            <code>claude-opus-5-5</code>, structured outputs) when configured, which returns the fields and a verbatim transcript. The same deterministic scan
-            then runs on whichever text exists: instruction-like lines, refunds, totals that don't add up, currency, "Bill to". <code>evaluateExpense</code>{" "}
+            Reading: when Claude (<code>claude-opus-5-5</code>, structured outputs) is configured, every receipt goes to it, typed text and digital PDFs included.
+            It returns the fields and a verbatim transcript, and code checks them. When it is off, fails or has used its daily budget, code reads typed text and the
+            text layer of digital PDFs on its own (PDFs via pdf.js). The same deterministic scan then runs on whichever text exists: instruction-like lines, refunds, totals that don't add up, currency, "Bill to". <code>evaluateExpense</code>{" "}
             applies hard rules (reject) and soft rules (a person reviews).
           </P>
       <Figure
@@ -569,7 +569,7 @@ function Expenses() {
         <Flow
           steps={[
             { title: "Upload", tech: "Bytes sniffed for type; SHA-256 per workspace for duplicates." },
-            { title: "Read", tech: "Typed text / PDF text layer in code; photos via Claude + transcript." },
+            { title: "Read", tech: "Claude + transcript, checked in code. Without Claude: typed text / PDF text layer in code." },
             { title: "Confirm", tech: "Edited fields are recorded on the claim as a note; they don't hold it." },
             { title: "Check", tech: "evaluateExpense: hard and soft checks with the company's policy." },
           ]}
@@ -604,7 +604,8 @@ function Expenses() {
             "there is no photo, scan or PDF above the receipt threshold (typed text doesn't count)",
             "it claims more than the receipt's total",
             "it is over an automatic limit the owner set, for the category or for one person's month",
-            "it looks like an earlier claim, or its totals don't add up",
+            "it looks like an earlier claim, its invoice number was claimed before, or its totals don't add up",
+            "it may be one bill claimed in parts to stay under a limit",
             "the receipt contains instructions aimed at a reviewer or the AI",
             "it is in another currency (the approver enters the amount in dollars), or billed to someone else",
             "the vendor typed isn't the one on the receipt",
@@ -638,7 +639,7 @@ function Privacy() {
     ["Payroll and reimbursement amounts", "Encrypted", "seal", "The sender, the recipient and the company auditor"],
     ["Private balances", "Encrypted", "seal", "The holder and the company auditor"],
     ["Amounts moved into or out of a private balance", "Public", "plain", "Anyone. Withdrawing a whole salary at once reveals it."],
-    ["Salaries and expense limits", "Not on chain", "plain", "The Ledgerline server, which stores them encrypted with a server key"],
+    ["Salaries and expense limits", "Not on chain", "plain", "The company (employees see only their own salary) and the Ledgerline server, which stores them encrypted with a server key"],
   ];
   return (
     <Section id="privacy" title="Who sees what">
@@ -824,8 +825,8 @@ function Limits() {
         <li>On the live site a Freighter wallet has joined a company and been paid a salary. Creating a company, sending payments and withdrawing were tested with demo accounts and a development wallet, not yet with a wallet extension.</li>
         <li>The public Stellar network keeps events for about 7 days. Ledgerline copies them every 5 minutes so history lasts, but events dropped before it began copying a company's can't be recovered.</li>
         <li>
-          On the live site Claude reads receipt photos, and rules read typed receipts and digital PDFs. When a photo can't be read, the employee
-          types the details, and a manager checks the claim wherever a receipt is required.
+          On the live site Claude reads every receipt and code checks what it read. When Claude fails or has used its daily budget, code reads typed
+          receipts and digital PDFs. For a photo nobody could read, the employee types the details, and a manager checks the claim wherever a receipt is required.
         </li>
         <li>Anyone can create a company on the live site. Treat everything on it as public test data.</li>
       </ul>

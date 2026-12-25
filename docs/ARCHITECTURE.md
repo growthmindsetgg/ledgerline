@@ -74,7 +74,7 @@ Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what m
 1. Claude only proposes fields. The deterministic policy engine (`packages/core/src/policy.ts`) decides:
    - Hard rules reject: per-claim limit, monthly limit, duplicate receipt, non-positive amount.
    - Soft rules send the claim to a human: no receipt file where required, a likely duplicate, an amount above the printed total, totals that don't add up, another currency, a date outside the policy window, no category policy.
-   - A claim above the automatic amount for its category (100 by default), or past the person's monthly automatic total (300 by default), goes to a human.
+   - A claim above the automatic amount for its category, or past the person's monthly automatic total, goes to a human. By default the automatic amount is the category's whole per-claim limit and there is no monthly total, so a claim within budget that passes the checks is approved without a manager. The owner can lower the one and set the other.
    - Anything else is approved. Edited or hand-entered details are recorded on the claim as a note.
    - Nobody approves their own claim.
 2. An auto-approved claim is paid by the expense operator, which can only spend its on-chain allowance.
@@ -134,7 +134,7 @@ SQLite tables (see `apps/api/src/db.ts`):
 | Audit log with on-chain anchor; auditor decryption | Built, on chain |
 | Reports, CSV export, subscriptions tracker | Built (off chain) |
 | Adjustable SIP (recurring buys) | Built, on testnet, with test assets and simulated prices. Section 10. |
-| Buy, sell, lend, borrow (Invest) | Built, on testnet, with test assets and simulated prices. Lend and Borrow need the pool from `pnpm sip:setup`; the live site has none yet. |
+| Buy, sell, lend, borrow (Invest) | Built, on testnet, with test assets and simulated prices. Lend and Borrow need the pool from `pnpm sip:setup`. |
 | Partner lending or yield | **Not integrated.** `GET /api/modules` returns each interface; no partner protocol is called. |
 
 ## 8. Hosting on Vercel
