@@ -228,7 +228,8 @@ if (workerData?.reads === "pdf") {
 const THREAD = new URL(import.meta.url.endsWith(".ts") ? import.meta.url : "./pdf-thread.mjs", import.meta.url);
 let thread: Worker | null = null;
 
-function inThread(bytes: Buffer, limits: typeof LIMITS): Promise<PdfReading> {
+/** Async, so that a thread that can't be started is a refusal its caller can catch. */
+async function inThread(bytes: Buffer, limits: typeof LIMITS): Promise<PdfReading> {
   if (!thread) {
     // A thread that reaches the limit of its JavaScript heap can take the whole program down with it. So that limit is
     // far above LIMITS.bytes, which is watched from here.
