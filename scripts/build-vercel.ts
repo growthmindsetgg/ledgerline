@@ -139,6 +139,11 @@ writeFileSync(
         { handle: "filesystem" },
         // App routes (no file extension) get the SPA; a missing asset stays a 404 instead of HTML.
         { src: "/[^.]*", dest: "/index.html" },
+        // Vite puts a hash of the content in these names, so a browser never has to ask again. Only
+        // for files that were found: a missing one must not be remembered. /bbjs has plain names and
+        // is checked every time, so its parts always come from the same version.
+        { handle: "hit" },
+        { src: "/assets/(.*)", headers: { "cache-control": "public, max-age=31536000, immutable" }, continue: true, important: true },
       ],
       // Vercel calls these with Authorization: Bearer $CRON_SECRET (see apps/api/src/vercel.ts).
       crons: [

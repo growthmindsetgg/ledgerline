@@ -10,7 +10,7 @@
     "build": "node scripts/copy-bbjs.mjs && tsc -p tsconfig.json && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "tsx --import ../../packages/core/test/offline.mjs --test test/amount.test.ts test/pay-run.test.ts test/bbjs.test.ts"
+    "test": "tsx --import ../../packages/core/test/offline.mjs --test test/amount.test.ts test/pay-run.test.ts test/bbjs.test.ts test/wallets.test.ts"
   },
   "dependencies": {
     "@aztec/bb.js": "0.87.0",

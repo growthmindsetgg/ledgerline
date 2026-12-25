@@ -56,7 +56,7 @@ export const WALLETS: WalletOption[] = [
     id: "xbull",
     icon: "https://stellar.creit.tech/wallet-icons/xbull.png",
     name: "xBull",
-    url: "https://xbull.app/",
+    url: "https://wallet.xbull.app/",
     note: "Browser extension. Set its network to Testnet.",
     load: async () => new (await import("@creit.tech/stellar-wallets-kit/modules/xbull")).xBullModule() as unknown as KitModule,
     // Without the extension xBull falls back to a popup, which cross-origin isolation blocks.
@@ -259,8 +259,21 @@ export async function walletSignMessage(id: string, address: string, message: st
   const sig = decodeWalletSignature(encoded);
   const digest = Buffer.from(sep53Payload(new TextEncoder().encode(message)));
   if (!Keypair.fromPublicKey(address).verify(digest, Buffer.from(sig)))
-    throw new Error(`${nameOf(id)} did not return a standard SEP-53 message signature for ${address.slice(0, 6)}…, so Ledgerline can't use it. Try Freighter or a demo account.`);
+    throw new Error(`${nameOf(id)} signed with another account, or in a way Ledgerline can't read. Switch it to ${shortKey(address)} and try again. If it already shows that account, use Freighter or a demo account.`);
   return sig;
+}
+
+const shortKey = (address: string) => `${address.slice(0, 4)}…${address.slice(-4)}`;
+
+/** Whether this transaction carries a testnet signature made by `address` itself. */
+export function signedBy(address: string, signedXdr: string): boolean {
+  try {
+    const tx = TransactionBuilder.fromXDR(signedXdr, Networks.TESTNET);
+    const key = Keypair.fromPublicKey(address);
+    return tx.signatures.some((s) => key.verify(tx.hash(), s.signature()));
+  } catch {
+    return false;
+  }
 }
 
 /** A core `Signer` that asks the wallet to sign each transaction. */
@@ -277,6 +290,9 @@ export function walletSigner(id: string, address: string): Signer {
       }
       // Freighter answers with neither a signature nor an error when its window goes away before anyone approved.
       if (!signed) throw new Error(`${nameOf(id)} closed without signing, so nothing was sent. Try again, then unlock the wallet and approve the request in its window.`);
+      // Some wallets sign with whichever account they have open, whatever address they were asked for.
+      if (!signedBy(address, signed))
+        throw new Error(`${nameOf(id)} signed with another account or network, so nothing was sent. Switch it to ${shortKey(address)}, on Testnet, and try again.`);
       return signed;
     },
   };
