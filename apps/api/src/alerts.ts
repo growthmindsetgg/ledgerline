@@ -120,6 +120,7 @@ const RULE_WORDS: Record<string, string> = {
   positive_amount: "invalid amount",
   not_duplicate: "duplicate receipt",
   possible_duplicate: "possible duplicate receipt",
+  split_bill: "one bill claimed in parts",
   line_items_sum: "line items do not add up to the total",
   no_embedded_instructions: "receipt contains text aimed at the AI reviewer",
   category_has_policy: "no policy for this category",

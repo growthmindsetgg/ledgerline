@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { defaultAutoApprove, evaluateExpense, isCalendarDate, isOwnVendor, vendorChange, vendorKey, type CategoryPolicy, type ExpenseClaim } from "./policy.ts";
-import { parseAmount as A } from "./amounts.ts";
+import { formatAmount, parseAmount as A } from "./amounts.ts";
 
 const meals: CategoryPolicy = {
   category: "meals",
@@ -206,4 +206,43 @@ test("a bill from the claimant's own firm goes to a person", () => {
   assert.ok(!isOwnVendor("Ana's Kitchen", "Ana"), "a first name alone says nothing");
   assert.equal(evaluateExpense({ ...base, ownVendor: true }, ctx).decision, "needs_approval");
   assert.equal(evaluateExpense({ ...base, ownVendor: false }, ctx).decision, "auto_approve");
+});
+
+test("a vendor name that says it is made up, or was typed along the keyboard, goes to a person", () => {
+  const held = [
+    "Totally Real Imaginary Restaurant", "Definitely Not Fake Supplies", "Not A Real Shop Ltd", "The Fictional Hotel", "Fake Cafe", "Bogus Services Inc",
+    "Your Company Name", "Vendor name here", "N/A", "unknown vendor", "Test Vendor", "Sample Company Ltd", "Lorem Ipsum Trading", "Made-Up Foods",
+    "Asdfgh Uiopas Cafe", "Qwertyuiop Ltd", "Zxcvbn", "hjkl foods",
+  ];
+  for (const vendor of held) {
+    const r = evaluateExpense({ ...base, vendor }, ctx);
+    assert.equal(r.decision, "needs_approval", `${vendor}: ${r.summary}`);
+    assert.ok(r.checks.some((k) => k.rule === "vendor_plausible" && !k.pass), vendor);
+  }
+  const fine = [
+    "Imaginary Friends Toys", "Test Kitchen", "Sample House Fabrics", "Bogus Basin Ski", "Example Street Bakery", "The Real Food Shop", "Really Good Coffee",
+    "Unknown Pleasures Records", "None Such Books", "Trewin & Sons", "Wertheim Optik", "Liberty Lane Cafe", "Property Services Ltd", "Qwerty Keyboards",
+    "Pho 88", "BP", "H&M", "Łódź Bar Mleczny", "NG Trading", "Tbd Collective Studio", "The Store", "Hotel", "Sham Shui Po Noodles", "Demo's Taverna",
+  ];
+  for (const vendor of fine) assert.equal(evaluateExpense({ ...base, vendor }, ctx).decision, "auto_approve", vendor);
+});
+
+test("an invoice number claimed before goes to a person, and the reason names it", () => {
+  const r = evaluateExpense({ ...base, similarClaim: { submittedOn: "2026-12-10", sameEmployee: true, invoiceNo: "QL4471" } }, ctx);
+  assert.equal(r.decision, "needs_approval");
+  assert.match(r.summary, /same invoice number, QL4471, with another date or total/);
+});
+
+test("bills from one vendor on one day are held only when together they pass the per-claim limit, to the cent", () => {
+  const whole = { ...ctx, policy: { ...meals, autoApproveUnder: meals.perClaimMax } };
+  const at = (amount: string, before: string) => evaluateExpense({ ...base, amount: A(amount), sameVendorSameDay: A(before) }, whole, formatAmount);
+  assert.equal(at("48.20", "47.10").decision, "auto_approve");
+  assert.equal(at("50.00", "100.00").decision, "auto_approve", "150.00 exactly");
+  const over = at("50.01", "100.00");
+  assert.equal(over.decision, "needs_approval");
+  assert.ok(over.checks.some((k) => k.rule === "split_bill" && !k.pass && k.severity === "soft"));
+  assert.match(over.summary, /150\.01, over the per-claim limit of 150\.00/);
+  // Alone over the limit is refused as before; with nothing earlier there is nothing to say.
+  assert.equal(at("150.01", "10.00").decision, "reject");
+  assert.ok(!at("150.00", "0").checks.some((k) => k.rule === "split_bill"));
 });

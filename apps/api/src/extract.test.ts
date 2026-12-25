@@ -940,3 +940,15 @@ test("a huge or hostile text can't keep the server busy, and a person sees it", 
     assert.match(r.risk?.doubt ?? "", /too long to read in full/);
   }
 });
+
+test("the document's own number is read, and nothing else is taken for it", () => {
+  const no = (...lines: string[]) => read(["Hollybrook Print", ...lines, "Date: 2026-12-18", "Total 45.00"].join("\n")).invoiceNo;
+  for (const [line, want] of [
+    ["Invoice no. HP-4471", "HP4471"], ["Invoice #: 2026/0118", "20260118"], ["Tax Invoice No: 88121", "88121"], ["Inv# 4471", "4471"],
+    ["Receipt #100442", "100442"], ["Receipt no: 12", undefined], ["Rechnungsnummer: R-2026-77", "R202677"], ["Facture n° F-1182", "F1182"],
+    ["Invoice date: 2026-12-18", undefined], ["Invoice total: 45.00", undefined], ["Order #558812", undefined], ["Check #40021", undefined],
+    ["Table no. 12345", undefined], ["Invoice no. 18/12/2026", undefined], ["Please quote the invoice number", undefined],
+  ] as const) assert.equal(no(line), want, line);
+  assert.equal(no("Invoice number", "HP-4471"), "HP4471", "the number on the next line");
+  assert.equal(no("Invoice number", "Date: 2026-12-17"), undefined);
+});

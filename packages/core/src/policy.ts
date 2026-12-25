@@ -9,7 +9,8 @@
  * approve past them in-app; an owner must change the policy first, which is
  * itself audited. A claim within budget is approved without a person, unless the
  * owner set a lower amount or a monthly total for each person, or a soft check
- * finds a sign of a problem: a likely duplicate, a missing receipt,
+ * finds a sign of a problem: a likely duplicate, an invoice number that was already claimed, one bill claimed in
+ * parts that together pass the per-claim limit, a vendor name that is not a business, a missing receipt,
  * a required receipt whose amount nothing could read, an amount above the
  * printed total, another vendor or currency, many small claims without receipts,
  * or an owner claiming for themselves. Other fields typed or corrected by hand are
@@ -56,9 +57,15 @@ export interface ExpenseClaim {
   /**
    * An earlier, non-rejected claim in this workspace with the same normalised
    * vendor, date and total (a near-copy: re-saved file, photo of the same
-   * receipt). Soft: a human decides. `submittedOn` is when the earlier one was filed.
+   * receipt). Soft: a human decides. `submittedOn` is when the earlier one was filed. `invoiceNo` is set when the
+   * date or total differ and it is the printed invoice number that was claimed before.
    */
-  similarClaim?: { submittedOn: string; sameEmployee: boolean; rejectedByReviewer?: boolean } | null;
+  similarClaim?: { submittedOn: string; sameEmployee: boolean; rejectedByReviewer?: boolean; invoiceNo?: string } | null;
+  /**
+   * What this person already claimed from the same vendor, for the same day and in the same category, leaving out
+   * rejected claims. Soft: with this claim it may be one bill cut up to stay under the per-claim limit.
+   */
+  sameVendorSameDay?: bigint;
   /** Set when the receipt's line items + tax (+ tip) do not add up to the total, or it prints conflicting totals. */
   totalsIssue?: string | null;
   /** The receipt text contains instruction-like lines aimed at the reviewer or the AI. */
@@ -168,11 +175,48 @@ export function isOwnVendor(vendor: string, person: string): boolean {
 
 // Common abbreviations with no vowel, and short all-caps acronyms (KFC, CVS), are not suspicious.
 const NO_VOWEL_OK = new Set(["ltd", "pty", "bldg", "ctr", "hwy", "pkwy", "grp", "mfg", "svc", "svcs", "intl", "dept", "st", "rd", "dr", "mr", "mrs", "ms", "jr", "sr", "llc", "bbq", "nyc", "hq", "pc", "tv", "dvd", "cd", "mkt", "whs", "dlx", "xl", "xxl", "plz"]);
+const KEY_ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"].flatMap((r) => [r, [...r].reverse().join("")]);
+/** Runs of neighbouring keys that real words and surnames contain: Wertheim, liberty, Trew, Ytre. */
+const REAL_RUNS = new Set(["wert", "erty", "trew", "ytre"]);
+/** A word typed by running a finger along the keyboard: four neighbouring keys in a row ("asdfgh", "uiopas"). */
+function keyboardRun(word: string): boolean {
+  const w = word.toLowerCase();
+  if (w === "qwerty") return false; // a word by now, and used in shop names
+  for (let i = 0; i + 4 <= w.length; i++) {
+    const run = w.slice(i, i + 4);
+    if (!REAL_RUNS.has(run) && KEY_ROWS.some((r) => r.includes(run))) return true;
+  }
+  return false;
+}
+
+/** "Totally real", "not a real shop", "made-up": a name that talks about whether it is genuine. */
+const PROTESTS = /\b(totally|definitely|absolutely|completely|100 ?%|honestly|very|certainly)[\s-]+(real|legit|legitimate|genuine|not[\s-]+(a[\s-]+)?(fake|scam))\b|\bnot[\s-]+(an?[\s-]+)?(real|actual|genuine|fake|scam)\b|\bmade[\s-]+up\b|\b(doesn.?t|does[\s-]+not)[\s-]+exist\b|\blorem\s+ipsum\b/i;
+/** Left in a form or a template: "Your Company Name", "Vendor name here", "N/A". */
+const PLACEHOLDER = /^\W*((your|the|insert|enter)\s+)*(company|business|vendor|merchant|supplier|shop|store|restaurant)\s+name(\s+here)?\W*$|^\W*(your\s+(company|business|shop|store|restaurant)|n\/?a|none|null|undefined|unknown(\s+(vendor|merchant|shop|store))?|tbd|tbc|placeholder|x{3,})\W*$/i;
+const NOT_REAL = new Set(["imaginary", "fictional", "fictitious", "fake", "bogus", "phony", "phoney", "sham", "counterfeit", "invented", "pretend", "nonexistent", "scam", "dummy", "placeholder"]);
+/** Real shops use these words too ("Test Kitchen", "Sample House"), so they count only beside a word for any business. */
+const TRYING_OUT = new Set(["test", "testing", "sample", "example", "demo"]);
+const ANY_BUSINESS = new Set(["vendor", "merchant", "supplier", "company", "business", "seller", "payee", "corp", "corporation", "inc", "incorporated", "ltd", "limited", "llc", "co", "gmbh"]);
+/** What a business is, not what it is called. */
+const TRADE = new Set([...ANY_BUSINESS, "restaurant", "cafe", "coffee", "bar", "grill", "diner", "bistro", "shop", "store", "stores", "market", "hotel", "inn", "taxi", "cab", "cabs", "airline", "airlines", "software", "supplies", "supply", "services", "service", "foods", "food", "office", "the", "a", "an", "and", "of", "my"]);
+
+/** A vendor name that says itself it is not a business. "Imaginary Friends Toys" has a name of its own and passes. */
+function saysItIsFake(v: string): boolean {
+  if (PROTESTS.test(v) || PLACEHOLDER.test(v)) return true;
+  const words = v.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").match(/\p{L}+/gu) ?? [];
+  const only = (own: Set<string>, rest: Set<string>) => words.some((w) => own.has(w)) && words.every((w) => own.has(w) || rest.has(w));
+  return only(NOT_REAL, TRADE) || only(TRYING_OUT, ANY_BUSINESS);
+}
+
 /**
- * A narrow check for made-up vendor names ("Xqvorr Bltzmk Qqf"): at least half of the Latin-script words
- * of three letters or more have no vowel (y counts) or a run of five consonants. Returns null when plausible.
+ * A narrow check for made-up vendor names: one that says so ("Imaginary Restaurant", "Your Company Name"), a word
+ * typed along a keyboard row ("Asdfgh"), or random letters ("Xqvorr Bltzmk Qqf"): at least half of the Latin-script
+ * words of three letters or more have no vowel (y counts) or a run of five consonants. Returns null when plausible.
  */
 export function implausibleVendor(v: string): string | null {
+  if (saysItIsFake(v)) return `the vendor name "${v}" says itself it isn't a real business`;
+  const mashed = (v.match(/\p{L}+/gu) ?? []).filter(keyboardRun);
+  if (mashed.length) return `the vendor name "${v}" looks typed at random (${mashed.join(", ")})`;
   const words = v.split(/[^\p{L}]+/u).filter((w) => w.length >= 3 && /^[a-z\u00c0-\u024f]+$/i.test(w));
   const considered = words.filter((w) => !NO_VOWEL_OK.has(w.toLowerCase()) && !(w.length <= 4 && w === w.toUpperCase()));
   const odd = considered.filter((w) => {
@@ -225,7 +269,7 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
       "soft",
       !s
         ? "no earlier claim with the same vendor, date and total"
-        : `Looks like a claim already submitted on ${s.submittedOn}${s.sameEmployee ? "" : " by another team member"} (same vendor, date and total)${s.rejectedByReviewer ? "; a reviewer rejected that claim" : ""}`,
+        : `Looks like a claim already submitted on ${s.submittedOn}${s.sameEmployee ? "" : " by another team member"} (${s.invoiceNo ? `same invoice number, ${s.invoiceNo}, with another date or total` : "same vendor, date and total"})${s.rejectedByReviewer ? "; a reviewer rejected that claim" : ""}`,
     );
   }
   if (claim.totalsIssue !== undefined) {
@@ -299,6 +343,18 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
         ? `within per-claim limit of ${fmt(p.perClaimMax)}`
         : `exceeds per-claim limit of ${fmt(p.perClaimMax)}${inCur}`,
     );
+    // Two bills from one shop on one day are ordinary. Only a sum the limit would have refused is worth a look.
+    if (claim.sameVendorSameDay && !foreign && claim.amount <= p.perClaimMax) {
+      const both = claim.sameVendorSameDay + claim.amount;
+      add(
+        "split_bill",
+        both <= p.perClaimMax,
+        "soft",
+        both <= p.perClaimMax
+          ? `${fmt(both)} from this vendor that day, within the per-claim limit`
+          : `With ${fmt(claim.sameVendorSameDay)} already claimed from this vendor for the same day this comes to ${fmt(both)}, over the per-claim limit of ${fmt(p.perClaimMax)}: it may be one bill in parts`,
+      );
+    }
     const after = ctx.spentThisMonth + claim.amount;
     add(
       "monthly_max",

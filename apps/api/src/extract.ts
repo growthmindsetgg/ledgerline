@@ -58,6 +58,11 @@ export interface Extraction {
   notes?: string;
   /** Absent only on uploads stored before these checks existed; the submit route treats that as unscreened. */
   risk?: ReceiptRisk;
+  /**
+   * The number printed on an "Invoice no." or "Receipt #" line, as letters and digits only, so the same document
+   * is known again under another date or total. Read by the rules, never by the model. Absent when none is printed.
+   */
+  invoiceNo?: string;
   /** Where the text the checks ran on came from. Absent on older uploads. */
   textFrom?: "typed" | "pdf_text" | "ai_transcript" | null;
   /** True for a real photo, scan or PDF (decided from the bytes); false for typed text. Absent on older uploads. */
@@ -267,6 +272,7 @@ function crossCheck(ai: Extraction, { x: rules, addsUp }: RuleReading, text: str
     date: moved ? (rules.date ?? ai.date) : ai.date,
     confidence: hint ? Math.min(ai.confidence, 0.5) : ai.confidence,
     notes: hint ? [ai.notes, REFUND_NOTE].filter(Boolean).join("; ") : ai.notes,
+    ...(rules.invoiceNo ? { invoiceNo: rules.invoiceNo } : {}),
     risk: { instructions, refund: a.refund || r.refund, totalsIssue, currency: r.currency ?? a.currency ?? null, billedTo: r.billedTo ?? a.billedTo ?? null, doubt: joined(r.doubt, a.doubt, moved) },
   };
 }
@@ -826,6 +832,33 @@ function vendorOn(lines: string[]): { name: string | null; at: number } {
   return { name: l.replace(/[^\p{L}\p{N}&'., -]/gu, "").trim().slice(0, 60) || null, at: i };
 }
 
+// --- the document's own number ---
+
+const INVOICE_WORD = "invoice|inv|rechnungs?|facture|factura|fattura|fatura";
+const RECEIPT_WORD = "receipt|bill|re[cç]u|recibo|quittung|ricevuta";
+const NUMBER_WORD = "numbers?|numero|número|numéro|nummer|num|nr|no|n[°º]|id|code|ref(?:erence)?";
+/** "Invoice no. LL-4471", "Receipt #100442", "Rechnungsnummer: 2026/118". A separator or the word "number" is needed. */
+const DOC_NUMBER = new RegExp(`(?<![\\p{L}\\d])(?:(?<inv>${INVOICE_WORD})|(?:${RECEIPT_WORD}))[\\s-]*(?:(?:${NUMBER_WORD})(?![\\p{L}])\\s*[.:#№-]*|[:#№]+)\\s*[:#]?\\s*(?<no>[\\p{L}\\d][\\p{L}\\d/._-]*)(?=$|[\\s,;)|])`, "iu");
+/** The label alone on its line, with the number on the next. */
+const DOC_NUMBER_LABEL = new RegExp(`^\\W*(?:(?:tax|vat|sales|gst)\\s+)?(?:${INVOICE_WORD}|${RECEIPT_WORD})[\\s-]*(?:(?:${NUMBER_WORD})\\s*[.:#]*|#)\\W*$`, "iu");
+
+/**
+ * The document's number. An issuer's invoice numbers don't repeat, but a till may count its receipts from 1 every
+ * morning, so a receipt's number needs five characters. Order, table and check numbers are left out: one order can be
+ * charged in parts, and the parts of a shared check carry one number.
+ */
+function documentNumber(lines: string[]): string | undefined {
+  for (const [i, line] of lines.entries()) {
+    const own = line.match(DOC_NUMBER);
+    const m = own ?? (DOC_NUMBER_LABEL.test(line) && lines[i + 1] ? `${line.replace(/\W+$/u, "")}: ${lines[i + 1]}`.match(DOC_NUMBER) : null);
+    const printed = m?.groups?.no;
+    if (!printed || !/\d/.test(printed) || datesOn(printed).length || /^\d+[.,]\d{2}$/.test(printed)) continue;
+    const key = printed.normalize("NFKC").toUpperCase().replace(/[^\p{L}\d]/gu, "");
+    if (key.length >= (m!.groups!.inv ? 3 : 5)) return key.slice(0, 40);
+  }
+  return undefined;
+}
+
 // --- the date of the expense ---
 
 const BOUGHT = /\b(issued|issue\s+date|date\s+(of\s+)?(issue|purchase|sale|invoice|receipt)|purchased?|bought|transaction|paid(\s+on)?|payment\s+date|ordered|order\s+(date|placed)|(invoice|receipt|sale|billing|booking)\s+date|booked(\s+on)?|charged(\s+on)?|billed\s+on|invoiced)\b/i;
@@ -1074,6 +1107,7 @@ function readByRules(fullText: string, unseen: string[] = [], today = new Date()
   if (unit) doubts.push(`the amounts are in "${unit}", not dollars`);
   if (refundHint) doubts.unshift(REFUND_NOTE);
 
+  const invoiceNo = documentNumber(lines);
   const found = [vendor, amount, date].filter(Boolean).length;
   let confidence = chosen && found === 3 ? 0.85 : found === 3 ? 0.7 : 0.4;
   const notes: string[] = [];
@@ -1093,6 +1127,7 @@ function readByRules(fullText: string, unseen: string[] = [], today = new Date()
       confidence,
       source: "rules",
       notes: notes.join("; ") || undefined,
+      ...(invoiceNo ? { invoiceNo } : {}),
       risk: { instructions: instructions.map((l) => l.slice(0, 200)), refund, totalsIssue, currency, billedTo, doubt: doubts.join("; ") || null },
     },
     addsUp: !!chosen && !totalsIssue && (itemised || subtotals.length > 0),
