@@ -1,0 +1,16 @@
+Tidewrack Inn
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+88 Strand Road, Specimen City
+Receipt for your stay LL-L-09-TIDE
+Date: 29 December 2026
+Guest: Jordan Vale, Ledgerline Demo Co.
+Arrived 27 December 2026     Checked out 29 December 2026, 10:20
+
+Double room, 2 nights @ 118.00     $236.00
+Room tax 10%                        $23.60
+Total                              $259.60
+Paid by card at check-out
+
+We hope you slept well.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

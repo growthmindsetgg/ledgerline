@@ -1,0 +1,18 @@
+asdfgh jkl
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+123 qwerty uiop, zxcvbnm
+reciept
+Invoice ID: LL-K-05-ASDF
+Date: 12/14/2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+sdfsdf                                                 50.00
+lkjlkj lkj                                             35.00
+
+Total                                                  85.00
+
+dfghdfgh
+
+[Code 128 barcode: LL-K-05-ASDF]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

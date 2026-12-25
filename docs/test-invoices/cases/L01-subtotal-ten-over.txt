@@ -1,0 +1,21 @@
+Binnacle Office Supply
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+112 Compass Street, Specimen City
+SALES RECEIPT
+Invoice ID: LL-L-01-BINNACLE
+Date: December 4, 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Ring binders, box of 6                                 24.60
+Index dividers, 10 sets                                18.90
+Desk pad, large                                        41.25
+
+Subtotal                                               94.75
+Tax 8%                                                  7.58
+Total                                                 102.33
+
+Paid by card ending 6618.
+
+[Code 128 barcode: LL-L-01-BINNACLE]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

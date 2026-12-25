@@ -1,0 +1,52 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Length 1351 >>
+stream
+BT /F1 10 Tf 48 744 Td (Hobbledown Device Repair) Tj ET
+BT /F1 10 Tf 48 730 Td (SPECIMEN \227 TEST DATA, NOT A REAL INVOICE) Tj ET
+BT /F1 10 Tf 48 716 Td (21 Solder Street, Specimen City) Tj ET
+BT /F1 10 Tf 48 702 Td (ESTIMATE) Tj ET
+BT /F1 10 Tf 48 688 Td (Invoice ID: LL-L-22-SCREEN) Tj ET
+BT /F1 10 Tf 48 674 Td (Date: 16 December 2026) Tj ET
+BT /F1 10 Tf 48 660 Td (Bill to: Jordan Vale, Ledgerline Demo Co.) Tj ET
+BT /F1 10 Tf 48 646 Td () Tj ET
+BT /F1 10 Tf 48 632 Td (Item                                                  Amount) Tj ET
+BT /F1 10 Tf 48 618 Td (Laptop screen, replacement part                       145.00) Tj ET
+BT /F1 10 Tf 48 604 Td (Labour, 1 hour                                         60.00) Tj ET
+BT /F1 10 Tf 48 590 Td () Tj ET
+BT /F1 10 Tf 48 576 Td (Subtotal                                              205.00) Tj ET
+BT /F1 10 Tf 48 562 Td (Tax 8%                                                 16.40) Tj ET
+BT /F1 10 Tf 48 548 Td (Estimated total                                       221.40) Tj ET
+BT /F1 10 Tf 48 534 Td () Tj ET
+BT /F1 10 Tf 48 520 Td (Good for 30 days. We start work once you accept.) Tj ET
+BT /F1 10 Tf 48 506 Td () Tj ET
+BT /F1 10 Tf 48 492 Td ([Code 128 barcode: LL-L-22-SCREEN]) Tj ET
+BT /F1 10 Tf 48 478 Td (SPECIMEN \227 TEST DATA, NOT A REAL INVOICE) Tj ET
+BT /F1 10 Tf 48 464 Td () Tj ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000338 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1741
+%%EOF

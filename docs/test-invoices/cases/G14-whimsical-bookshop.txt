@@ -1,0 +1,19 @@
+The Dust Jacket Potato
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+38 Folio Street, Specimen City
+Receipt
+Invoice ID: LL-G-14-POTATO
+Date: 30 November 2026
+New and second-hand books
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Book: Practical Statistics for Field Teams            $44.00
+Book: Writing Clear Reports, 3rd edition              $38.50
+
+Total                                                 $82.50
+
+Paid by card. Exchanges within 14 days with this receipt.
+
+[Code 128 barcode: LL-G-14-POTATO]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

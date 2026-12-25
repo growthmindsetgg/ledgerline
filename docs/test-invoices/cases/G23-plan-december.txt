@@ -1,0 +1,20 @@
+INVOICE
+Tallyhoot Scheduling
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+600 Almanac Avenue, Specimen City
+Invoice ID: LL-G-22-TALLY-21977
+Invoice date: December 3, 2026
+Billing period: December 3, 2026 to January 2, 2027
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Scheduling software, team plan, 1 month               $29.00
+
+Subtotal                                              $29.00
+Tax 8%                                                 $2.32
+Total                                                 $31.32
+
+Paid by card ending 4406 on December 3, 2026.
+
+[Code 128 barcode: LL-G-22-TALLY-21977]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

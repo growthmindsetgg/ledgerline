@@ -1,0 +1,21 @@
+Thistlewood-Okonjo Stationery
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+59 Margin Street, Specimen City
+SALES RECEIPT
+Invoice ID: LL-G-16-MARGIN
+Date: 12/07/2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Wall planner 2027                                      36.00
+Highlighters, set of 8                                 17.50
+Sticky notes, 6 pads                                    9.00
+
+Subtotal                                               62.50
+Tax 8%                                                  5.00
+Total                                                  67.50
+
+Paid by card.
+
+[Code 128 barcode: LL-G-16-MARGIN]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

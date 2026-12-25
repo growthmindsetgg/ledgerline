@@ -1,0 +1,15 @@
+Saffron Kettle
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+70 Teasel Street, Specimen City
+Dec 9, 2025 1:05 PM     Receipt LL-L-11-KETTLE
+Name: Jordan Vale, Ledgerline Demo Co.
+
+Chickpea curry            18.00
+Flatbread and dips        12.50
+Mint tea                   4.50
+Subtotal                  35.00
+Tax 8%                     2.80
+Total                    $37.80
+Card ending 3027         $37.80
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

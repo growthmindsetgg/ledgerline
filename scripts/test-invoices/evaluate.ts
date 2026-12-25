@@ -5,7 +5,7 @@
  * (packages/core/src/policy.ts) with the default workspace policy, mirroring
  * the submit route's glue (apps/api/src/routes/expenses.ts, POST
  * /workspaces/:ws/expenses: edited confidence, duplicate by sha256, semantic
- * duplicate by vendor key + date + total, month spend and pending, hasReceipt,
+ * duplicate by vendor key + date + total or by invoice number, the same vendor's other bills that day, month spend and pending, hasReceipt,
  * the receipt risk flags, vendor, currency, "Bill to", edits, the printed total,
  * a claim moved out of its budget, and doubts about the reading).
  * A dry run: it keeps its own in-memory claims list and writes nothing anywhere.
@@ -80,6 +80,11 @@ interface Row {
   sha: string | null;
   /** What the reader read on the receipt, when it read an amount and a date. */
   read?: Facts | null;
+  invoiceNo?: string;
+  readVendor?: string | null;
+  foreign?: boolean;
+  /** Waiting as a likely copy of another claim. */
+  copy?: boolean;
 }
 
 /** The document a case shows: its own, or the one it copies. */
@@ -146,7 +151,17 @@ export async function runSuite(opts: {
       const read: Facts | null = ex.source !== "none" && ex.amount && ex.date ? { vendor: ex.vendor, date: ex.date, amount: parseAmount(ex.amount) } : null;
       const similar = store.filter((r) => r.status !== "rejected" && (sameReceipt(typed, r) || (!!r.read && sameReceipt(typed, r.read)) || (!!read && sameReceipt(r, read)) || (!!read && !!r.read && sameReceipt(read, r.read, true))));
       const hit = similar.find((r) => r.employee === who) ?? similar[0];
-      const similarClaim = hit ? { submittedOn: today, sameEmployee: hit.employee === who } : null;
+      // As findSimilarClaim() and sameVendorSameDay() in expenses.ts.
+      const printed = ex.source !== "none" ? ex : null;
+      const keys = [sub.vendor, printed?.vendor].map((v) => vendorKey(v ?? "")).filter(Boolean);
+      const fromVendor = (r: Row) => [r.vendor, r.readVendor].some((v) => keys.includes(vendorKey(v ?? "")));
+      const renumbered = printed?.invoiceNo ? store.filter((r) => r.status !== "rejected" && r.invoiceNo === printed.invoiceNo && (fromVendor(r) || r.amount === amount || (!!read && r.read?.amount === read.amount))) : [];
+      const again = renumbered.find((r) => r.employee === who) ?? renumbered[0];
+      const similarClaim = hit ? { submittedOn: today, sameEmployee: hit.employee === who } : again ? { submittedOn: today, sameEmployee: again.employee === who, invoiceNo: again.invoiceNo } : null;
+      const days = [sub.date, read?.date ?? sub.date];
+      const parts = store.filter((r) => r.employee === who && r.status !== "rejected" && !r.foreign && !r.copy && fromVendor(r) && (days.includes(r.date) || (!!r.read && days.includes(r.read.date))));
+      const sameVendorSameDay = parts.filter((r) => r.category === sub.category).reduce((s, r) => s + r.amount, 0n);
+      const sameVendorAnyCategory = { amount: parts.reduce((s, r) => s + r.amount, 0n), largestLimit: parts.map((r) => policy.get(r.category)?.perClaimMax ?? 0n).reduce((m, v) => (v > m ? v : m), 0n) };
       const month = sub.date.slice(0, 7);
       const total = (statuses: string[], category = sub.category, inMonth = month) =>
         store.filter((r) => r.employee === who && r.category === category && r.date.slice(0, 7) === inMonth && statuses.includes(r.status)).reduce((s, r) => s + r.amount, 0n);
@@ -169,6 +184,8 @@ export async function runSuite(opts: {
           duplicate,
           date: sub.date,
           similarClaim,
+          sameVendorSameDay,
+          sameVendorAnyCategory,
           totalsIssue: risk?.totalsIssue ?? null,
           receiptInstructions: !!risk?.instructions.length,
           refund: !!risk?.refund,
@@ -185,7 +202,7 @@ export async function runSuite(opts: {
         (v) => formatAmount(v),
       );
       const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
-      store.push({ employee: who, vendor: sub.vendor, category: sub.category, amount, date: sub.date, status, sha: duplicate || status === "rejected" ? null : sha, read });
+      store.push({ employee: who, vendor: sub.vendor, category: sub.category, amount, date: sub.date, status, sha: duplicate || status === "rejected" ? null : sha, read, invoiceNo: printed?.invoiceNo, readVendor: printed?.vendor, copy: status === "flagged" && !!similarClaim, foreign: !!risk?.currency && !!ex.amount && parseAmount(ex.amount) === amount });
       Object.assign(out, { edited, duplicate, result });
     }
 

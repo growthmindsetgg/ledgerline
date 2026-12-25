@@ -1,0 +1,14 @@
+Swiftmoor Couriers
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+61 Dispatch Way, Specimen City
+Delivery invoice LL-L-05-PARCEL
+1 December 2026
+Sender: Jordan Vale, Ledgerline Demo Co.
+
+Same-day parcel, 12 kg, zone 2       $88.00
+Total                                $88.00
+Paid by card
+
+Signed for at 16:42 by reception.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

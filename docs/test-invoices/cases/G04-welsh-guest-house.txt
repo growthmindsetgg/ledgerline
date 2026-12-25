@@ -1,0 +1,16 @@
+Llety'r Gwdihŵ Gysglyd
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Guest house / Llety gwely a brecwast
+2 Lôn Dderwen, Specimen City
+Derbynneb / Receipt LL-G-04-GWDIHW
+Dyddiad / Date: 6 November 2026
+Guest: Jordan Vale, Ledgerline Demo Co.
+Arrived 4 November 2026     Left 6 November 2026
+
+Room 4, bed and breakfast, 2 nights @ 96.00     $192.00
+Visitor levy, 2 nights @ 1.50                     $3.00
+Total                                           $195.00
+
+Paid by card. Diolch yn fawr / Thank you.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

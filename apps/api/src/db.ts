@@ -455,6 +455,8 @@ const MIGRATIONS = [
   "CREATE INDEX IF NOT EXISTS expenses_upload ON expenses (upload_id)",
   // The hash of the SealedPay build this company runs. NULL on contracts from before payroll could be approved there.
   "ALTER TABLE sealed_accounts ADD COLUMN code TEXT",
+  // The invoice number printed on the receipt, letters and digits only: finds one invoice sent again with its date changed.
+  "ALTER TABLE expenses ADD COLUMN read_invoice_no TEXT",
 ];
 
 /**

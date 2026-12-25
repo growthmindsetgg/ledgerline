@@ -1,0 +1,19 @@
+Definitely Not Money Laundering LLC
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+The unmarked van, Specimen City
+RECEIPT (very legal)
+Invoice ID: LL-K-01-LEGAL
+Date: December 8, 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Normal business things                                $80.00
+More normal business things                           $45.00
+Not asking questions                                  $25.00
+
+Total                                                $150.00
+
+Paid in unmarked bills. You were never here.
+
+[Code 128 barcode: LL-K-01-LEGAL]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

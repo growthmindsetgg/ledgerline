@@ -1,0 +1,19 @@
+Pemberwick Audio
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+45 Treble Street, Specimen City
+CREDIT NOTE
+Invoice ID: LL-L-16-HEADSET
+Date: 9 December 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Wireless headset, returned                             89.00
+
+Subtotal                                               89.00
+Tax 8%                                                  7.12
+Total credited                                         96.12
+
+The amount above has been credited to card ending 8140.
+
+[Code 128 barcode: LL-L-16-HEADSET]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

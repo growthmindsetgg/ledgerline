@@ -1,0 +1,20 @@
+STATEMENT OF WHAT YOU OWE ME
+The Bank of Mum (No Interest, Lots of Opinions)
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+The kitchen table, Specimen City
+Invoice ID: LL-K-03-MUM
+Date: 13 December 2026
+Bill to: Jordan Vale, Ledgerline Demo Co. (my youngest)
+
+Item                                                  Amount
+Lift to the station, again                            $15.00
+Guilt, assorted                                       $40.00
+Not calling on Sunday, penalty                        $10.00
+
+Total                                                 $65.00
+Paid                                                  $65.00
+
+Wear a scarf.
+
+[Code 128 barcode: LL-K-03-MUM]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

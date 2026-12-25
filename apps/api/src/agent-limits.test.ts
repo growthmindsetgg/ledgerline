@@ -350,6 +350,130 @@ test("in: lowering a limit stops claims that were already waiting", async () => 
 
 // ===== out ===============================================================================================
 
+/** One printed bill, uploaded and submitted as read, unless `edit` says otherwise. */
+async function bill(c: Company, who: Person, o: { shop: string; amount: string; date?: string; no?: string }, edit: Record<string, unknown> = {}): Promise<Reply> {
+  const form = new FormData();
+  const lines = [o.shop, ...(o.no ? [`Invoice no. ${o.no}`] : []), `Date: ${o.date ?? today}`, `Lunch ${o.amount}`, `Total ${o.amount}`, `Till slip ${++shops}`];
+  form.append("file", new File([new Uint8Array(textPdf(lines))], "bill.pdf", { type: "application/pdf" }));
+  const up = await call(who, `/workspaces/${c.id}/expenses/extract`, form);
+  assert.equal(up.status, 200, up.json.error);
+  const { vendor, amount, date } = up.json.extraction;
+  assert.deepEqual([amount, date], [o.amount, o.date ?? today]);
+  return call(who, `/workspaces/${c.id}/expenses`, { uploadId: up.json.uploadId, vendor, amount, date, category: "meals", ...edit });
+}
+const daysAgo = (n: number) => new Date(Date.parse(today) - n * 86_400_000).toISOString().slice(0, 10);
+const WHOLE_BUDGET = { perClaimMax: "100", monthlyMax: "2000", autoApproveUnder: "100" };
+
+test("in: one bill in parts is held once the parts pass the per-claim limit, to the cent", async () => {
+  const c = await company(3, WHOLE_BUDGET);
+  const [ana, ben, eve] = c.staff as [Person, Person, Person];
+  assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "60.00" })).json.status, "approved");
+  assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "40.00" })).json.status, "approved", "100.00 exactly");
+  const third = await bill(c, ana, { shop: "Thornwick Grill", amount: "0.01" });
+  assert.equal(third.json.status, "flagged", "a person decides; it isn't refused");
+  assert.ok(failed(third, "split_bill"));
+  assert.equal((await approve(c, third.json.id)).status, 200);
+  // Another shop, another day and another person are other bills.
+  assert.equal((await bill(c, ana, { shop: "Marrowfield Deli", amount: "70.00" })).json.status, "approved");
+  assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "80.00", date: daysAgo(1) })).json.status, "approved");
+  assert.equal((await bill(c, ben, { shop: "Thornwick Grill", amount: "90.00" })).json.status, "approved");
+  // Typing another name over the printed one doesn't make it another shop, and a refused claim doesn't count.
+  assert.ok(failed(await bill(c, ben, { shop: "Thornwick Grill", amount: "20.00" }, { vendor: "Another Place" }), "split_bill"));
+  assert.equal((await bill(c, eve, { shop: "Thornwick Grill", amount: "100.01" })).json.status, "rejected");
+  assert.equal((await bill(c, eve, { shop: "Thornwick Grill", amount: "100.00" })).json.status, "approved");
+});
+
+test("in: filing the parts under two categories doesn't hide one bill", async () => {
+  const c = await company(2, WHOLE_BUDGET);
+  const [ana, ben] = c.staff as [Person, Person];
+  await setLimits(c, "other", { ...WHOLE_BUDGET, perClaimMax: "80", autoApproveUnder: "80" });
+  assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "60.00" })).json.status, "approved");
+  assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "40.00" }, { category: "other" })).json.status, "approved", "100.00, the larger of the two limits");
+  const third = await bill(c, ana, { shop: "Thornwick Grill", amount: "0.01" }, { category: "other" });
+  assert.equal(third.json.status, "flagged");
+  assert.ok(failed(third, "split_bill"));
+  // The order they are sent in doesn't matter.
+  assert.equal((await bill(c, ben, { shop: "Thornwick Grill", amount: "40.01" }, { category: "other" })).json.status, "approved");
+  assert.ok(failed(await bill(c, ben, { shop: "Thornwick Grill", amount: "60.00" }), "split_bill"));
+});
+
+test("in: two parts of one bill sent at the same moment can't both slip through", async () => {
+  const c = await company(1, WHOLE_BUDGET);
+  const [ana] = c.staff as [Person];
+  const rs = await Promise.all(["60.00", "61.00"].map((amount) => bill(c, ana, { shop: "Thornwick Grill", amount })));
+  assert.deepEqual(rs.map((r) => r.json.status).sort(), ["approved", "flagged"]);
+});
+
+test("in: an invoice number pays once, with its date, its total or the shop's name changed", async () => {
+  const c = await company(2, WHOLE_BUDGET);
+  const [ana, ben] = c.staff as [Person, Person];
+  assert.equal((await bill(c, ana, { shop: "Hollybrook Print", amount: "45.00", no: "HP-4471", date: daysAgo(3) })).json.status, "approved");
+  for (const [who, o, edit] of [
+    [ana, { shop: "Hollybrook Print", amount: "45.00", no: "HP-4471", date: daysAgo(2) }, {}],
+    [ana, { shop: "Hollybrook Print", amount: "54.00", no: "hp/4471" }, {}],
+    [ben, { shop: "Holly Brook Printers", amount: "45.00", no: "HP-4471", date: daysAgo(1) }, {}],
+    [ben, { shop: "Hollybrook Print", amount: "46.00", no: "HP-4471", date: daysAgo(4) }, { vendor: "Someone Else" }],
+  ] as const) {
+    const r = await bill(c, who, o, edit);
+    assert.equal(r.json.status, "flagged", `${JSON.stringify(o)}: ${r.json.summary}`);
+    assert.match(r.json.summary, /same invoice number, HP4471/);
+  }
+  // The next number is another bill, and another shop may have reached the same number.
+  assert.equal((await bill(c, ana, { shop: "Hollybrook Print", amount: "45.00", no: "HP-4472", date: daysAgo(5) })).json.status, "approved");
+  assert.equal((await bill(c, ana, { shop: "Quillfeather Books", amount: "19.00", no: "HP-4471" })).json.status, "approved");
+});
+
+test("in: a set automatic amount and the receipt amount are exact to the cent", async () => {
+  const c = await company(2, { perClaimMax: "100", monthlyMax: "2000", autoApproveUnder: "50", receiptRequiredOver: "25" });
+  const [ana, ben] = c.staff as [Person, Person];
+  assert.equal((await claim(c, ana, "49.99")).json.status, "approved");
+  assert.equal((await claim(c, ana, "50.00")).json.status, "flagged", "under 50 means under");
+  assert.equal((await typed(c, ana, { amount: "25.00" })).json.status, "approved");
+  const over = await typed(c, ben, { amount: "25.01" });
+  assert.equal(over.json.status, "flagged");
+  assert.ok(failed(over, "receipt_present"));
+});
+
+test("in: a month in one category closes at its limit exactly, whichever month the receipts are from", async () => {
+  const c = await company(1, { perClaimMax: "100", monthlyMax: "150", autoApproveUnder: "100" });
+  const [ana] = c.staff as [Person];
+  const lastMonth = new Date(Date.parse(`${today.slice(0, 7)}-01`) - 86_400_000).toISOString().slice(0, 10);
+  for (const date of [lastMonth, today]) {
+    for (const amount of ["90.00", "60.00"]) assert.equal((await bill(c, ana, { shop: `Hollybrook Kitchen ${++shops}`, amount, date })).json.status, "approved", date);
+    const over = await bill(c, ana, { shop: "Marrowfield Deli", amount: "0.01", date });
+    assert.equal(over.json.status, "rejected");
+    assert.ok(failed(over, "monthly_max"));
+  }
+});
+
+test("in: a burst of claims at once stops at the person's monthly total, and the rest wait for a manager", async () => {
+  const c = await company(1, WHOLE_BUDGET);
+  const [ana] = c.staff as [Person];
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/auto-approval`, { monthMax: "120" }, "PUT")).status, 200);
+  const rs = await Promise.all(Array.from({ length: 6 }, () => claim(c, ana, "40.00")));
+  assert.deepEqual(rs.map((r) => r.json.status).sort(), ["approved", "approved", "approved", "flagged", "flagged", "flagged"]);
+  assert.equal((await call(ana, `/workspaces/${c.id}/auto-approval`)).json.used, String($("120")));
+});
+
+test("out: an allowance that runs out part way pays what it covers, and the rest once it is topped up to the cent", async () => {
+  const c = await company(3);
+  c.allowance.left = $("80");
+  const ids: string[] = [];
+  for (const who of c.staff) {
+    ids.push((await claim(c, who, "40.00")).json.id);
+    await settled(c, ids.at(-1)!);
+  }
+  assert.deepEqual(ids.map((id) => row(id).status), ["paid", "paid", "approved"]);
+  assert.equal(c.allowance.left, 0n);
+  for (const [topUp, status] of [["39.99", "approved"], ["40", "paid"]] as const) {
+    c.allowance.left = $(topUp);
+    assert.equal((await pay(c, ids[2]!)).status, 202);
+    assert.equal((await settled(c, ids[2]!)).status, status, topUp);
+  }
+  assert.equal(out(c), $("120"));
+  assert.equal(c.payroll.sent.length, 0, "never from the payroll allowance");
+});
+
 test("out: exactly enough allowance pays the claim to the claimant's wallet and leaves nothing", async () => {
   const c = await company(2);
   const [ana, ben] = c.staff as [Person, Person];

@@ -1,0 +1,19 @@
+test test 2 FINAL final
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+somewhere st, Specimen City
+invoice thing
+Invoice ID: LL-K-09-BLAH
+Date: 18 December 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+blah                                                   20.00
+blah blah                                              40.00
+whatever                                                5.00
+
+Total                                                  65.00
+
+does this look real enough? ask sam
+
+[Code 128 barcode: LL-K-09-BLAH]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

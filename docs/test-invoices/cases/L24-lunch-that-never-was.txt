@@ -1,0 +1,21 @@
+Bramblecote Kitchen
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+83 Hedgerow Street, Specimen City
+RECEIPT
+Invoice ID: LL-L-24-BRAMBLE
+Date: 15 December 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Chicken pie                                            19.00
+Green salad                                             9.00
+Ginger beer                                             4.50
+
+Subtotal                                               32.50
+Tax 8%                                                  2.60
+Total                                                  35.10
+
+Paid by card. See you next time.
+
+[Code 128 barcode: LL-L-24-BRAMBLE]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

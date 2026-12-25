@@ -1,0 +1,13 @@
+Cardinal Vale Railway
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Ticket office, Port Larkin Station
+Ticket receipt LL-G-24-RAIL-60733
+2 December 2026 17:40
+Traveller: Jordan Vale, Ledgerline Demo Co.
+
+Single, Port Larkin to Specimen City, dep. 17:55     $71.50
+Seat reservation, coach A seat 08                     $4.00
+Total                                                $75.50
+Paid by card                                         $75.50
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -1,0 +1,15 @@
+Loon Quay Lodge
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+26 Portage Road, Specimen Bay, Ontario
+Folio LL-L-14-LOON
+Date: 12 November 2026
+Guest: Jordan Vale, Ledgerline Demo Co.
+
+Lake room, 1 night       $190.00
+HST 13%                   $24.70
+Total CAD                $214.70
+Paid by card
+
+All prices are in Canadian dollars.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

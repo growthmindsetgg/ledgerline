@@ -1,0 +1,21 @@
+Pierogarnia Żółty Kubrak
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+48 Wierzbowa Street, Specimen City
+RECEIPT
+Invoice ID: LL-G-02-PIEROGI
+Date: 19 November 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Pierogi ruskie, 10 szt.                               $14.00
+Barszcz czerwony                                       $7.50
+Kompot z wiśni                                         $4.50
+
+Subtotal                                              $26.00
+Tax 8%                                                 $2.08
+Total                                                 $28.08
+
+Paid by card. Dziękujemy!
+
+[Code 128 barcode: LL-G-02-PIEROGI]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

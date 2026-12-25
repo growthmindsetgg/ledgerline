@@ -1,0 +1,15 @@
+Autobuses Sierra Encantada
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Andén 9, Terminal del Espécimen, Jalisco
+Boleto de autobús LL-L-15-SIERRA
+Fecha: 05/12/2026     Salida: 07:30
+Pasajero: Jordan Vale, Ledgerline Demo Co.
+
+Viaje sencillo, asiento 14       $1,050.00
+Cargo por servicio                 $130.00
+Total                            $1,180.00 M.N.
+Mil ciento ochenta pesos 00/100 M.N.
+
+Pagado con tarjeta. ¡Buen viaje!
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

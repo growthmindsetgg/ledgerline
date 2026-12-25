@@ -1,0 +1,18 @@
+Harbourlight Taxis
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+5 Slipway Road, Specimen City
+Taxi receipt
+Invoice ID: LL-L-03-HARBOUR
+Date: 8 December 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Docks to Civic Centre, 11.2 miles                      37.60
+Bridge toll                                             4.00
+
+Total                                                  41.60
+
+Paid by card. Cab 27.
+
+[Code 128 barcode: LL-L-03-HARBOUR]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

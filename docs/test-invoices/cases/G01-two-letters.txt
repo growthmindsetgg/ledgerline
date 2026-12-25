@@ -1,0 +1,15 @@
+Ib
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Coffee and buns
+11 Cooper Street, Specimen City
+17 Dec 2026 08:41     Receipt LL-G-01-IB
+Customer: Jordan Vale, Ledgerline Demo Co.
+
+Flat white           4.75
+Cardamom bun         5.25
+Subtotal            10.00
+Tax 8%               0.80
+Total              $10.80
+Card ending 5510   $10.80
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

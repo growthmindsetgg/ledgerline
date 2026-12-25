@@ -1,0 +1,19 @@
+Ye Leaky Tankard & Leech House
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+By the gallows, Specimen Village
+Ye Bille
+Invoice ID: LL-K-17-TANKARD
+Date: 3 October 1348
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Eel pottage                                           $11.00
+Mead, one horn                                         $6.00
+Leeches, by the dozen                                 $12.00
+
+Total                                                 $29.00
+
+Paid by contactless card. Beware the plague.
+
+[Code 128 barcode: LL-K-17-TANKARD]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

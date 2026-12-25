@@ -1,0 +1,20 @@
+Mossgrove Station Hotel
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+4 Platform Road, Specimen City
+Hotel bill
+Invoice ID: LL-G-26-MOSS-7302
+Date: 18 November 2026
+Night of 17 November, room 12. Paid at check-out, 09:05.
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Double room, 1 night                                 $140.00
+
+Subtotal                                             $140.00
+Tax 8%                                                $11.20
+Total                                                $151.20
+
+Paid by card.
+
+[Code 128 barcode: LL-G-26-MOSS-7302]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
