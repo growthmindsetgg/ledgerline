@@ -1,0 +1,5 @@
+# Made by the scripts here; too large for git.
+capture/
+out/
+audio/*.wav
+audio/**/*.wav

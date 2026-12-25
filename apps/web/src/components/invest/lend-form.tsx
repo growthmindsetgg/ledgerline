@@ -78,9 +78,9 @@ export function LendForm({ wallet, cfg, positions, onBusy, onDone, onWithdraw, s
         error={amount.error ?? (short && side === "withdraw" ? (units > mine ? "More than you have lent." : "Borrowers have the rest right now. Take less, or try again later.") : null)}
         hint={side === "lend" ? `You have ${formatAmount(wallet$)} public tUSDC.` : `You have ${valueText(mine)} lent, interest included.`}
       />
-      {short && side === "lend" ? (
-        <Notice tone="error">
-          <NeedPublic onWithdraw={onWithdraw} />
+      {side === "lend" && (short || wallet$ === 0n) ? (
+        <Notice tone={short ? "error" : undefined}>
+          <NeedPublic none={wallet$ === 0n} onWithdraw={onWithdraw} />
         </Notice>
       ) : null}
       {side === "lend" ? (

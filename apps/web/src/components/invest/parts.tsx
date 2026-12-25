@@ -126,10 +126,10 @@ export function AmountField({
 }
 
 /** Said when public tUSDC runs short: most people's money sits in the private balance. */
-export function NeedPublic({ onWithdraw }: { onWithdraw: () => void }) {
+export function NeedPublic({ none, onWithdraw }: { none?: boolean; onWithdraw: () => void }) {
   return (
     <>
-      Not enough public tUSDC.{" "}
+      {none ? "You need public tUSDC for this." : "Not enough public tUSDC."}{" "}
       <button type="button" onClick={onWithdraw} className="font-medium underline underline-offset-[3px]">
         Move some from your private balance
       </button>

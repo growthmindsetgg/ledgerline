@@ -128,9 +128,9 @@ export function TradeForm({ wallet, cfg, positions, onBusy, onDone, onWithdraw, 
         error={amount.error ?? (short && side === "sell" ? "More than you hold." : null)}
         hint={side === "buy" ? `You have ${formatAmount(available)} public tUSDC.` : `You hold ${assetText(available)}.`}
       />
-      {short && side === "buy" ? (
-        <Notice tone="error">
-          <NeedPublic onWithdraw={onWithdraw} />
+      {side === "buy" && (short || available === 0n) ? (
+        <Notice tone={short ? "error" : undefined}>
+          <NeedPublic none={available === 0n} onWithdraw={onWithdraw} />
         </Notice>
       ) : null}
 
