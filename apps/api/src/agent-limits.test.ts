@@ -2364,3 +2364,166 @@ test("waiting: a claim that another round tried after this one listed it is left
   assert.deepEqual([row(second).status, row(second).payment_error], ["failed", "fetch failed"]);
   assert.equal(c.allowance.sent.length, 1);
 });
+
+// ---- a server cut off in the middle of a claim payment ----
+
+const cutOffNotices = (c: Company) =>
+  (db.prepare("SELECT message FROM notifications WHERE workspace_id = ? AND user_id = ? AND message LIKE 'An expense payment was cut off%' ORDER BY rowid").all(c.id, c.owner.id) as { message: string }[]).map((n) => n.message);
+const gaveUpNotices = (c: Company) =>
+  (db.prepare("SELECT count(*) AS n FROM notifications WHERE workspace_id = ? AND user_id = ? AND message LIKE 'An expense still isn''t paid%'").get(c.id, c.owner.id) as { n: number }).n;
+/** What the server does every minute, as far as claims go. */
+const minuteRound = async () => {
+  recoverInterruptedPayments(db, 20 * MINUTE);
+  await settleLostPayments(db);
+  await payWaitingClaims(db);
+};
+/** Start a real payment that never comes back, as when the server is stopped in the middle of it. Returns how to let it go on. */
+async function hangs(t: TestContext, c: Company, id: string): Promise<(e: Error) => void> {
+  let fail!: (e: Error) => void;
+  const m = t.mock.method(ConfidentialWallet.prototype, "payFromAllowance", () => new Promise<string>((_, no) => (fail = no)), { times: 1 });
+  assert.equal((await pay(c, id)).status, 202);
+  for (let i = 0; i < 400 && m.mock.callCount() === 0; i++) await pause(5);
+  assert.deepEqual([m.mock.callCount(), row(id).status], [1, "paying"]);
+  return fail;
+}
+
+for (const [when, note] of [
+  ["before it was signed", null],
+  ["after it was signed, and never arrived", { hash: "cd".repeat(32), at: 1, until: 2 }],
+] as const)
+  test(`cut off: a payment cut off ${when} is paid once by itself, and the owner is told`, async (t) => {
+    const c = await company(1);
+    c.allowance.left = $("100");
+    onlyThese(c);
+    const id = seed(c, c.staff[0]!, "40", "paying");
+    db.prepare("UPDATE expenses SET pay_tries = 1, sent_json = ? WHERE id = ?").run(note && JSON.stringify(note), id);
+    const tries = watch(t, c);
+    triedAgo(id, 19 * MINUTE);
+    await minuteRound();
+    assert.deepEqual([row(id).status, tries(), cutOffNotices(c).length], ["paying", 0, 0], "it may still be under way");
+
+    triedAgo(id, 21 * MINUTE);
+    await minuteRound();
+    await minuteRound();
+    assert.deepEqual([row(id).status, row(id).payment_error, tries(), out(c)], ["paid", null, 1, $("40")]);
+    assert.equal(cutOffNotices(c).length, 1);
+    assert.match(cutOffNotices(c)[0]!, /paid again by itself/);
+    assert.equal(audited(c, id, "expense.payment_failed").length, 1);
+  });
+
+test("cut off: a payment that arrived before the server stopped is recorded, not sent again", async (t) => {
+  const c = await company(1);
+  c.allowance.left = $("60");
+  onlyThese(c);
+  const id = seed(c, c.staff[0]!, "40", "paying");
+  const hash = randomBytes(32).toString("hex");
+  c.allowance.sent.push({ to: c.staff[0]!.kp.publicKey(), amount: $("40"), tx: hash });
+  db.prepare("UPDATE expenses SET pay_tries = 1, sent_json = ? WHERE id = ?").run(JSON.stringify({ hash, at: 1, until: 2 }), id);
+  triedAgo(id, 21 * MINUTE);
+  const tries = watch(t, c);
+  await minuteRound();
+  await minuteRound();
+  assert.deepEqual([row(id).status, row(id).tx_hash, tries(), c.allowance.sent.length], ["paid", hash, 0, 1]);
+});
+
+test("cut off: while the payment could still arrive, nothing is sent", async (t) => {
+  const c = await company(1);
+  c.allowance.left = $("100");
+  onlyThese(c);
+  const id = seed(c, c.staff[0]!, "40", "paying");
+  db.prepare("UPDATE expenses SET pay_tries = 1, sent_json = ? WHERE id = ?").run(JSON.stringify({ hash: "ef".repeat(32), at: 1, until: 2 }), id);
+  triedAgo(id, 21 * MINUTE);
+  const tries = watch(t, c);
+  t.after(() => (settledChain = true));
+  settledChain = false;
+  await minuteRound();
+  await minuteRound();
+  assert.deepEqual([row(id).status, tries()], ["failed", 0]);
+  settledChain = true;
+  await minuteRound();
+  assert.deepEqual([row(id).status, tries(), out(c)], ["paid", 1, $("40")]);
+});
+
+test("cut off: a claim whose payment stops the server every time is left to a person after five more tries", async (t) => {
+  const c = await company(1);
+  c.allowance.left = $("100");
+  onlyThese(c);
+  const id = seed(c, c.staff[0]!, "40", "approved");
+  let stop!: (e: Error) => void;
+  const m = t.mock.method(ConfidentialWallet.prototype, "payFromAllowance", () => new Promise<string>((_, no) => (stop = no))).mock;
+  assert.equal((await pay(c, id)).status, 202);
+  let round: Promise<void> = Promise.resolve();
+  for (let i = 1; i <= 6; i++) {
+    for (let k = 0; k < 400 && m.callCount() < i; k++) await pause(5);
+    // The sixth is the last one, so nothing is left to count.
+    assert.deepEqual([m.callCount(), row(id).status, triesLeft(id)], [i, "paying", i <= 5 ? i : null]);
+    triedAgo(id, 1000 * MINUTE);
+    recoverInterruptedPayments(db, 20 * MINUTE);
+    assert.equal(row(id).status, "failed");
+    assert.equal(cutOffNotices(c).length, i);
+    assert.match(cutOffNotices(c).at(-1)!, i <= 5 ? /paid again by itself/ : /Open Expenses to pay it again/);
+    stop(new Error("the server stopped")); // frees the account, as a restart does
+    await round;
+    await pause(10);
+    round = payWaitingClaims(db);
+  }
+  await round;
+  assert.deepEqual([m.callCount(), row(id).status, triesLeft(id)], [6, "failed", null]);
+});
+
+test("cut off: what the owner was paying from the treasury is never paid by itself, and the owner is told", async (t) => {
+  const c = await company(1);
+  c.allowance.left = $("100");
+  onlyThese(c);
+  const id = seed(c, c.staff[0]!, "40", "approved");
+  assert.equal((await call(c.owner, at(c, id, "direct"), {})).status, 200);
+  triedAgo(id, 6 * MINUTE);
+  const tries = watch(t, c);
+  await minuteRound();
+  await minuteRound();
+  assert.deepEqual([row(id).status, tries()], ["failed", 0]);
+  assert.equal(cutOffNotices(c).length, 1);
+  assert.match(cutOffNotices(c)[0]!, /Open Expenses to pay it again/);
+});
+
+test("cut off: a claim from before payments were noted is left to a person", async (t) => {
+  const c = await company(1);
+  c.allowance.left = $("100");
+  onlyThese(c);
+  const id = seed(c, c.staff[0]!, "40", "paying");
+  db.prepare("UPDATE expenses SET pay_tries = 1 WHERE id = ?").run(id);
+  handedIn(id, "2026-12-22T09:00:00.000Z");
+  triedAgo(id, 21 * MINUTE);
+  const tries = watch(t, c);
+  await minuteRound();
+  assert.deepEqual([row(id).status, tries()], ["failed", 0]);
+  assert.match(cutOffNotices(c)[0]!, /Open Expenses to pay it again/);
+});
+
+test("cut off: a payment that comes back after it was given up on doesn't say 'failed' over a paid claim", async (t) => {
+  const c = await company(1);
+  c.allowance.left = $("100");
+  onlyThese(c);
+  const id = seed(c, c.staff[0]!, "40", "approved");
+  const comeBack = await hangs(t, c, id);
+  // Another server gave up on it, and it was paid since.
+  db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ? WHERE id = ?").run("aa".repeat(32), id);
+  comeBack(new Error("fetch failed"));
+  await pause(50);
+  assert.deepEqual([row(id).status, row(id).payment_error, waitingNotices(c)], ["paid", null, 0]);
+});
+
+test("waiting: when the tries are used up, the owner is told once that a person has to pay it", async () => {
+  const c = await company(1);
+  c.allowance.left = $("100");
+  c.allowance.faults.push(...Array<string>(6).fill("rpc unavailable"));
+  onlyThese(c);
+  const id = (await claim(c, c.staff[0]!, "40.00")).json.id as string;
+  await settled(c, id);
+  for (let i = 1; i <= 7; i++) {
+    assert.equal(gaveUpNotices(c), i <= 5 ? 0 : 1, `before round ${i}`);
+    triedAgo(id, 1000 * MINUTE);
+    await payWaitingClaims(db);
+  }
+  assert.deepEqual([row(id).status, triesLeft(id), gaveUpNotices(c), waitingNotices(c)], ["failed", null, 1, 1]);
+});

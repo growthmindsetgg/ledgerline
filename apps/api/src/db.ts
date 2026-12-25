@@ -494,8 +494,8 @@ const MIGRATIONS = [
   "ALTER TABLE expenses ADD COLUMN read_invoice_no TEXT",
   // The category the receipt itself reads as, when it says: its budget and its limit count, whatever the claim was filed under.
   "ALTER TABLE expenses ADD COLUMN read_category TEXT",
-  // Times in a row a claim's payment failed with nothing sent. While set, a failed claim is tried again by itself
-  // (routes/expenses.ts, TRY_AGAIN_AFTER). NULL: it is left to a person.
+  // Times in a row a claim's payment was tried without success, the one under way included. While set, a failed claim is
+  // tried again by itself (routes/expenses.ts, TRY_AGAIN_AFTER). NULL: it is left to a person.
   "ALTER TABLE expenses ADD COLUMN pay_tries INTEGER",
   // Spending caps (spending-caps.ts). NULL: the standard role for what the person is here, and that role's caps.
   "ALTER TABLE memberships ADD COLUMN spending_role_id TEXT",
