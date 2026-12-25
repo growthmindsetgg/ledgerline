@@ -31,7 +31,7 @@ import { approvedName, background, body, errMsg, membersWithRole, newId, notify,
 import { checkOwnerPayment, landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
 import { getWorkspace, operatorWallet, ownerAddress, type WorkspaceRow } from "../workspace-service.ts";
 import { OFFER_MS, paySealed, payrollAccount, sealedPaid, sealedPayslip, type SealedPayslipRow } from "../sealed-service.ts";
-import { recordIfLanded } from "./expenses.ts";
+import { payWaitingClaims, recordIfLanded } from "./expenses.ts";
 
 export { nextPayday };
 
@@ -994,6 +994,7 @@ export function startPayrollScheduler(db: DB, everyMs = 60_000): () => void {
       recoverInterruptedPayments(db, STALE_PAYMENT_MS);
       // One after the other: a payment that landed must be recorded before the owner is told who isn't paid. If the first fails, payday still comes.
       const r = [...(await Promise.allSettled([settleLostPayments(db)])), ...(await Promise.allSettled([payrollTick(db)]))];
+      r.push(...(await Promise.allSettled([payWaitingClaims(db)]))); // last, so claims never hold up a payday
       for (const x of r) if (x.status === "rejected") console.error("[scheduler]", x.reason);
       return r.filter((x) => x.status === "rejected").length;
     };

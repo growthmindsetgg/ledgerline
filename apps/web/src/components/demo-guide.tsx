@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type 
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Check } from "lucide-react";
 import { DEMO_RECEIPTS } from "../lib/demo-receipts";
-import { listIdentities } from "../lib/identity";
+import { activeKey, listIdentities } from "../lib/identity";
 import { useSession } from "../lib/session";
 import { stepProgress, useGuideSignals, type MemberRow, type StepKey } from "./guide-progress";
-import { humanError, useToast } from "./ui";
+import { humanError, sentence, useToast } from "./ui";
 
 /** Who a step is done as. Matched to the people of the open company, not to fixed names. */
 type Who = "owner" | "employee" | "auditor";
@@ -305,11 +305,12 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
     try {
       const company = wsId;
       await switchIdentity(pk);
+      if (activeKey() !== pk) return; // somebody else was chosen meanwhile
       // Stay in this company even if that person last had another one open.
       if (company) await openWorkspace(company);
       nav(to);
     } catch (e) {
-      setSwitchError(humanError(e));
+      setSwitchError(`Couldn't open ${workspace?.name ?? "the company"} as ${onDevice.get(pk)?.name ?? "them"}. ${sentence(humanError(e))}`);
     } finally {
       setSwitching(false);
     }

@@ -1,0 +1,15 @@
+Copper Gull Coffee
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+20 Ferry Street, Specimen City
+9 Dec 2026 13:34     Receipt LL-G-18-GULL-3188
+Loyalty name: Jordan Vale, Ledgerline Demo Co.
+
+Crab sandwich        13.50
+Leek soup             8.00
+Lemonade              4.00
+Subtotal             25.50
+Tax 8%                2.04
+Total               $27.54
+Card                $27.54
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

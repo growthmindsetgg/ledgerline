@@ -33,7 +33,8 @@ import { formatAmount, sipReason } from "@ledgerline/core";
 import { api } from "../lib/api";
 import { balanceHelp } from "../lib/money";
 import { moneyRows, type MoneyRow } from "../lib/overview";
-import { useSession } from "../lib/session";
+import { useSession, type Role } from "../lib/session";
+import { claimPayProblem } from "../lib/pay-problem";
 import { SubmitExpense } from "./expenses";
 import { BalanceHero, TransferForm, WithdrawForm, useBalances, type Payslip } from "./money";
 
@@ -50,7 +51,11 @@ interface Claim {
   status: string;
   decision_reason: string | null;
   payment_error: string | null;
+  /** From before 23 December 2026: the server never pays it by itself. */
+  by_hand?: boolean;
   tx_hash: string | null;
+  /** Set while the amount is still the receipt's, in this currency and not in dollars. */
+  foreign_currency: string | null;
 }
 
 const PENDING = ["flagged", "approved", "paying", "failed"];
@@ -58,8 +63,8 @@ const PENDING = ["flagged", "approved", "paying", "failed"];
 const PAID_SHOWN = 5;
 
 /** What happens next with a claim, only where its status pill doesn't already say it. */
-function claimNote(c: Claim): string {
-  if (c.status === "approved") return c.payment_error ? "The owner will pay it." : "Payment on its way.";
+function claimNote(c: Claim, role: Role): string {
+  if (c.status === "approved") return c.payment_error ? (claimPayProblem(c.payment_error, { role, mine: true, byHand: c.by_hand }) ?? "The owner will pay it.") : "Payment on its way.";
   if (c.status === "failed") return "Payment didn't go through. The owner can try again.";
   return "";
 }
@@ -181,11 +186,11 @@ export function EmployeeHome() {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium text-ink">{c.vendor}</span>
                       <span className="block text-xs text-ink-soft">
-                        <span className="capitalize">{c.category}</span>, {fmtDate(c.expense_date)}. {claimNote(c)}
+                        <span className="capitalize">{c.category}</span>, {fmtDate(c.expense_date)}. {claimNote(c, workspace.me.role)}
                       </span>
                     </span>
                     <span className="flex shrink-0 flex-col items-end gap-1">
-                      <span className="font-medium tabular-nums"><Amount units={c.amount} /></span>
+                      <span className="font-medium tabular-nums"><Amount units={c.amount} />{c.foreign_currency && ` ${c.foreign_currency}`}</span>
                       <StatusPill status={claimStatus(c)} />
                     </span>
                   </li>
@@ -197,7 +202,7 @@ export function EmployeeHome() {
           {unpaid.length > 0 ? (
             <Card as="section" className={`order-3 ${columns ? "xl:order-none" : buys ? "xl:col-span-8" : "xl:col-span-12"}`} aria-labelledby="unpaid-title">
               <PanelTitle id="unpaid-title" title="Not paid" />
-              <MoneyList rows={unpaid} />
+              <MoneyList rows={unpaid} currencies={new Map((claims.data ?? []).map((c) => [`c-${c.id}`, c.foreign_currency]))} />
             </Card>
           ) : null}
 
@@ -254,7 +259,7 @@ export function EmployeeHome() {
  * Pay and reimbursements, one row each, ending in the payment on Stellar. A row that has just arrived is marked once;
  * `all` is the uncut list, so an older row moving up isn't.
  */
-function MoneyList({ rows, all = rows }: { rows: MoneyRow[]; all?: MoneyRow[] }) {
+function MoneyList({ rows, all = rows, currencies }: { rows: MoneyRow[]; all?: MoneyRow[]; /** By row key, for a claim that isn't in dollars. */ currencies?: Map<string, string | null> }) {
   const changed = useChanged(all, (r) => r.key, (r) => r.status);
   const links = rows.some((r) => r.tx);
   return (
@@ -265,11 +270,11 @@ function MoneyList({ rows, all = rows }: { rows: MoneyRow[]; all?: MoneyRow[] })
             <span className="block truncate font-medium text-ink">{h.title}</span>
             <span className="block text-xs text-ink-soft">{h.kind}, {fmtDate(h.date)}</span>
             {h.status === "failed" && <span className="mt-0.5 block text-[13px] leading-snug text-ink-soft">Payment didn't go through. The owner can try again.</span>}
-            {h.status === "rejected" && <span className="mt-0.5 block text-[13px] leading-snug text-alert">{h.reason ? plainReason(h.reason) : "Ask your manager why."}</span>}
+            {h.status === "rejected" && <span className="mt-0.5 block text-[13px] leading-snug text-alert [overflow-wrap:anywhere]">{h.reason ? plainReason(h.reason) : "Ask your manager why."}</span>}
           </span>
           <span className="flex shrink-0 flex-col items-end gap-1">
             <span className={`font-medium tabular-nums ${h.status === "rejected" ? "text-ink-soft line-through decoration-ink-faint" : ""}`}>
-              <Amount units={h.amount} />
+              <Amount units={h.amount} />{currencies?.get(h.key) && ` ${currencies.get(h.key)}`}
             </span>
             {h.status !== "paid" ? <StatusPill status={h.status} /> : null}
           </span>

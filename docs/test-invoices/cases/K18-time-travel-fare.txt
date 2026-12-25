@@ -1,0 +1,20 @@
+Yesterday's Tomorrow Time Travel Agency
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Suite 0, last Thursday, Specimen City
+E-TICKET
+Invoice ID: LL-K-18-PARADOX
+Date: 4 December 2026
+Depart: 4 December 2026     Arrive: 11 March 1742
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Time machine, economy seat, return                    420.00
+Paradox waiver                                         35.00
+Wig hire                                               25.00
+
+Total                                                 480.00
+
+Paid by card, next week. Do not step on any butterflies.
+
+[Code 128 barcode: LL-K-18-PARADOX]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

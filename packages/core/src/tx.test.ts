@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Account, Address, Asset, Keypair, Networks, Operation, StrKey, TransactionBuilder, nativeToScVal, xdr, type rpc } from "@stellar/stellar-sdk";
-import { MAX_INCLUSION_FEE, NetworkClient, TxFailedError, otherApprovals, sendAndWait } from "./tx.ts";
+import { MAX_INCLUSION_FEE, NetworkClient, TxFailedError, otherApprovals, sendAndWait, whenNotBusy } from "./tx.ts";
 
 const kp = Keypair.random();
 const signed = (seconds: number) => {
@@ -82,6 +82,38 @@ test("a transaction that landed and failed names the reason and its hash", async
   const n = network(["PENDING"], [() => ({ status: "FAILED", resultXdr })]);
   const tx = signed(180);
   await assert.rejects(sendAndWait(n.server, tx), (e: TxFailedError) => e.message === `transaction failed on-chain: paymentNoTrust (tx ${tx.hash().toString("hex")})`);
+});
+
+const BUSY = "simulate get_spender_delegation failed: preflight queue full; retry later";
+
+test("a question the network is too busy for is asked twice more; any other failure is passed on at once", async () => {
+  /** What comes of it when these are the answers, and how often it was asked. */
+  const ask = async (...answers: string[]) => {
+    let n = 0;
+    const answer = async () => {
+      const a = answers[n++]!;
+      if (a !== "ok") throw new Error(a);
+      return a;
+    };
+    return [await whenNotBusy(answer).catch((e: Error) => e.message), n];
+  };
+  const refused = "simulate withdraw failed: HostError: Error(Contract, #12)";
+  assert.deepEqual(
+    await Promise.all([ask(BUSY, "ok"), ask("Request failed with status code 503", "Request failed with status code 429", "ok"), ask(BUSY, BUSY, BUSY, "ok"), ask(refused, "ok"), ask("fetch failed", "ok")]),
+    [["ok", 2], ["ok", 3], [BUSY, 3], [refused, 1], ["fetch failed", 1]],
+  );
+});
+
+test("reading a contract gets past a busy moment, and a contract that says no isn't asked again", async () => {
+  const contract = StrKey.encodeContract(Buffer.alloc(32, 1));
+  const client = new NetworkClient({ rpcUrl: "https://rpc.invalid", networkPassphrase: Networks.TESTNET, contracts: { token: contract, verifier: contract, auditor: contract } });
+  const read = async (...answers: unknown[]) => {
+    let n = 0;
+    Object.assign(client, { server: { getAccount: async () => new Account(kp.publicKey(), "1"), simulateTransaction: async () => answers[n++] } });
+    return [await client.simulate(contract, "balance", []).then((v) => v.u32(), (e: Error) => e.message), n];
+  };
+  assert.deepEqual(await read({ error: "preflight queue full; retry later", latestLedger: 4 }, { result: { retval: xdr.ScVal.scvU32(7) }, latestLedger: 5 }), [7, 2]);
+  assert.deepEqual(await read({ error: "HostError: Error(Contract, #12)", latestLedger: 6 }), ["simulate balance failed: HostError: Error(Contract, #12)", 1]);
 });
 
 test("the network is offered more than the bare minimum", () => {

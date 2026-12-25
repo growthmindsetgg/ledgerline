@@ -13,7 +13,7 @@ export const ISOLATION = {
  * WebAssembly and blob: workers. connect-src is left open: the RPC, Horizon and wallet relays are many hosts.
  */
 export function pageHeaders(indexHtml: string): Record<string, string> {
-  const inline = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash("sha256").update(m[1]!).digest("base64")}'`);
+  const inline = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script\s*>/gi)].map((m) => `'sha256-${createHash("sha256").update(m[1]!).digest("base64")}'`);
   return {
     ...ISOLATION,
     "Content-Security-Policy": [

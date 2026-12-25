@@ -41,7 +41,7 @@ import {
 import { api } from "../lib/api";
 import { editable } from "../lib/amount";
 import { findAuditorKey } from "../lib/auditor-key";
-import { listIdentities } from "../lib/identity";
+import { activeKey, listIdentities } from "../lib/identity";
 import { needsApproval } from "../lib/members";
 import { mayHoldMoney, offboardWords } from "../lib/offboard";
 import { isOnChainApprover } from "../lib/sealed";
@@ -144,6 +144,7 @@ export function People() {
   // Playing both sides in one browser: a member who still has to set up is saved here too, so offer to switch to them.
   const goSetUp = useAction(async (pk: string) => {
     await switchIdentity(pk);
+    if (activeKey() !== pk) return; // somebody else was chosen meanwhile
     if (ws) await openWorkspace(ws);
     nav("/setup");
   });

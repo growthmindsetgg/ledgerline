@@ -981,7 +981,7 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
               : identity?.kind === "wallet"
               ? "Approve the setup in your wallet. Then you check who can approve claims."
               : "This takes about a minute."
-            : "You approve each claim and pay run once. Then only those people can be paid, and only those amounts. Not audited yet."}
+            : "You approve each pay run, and each claim that needs a look, once. Then only those people can be paid, and only those amounts. Claims within your limits are still paid automatically. Not audited yet."}
         </p>
         {setup.error && <div className="mt-3"><Notice tone="error" tx={setup.tx}>{setup.error}</Notice></div>}
         {sheet}
@@ -1048,7 +1048,7 @@ function AllowanceRow({
   onChanged: () => Promise<void>;
   onLoaded?: (a: Allowance | null | undefined, failed: boolean) => void;
 }) {
-  const { wallet, identity } = useSession();
+  const { wallet, identity, workspace } = useSession();
   const toast = useToast();
   const [allowance, setAllowance] = useState<Allowance | null | undefined>(undefined);
   const [readError, setReadError] = useState<string | null>(null);
@@ -1118,13 +1118,16 @@ function AllowanceRow({
     if (!wallet) return;
     let granted = false;
     let revoked = false;
+    let replaced: bigint | null = null;
     changing.current = true;
     try {
       // One allowance per operator, so the old one is revoked first. Read it fresh: the page may be behind.
       const tx = await inTurn(
         wallet,
         async () => {
-          if (await wallet.delegation(spender)) {
+          const old = await wallet.delegation(spender);
+          if (old) {
+            replaced = old.v;
             await wallet.revokeSpender(spender);
             revoked = true;
           }
@@ -1148,14 +1151,19 @@ function AllowanceRow({
       else
         for (let i = 0; i < 8; i++) {
           const a = await read();
-          // A node that is behind still reports the allowance just replaced: wait for the new amount.
-          if (a?.v === u || i === 7) {
+          // A node that is behind still reports the allowance just replaced: wait for the new one, which may
+          // already be smaller than what was set aside.
+          if ((a && (a.v === u || a.v !== replaced)) || i === 7) {
             if (a !== undefined) setAllowance(a);
             break;
           }
           await sleep(1500);
         }
       changing.current = false;
+      // Claims that were waiting for this money. Only now, as the server reads the chain itself; it also
+      // tries every minute, so nothing waits for this call and a failure needs no message.
+      if (granted && workspace && spender !== workspace.payrollOperator)
+        void api(`/api/workspaces/${workspace.id}/expenses/pay-waiting`, { method: "POST" }).catch(() => {});
     }
   });
   const revoke = useAction(async () => {
@@ -1209,7 +1217,7 @@ function AllowanceRow({
         ) : (
           <Button
             variant="quiet"
-            className="max-sm:min-h-11"
+            className={`max-sm:min-h-11 ${allowance === undefined ? "invisible" : ""}`} // Its label isn't known yet; its place is kept.
             aria-label={`${cta}: ${label}`}
             // Money already set aside can be taken back whatever the set-up says; setting more aside can't (below).
             disabled={allowance === undefined || revoke.busy || (ready !== "ready" && !allowance)}
@@ -1274,7 +1282,7 @@ function AllowanceRow({
           }}
         >
           <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-3 sm:grid-cols-[minmax(0,1fr)_7rem]">
-            <Field label="Amount" error={amountError} hint={<>Available: <Amount units={available} /></>}>
+            <Field label="Amount" error={amountError} hint={<>Available: <Amount units={room} />{replacing ? ", counting what's set aside now" : ""}</>}>
               <AmountInput value={amount} onChange={(e) => setAmount(e.target.value)} disabled={grant.busy} />
             </Field>
             <Field label="Days" error={daysError}>

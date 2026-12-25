@@ -672,11 +672,11 @@ function PlanForm({
           <button type="button" className="underline" onClick={() => onAddMoney(missing)}>Add {formatAmount(missing)} tUSDC</button>
         </Notice>
       ) : null}
-      {step ? <Notice>{step} {signingText(identity?.kind, { proof: false, n: plan ? 2 : 3, upTo: true, steps: plan ? "the spending limit if it changed, the plan" : "adding the asset if needed, the spending limit, the plan" })}</Notice> : null}
       {error || (tried && invalid) ? <Notice tone="error">{error ?? "Fix the fields marked above."}</Notice> : null}
       <div className="flex justify-end gap-2 max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
         <Button type="submit" busy={busy} disabled={missing > 0n}>{plan ? "Save changes" : "Create plan"}</Button>
       </div>
+      {step ? <Notice>{step} {signingText(identity?.kind, { proof: false, n: plan ? 2 : 3, upTo: true, steps: plan ? "the spending limit if it changed, the plan" : "adding the asset if needed, the spending limit, the plan" })}</Notice> : null}
     </form>
   );
 }
@@ -715,11 +715,11 @@ function AllowanceForm({ sip, tusdc, current, suggested, onBusy, onDone }: { sip
       <Field label="Ends in (days)" hint={`At most ${MAX_ALLOWANCE_DAYS} days.`} error={daysError}>
         <Input inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} disabled={save.busy} />
       </Field>
-      {save.busy ? <Notice>{signingText(identity?.kind, { proof: false, n: 1, upTo: false, steps: "the spending limit" })}</Notice> : null}
       {save.error ? <Notice tone="error" tx={save.tx}>{save.error}</Notice> : null}
       <div className="flex justify-end max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
         <Button type="submit" busy={save.busy} disabled={!!amountError || !!daysError}>Save limit</Button>
       </div>
+      {save.busy ? <Notice>{signingText(identity?.kind, { proof: false, n: 1, upTo: false, steps: "the spending limit" })}</Notice> : null}
     </form>
   );
 }

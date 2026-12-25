@@ -48,8 +48,9 @@ import { api, apiFile } from "../lib/api";
 import { EMPTY_FORM, fillForm, foreignOf, leftIn, overLimit, parseCents, spentIn, takeBack, unitsOf, whatNext, withinBudgetAuto, type AutoMonth, type Extraction, type Policy } from "../lib/claim-form";
 import { monthOf } from "../lib/month";
 import { fitForUpload } from "../lib/receipt-file";
+import { claimPayProblem } from "../lib/pay-problem";
 import { approveCheckedClaim, checkClaimForApproval, signClaim, withdrawApproval, type CheckedClaim } from "../lib/sealed";
-import { can, useSession } from "../lib/session";
+import { can, useSession, type Role } from "../lib/session";
 import { changeUnrecorded, followUnrecorded, parseUnrecorded, type Unrecorded, type UnrecordedList } from "../lib/unrecorded";
 
 const CATEGORIES = ["meals", "travel", "lodging", "software", "office", "equipment", "other"];
@@ -61,6 +62,8 @@ interface Expense {
   decision_reason: string | null; payment_error: string | null; decided_by_name: string | null; tx_hash: string | null; paid_via: string | null; file_name: string | null; checks: Check[];
   /** The address fixed when the claim was submitted (null on claims from before pinning). */
   payee_address?: string | null;
+  /** From before 23 December 2026: the server never pays it by itself. */
+  by_hand?: boolean;
   /** Set on claims paid through the SealedPay contract: 'offered' until the claimant signs it, then 'filed'. */
   sealed_status?: "offered" | "filed" | null;
   /** Set while the receipt's amount is in another currency; the approver enters it in USD. */
@@ -94,7 +97,8 @@ const inFlight = (e: Expense) => e.status === "paying" || (e.status === "approve
 const unpaid = (e: Expense) => e.status === "failed" || (e.status === "approved" && !!e.payment_error);
 
 /** Why a payment didn't go out, as a sentence: the server's own messages start in lower case. */
-const payProblem = (m: string) => sentence(humanError(m)).replace(/[^.!?]$/, "$&.");
+const payProblem = (m: string, role: Role, mine: boolean, byHand?: boolean) =>
+  claimPayProblem(m, { role, mine, byHand }) ?? sentence(humanError(m)).replace(/[^.!?]$/, "$&.");
 
 /**
  * Owner treasury payments that were sent but are not recorded yet, per claim. Kept in localStorage so a
@@ -190,9 +194,17 @@ export function Expenses() {
           text: mine ? `You were reimbursed ${fmt(e.amount)} tUSDC for ${e.vendor}.` : `Paid ${fmt(e.amount)} tUSDC to ${e.employee_name} for ${e.vendor}.`,
           tx: e.tx_hash,
         });
-      else if (e.status !== "rejected") toast({ about: `claim-${e.id}`, tone: "error", text: `${e.vendor} (${fmt(e.amount)} tUSDC) was not paid. ${payProblem(e.payment_error ?? "The payment failed.")}` });
+      else if (e.status !== "rejected") {
+        // Approved, but waiting for money or for the next try, is no alarm.
+        const waits = e.status === "approved";
+        toast({
+          about: `claim-${e.id}`,
+          tone: waits ? "info" : "error",
+          text: `${e.vendor} (${fmt(e.amount)} tUSDC) ${waits ? "is approved but not paid yet" : "was not paid"}. ${payProblem(e.payment_error ?? "The payment failed.", workspace!.me.role, mine, e.by_hand)}`,
+        });
+      }
     }
-  }, [items, user, toast]);
+  }, [items, user, toast, workspace?.me.role]);
 
   // Recorded (perhaps from another tab) with this very hash: nothing left to do. A claim paid by a different
   // transaction keeps the entry, because the treasury payment is then a second payment the owner must see.
@@ -540,7 +552,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
           <p className="-mt-1 text-xs text-ink-faint empty:hidden">
             {foreign && fixed
               ? null // the amount field already says what to do
-              : whatNext(policy, units, { auto: auto.data, month: monthLeft, hasFile: !!file, unread: !!x && (!x.amount || x.textFrom === "typed"), currency: x?.risk?.currency ?? null, foreign: !!foreign })}
+              : whatNext(policy, units, { auto: auto.data, month: monthLeft, hasFile: !!file, unread: !!x && (!x.amount || x.textFrom === "typed"), currency: x?.risk?.currency ?? null, foreign: !!foreign, isOwner: workspace?.me.role === "owner" })}
           </p>
         ) : policies.error ? (
           <p className="-mt-1 text-xs text-ink-faint">Couldn't load the spending limits. They still apply.</p>
@@ -698,11 +710,11 @@ function ExpenseRow({
               {reason &&
                 (e.status === "rejected" ? (
                   // In full: this is the answer the person who claimed it is looking for.
-                  <span className="mt-0.5 block max-w-[34rem] text-[13px] leading-snug text-alert">
+                  <span className="mt-0.5 block max-w-[34rem] text-[13px] leading-snug text-alert [overflow-wrap:anywhere]">
                     Rejected{e.decided_by_name ? ` by ${e.decided_by_name}` : ""}: {reason}
                   </span>
                 ) : open ? null : (
-                  <span className="mt-0.5 block max-w-[34rem] text-xs leading-snug text-ink-soft">{reason}</span>
+                  <span className="mt-0.5 block max-w-[34rem] text-xs leading-snug text-ink-soft [overflow-wrap:anywhere]">{reason}</span>
                 ))}
               {reviewButton("mt-2 min-h-11 sm:hidden")}
             </span>
@@ -728,7 +740,7 @@ function ExpenseRow({
                   {e.decision_reason && !/^approved by supervisor$/i.test(e.decision_reason) && e.status !== "rejected" && !(e.status === "flagged" && e.checks.some((c) => !c.pass && c.severity !== "note")) && (
                     <p className="text-ink">{plainReason(e.decision_reason)}</p>
                   )}
-                  {e.payment_error && e.status !== "paid" && e.status !== "paying" && !kept && <p className="mt-1 text-alert">{payProblem(e.payment_error)}</p>}
+                  {e.payment_error && e.status !== "paid" && e.status !== "paying" && !kept && <p className={`mt-1 ${e.status === "failed" ? "text-alert" : "text-warn"}`}>{payProblem(e.payment_error, workspace!.me.role, mine, e.by_hand)}</p>}
                   {e.checks.some((c) => !c.pass) && (
                     <ul className="mt-3 space-y-1.5 first:mt-0">
                       {e.checks.filter((c) => !c.pass).map((c) => (
@@ -1125,15 +1137,18 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
   const [month, setMonth] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, PolicyDraft>>({});
 
-  const monthError = month === null ? null : limitError(month);
-  const monthChanged = month !== null && !!auto.data && (!!monthError || !sameAmount(month, auto.data.monthMax));
+  // The monthly total is optional: left empty there is none.
+  const noTotal = month !== null && month.trim() === "";
+  const monthError = month === null || noTotal ? null : limitError(month);
+  const savedMonth = auto.data?.monthMax ?? null;
+  const monthChanged = month !== null && !!auto.data && (noTotal ? savedMonth !== null : !!monthError || savedMonth === null || !sameAmount(month, savedMonth));
   const rows = (policies.data ?? []).map((p) => ({ p, ...editedPolicy(p, drafts[p.category]) }));
   const edited = rows.filter((r) => r.changed);
   const invalid = !!monthError || edited.some((r) => r.invalid);
 
   const save = useAction(async () => {
     const jobs = [
-      ...(monthChanged ? [{ name: "Approved automatically", put: () => api(`${base}/auto-approval`, { method: "PUT", body: { monthMax: normAmount(month!) } }) }] : []),
+      ...(monthChanged ? [{ name: "Approved automatically", put: () => api(`${base}/auto-approval`, { method: "PUT", body: { monthMax: noTotal ? null : normAmount(month!) } }) }] : []),
       ...edited.map((r) => ({
         name: sentence(r.p.category),
         put: () => api(`${base}/expense-policies/${r.p.category}`, { method: "PUT", body: Object.fromEntries(POLICY_FIELDS.map(([k]) => [k, normAmount(r.send[k])])) }),
@@ -1198,8 +1213,8 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
         {auto.error && !auto.data ? (
           <LoadError what="the automatic approval limit" error={auto.error} onRetry={() => void auto.reload()} />
         ) : (
-          <Field label="Approved automatically, per person each month" hint="All categories together. A manager checks the rest." error={monthError}>
-            <AmountInput value={month ?? (auto.data ? toText(auto.data.monthMax) : "")} readOnly={!auto.data || save.busy} onChange={(e) => setMonth(e.target.value)} />
+          <Field label="Approved automatically, per person each month" hint="All categories together. A manager checks the rest. Leave it empty for no total." error={monthError}>
+            <AmountInput placeholder={auto.data ? "No total" : undefined} value={month ?? (savedMonth === null ? "" : toText(savedMonth))} readOnly={!auto.data || save.busy} onChange={(e) => setMonth(e.target.value)} />
           </Field>
         )}
         <div className="mt-6 border-t border-rule pt-6">

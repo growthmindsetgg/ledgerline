@@ -9,7 +9,7 @@ import { Account, Address, BASE_FEE, Contract, SorobanDataBuilder, TransactionBu
 import type { Signer } from "stellar-confidential-token-sdk";
 import type { LendDeployment } from "./invest.ts";
 import { TESTNET, type NetworkConfig } from "./network.ts";
-import { MAX_INCLUSION_FEE, TxFailedError, sendAndWait } from "./tx.ts";
+import { MAX_INCLUSION_FEE, TxFailedError, sendAndWait, simulateCall } from "./tx.ts";
 
 /** The only periods the contract accepts: every 1, 2 and 4 weeks. Never "monthly". */
 export const SIP_PERIODS = [
@@ -340,8 +340,7 @@ export async function sipRead(contractId: string, method: string, args: xdr.ScVa
     .addOperation(new Contract(contractId).call(method, ...args))
     .setTimeout(30)
     .build();
-  const sim = await server.simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(`simulate ${method} failed: ${sim.error}`);
+  const sim = await simulateCall(server, tx, method);
   if (!sim.result) throw new Error(`simulate ${method}: no result`);
   return sim.result.retval;
 }
@@ -425,8 +424,7 @@ export async function prepareInvoke(contractId: string, method: string, args: xd
     .addOperation(new Contract(contractId).call(method, ...args))
     .setTimeout(300)
     .build();
-  const sim = await server.simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) throw new Error(`simulate ${method} failed: ${sim.error}`);
+  const sim = await simulateCall(server, tx, method);
   const assembled = rpc.assembleTransaction(tx, withHeadroom(sim)).build();
   const signed = TransactionBuilder.fromXDR(await signer.sign(assembled.toXDR()), net.passphrase);
   return {

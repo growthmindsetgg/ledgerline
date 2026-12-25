@@ -1,0 +1,20 @@
+Vandermolen Cables
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+37 Socket Lane, Specimen City
+INVOICE
+Invoice ID: LL-L-10-SOCKET
+Date: 14 September 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Docking station                                       189.00
+Display adapter                                        24.00
+
+Subtotal                                              213.00
+Tax 8%                                                 17.04
+Total                                                 230.04
+
+Paid by card. Returns within 30 days.
+
+[Code 128 barcode: LL-L-10-SOCKET]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

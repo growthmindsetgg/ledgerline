@@ -79,6 +79,8 @@ export interface SealedChain {
   pay(ws: WorkspaceRow, account: SealedAccountRow, owner: string, claimId: string, payee: string, amount: bigint, blinding: string): Promise<string>;
   /** The transaction that paid a claim, when an earlier attempt's answer was lost. Best effort: null if not found. */
   paidTx?(ws: WorkspaceRow, contract: string, claimId: string, hint: string | null): Promise<string | null>;
+  /** What is left of the money the owner set aside for sealed claims. */
+  allowance?(ws: WorkspaceRow, account: SealedAccountRow, owner: string): Promise<{ v: bigint; status: string } | null>;
 }
 
 async function operatorFor(ws: WorkspaceRow, account: SealedAccountRow): Promise<SealedOperator> {
@@ -101,6 +103,7 @@ const testnet: SealedChain = {
     return withLock(payer, () => op.pay(...rest));
   },
   paidTx: async (ws, contract, claimId, hint) => sealedPaidTx(chainClient((await chainContext()).d, ws.token_contract), contract, claimId, hint),
+  allowance: async (ws, account, owner) => (await operatorFor(ws, account)).allowance(owner),
 };
 let chain: SealedChain = testnet;
 export const sealedChain = () => chain;
@@ -120,6 +123,12 @@ export async function sealedPaid(db: DB, ws: WorkspaceRow, claimId: string, last
   // It is paid either way; only the link would be missing.
   const tx = await Promise.resolve(chain.paidTx?.(ws, contract, claimId, hint)).catch(() => null);
   return { status, tx: tx ?? null };
+}
+
+/** What is left of the money the owner set aside for sealed claims. Null if none was, or the contract isn't set up yet. */
+export async function sealedAllowance(db: DB, ws: WorkspaceRow): Promise<{ v: bigint; status: string } | null> {
+  const account = sealedAccount(db, ws.id);
+  return (account?.status === "ready" && (await chain.allowance?.(ws, account, ownerAddress(db, ws)))) || null;
 }
 
 /** Pay what `sealedPaid` found approved. The contract pays each claim once, whatever is asked of it. */

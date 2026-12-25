@@ -1,0 +1,22 @@
+Papírnictví U Tří Křečků
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+7 Inkoustová Lane, Specimen City
+Sales receipt
+Invoice ID: LL-G-03-KRECEK
+Date: October 8, 2026
+Served by Zdeňka
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+A5 notebook, squared, 4 @ 6.25                        $25.00
+Fountain pen ink, blue                                $13.50
+Envelopes, pack of 50                                  $9.00
+
+Subtotal                                              $47.50
+Tax 8%                                                 $3.80
+Total                                                 $51.30
+
+Paid by card. Děkujeme za nákup.
+
+[Code 128 barcode: LL-G-03-KRECEK]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -1,13 +1,14 @@
 import { useState, type ReactNode } from "react";
 import { TESTNET } from "@ledgerline/core";
 import { AuditorKeyCopies, AuditorKeyPaste, KEY_WARNING } from "../components/auditor-key";
-import { Amount, Button, Card, CardLink, LoadError, PageHeader, PanelTitle, SkeletonRows, StatusPill, colMain, colSide, fmtPayday, pageGrid, tableCls, tableWrap, td, th, useLoad } from "../components/ui";
+import { Amount, Button, Card, CardLink, CardRow, LoadError, PageHeader, PanelTitle, SkeletonRows, StatusPill, claimStatus, colMain, colSide, fmtDate, fmtPayday, pageGrid, tableCls, tableWrap, td, th, useLoad } from "../components/ui";
 import { api } from "../lib/api";
 import { auditorKeyText, findAuditorKey } from "../lib/auditor-key";
 import { useSession, type WorkspaceInfo } from "../lib/session";
 import { NetworkFees } from "./money";
 
 interface Member { display_name: string; role: string; status: string }
+interface Claim { id: string; employee_name: string; vendor: string; expense_date: string; amount: string; status: string; payment_error: string | null; foreign_currency: string | null }
 interface Policy { category: string; perClaimMax: string; monthlyMax: string; receiptRequiredOver: string; autoApproveUnder: string }
 
 /** The last cell a phone shows: the row's line stops level with its text, as it does in a table's real last cell. */
@@ -20,11 +21,16 @@ function Automatic({ p, phone = false }: { p: Policy; phone?: boolean }) {
   return <>{phone ? "Automatic under" : "Under"} <Amount units={p.autoApproveUnder} /></>;
 }
 
-/** Company settings: the key details, the spending limits, who pays network fees and the owner's auditor key. People are on Team and claims on Expenses. */
+/** How many names a row of the details gives, and how many claims the latest card lists; the rest are on Team and Expenses. */
+const NAMES = 6;
+const LATEST = 5;
+
+/** Company settings: the key details with the team, the spending limits, the latest claims, who pays network fees and the owner's auditor key. Changes are made on Team and Expenses. */
 export function Company() {
   const { workspace, identity } = useSession();
   const ws = workspace?.id;
   const team = useLoad(() => api<Member[]>(`/api/workspaces/${ws}/members`), [ws]);
+  const claims = useLoad(() => api<Claim[]>(`/api/workspaces/${ws}/expenses`), [ws]);
   const limits = useLoad(() => api<Policy[]>(`/api/workspaces/${ws}/expense-policies`), [ws]);
   if (!workspace) return null;
   const isOwner = workspace.me.role === "owner";
@@ -33,7 +39,10 @@ export function Company() {
   // With every category paid automatically within its limit, that column would repeat what the "i" says.
   const someReviewed = !!limits.data?.some((p) => BigInt(p.autoApproveUnder) === 0n || BigInt(p.autoApproveUnder) < BigInt(p.perClaimMax));
   const unread = team.error ? <span className="text-ink-soft">Couldn't load</span> : "…";
-  const named = (role: string) => members?.filter((m) => m.role === role).map((m) => m.display_name).join(", ");
+  const named = (role: string) => {
+    const all = members?.filter((m) => m.role === role).map((m) => m.display_name) ?? [];
+    return all.length > NAMES ? `${all.slice(0, NAMES).join(", ")} and ${all.length - NAMES} more` : all.join(", ");
+  };
 
   return (
     <div>
@@ -80,14 +89,38 @@ export function Company() {
               </div>
             )}
           </Card>
+
+          <Card as="section" aria-labelledby="claims-title">
+            <PanelTitle id="claims-title" title="Latest invoices and receipts" aside={<CardLink to="/expenses">All expenses</CardLink>} />
+            {claims.error && !claims.data ? (
+              <div className="mt-3"><LoadError what="the claims" error={claims.error} onRetry={() => void claims.reload()} /></div>
+            ) : !claims.data ? (
+              <div className="mt-3"><SkeletonRows rows={3} label="Loading the claims" /></div>
+            ) : claims.data.length === 0 ? (
+              <p className="mt-2 flex min-h-11 items-center text-sm text-ink-soft">Nothing claimed yet.</p>
+            ) : (
+              <div className="mt-2">
+                {claims.data.slice(0, LATEST).map((c) => (
+                  <CardRow key={c.id} label={<span className="font-medium [overflow-wrap:anywhere]">{c.vendor}</span>} meta={`${c.employee_name}, ${fmtDate(c.expense_date)}`}>
+                    <span className="flex shrink-0 flex-col items-end gap-1 text-sm">
+                      <span className="font-medium tabular-nums"><Amount units={c.amount} /> {c.foreign_currency ?? "tUSDC"}</span>
+                      <StatusPill status={claimStatus(c)} />
+                    </span>
+                  </CardRow>
+                ))}
+              </div>
+            )}
+          </Card>
         </div>
 
         <div className={colSide}>
           <Card as="section" aria-labelledby="details-title">
-            <PanelTitle id="details-title" title="Details" />
+            <PanelTitle id="details-title" title="Details" aside={<CardLink to="/people">Team</CardLink>} />
             <dl className="m-0 mt-2 text-sm">
               <Detail label="Company">{workspace.name}</Detail>
               <Detail label="Owner">{members ? named("owner") : unread}</Detail>
+              <Detail label="Managers">{members ? named("manager") || <span className="text-ink-soft">None yet</span> : unread}</Detail>
+              <Detail label="Employees">{members ? named("employee") || <span className="text-ink-soft">None yet</span> : unread}</Detail>
               <Detail label="Auditor">{members ? named("auditor") || <span className="text-ink-soft">Not added</span> : unread}</Detail>
               <Detail label="Next payday">
                 {workspace.nextPayrollAt ? `${fmtPayday(workspace.nextPayrollAt, workspace.paydayZone, true)}${workspace.payrollAuto ? ", paid automatically" : ""}` : <span className="text-ink-soft">Not scheduled</span>}
@@ -96,7 +129,7 @@ export function Company() {
                 <Detail label="Automatic payments"><StatusPill status={workspace.operatorsStatus === "pending" ? "setting_up" : "failed"} /></Detail>
               ) : null}
               <Detail label="Contract">
-                <a className="underline decoration-ink/25 underline-offset-[3px] hover:decoration-ink" href={TESTNET.explorerContract(workspace.contracts.token)} target="_blank" rel="noreferrer">
+                <a className="relative underline decoration-ink/25 underline-offset-[3px] before:absolute before:-inset-x-2 before:-inset-y-3.5 hover:decoration-ink" href={TESTNET.explorerContract(workspace.contracts.token)} target="_blank" rel="noreferrer">
                   View
                 </a>
               </Detail>

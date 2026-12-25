@@ -1,0 +1,20 @@
+Copperpot Bagels
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+19 Kettle Street, Specimen City
+Receipt
+Invoice ID: LL-K-10-BAGEL
+Date: Dec 11, 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Bagel with cream cheese                                $4.50
+Filter coffee                                          $3.00
+
+Subtotal                                               $7.50
+Tax                                                    $0.00
+Total                                                $107.50
+
+Paid by card. Have a great day!
+
+[Code 128 barcode: LL-K-10-BAGEL]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

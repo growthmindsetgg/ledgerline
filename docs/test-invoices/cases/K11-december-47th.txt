@@ -1,0 +1,15 @@
+Pellworth Diner
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+230 Pellworth Avenue, Specimen City
+47 December 2026, 26:61
+Booth 4     Slip LL-K-11-DINER
+Guest: Jordan Vale, Ledgerline Demo Co.
+
+Meatloaf plate       15.00
+Root beer             3.50
+Subtotal             18.50
+Tax 8%                1.48
+Total               $19.98
+Card                $19.98
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

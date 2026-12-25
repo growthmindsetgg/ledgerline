@@ -1,0 +1,15 @@
+{{vendor_name}}
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+{{vendor_address_line_1}}
+Receipt LL-K-08-MERGE
+Date: Invalid Date
+Dear Jordan Vale, Ledgerline Demo Co.,
+
+undefined x {{product.title}}                $NaN
+{{#if has_shipping}}Shipping{{/if}}          $NaN
+Total                                        $64.00
+
+Thank you for shopping at {{vendor_name}}!
+TODO: ask design for a nicer footer
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -186,8 +186,8 @@ workspaceRoutes.post("/workspaces/:ws/operators/retry", requireUser, requireMemb
 });
 
 function seedDefaultPolicies(db: import("../db.ts").DB, wsId: string) {
-  // Defaults the owner can edit: [category, per-claim max, monthly max, receipt over] in tUSDC. Small claims are approved
-  // automatically, up to a monthly total per person (policy.ts, defaultAutoApprove and DEFAULT_AUTO_MONTH).
+  // Defaults the owner can edit: [category, per-claim max, monthly max, receipt over] in tUSDC. Claims within them
+  // are approved automatically unless something looks wrong (policy.ts, defaultAutoApprove).
   const defaults: [string, string, string, string][] = [
     ["meals", "150", "600", "25"],
     ["travel", "1500", "4000", "25"],

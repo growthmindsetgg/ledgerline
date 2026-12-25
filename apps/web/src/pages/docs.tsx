@@ -181,6 +181,10 @@ function Simple({ inApp }: { inApp: boolean }) {
           <li><b>Checked by a person:</b> the receipt is missing or can't be read, it looks like a duplicate, or something doesn't add up.</li>
           <li><b>Rejected:</b> it's over a limit or the same receipt was already claimed. You see why.</li>
         </ul>
+        <P>
+          A claim within budget needs no manager. It's paid from money the owner has set aside; until there is enough, it waits and is then paid by itself. A
+          payment that doesn't go through is marked failed, the owner is told, and it is tried again by itself.
+        </P>
         <P>Nobody can approve their own claim. An owner's claim waits for someone else.</P>
       </Section>
 
@@ -581,7 +585,7 @@ function Expenses() {
         <ul className="m-0 grid list-none gap-2 p-0 @2xl:grid-cols-3">
           <li>
             <Box title="Paid automatically" tone="ok">
-              Small claims, up to a monthly total per person. auto_approve → expense operator pays from its capped allowance; a shortfall leaves it approved and unpaid, with the reason.
+              Claims within budget, when nothing looks wrong. auto_approve → expense operator pays from its capped allowance; a shortfall leaves it approved and unpaid, with the reason, until there is enough; a payment that didn't go through is tried again by itself with growing pauses.
             </Box>
           </li>
           <li>
@@ -606,14 +610,15 @@ function Expenses() {
           items={[
             "there is no photo, scan or PDF above the receipt threshold (typed text doesn't count)",
             "it claims more than the receipt's total",
-            "the owner set a lower automatic limit for that category",
-            "it looks like an earlier claim, or its totals don't add up",
+            "it is over an automatic limit the owner set, for the category or for one person's month",
+            "it looks like an earlier claim, its invoice number was claimed before, or its totals don't add up",
+            "it may be one bill claimed in parts to stay under a limit",
             "the receipt contains instructions aimed at a reviewer or the AI",
             "it is in another currency (the approver enters the amount in dollars), or billed to someone else",
-            "the vendor typed isn't the one on the receipt",
+            "the vendor typed isn't the one on the receipt, or the receipt reads as another category or month whose budget is used up",
             "small claims without a receipt, that nobody has checked, add up over the month",
             "an owner is claiming for themselves",
-            "the vendor name looks made up, or the date is in the future or too old",
+            "the vendor name looks made up, or the date is in the future or too old, on the claim or on the receipt",
           ]}
         />
       </div>

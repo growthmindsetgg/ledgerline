@@ -1,6 +1,6 @@
 # Ledgerline architecture (as built)
 
-Built for Stellar Hacks: Full Orbit, 14 to 29 Dec 2026. This document describes what is in the repository, not plans. The planned modules that are not built are listed in [section 7](#7-integrated-vs-stubbed).
+This document describes what is in the repository, not plans. The planned modules that are not built are listed in [section 7](#7-integrated-vs-stubbed).
 
 ## 1. What runs where
 
@@ -73,8 +73,8 @@ Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what m
 **D2. The AI cannot bypass limits.** Three layers enforce this:
 1. Claude only proposes fields. The deterministic policy engine (`packages/core/src/policy.ts`) decides:
    - Hard rules reject: per-claim limit, monthly limit, duplicate receipt, non-positive amount.
-   - Soft rules send the claim to a human: no receipt file where required, a likely duplicate, an amount above the printed total, totals that don't add up, another currency, a date outside the policy window, no category policy.
-   - A claim above the automatic amount for its category (100 by default), or past the person's monthly automatic total (300 by default), goes to a human.
+   - Soft rules send the claim to a human: no receipt file where required, a likely duplicate, an amount above the printed total, totals that don't add up, another currency, a date outside the policy window, an invoice number already claimed, one bill claimed in parts, a shop name that looks made up, no category policy.
+   - A claim above the automatic amount for its category, or past the person's monthly automatic total, goes to a human. By default the automatic amount is the category's whole per-claim limit and there is no monthly total, so a claim within budget that passes the checks is approved without a manager. The owner can lower the one and set the other.
    - Anything else is approved. Edited or hand-entered details are recorded on the claim as a note.
    - Nobody approves their own claim.
 2. An auto-approved claim is paid by the expense operator, which can only spend its on-chain allowance.
@@ -114,8 +114,10 @@ SQLite tables (see `apps/api/src/db.ts`):
 
 | Failure | Behaviour |
 | --- | --- |
-| Operator allowance missing, short or expired | Refused before anything is sent. Expense stays approved; payroll stops and tells the owner, and whoever pressed Pay, once: what to do, and how many people are not paid yet. |
-| Contract refusal (replay, revoked allowance, not allowlisted) | Simulation fails, nothing lands, the item is marked failed with the reason. One notice for the run tells the owner who is not paid yet, and the person whose payment failed hears once that their pay isn't confirmed yet. |
+| Operator allowance missing, short or expired | Refused before anything is sent. Expense stays approved and is paid by itself once enough money is set aside (by the payroll cron, or at once through `POST /api/workspaces/:ws/expenses/pay-waiting`, owner or manager; a claim from before 23 December 2026 only when a person pays it); payroll stops and tells the owner, and whoever pressed Pay, once: what to do, and how many people are not paid yet. |
+| Contract refusal (replay, revoked allowance, not allowlisted) | Simulation fails, nothing lands, the item is marked failed with the reason. One notice for the run tells the owner who is not paid yet, and the person whose payment failed hears once that their pay isn't confirmed yet. An expense is tried once more a minute later, in case the allowance changed while its proof was being made. |
+| An expense payment fails before anything is sent (usually the network doesn't answer) | Marked failed and the owner is told once. Tried again after 1, 5, 15, 60 and 240 minutes, then left for a person. One that may have been sent is not tried again: the transaction noted before it was sent settles it. |
+| The network is too busy to answer (`queue full`, 429, 503) | A read, or the preparation of a transaction not yet signed, is asked again after 1 and 3 seconds (`whenNotBusy` in `packages/core/src/tx.ts`). Sending a transaction is never repeated this way. |
 | API restart mid-payment | Local server: on start, items left "paying" are marked for review; a retry looks up the transaction noted before it was sent, and pays again only if that one can no longer land. Vercel: the payroll cron marks only items claimed more than 20 minutes ago, longer than any function can run (5 minutes for those the owner pays from the browser). The payroll job then carries on with a run that was cut off, if the operator was paying it and it was last tried within a day; otherwise it tells the owner how many people are left. A payday that stopped before its first payment is carried on with once, after 20 minutes. A payment the SealedPay contract made whose answer was lost is recorded by the same job. |
 | Two server instances acting for one account (Vercel) | A lease row per Stellar account in `locks`; the second waits up to 2 minutes, then reports the account busy. Audit appends retry on a sequence conflict; transactions start with `BEGIN IMMEDIATE`. |
 | Duplicate receipt | SHA-256 per workspace; hard reject. |

@@ -194,13 +194,13 @@ export function BorrowForm({ wallet, cfg, positions, onBusy, onDone, onWithdraw,
                 <NeedPublic onWithdraw={onWithdraw} />
               </Notice>
             ) : null}
-            {go.busy ? <Notice>{signingText(identity?.kind, { proof: false, n: 1, upTo: false, steps: borrowing ? "the loan" : "the repayment" })}</Notice> : null}
             {go.error ? <Notice tone="error" tx={go.tx}>{go.error}</Notice> : null}
             <div className="flex justify-end max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
               <Button type="submit" busy={go.busy} disabled={!canGo}>
                 {borrowing ? (moneyU > 0n || collU === 0n ? "Borrow" : `Lock ${name}`) : moneyU > 0n || collU === 0n ? "Repay" : `Take back ${name}`}
               </Button>
             </div>
+            {go.busy ? <Notice>{signingText(identity?.kind, { proof: false, n: 1, upTo: false, steps: borrowing ? "the loan" : "the repayment" })}</Notice> : null}
           </>
         )}
       </div>

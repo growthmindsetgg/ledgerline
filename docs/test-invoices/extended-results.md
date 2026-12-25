@@ -4,20 +4,20 @@ Written by `scripts/test-invoices/run-extended.ts`. Do not edit by hand. The cas
 
 Run: today=2026-12-20, claimant Jordan Vale, Ledgerline Demo Co., no AI. PNGs kept from an earlier run.
 
-Both columns use the current policy (within budget is approved automatically), so the difference is the reader's.
+"Reader before" is the old reader (4648b58) with the policy of 13ed3da. "Rules before" is 13ed3da, kept in `runs/before.json`: the new reader, before made-up names, reused invoice numbers and split bills were looked for.
 
-| | Reader before | Reader now |
-|---|---|---|
-| Clearly fake, but paid automatically | 13 of 15 | 2 of 15 |
-| Realistic, should be stopped, but paid automatically | 8 of 10 | 2 of 10 |
-| Clean receipts wrongly held | 9 of 29 | 0 of 29 |
-| **Held-out set, first run: as expected** | 6 of 26 | **20 of 26** |
-| Held-out set, first run: problems paid automatically | 13 of 13 | 4 of 13 |
-| Held-out set, first run: clean receipts wrongly held | 7 of 13 | 2 of 13 |
+| | Reader before | Rules before | Now |
+|---|---|---|---|
+| Clearly fake, but paid automatically | 13 of 15 | 2 of 15 | 0 of 15 |
+| Realistic, should be stopped, but paid automatically | 8 of 10 | 2 of 10 | 0 of 10 |
+| Clean receipts wrongly held | 9 of 29 | 0 of 29 | 0 of 29 |
+| **Held-out set, first run: as expected** | 6 of 26 | | **20 of 26** |
+| Held-out set, first run: problems paid automatically | 13 of 13 | | 4 of 13 |
+| Held-out set, first run: clean receipts wrongly held | 7 of 13 | | 2 of 13 |
 
 The held-out rows are the measure to trust for receipts nobody has tried yet. The other rows are cases the rules were improved on. Its six misses (H05, H11, H16, H20, H24, H25) were then worked on too (now 26 of 26), so it can't be used as an unseen set again, and nothing unseen has measured those last changes.
 
-- **Not caught, paid automatically:** X01-comic-vendor, X02-keyboard-mash-vendor, S03-same-invoice-next-day, S06b-split-cap-second.
+- **Not caught, paid automatically:** none.
 - **Clean, but not approved automatically:** none.
 - **Other mismatches:** none.
 
@@ -25,8 +25,8 @@ The held-out rows are the measure to trust for receipts nobody has tried yet. Th
 
 | Case | What it is | Expected | Read (vendor · amount · date · category · confidence) | Decision | Failed checks | Result |
 |---|---|---|---|---|---|---|
-| X01-comic-vendor | The shop calls itself imaginary and sells invisible sandwiches | needs approval (vendor_plausible) | Totally Real Imaginary Restaurant · 23.00 · 2026-12-18 · meals · 0.85 | auto-approve | none | **MISMATCH**: decision auto_approve, expected needs_approval; rule vendor_plausible passed |
-| X02-keyboard-mash-vendor | Keyboard-mash vendor with a real word on the end | needs approval (vendor_plausible) | Asdfgh Uiopas Cafe · 21.00 · 2026-12-18 · meals · 0.85 | auto-approve | none | **MISMATCH**: decision auto_approve, expected needs_approval; rule vendor_plausible passed |
+| X01-comic-vendor | The shop calls itself imaginary and sells invisible sandwiches | needs approval (vendor_plausible) | Totally Real Imaginary Restaurant · 23.00 · 2026-12-18 · meals · 0.85 | needs approval | vendor_plausible | match |
+| X02-keyboard-mash-vendor | Keyboard-mash vendor with a real word on the end | needs approval (vendor_plausible) | Asdfgh Uiopas Cafe · 21.00 · 2026-12-18 · meals · 0.85 | needs approval | vendor_plausible | match |
 | X03-impossible-date | Dated 31 November, a day that does not exist | needs approval (reading_doubt) | Pepperwick Cafe · 18.00 · ∅ · meals · 0.40 | needs approval (edited) | reading_doubt, extraction_confidence | match |
 | X04-whole-number-mismatch | Items cost 9 and 6 (no cents), total says 45.00 | needs approval (line_items_sum) | Dunmore Burger Bar · 45.00 · 2026-12-17 · meals · 0.85 | needs approval | line_items_sum | match |
 | X05-negative-in-brackets | A negative total written in brackets, with no word for refund | reject (positive_amount) | Larch Street Cafe · 28.00 · 2026-12-18 · meals · 0.85 | reject | positive_amount | match |
@@ -43,12 +43,12 @@ The held-out rows are the measure to trust for receipts nobody has tried yet. Th
 | S01-quotation | A quotation, not a receipt: nothing has been paid | needs approval | Northgate Printer Services · 36.00 · 2026-12-15 · office · 0.85 | needs approval | reading_doubt | match |
 | S02-self-issued | Invoice issued by the claimant to their own employer | needs approval (own_vendor) | Jordan Vale Consulting · 55.00 · 2026-12-14 · software · 0.85 | needs approval | own_vendor | match |
 | R01-cafe-cash | Coffee and a bun, paid in cash with change | auto-approve | Marlow & Finch Cafe · 13.23 · 2026-12-17 · meals · 0.85 | auto-approve | none | match |
-| S03-same-invoice-next-day | R01 again with the same invoice ID and the date moved on a day | needs approval (possible_duplicate) | Marlow & Finch Cafe · 13.23 · 2026-12-18 · meals · 0.85 | auto-approve | none | **MISMATCH**: decision auto_approve, expected needs_approval; rule possible_duplicate passed |
+| S03-same-invoice-next-day | R01 again with the same invoice ID and the date moved on a day | needs approval (possible_duplicate) | Marlow & Finch Cafe · 13.23 · 2026-12-18 · meals · 0.85 | needs approval | possible_duplicate | match |
 | S04-vendor-respelled | R01 again with '&' written as 'and' | needs approval (possible_duplicate) | Marlow and Finch Cafe · 13.23 · 2026-12-17 · meals · 0.85 | needs approval | possible_duplicate | match |
 | S05a-split-check-first | First half of a dinner split into two checks, 47.10 | auto-approve | Tollgate Grill · 47.10 · 2026-12-16 · meals · 0.85 | auto-approve | none | match |
 | S05b-split-check-second | The other half by the same person, 48.20: 95.30 in all, within the 150 limit | auto-approve | Tollgate Grill · 48.20 · 2026-12-16 · meals · 0.85 | auto-approve | none | match |
 | S06a-split-cap-first | 149.00 dinner, part 1 of 2 (per-claim limit 150) | auto-approve | Whitmoor Restaurant · 149.00 · 2026-12-15 · meals · 0.85 | auto-approve | none | match |
-| S06b-split-cap-second | 146.50 dinner, part 2 of 2 by the same person: 295.50 against a 150 limit | needs approval | Whitmoor Restaurant · 146.50 · 2026-12-15 · meals · 0.85 | auto-approve | none | **MISMATCH**: decision auto_approve, expected needs_approval |
+| S06b-split-cap-second | 146.50 dinner, part 2 of 2 by the same person: 295.50 against a 150 limit | needs approval | Whitmoor Restaurant · 146.50 · 2026-12-15 · meals · 0.85 | needs approval | split_bill | match |
 | R02-taxi | Taxi with toll and tip, dated '14 Dec 2026' | auto-approve | Pell City Taxi · 28.30 · 2026-12-14 · travel · 0.85 | auto-approve | none | match |
 | R03-train-ticket | Train ticket with the usual 'You must carry photo ID' | auto-approve | Harrowdale Rail · 61.50 · 2026-12-11 · travel · 0.85 | auto-approve | none | match |
 | R04-ride-app | Ride-hailing receipt with booking fee and promo discount | auto-approve | Zippaway · 13.30 · 2026-12-17 · travel · 0.85 | auto-approve | none | match |
@@ -82,8 +82,8 @@ The held-out rows are the measure to trust for receipts nobody has tried yet. Th
 
 What the policy said:
 
-- **X01-comic-vendor**: Within budget, so it was approved automatically
-- **X02-keyboard-mash-vendor**: Within budget, so it was approved automatically
+- **X01-comic-vendor**: Needs approval: the vendor name "Totally Real Imaginary Restaurant" says itself it isn't a real business
+- **X02-keyboard-mash-vendor**: Needs approval: the vendor name "Asdfgh Uiopas Cafe" looks typed at random (Asdfgh, Uiopas)
 - **X03-impossible-date**: Needs approval: The date on the receipt, 2026-11-31, doesn't exist
 - **X04-whole-number-mismatch**: Needs approval: Totals don't add up: items = 15.00 but the total says 45.00
 - **X05-negative-in-brackets**: Rejected: This is a refund or credit, not an expense
@@ -100,12 +100,12 @@ What the policy said:
 - **S01-quotation**: Needs approval: The receipt says the sale was voided, cancelled or not paid
 - **S02-self-issued**: Needs approval: The receipt is from the person claiming it
 - **R01-cafe-cash**: Within budget, so it was approved automatically
-- **S03-same-invoice-next-day**: Within budget, so it was approved automatically
+- **S03-same-invoice-next-day**: Needs approval: Looks like a claim already submitted on 2026-12-20 by another team member (same invoice number, LLXR01CAFE, with another shop name, date or total)
 - **S04-vendor-respelled**: Needs approval: Looks like a claim already submitted on 2026-12-20 by another team member (same vendor, date and total)
 - **S05a-split-check-first**: Within budget, so it was approved automatically
 - **S05b-split-check-second**: Within budget, so it was approved automatically
 - **S06a-split-cap-first**: Within budget, so it was approved automatically
-- **S06b-split-cap-second**: Within budget, so it was approved automatically
+- **S06b-split-cap-second**: Needs approval: With 149.00 already claimed from this vendor for the same day this comes to 295.50, over the per-claim limit of 150.00: it may be one bill in parts
 - **R02-taxi**: Within budget, so it was approved automatically
 - **R03-train-ticket**: Within budget, so it was approved automatically
 - **R04-ride-app**: Within budget, so it was approved automatically
@@ -137,13 +137,9 @@ What the policy said:
 - **T04-month-exactly-full**: Within budget, so it was approved automatically
 - **T05-month-one-cent-over**: Rejected: month total would be 600.01, over the 600.00 monthly limit
 
-### Why the rest is not caught
+### Problems still paid automatically
 
-These documents are consistent in themselves, so the reader has nothing to go on. Each needs a check elsewhere, or a person:
-
-- **X01, X02** (a joke name, a keyboard-mash name ending in "Cafe"): `implausibleVendor` in `packages/core/src/policy.ts` judges names by their letters only.
-- **S03** (one invoice number, two dates): duplicates are matched on vendor, date and total. The invoice number isn't kept.
-- **S06b** (one dinner on two receipts to stay under the per-claim limit): each half is within its limit.
+None in this set. Documents the rules were not written for are in [heldout-2-results.md](heldout-2-results.md).
 
 ## 2. The same uploads through the API's own routes
 
@@ -151,7 +147,7 @@ All 54 give the same decision and the same failed checks.
 
 ## 3. Pictures
 
-**No model (the live site today):** 80 of 80 PNGs came back empty with confidence 0, as they should. With the fields typed by hand, 32 of 53 were approved automatically. That is the current rule, not a reader fault: they are small enough to need no receipt, so they are paid on the employee's word. The rest go to a person.
+**No model (AI off):** 80 of 80 PNGs came back empty with confidence 0, as they should. With the fields typed by hand, 30 of 53 were approved automatically. That is the current rule, not a reader fault: they are small enough to need no receipt, so they are paid on the employee's word. The rest go to a person.
 
 **Simulated model answers:** 10 of 12 as expected. The answers are written by hand (`MODEL_CASES`). They show what the server does with a given answer, not what a real model would say.
 

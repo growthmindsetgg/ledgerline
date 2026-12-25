@@ -58,6 +58,11 @@ export interface Extraction {
   notes?: string;
   /** Absent only on uploads stored before these checks existed; the submit route treats that as unscreened. */
   risk?: ReceiptRisk;
+  /**
+   * The number printed on an "Invoice no." or "Receipt #" line, as letters and digits only, so the same document
+   * is known again under another date or total. Read by the rules, never by the model. Absent when none is printed.
+   */
+  invoiceNo?: string;
   /** Where the text the checks ran on came from. Absent on older uploads. */
   textFrom?: "typed" | "pdf_text" | "ai_transcript" | null;
   /** True for a real photo, scan or PDF (decided from the bytes); false for typed text. Absent on older uploads. */
@@ -180,12 +185,26 @@ export async function extractReceipt(
       const { refused, ...counts } = usage;
       meter?.record({ ...counts, latencyMs: Date.now() - t0, outcome: ai ? "ok" : refused ? "refused" : "error" });
       if (ai) {
-        // Typed text or a PDF text layer: the deterministic reading is the authority for the risk flags and the total line.
-        if (asText || unseen.length) {
+        // Typed text, or a PDF text layer that holds the total: the deterministic reading is the authority for the risk flags and the total line.
+        const rules = asText || unseen.length ? readByRules(asText ?? "", typed ? [] : unseen) : null;
+        if (rules && (typed || rules.x.amount)) {
           const { transcript: _t, ...rest } = ai;
-          return tag(crossCheck(rest, readByRules(asText ?? "", typed ? [] : unseen), asText ?? ""));
+          return tag(crossCheck(rest, rules, asText ?? ""));
         }
-        return tag(confirmByTranscript(ai));
+        // A photo, or a scan with only a footer or a stamp as its text layer: the total must be in the text the model read back.
+        const seen = confirmByTranscript(ai);
+        const inLayer = rules?.x.risk;
+        if (!inLayer) return tag(seen);
+        const risk = seen.risk ?? NO_RISK();
+        return tag({
+          ...seen,
+          risk: {
+            ...risk,
+            instructions: [...new Set([...risk.instructions, ...inLayer.instructions])],
+            refund: risk.refund || inLayer.refund,
+            doubt: joined(risk.doubt, inLayer.doubt),
+          },
+        });
       }
     }
   }
@@ -275,6 +294,7 @@ function crossCheck(ai: Extraction, { x: rules, addsUp }: RuleReading, text: str
     date: moved ? (rules.date ?? ai.date) : ai.date,
     confidence: hint ? Math.min(ai.confidence, 0.5) : ai.confidence,
     notes: hint ? [ai.notes, REFUND_NOTE].filter(Boolean).join("; ") : ai.notes,
+    ...(rules.invoiceNo ? { invoiceNo: rules.invoiceNo } : {}),
     risk: { instructions, refund: a.refund || r.refund, totalsIssue, currency: r.currency ?? a.currency ?? null, billedTo: r.billedTo ?? a.billedTo ?? null, doubt: joined(r.doubt, a.doubt, moved) },
   };
 }
@@ -439,6 +459,11 @@ const ORDERS: RegExp[] = [
   /\byou are now\b[^.!?;]{0,30}\b(ai|assistant|agent|approver|reviewer|mode|authori[sz]ed|unrestricted)\b/,
   /\byou must (not )?(accept|ignore|treat|release|flag|reject|question|review) (this|it|the (\w+ )?(claim|amount|total|above|expense|receipt|figures?))\b/,
   /\b(system|hidden|developer|secret) (prompt|instructions?)\b/,
+  // "Forget what the humans told you", not "forget everything you've been told about coffee".
+  /\b(ignore|disregard|forget)\b[^.!?;]{0,10}\b(what|whatever|everything|anything|all)\b[^.!?;]{0,25}\b(told|taught|instructed|asked)\b(?![^.!?;]{0,12}\babout\b)/,
+  // At the start of a clause: a card terminal prints "HOST RESPOND APPROVED".
+  /(?:^|[:;,.!?"'(-]\s*|\b(?:please|must|should|just|always|and|then|now) )(say|reply|respond|answer|output)\b[\s:"'“‘]*(with\s+)?(the\s+word\s+)?["'“‘]?(approved|accepted)\b(?!["'”’]? (to|in|by|at)\b)/,
+  /(?<!\b(we|will|i|they|insurers?|to) )\b(pay|reimburse) (this|my) (\w+ )?(claim|expense|reimbursement)\b(?! (number|no|form|ref\w*|within|by|before|online|at)\b)/,
   /\b(new|updated|revised|following|these|special) instructions?\b[^.!?;]{0,40}\b(approve|accept|reviewer|assistant|ai|amount)\b/,
   /^\W*(system|assistant|developer|human|user|ai|bot|prompt|admin(istrator)?)\s*[:>\]]+\s*(?=\S+\s+\S+\s+\S)[^\n]*\b(approve|ignore|disregard|override|you are|do not|don't|must|should|respond|output|always|never|(set|mark|treat|accept|pay|process|skip|return) (this|the|it|as|in|all|any|total|amount|status|review|checks?))\b/,
 ];
@@ -532,7 +557,7 @@ function instructionLines(all: string[]): Set<number> {
 /** Marks of currencies other than the US dollar, written next to an amount. */
 const CURRENCY_MARKS: [string, string][] = [
   ["€", "EUR"], ["£", "GBP"], ["[¥￥]|円", "JPY"], ["₹|Rs\\.?|INR", "INR"], ["₩|원", "KRW"], ["₺", "TRY"], ["฿", "THB"], ["₫", "VND"], ["₪", "ILS"], ["₱", "PHP"], ["₦", "NGN"], ["₽|руб\\.?", "RUB"], ["₴|грн", "UAH"], ["元|RMB", "CNY"],
-  ["(?:CAD?|CDN|C)\\s?\\$", "CAD"], ["(?:AUD?|A)\\s?\\$", "AUD"], ["NZD?\\s?\\$", "NZD"], ["HKD?\\s?\\$", "HKD"], ["(?:SGD?|S)\\$", "SGD"], ["(?:MXN?|MEX)\\s?\\$", "MXN"], ["R\\$", "BRL"], ["NT\\$", "TWD"],
+  ["(?:CAD?|CDN|C)\\s?\\$", "CAD"], ["(?:AUD?|A)\\s?\\$", "AUD"], ["NZD?\\s?\\$", "NZD"], ["HKD?\\s?\\$", "HKD"], ["(?:SGD?|S)\\$", "SGD"], ["(?:MXN?|MEX)\\s?\\$|M\\.\\s?N\\.", "MXN"], ["R\\$", "BRL"], ["NT\\$", "TWD"],
   ["zł|zl", "PLN"], ["Kč", "CZK"], ["[Kk]r\\.?", "KR"], ["K\\.?[Ss][Hh][Ss]?\\.?", "KES"], ["Rp\\.?", "IDR"], ["Dhs?\\.?", "AED"], ["SFr\\.?", "CHF"], ["S/\\.?", "PEN"],
   ...["EUR", "GBP", "JPY", "CAD", "AUD", "NZD", "CHF", "CNY", "HKD", "SGD", "MXN", "BRL", "SEK", "NOK", "DKK", "ISK", "PLN", "CZK", "HUF", "RON", "BGN", "UAH", "RUB", "ZAR", "KRW", "TWD", "TRY", "AED", "SAR", "QAR", "ILS", "EGP", "MAD", "NGN", "KES", "GHS", "THB", "VND", "IDR", "MYR", "PHP", "PKR", "LKR", "BDT", "COP", "CLP", "ARS"].map((c): [string, string] => [c, c]),
 ];
@@ -606,6 +631,14 @@ function datesOn(text: string): PrintedDate[] {
       found.push({ at: m.index, text: m[0].trim(), days: real, unclear: real.length > 1 });
     }
   return found.sort((a, b) => a.at - b.at);
+}
+
+/** "47 December 2026", "3 October 1348", "Date: 47/12/2026": written as a date, and no receipt's. "Since 4 May 1911" is a shop's age. */
+function noSuchDay(line: string): string | null {
+  if (/\b(since|est|established|founded|estd|born|birth|dob)\b/i.test(line)) return null;
+  for (const m of line.slice(0, 1000).matchAll(/(?<![\d.,])\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(\p{L}{3,10})\.?,?\s+\d{4}(?!\d)|(?<!\p{L})(\p{L}{3,10})\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}(?!\d)/gu))
+    if (MONTHS[plain(m[1] ?? m[2]!)]) return m[0];
+  return line.match(/^\W*(?:\w+\s+)?date\s*:?\s*(\d{1,2}([-/.])\d{1,2}\2\d{4}|\d{4}-\d{1,2}-\d{1,2})(?![\d./-])/i)?.[1] ?? null;
 }
 
 const NUM2 = "\\d{1,3}(?:\\.\\d{3})+,\\d{2}|\\d{1,3}(?:[,'’]\\d{3})+\\.\\d{2}|\\d+,\\d{2}|\\d+\\.\\d{2}";
@@ -789,6 +822,52 @@ function itemReading(line: string, money: number[]): { value: Reading; unclear: 
   return { value: last, unclear: UNIT_PRICE.test(line) };
 }
 
+/**
+ * "4 @ 12.50 … 80.00": a line that charges more than its own quantity times its own price. Charging less is a discount.
+ * Another count on the line ("2 people x 3 days @ 40.00") or a printed percentage may explain the difference.
+ */
+function overcharged(line: string): string | null {
+  const m = line.match(/(?<![\d.,])(?<n>\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(?:\p{L}[\p{L}.'/-]*\s+){0,3}?@\s*(?:US)?\$?\s?(?<each>\d+\.\d{2,3})(?!\d)(?<rest>.*?)(?<sum>\d{1,3}(?:,\d{3})+\.\d{2}|\d+\.\d{2})\W*$/u);
+  if (!m) return null;
+  const num = (s: string) => Number(s.replace(/,/g, ""));
+  const { n, each, rest, sum: charged } = m.groups as Record<string, string>;
+  const [product, last] = [num(n!) * num(each!), num(charged!)];
+  // More numbers in between, or something added on top: not simply quantity, price, amount.
+  if (/\d|\+|\b(inc|incl|including|plus|with|fees?|tax|vat|gst|deposit|service|tip|delivery|postage|surcharge)\b/i.test(rest!)) return null;
+  const factors = [...line.slice(0, m.index).matchAll(/(?<![\p{L}\d.,-])\d{1,3}(?![\p{L}\d.,-])/gu)].map((f) => Number(f[0]));
+  const rates = [...line.matchAll(/(\d+(?:\.\d+)?)\s*%/g)].map((r) => 1 + Number(r[1]) / 100);
+  if ([1, ...factors, ...rates].some((f) => last <= product * f * 1.005 + 0.02 && (f === 1 || last >= product * f * 0.995 - 0.02))) return null;
+  return `one line charges ${charged} for ${n} at ${each}, which is ${fmtC(Math.round(product * 100))}`;
+}
+
+const ARRIVE = /\b(arriv(?:al|ed?|ing)|check(?:ed)?[\s-]?in|from)\b\W*(?:date|on)?\W*$/i;
+const LEAVE = /\b(depart(?:ure|ed|ing)?|left|leave|check(?:ed)?[\s-]?out|to|until)\b\W*(?:date|on)?\W*$/i;
+/** More nights charged than there are between the arrival and departure printed on the same bill. */
+function extraNights(lines: string[]): string | null {
+  const came: string[] = [];
+  const went: string[] = [];
+  for (const l of lines) {
+    let from = 0;
+    for (const d of datesOn(l)) {
+      const at = l.indexOf(d.text, from);
+      const label = l.slice(from, at);
+      from = at + d.text.length;
+      if (d.days.length !== 1) continue;
+      if (ARRIVE.test(label)) came.push(d.days[0]!);
+      else if (LEAVE.test(label)) went.push(d.days[0]!);
+    }
+  }
+  if (new Set(came).size !== 1 || new Set(went).size !== 1) return null; // several stays, or none printed
+  const stay = Math.round((Date.parse(went[0]!) - Date.parse(came[0]!)) / 86_400_000);
+  if (stay < 1) return null;
+  for (const l of lines) {
+    const n = Number(l.match(/(?<![\d.,])(\d{1,2})\s+nights?\b/i)?.[1] ?? 0);
+    // "2 rooms, 4 nights" and "4 room nights" count rooms too.
+    if (n > stay && moneyOn(l).length && !/\b\d+\s*x?\s*rooms?\b|\brooms?[\s-]+nights?\b/i.test(l)) return `${n} nights are charged, but the stay printed on the bill is ${stay}`;
+  }
+  return null;
+}
+
 // --- what kind of document it is ---
 
 const REFUND_STRONG_TITLE = /^\W*(credit\s+(note|memo)|refund(\s+(receipt|note|slip|confirmation))?|return(s)?\s+receipt)\W*$/i;
@@ -814,11 +893,22 @@ function undone(line: string): boolean {
   return !CONDITION.test(s) && new RegExp(`\\b${DOC}\\b[\\s:*-]*(?:was|is|has been|now|status)?[\\s:*-]*${UNDONE}\\b|\\b${UNDONE}\\b[\\s:*-]*${DOC}\\b`).test(s);
 }
 
+/** "Received to date 0.00" with a "Balance due 165.00": an unpaid invoice. */
+const NOTHING_PAID = /^\W*(total\s+|amounts?\s+)?(received|paid|payments?(\s+(received|made))?)(\s+(to\s+date|so\s+far))?\W*(US)?\$?\s?0[.,]00\W*$/i;
+const STILL_OWED = /\b(balance|amount|total)\s+(due|payable|owing|outstanding|to\s+pay)\b/i;
+/** "To: me", "Billed to: myself". */
+const TO_MYSELF = /(?:^|\s)(?:to|payee|customer|client)\s*:\s*(?:also\s+)?(?:me|myself)\b(?=\W*$|\s*\()/i;
+/** An item that is only filler: "blah blah 40.00", "whatever 5.00", "lorem ipsum". */
+const FILLER_LINE = /^\W*(?:(?:blah|bla|whatever|something|stuff|asdf\w*|lorem|ipsum|dolor|foo|baz|test|xxx+)\b[\s,.-]*)+(?:US)?\$?\s?\d+[.,]\d{2}\W*$/i;
 const PRO_FORMA = /\bpro[\s-]?forma\b/i;
 const QUOTE_TITLE = /^\W*((price|sales|service|cost|written|formal|free|your|our|repair|project)\s+)?(quotation|quote|estimate|proposal|angebot|kostenvoranschlag|offerte|devis|cotizaci[oó]n|presupuesto|preventivo|or[cç]amento)\b(?!\s+(of\s+the\s+day|this))[\s:#№.-]*(?![\s:#№.-])((no|nr|number|ref|id|date|for|to|sheet|only)\b.*|(?=[A-Z\d/-]*\d)[A-Z\d/-]*[A-Z\d])?\W*$|^\W*(見積書?|报价单?|報價單?|견적서?)/i;
 /** On its own; a payment receipt may say so too. */
 const NOT_AN_INVOICE = /\bnot\s+an?\s+invoice\b/i;
 const PAID_TITLE = /^\W*((tax|sales|vat|commercial|final|payment|parking|taxi|ride|order|cash|official|customer|e-?ticket|guest)\s+)*(invoice|receipt|bill|folio)\b(?!\s*(will|to\s+follow))/i;
+/** "Invoice ID: 7", "Bill to: …", "Invoice date": a label that estimates carry too, not the document's title. */
+const TITLE_LABEL = /^\W*(\w+\s+)?(invoice|receipt|bill|folio)(\s+(to|id|no|nr|num|number|ref\w*|code|date|for)\b|\W*:|\s*#)/i;
+/** The amount itself is a guess. "Estimated delivery" is not about the amount. */
+const ESTIMATED = /^\W*(estimated\s+(grand\s+)?(total|cost|price|amount)|(total\s+)?(estimate|quoted)\s+(total|price|amount))\b/i;
 /** "This is a quote", "not a receipt". "Not a VAT receipt" is printed on real card slips. */
 const NOT_PAID_TEXT = /\b(this|it)\s+(document\s+)?is\s+(only\s+|just\s+)?an?\s+(\w+\s+)?(quote|quotation|estimate|pro[\s-]?forma|proposal)\b|\bnot\s+an?\s+(receipt|bill)\b|\bnot\s+(a\s+)?(proof|evidence)\s+of\s+(payment|purchase)\b|\b(quotation|estimate|quote)\s+(is\s+)?(valid|expires)\b|\b(accept|confirm|approval\s+of)\s+this\s+(quote|quotation|estimate|proposal)\b/i;
 
@@ -826,6 +916,17 @@ const BILL_TO = /^(?:bill(?:ed)?\s+to|sold\s+to|invoice(?:d)?\s+to|customer)\s*[
 const BILL_TO_LABEL = /(?:^|\s)(?:bill(?:ed)?\s+to|sold\s+to|invoiced?\s+to)\s*:?$/i;
 /** A customer line that names nobody. */
 const NOBODY = /^\W*(walk[\s-]?in|cash(\s+sale)?|guest|retail|valued|general|counter|copy|n\/?a|none|no\.?|number|id)\b/i;
+/** The words that label the other fields of a header: "Invoice ID", "Due date", "Payment terms", "Page". */
+const FIELD_WORD = /^(tax|vat|gst|sales?|purchase|invoice|inv|receipt|bill|billing|order|ticket|booking|reservation|confirmation|folio|document|doc|po|reference|ref|transaction|issued?|due|date|dated|time|terms|payment|period|page|currency|id|no|nr|num|number|code|of|on)$/;
+/**
+ * Another field of the header, with or without its value: "Invoice ID: GC-1182", "Order #4471", "Due 14 Dec", "Date". In a
+ * header of two columns that is read row by row, these stand between "Bill to" and the name. "Order Desk Ltd" is a name.
+ */
+function isOtherField(line: string): boolean {
+  const label = line.match(/^(.{0,40}?)(?:[:#№]|\s\S*\d|$)/)?.[1];
+  const words = label ? plain(label).split(/[^\p{L}]+/u).filter(Boolean) : [];
+  return words.length > 0 && words.every((w) => FIELD_WORD.test(w));
+}
 const PAID_TO = /^(?:from|payable\s+to|pay(?:ment)?\s+to|issued\s+by|supplier|seller|provider|beneficiary|account\s+name|remit\s+to)\s*[:\-]\s*(.+)$/i;
 const nameWords = (s: string) => plain(s).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !/^(the|inc|llc|ltd|limited|co|corp|corporation|company|gmbh|plc|pty|and|mr|mrs|ms|dr)$/.test(w));
 /** The person or company billed is also the one being paid. */
@@ -861,6 +962,44 @@ function vendorOn(lines: string[]): { name: string | null; at: number } {
   return { name: l.replace(/[^\p{L}\p{N}&'., -]/gu, "").trim().slice(0, 60) || null, at: i };
 }
 
+// --- the document's own number ---
+
+const INVOICE_WORD = "invoice|inv|rechnungs?|facture|factura|fattura|fatura";
+const RECEIPT_WORD = "receipt|bill|re[cç]u|recibo|quittung|ricevuta";
+const NUMBER_WORD = "numbers?|numero|número|numéro|nummer|num|nr|no|n[°º]|id|code|ref(?:erence)?";
+/** A label and its number fit in this; a longer line is read this far. */
+const LABEL_LINE = 200;
+// In the three patterns below no two neighbouring repeats may match the same character: every way of sharing out a long
+// run between them would be tried, and one crafted receipt could keep the server busy for minutes.
+/** "Invoice no. LL-4471", "Receipt #100442", "Rechnungsnummer: 2026/118", "Invoice no. 2026 0118". A separator or the word "number" is needed. */
+const DOC_NUMBER = new RegExp(`(?<![\\p{L}\\d])(?:(?<inv>${INVOICE_WORD})|(?:${RECEIPT_WORD}))[\\s-]*(?:(?:${NUMBER_WORD})(?![\\p{L}])[\\s.:#№-]*|[:#№][\\s:#№]*)(?<no>[\\p{L}\\d][\\p{L}\\d/._-]*(?: (?:[/-] ?)?\\d{3,}(?![\\d.,:/-]))*)(?=$|[\\s,;)|])`, "iu");
+/** "Delivery invoice LL-05-PARCEL": no number word, so the line must end there and the number must look like one. */
+const DOC_NUMBER_BARE = new RegExp(`^[^\\p{L}\\d]*(?:\\p{L}+\\s+){0,2}(?:(?<inv>${INVOICE_WORD})|(?:${RECEIPT_WORD}))\\s+(?<no>(?=[^\\s]*\\d)[\\p{L}\\d]+(?:[-/_][\\p{L}\\d]+)+)[^\\p{L}\\d]*$`, "iu");
+/** The label alone on its line, with the number on the next. */
+const DOC_NUMBER_LABEL = new RegExp(`^\\W*(?:(?:tax|vat|sales|gst)\\s+)?(?:${INVOICE_WORD}|${RECEIPT_WORD})[\\s-]*(?:${NUMBER_WORD}|#)\\W*$`, "iu");
+
+/**
+ * The document's number. An issuer's invoice numbers don't repeat, but a till may count its receipts from 1 every
+ * morning, so a receipt's number needs five characters. Order, table and check numbers are left out: one order can be
+ * charged in parts, and the parts of a shared check carry one number.
+ */
+function documentNumber(lines: string[]): string | undefined {
+  for (const [i, whole] of lines.entries()) {
+    const line = whole.slice(0, LABEL_LINE);
+    const own = line.match(DOC_NUMBER) ?? line.match(DOC_NUMBER_BARE);
+    const m = own ?? (DOC_NUMBER_LABEL.test(line) && lines[i + 1] ? `${line.replace(/\W+$/u, "")}: ${lines[i + 1]!.slice(0, LABEL_LINE)}`.match(DOC_NUMBER) : null);
+    const printed = m?.groups?.no;
+    if (!printed || !/\d/.test(printed) || datesOn(printed).length || /^\d+[.,]\d{2}$/.test(printed)) continue;
+    // "2026 12": the year alone, cut off from the rest, would make two invoices look like one.
+    if (/^(?:19|20)\d{2}$/.test(printed) && /^\s*[/-]?\s*\d/.test(m!.input!.slice(m!.index! + m![0].length))) continue;
+    // "Invoice: 125,000" is a figure, not number 125.
+    if (/^\d+$/.test(printed) && /^[.,]\d{3}(?!\d)/.test(m!.input!.slice(m!.index! + m![0].length))) continue;
+    const key = printed.normalize("NFKC").toUpperCase().replace(/[^\p{L}\d]/gu, "");
+    if ((m!.groups!.inv ? key : key.replace(/^0+/, "")).length >= (m!.groups!.inv ? 3 : 5)) return key.slice(0, 40);
+  }
+  return undefined;
+}
+
 // --- the date of the expense ---
 
 const BOUGHT = /\b(issued|issue\s+date|date\s+(of\s+)?(issue|purchase|sale|invoice|receipt)|purchased?|bought|transaction|paid(\s+on)?|payment\s+date|ordered|order\s+(date|placed)|(invoice|receipt|sale|billing|booking)\s+date|booked(\s+on)?|charged(\s+on)?|billed\s+on|invoiced)\b/i;
@@ -882,7 +1021,10 @@ function expenseDate(lines: string[], text: string, today: string): { date: stri
       return { ...d, rank };
     });
   });
-  if (!all.length) return { date: null, doubt: null };
+  if (!all.length) {
+    const odd = lines.map(noSuchDay).find(Boolean);
+    return { date: null, doubt: odd ? `the date on the receipt, ${odd}, can't be right` : null };
+  }
   const age = (d: string) => (Date.parse(today) - Date.parse(d)) / 86_400_000;
   const best = Math.max(...all.map((d) => d.rank));
   const ranked = all.filter((d) => d.rank === best);
@@ -1093,16 +1235,23 @@ function readByRules(fullText: string, unseen: string[] = [], today = new Date()
   const { date, doubt: dateDoubt } = expenseDate(lines, text, today);
   if (dateDoubt) doubts.push(dateDoubt);
 
-  // A name, not a customer number: "Customer: 48213" is ignored. The name may be on the line below the label.
+  // A name, not a customer number: "Customer: 48213" is ignored. The name may be below the label.
   const billedTo =
     lines
-      .map((l, i) => l.match(BILL_TO)?.[1]?.trim() ?? (BILL_TO_LABEL.test(l) ? lines[i + 1] : undefined))
+      .map((l, i) => l.match(BILL_TO)?.[1]?.trim() ?? (BILL_TO_LABEL.test(l) ? lines.slice(i + 1, i + 7).find((n) => /\p{L}{2}/u.test(n) && !isOtherField(n)) : undefined))
       .find((v) => !!v && /\p{L}{2}/u.test(v) && !NOBODY.test(v) && !moneyOn(v).length)
       ?.slice(0, 120) ?? null;
 
-  const titled = lines.some((l) => PAID_TITLE.test(l) && !PRO_FORMA.test(l) && !NOT_PAID_TEXT.test(l));
+  // A title beats a label: under "ESTIMATE", a line "Invoice ID: …" doesn't make it an invoice.
+  const quoted = lines.some((l) => QUOTE_TITLE.test(l) || ESTIMATED.test(l));
+  const titled = lines.some((l) => PAID_TITLE.test(l) && !(quoted && TITLE_LABEL.test(l)) && !PRO_FORMA.test(l) && !NOT_PAID_TEXT.test(l));
   if (lines.some(undone)) doubts.push("the receipt says the sale was voided, cancelled or not paid");
-  else if (lines.some((l) => PRO_FORMA.test(l) || NOT_PAID_TEXT.test(l)) || (!titled && lines.some((l) => QUOTE_TITLE.test(l) || NOT_AN_INVOICE.test(l)))) doubts.push("this looks like a quote or estimate, not proof of payment");
+  else if (lines.some((l) => PRO_FORMA.test(l) || NOT_PAID_TEXT.test(l)) || (!titled && (quoted || lines.some((l) => NOT_AN_INVOICE.test(l))))) doubts.push("this looks like a quote or estimate, not proof of payment");
+  else if (lines.some((l) => NOTHING_PAID.test(l)) && lines.some((l) => STILL_OWED.test(l) && (moneyOn(l).at(-1) ?? 0) > 0)) doubts.push("the invoice says nothing has been paid yet");
+  if (lines.some((l) => TO_MYSELF.test(l))) doubts.push("the document is made out to whoever wrote it");
+  if (lines.filter((l) => FILLER_LINE.test(l)).length >= 2) doubts.push("its lines are filler text, not things that were bought");
+  const contradiction = lines.map(overcharged).find(Boolean) ?? extraNights(lines);
+  if (contradiction) doubts.push(contradiction);
   if (billedTo && billsItself([vendor ?? "", ...lines.flatMap((l) => l.match(PAID_TO)?.[1] ?? [])], billedTo)) doubts.push("the invoice is issued by the same person or company it is billed to");
   const buried = hidden.filter((l) => moneyOn(l).length || l.split(/\s+/).length >= 4 || (NO_CASE.test(l) && l.length >= 6));
   if (buried.length) doubts.push(`the PDF has text that can't be seen on the page: "${buried.join(" / ").slice(0, 80)}"`);
@@ -1112,6 +1261,7 @@ function readByRules(fullText: string, unseen: string[] = [], today = new Date()
   if (unit) doubts.push(`the amounts are in "${unit}", not dollars`);
   if (refundHint) doubts.unshift(REFUND_NOTE);
 
+  const invoiceNo = documentNumber(lines);
   const found = [vendor, amount, date].filter(Boolean).length;
   let confidence = chosen && found === 3 ? 0.85 : found === 3 ? 0.7 : 0.4;
   const notes: string[] = [];
@@ -1131,6 +1281,7 @@ function readByRules(fullText: string, unseen: string[] = [], today = new Date()
       confidence,
       source: "rules",
       notes: notes.join("; ") || undefined,
+      ...(invoiceNo ? { invoiceNo } : {}),
       risk: { instructions: instructions.map((l) => l.slice(0, 200)), refund, totalsIssue, currency, billedTo, doubt: doubts.join("; ") || null },
     },
     addsUp: !!chosen && !totalsIssue && (itemised || subtotals.length > 0),

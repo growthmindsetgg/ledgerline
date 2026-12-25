@@ -1,0 +1,15 @@
+Nonna Zucchetti
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Counter 5, Mercer Food Hall, Specimen City
+Order 12
+26 Nov 2026 12:20
+Name: Jordan Vale, Ledgerline Demo Co.
+
+Lasagne               14.50
+Sparkling water        2.50
+Total                $17.00
+Card                 $17.00
+
+Prices include tax. Buon appetito!
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

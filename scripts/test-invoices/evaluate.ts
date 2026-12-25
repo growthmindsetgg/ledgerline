@@ -5,7 +5,7 @@
  * (packages/core/src/policy.ts) with the default workspace policy, mirroring
  * the submit route's glue (apps/api/src/routes/expenses.ts, POST
  * /workspaces/:ws/expenses: edited confidence, duplicate by sha256, semantic
- * duplicate by vendor key + date + total, month spend and pending, hasReceipt,
+ * duplicate by vendor key + date + total or by invoice number, the same vendor's other bills that day, month spend and pending, hasReceipt,
  * the receipt risk flags, vendor, currency, "Bill to", edits, the printed total,
  * a claim moved out of its budget, and doubts about the reading).
  * A dry run: it keeps its own in-memory claims list and writes nothing anywhere.
@@ -63,11 +63,12 @@ export interface Outcome {
 
 interface Facts {
   vendor: string | null;
-  date: string;
+  /** Null when the receipt shows none. */
+  date: string | null;
   amount: bigint;
 }
 /** As sameFacts() and sameReading() in expenses.ts: one receipt, as typed or as read. */
-const sameDeal = (a: Facts, b: Facts) => a.date === b.date && a.amount === b.amount;
+const sameDeal = (a: Facts, b: Facts) => !!a.date && a.date === b.date && a.amount === b.amount;
 const sameShop = (a: Facts, b: Facts) => !!vendorKey(a.vendor ?? "") && vendorKey(a.vendor ?? "") === vendorKey(b.vendor ?? "");
 const sameReceipt = (a: Facts, b: Facts, bothRead = false) => sameDeal(a, b) && (sameShop(a, b) || (bothRead && (!a.vendor || !b.vendor)));
 interface Row {
@@ -78,8 +79,15 @@ interface Row {
   date: string;
   status: string;
   sha: string | null;
-  /** What the reader read on the receipt, when it read an amount and a date. */
+  /** What the reader read on the receipt, when it read an amount. */
   read?: Facts | null;
+  invoiceNo?: string;
+  readVendor?: string | null;
+  /** The category the receipt reads as, when it says. */
+  readCategory?: string | null;
+  foreign?: boolean;
+  /** Waiting as a likely copy of another claim. */
+  copy?: boolean;
 }
 
 /** The document a case shows: its own, or the one it copies. */
@@ -143,36 +151,71 @@ export async function runSuite(opts: {
       const confidence = edited ? Math.min(ex.confidence, MANUAL_CONFIDENCE) : ex.confidence;
       const duplicate = store.some((r) => r.sha === sha && r.status !== "rejected");
       const typed: Facts = { vendor: sub.vendor, date: sub.date, amount };
-      const read: Facts | null = ex.source !== "none" && ex.amount && ex.date ? { vendor: ex.vendor, date: ex.date, amount: parseAmount(ex.amount) } : null;
+      const read: Facts | null = ex.source !== "none" && ex.amount ? { vendor: ex.vendor, date: ex.date, amount: parseAmount(ex.amount) } : null;
       const similar = store.filter((r) => r.status !== "rejected" && (sameReceipt(typed, r) || (!!r.read && sameReceipt(typed, r.read)) || (!!read && sameReceipt(r, read)) || (!!read && !!r.read && sameReceipt(read, r.read, true))));
       const hit = similar.find((r) => r.employee === who) ?? similar[0];
-      const similarClaim = hit ? { submittedOn: today, sameEmployee: hit.employee === who } : null;
+      // As findSimilarClaim() and sameVendorSameDay() in expenses.ts.
+      const printed = ex.source !== "none" ? ex : null;
+      const keys = [sub.vendor, printed?.vendor].map((v) => vendorKey(v ?? "")).filter(Boolean);
+      const fromVendor = (r: Row) => [r.vendor, r.readVendor].some((v) => keys.includes(vendorKey(v ?? "")));
+      const renumbered = printed?.invoiceNo ? store.filter((r) => r.status !== "rejected" && r.invoiceNo === printed.invoiceNo && (fromVendor(r) || r.amount === amount || (!!read && r.read?.amount === read.amount))) : [];
+      const again = renumbered.find((r) => r.employee === who) ?? renumbered[0];
+      const noDate = (r: Row) => !!r.read && !r.read.date;
+      const undated = !read ? undefined : store.find((r) => r.employee === who && r.status !== "rejected" && (!read.date || noDate(r)) && fromVendor(r) && [r.amount, r.read?.amount].some((v) => v === amount || v === read.amount));
+      const similarClaim = hit
+        ? { submittedOn: today, sameEmployee: hit.employee === who }
+        : again
+          ? { submittedOn: today, sameEmployee: again.employee === who, invoiceNo: again.invoiceNo }
+          : undated
+            ? { submittedOn: today, sameEmployee: true, undated: true }
+            : null;
+      const readCategory = printed && printed.category !== "other" ? printed.category : null;
+      const near = (r: Row) => Math.abs(Date.parse(r.date) - Date.parse(read?.date ?? sub.date)) <= 7 * 86_400_000;
+      const claims = store.filter((r) => r.employee === who && r.status !== "rejected" && !r.foreign && !r.copy && fromVendor(r));
+      const bill = (days: string[]) => claims.filter((r) => (noDate(r) && near(r)) || days.includes(r.date) || (!!r.read?.date && days.includes(r.read.date)));
+      const summed = (some: Row[]) => some.reduce((s, r) => s + r.amount, 0n);
+      const parts = [[sub.date, read?.date ?? sub.date], ...(read && !read.date ? claims.filter(near).map((r) => [r.read?.date ?? r.date]) : [])].map(bill).reduce((most, one) => (summed(one) > summed(most) ? one : most));
+      const sameVendorSameDay = parts.filter((r) => r.category === sub.category).reduce((s, r) => s + r.amount, 0n);
+      const sameVendorAnyCategory = { amount: parts.reduce((s, r) => s + r.amount, 0n), largestLimit: [readCategory ?? sub.category, ...parts.map((r) => r.readCategory ?? r.category)].map((k) => policy.get(k)?.perClaimMax ?? 0n).reduce((m, v) => (v > m ? v : m), 0n) };
       const month = sub.date.slice(0, 7);
       const total = (statuses: string[], category = sub.category, inMonth = month) =>
         store.filter((r) => r.employee === who && r.category === category && r.date.slice(0, 7) === inMonth && statuses.includes(r.status)).reduce((s, r) => s + r.amount, 0n);
       const spent = total(SPENT);
       const pending = total(["flagged"]);
       // As movedBudget() in expenses.ts: relabelling a receipt, or moving its month, must not open a second budget.
-      const readAs = { category: ex.category === "other" ? sub.category : ex.category, month: (ex.date && isCalendarDate(ex.date) ? ex.date : sub.date).slice(0, 7) };
+      const readAs = { category: readCategory ?? sub.category, month: (printed?.date && isCalendarDate(printed.date) ? printed.date : sub.date).slice(0, 7) };
       const home = policy.get(readAs.category);
+      // As budgetUsed(): claims filed there, and those that read as belonging there (nobody here approves by hand).
+      const used =
+        amount +
+        store
+          .filter((r) => r.employee === who && SPENT.includes(r.status))
+          .filter((r) => (r.category === readAs.category && r.date.slice(0, 7) === readAs.month) || ((r.readCategory ?? r.category) === readAs.category && (r.read?.date ?? r.date).slice(0, 7) === readAs.month))
+          .reduce((s, r) => s + r.amount, 0n);
+      const elsewhere = readAs.category !== sub.category || readAs.month !== month;
       const moved =
-        ex.source !== "none" && (readAs.category !== sub.category || readAs.month !== month) && !!home && (amount > home.perClaimMax || total(SPENT, readAs.category, readAs.month) + amount > home.monthlyMax);
+        !!home && (elsewhere ? amount > home.perClaimMax || used > home.monthlyMax : used > home.monthlyMax && spent + amount <= home.monthlyMax);
       // CLAIMANT is "Jordan Vale, Ledgerline Demo Co.": the member's name and the workspace's.
       const [memberName, workspaceName] = CLAIMANT.split(", ") as [string, string];
+      const receiptUnread = ex.source === "none" || !ex.amount || ex.textFrom === "typed";
       const result = evaluateExpense(
         {
           amount,
           category: sub.category,
           hasReceipt: ex.receiptFile ?? file.name !== "pasted-text.txt",
-          receiptUnread: ex.source === "none" || !ex.amount || ex.textFrom === "typed",
+          receiptUnread,
           confidence,
           duplicate,
           date: sub.date,
+          printedDate: printed?.date ?? null,
           similarClaim,
+          sameVendorSameDay,
+          sameVendorAnyCategory,
           totalsIssue: risk?.totalsIssue ?? null,
           receiptInstructions: !!risk?.instructions.length,
           refund: !!risk?.refund,
           vendor: sub.vendor,
+          printedVendor: printed?.vendor ?? null,
           ownVendor: isOwnVendor(sub.vendor, memberName) || isOwnVendor((ex.source !== "none" && ex.vendor) || "", memberName),
           currency: risk && "currency" in risk ? (risk.currency ? { code: risk.currency, amountIsForeign: !!ex.amount && parseAmount(ex.amount) === amount } : null) : undefined,
           billedTo: risk && "billedTo" in risk ? (risk.billedTo ? { printed: risk.billedTo, matches: billedToMatches(risk.billedTo, [memberName, workspaceName]) } : null) : undefined,
@@ -185,7 +228,7 @@ export async function runSuite(opts: {
         (v) => formatAmount(v),
       );
       const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
-      store.push({ employee: who, vendor: sub.vendor, category: sub.category, amount, date: sub.date, status, sha: duplicate || status === "rejected" ? null : sha, read });
+      store.push({ employee: who, vendor: sub.vendor, category: sub.category, amount, date: sub.date, status, sha: duplicate || status === "rejected" ? null : sha, read, invoiceNo: printed?.invoiceNo, readVendor: printed?.vendor, readCategory, copy: status === "flagged" && !!similarClaim, foreign: !!risk?.currency && !!ex.amount && parseAmount(ex.amount) === amount });
       Object.assign(out, { edited, duplicate, result });
     }
 

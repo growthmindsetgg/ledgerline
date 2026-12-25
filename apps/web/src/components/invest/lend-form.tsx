@@ -80,9 +80,9 @@ export function LendForm({ wallet, cfg, positions, onBusy, onDone, onWithdraw, s
           error={amount.error ?? (short && side === "withdraw" ? (units > mine ? "More than you have lent." : "Borrowers have the rest right now. Take less, or try again later.") : null)}
           hint={side === "lend" ? `You have ${formatAmount(wallet$)} public tUSDC.` : `You have ${valueText(mine)} lent, interest included.`}
         />
-        {short && side === "lend" ? (
-          <Notice tone="error">
-            <NeedPublic onWithdraw={onWithdraw} />
+        {side === "lend" && (short || wallet$ === 0n) ? (
+          <Notice tone={short ? "error" : undefined}>
+            <NeedPublic none={wallet$ === 0n} onWithdraw={onWithdraw} />
           </Notice>
         ) : null}
         {side === "lend" ? (
@@ -90,13 +90,13 @@ export function LendForm({ wallet, cfg, positions, onBusy, onDone, onWithdraw, s
         ) : free < mine ? (
           <Summary label="Lending terms" lines={[{ label: "You can take back now", strong: true, value: `${formatAmount(free)} tUSDC` }]} />
         ) : null}
-        {go.busy ? <Notice>{signingText(identity?.kind, { proof: false, n: 1, upTo: false, steps: side === "lend" ? "the deposit" : "the withdrawal" })}</Notice> : null}
         {go.error ? <Notice tone="error" tx={go.tx}>{go.error}</Notice> : null}
         <div className="flex justify-end max-sm:[&>*]:min-h-11 max-sm:[&>*]:flex-1">
           <Button type="submit" busy={go.busy} disabled={units <= 0n || short}>
             {side === "lend" ? "Lend" : "Take back"}
           </Button>
         </div>
+        {go.busy ? <Notice>{signingText(identity?.kind, { proof: false, n: 1, upTo: false, steps: side === "lend" ? "the deposit" : "the withdrawal" })}</Notice> : null}
       </div>
     </form>
   );

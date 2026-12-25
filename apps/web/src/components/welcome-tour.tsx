@@ -7,7 +7,7 @@ import { loadIntent } from "../lib/identity";
 import { useSession } from "../lib/session";
 
 /**
- * The welcome tour: up to three short cards for the person's view (owner,
+ * The welcome tour: two or three short cards for the person's view (owner,
  * manager, employee or auditor), the last one always what is private and what
  * is not. It never opens by itself: the account menu and How it works open it,
  * and on a first visit to the Overview a small strip (TourPrompt) offers it once. Admin's "Show welcome tour" calls resetTour, which
@@ -78,15 +78,8 @@ function cardsFor(role: string, company: string): Card[] {
         lede: "Your pay, your claims and your money, in one place.",
         points: [
           { icon: Banknote, text: <>Your pay lands in your private balance.</> },
+          { icon: ReceiptText, text: <>Choose <b>New claim</b> and add a receipt. Most are paid automatically. A manager checks unusual ones, and ones over a limit are rejected.</> },
           { icon: Send, text: <>Choose <b>Withdraw</b> to cash out. That amount becomes public.</> },
-        ],
-      },
-      {
-        title: "How claims work",
-        lede: "Add a receipt and submit.",
-        points: [
-          { icon: ReceiptText, text: <>Choose <b>New claim</b>, add your receipt, check the details and submit.</> },
-          { icon: FileCheck2, text: <>Most are paid automatically. A manager checks the rest.</> },
         ],
       },
       PRIVACY,
@@ -149,7 +142,7 @@ function cardsFor(role: string, company: string): Card[] {
       title: "Less to approve",
       lede: "Let the routine payments run by themselves.",
       points: [
-        { icon: ReceiptText, text: <>Claims within your limits are paid automatically. The rest wait for you on <b>Expenses</b>.</> },
+        { icon: ReceiptText, text: <>Claims within your limits are paid automatically. Unusual ones wait for you on <b>Expenses</b>, and ones over a limit are rejected.</> },
         { icon: Sparkles, text: <>On <b>Treasury</b>, set money aside and pay goes out without your signature.</> },
       ],
     },

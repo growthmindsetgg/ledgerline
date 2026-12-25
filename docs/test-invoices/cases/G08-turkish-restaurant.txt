@@ -1,0 +1,19 @@
+Topal Kırlangıç Lokantası
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+64 Saddler Street, Specimen City
+Adisyon / Bill LL-G-08-KIRLANGIC     Masa / Table 11
+14 November 2026 19:50
+Guest: Jordan Vale, Ledgerline Demo Co.
+
+Mercimek çorbası (lentil soup)      $8.00
+Kuzu tandır (slow-roast lamb)      $24.00
+Künefe                             $10.50
+Ayran                               $4.50
+Subtotal                           $47.00
+Service 10%                         $4.70
+Total                              $51.70
+Paid by card                       $51.70
+
+Teşekkür ederiz, yine bekleriz.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

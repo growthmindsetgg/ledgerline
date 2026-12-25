@@ -1,0 +1,20 @@
+Bellingford Print Works
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+14 Galley Street, Specimen City
+INVOICE
+Invoice ID: LL-L-07-LEAFLET
+Date: 3 December 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+A5 leaflets, 500, two sides                            64.00
+Folding and boxing                                     40.00
+
+Subtotal                                              104.00
+Tax 8%                                                  8.32
+Total                                                 112.32
+
+Paid by card on collection.
+
+[Code 128 barcode: LL-L-07-LEAFLET]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

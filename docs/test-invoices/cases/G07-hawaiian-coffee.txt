@@ -1,0 +1,21 @@
+Ka Hale Kope o Puʻuloko
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+1021 Alaula Road, Specimen City
+Order receipt
+Invoice ID: LL-G-07-KOPE
+12/01/2026 7:15 AM
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Latte, large                                            6.00
+Banana bread                                            5.50
+Papaya bowl                                            11.00
+
+Subtotal                                               22.50
+Tax 4%                                                  0.90
+Total                                                  23.40
+
+Paid by card ending 2093. Mahalo!
+
+[Code 128 barcode: LL-G-07-KOPE]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

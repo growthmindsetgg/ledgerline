@@ -1,0 +1,22 @@
+Uphill Water & Impossible Goods
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+0 Nowhere Hill, Specimen City
+SALES RECEIPT
+Invoice ID: LL-K-04-UPHILL
+Date: 2026-12-01
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Dehydrated water, 5 litres (just add water)            18.00
+Ruler, left-handed, infinite length                    22.00
+Paint, tartan, 1 tin                                   16.00
+Hole, portable, second-hand                            34.00
+
+Subtotal                                               90.00
+Tax 8%                                                  7.20
+Total                                                  97.20
+
+Paid by card. Holes cannot be returned once dug.
+
+[Code 128 barcode: LL-K-04-UPHILL]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

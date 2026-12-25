@@ -131,12 +131,13 @@ export function printPdf(d: Doc, pdfPath: string): void {
     .replace(top, "")
     .replace("</style>", "  * { print-color-adjust: exact; }\n  @page { margin: 0; }\n  .page { padding-top: 44px; }\n  .banner.top { position: absolute; top: 0; left: 0; right: 0; z-index: 3; }\n</style>")
     .replace("</div></body>", `${top.replace('"banner"', '"banner top"')}\n</div></body>`);
-  const htmlPath = join(tmpdir(), `ll-print-${process.pid}.html`);
+  const dir = mkdtempSync(join(tmpdir(), "ll-print-"));
+  const htmlPath = join(dir, "page.html");
   writeFileSync(htmlPath, html);
   try {
     chrome(htmlPath, pdfPath, "--no-pdf-header-footer", `--print-to-pdf=${pdfPath}`);
   } finally {
-    rmSync(htmlPath, { force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 

@@ -379,7 +379,7 @@ const NEUTRAL_STRONG = "bg-veil-2 text-ink before:bg-ink";
 
 export const sentence = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
-const STATUS_LABEL: Record<string, string> = { needs_approval: "wallet to approve", not_paid: "not paid yet", flagged: "needs review" };
+const STATUS_LABEL: Record<string, string> = { needs_approval: "wallet to approve", not_paid: "not paid yet", flagged: "needs review", completed: "paid" };
 export const statusText = (status: string) => sentence(STATUS_LABEL[status] ?? status.replace(/_/g, " "));
 
 const SETTLED = new Set(["paid", "active", "completed", "cancelled", "offboarded"]);
@@ -1175,20 +1175,23 @@ export function humanError(e: unknown): string {
   if (/StateDiverged|StateUnverified/.test(e instanceof Error ? e.name : "")) return "Your balance here doesn't match the network yet. Wait a minute and refresh; your money is safe on chain.";
   if (/Error\(Contract, #3504\)|DelegationNotFound/.test(m)) return "No money is set aside for automatic payments. The owner can set some aside on Treasury.";
   if (/Error\(Contract, #3505\)|DelegationExpired/.test(m)) return "The money set aside for automatic payments has run past its end date. The owner can set it aside again on Treasury.";
-  if (/operator has no allowance/i.test(m)) return "No money is set aside for automatic payments. Set some aside on Treasury.";
-  if (/operator's allowance has expired/i.test(m)) return "The money set aside for automatic payments has run past its end date. Set it aside again on Treasury.";
-  if (/operator's allowance (is too small|has .* left)/i.test(m)) return "Not enough money is set aside for automatic payments. Set more aside on Treasury.";
+  if (/operator has no allowance/i.test(m)) return "No money is set aside for automatic payments. The owner can set some aside on Treasury.";
+  if (/operator's allowance has expired/i.test(m)) return "The money set aside for automatic payments has run past its end date. The owner can set it aside again on Treasury.";
+  if (/operator's allowance (is too small|doesn't cover|has .* left)/i.test(m)) return "Not enough money is set aside for automatic payments. The owner can set more aside on Treasury.";
   if (/operators? (are )?(still being set up|not ready)/i.test(m)) return "Automatic payments are still being set up. Try again in a minute.";
+  // As a payslip keeps it, without the balance.
+  if (/private balance doesn't cover/i.test(m)) return "The company's private balance doesn't cover this payment. The owner can add funds on Treasury.";
   if (e instanceof InsufficientBalanceError)
     return `Not enough in the private balance: this needs ${formatAmount(e.needed)} tUSDC and ${formatAmount(e.available)} is available. Use a smaller amount, or try again once there is enough.`;
   const sealed = /Error\(Contract, #(400\d)\)/.exec(m)?.[1];
   if (sealed && SEALED_ERRORS[sealed]) return SEALED_ERRORS[sealed];
   if (/op_underfunded|underfunded/i.test(m)) return "Not enough public tUSDC in this account. Request test funds first.";
   if (/op_no_trust|NoTrust|trustline/i.test(m)) return "This account isn't set up to hold tUSDC yet. Set up the wallet first.";
+  if (/queue full|retry later|status code (429|503)/i.test(m)) return "The Stellar test network is busy. Try again in a moment.";
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return "Could not reach Ledgerline or the Stellar network. Check your connection and try again.";
   if (/^5\d\d (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)/i.test(m)) return "The Ledgerline server didn't answer. Wait a moment and try again.";
   if (/requires role/i.test(m)) {
-    const need = /requires role: ([a-z ,]+?)(?: \(|$)/i.exec(m)?.[1]?.replace(/,? or /g, " or ").replace(/, /g, ", ");
+    const need = /requires role: ([a-z ,]+?)(?: \(|$)/i.exec(m)?.[1]?.replace(/,? or /g, " or ");
     return need ? `Only the ${need} can do this.` : "Your role can't do this.";
   }
   if (/no active employees registered/i.test(m)) return "Nobody can be paid yet. Set pay on Team for someone who has set up their wallet.";

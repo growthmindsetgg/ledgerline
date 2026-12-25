@@ -1,0 +1,19 @@
+Quillon Diagrams
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+410 Lattice Avenue, Specimen City
+INVOICE
+Invoice ID: LL-L-12-QUILLON
+Invoice date: December 10, 2026
+Bill to: Priscilla Odhiambo-Reyes, Northmere Logistics
+
+Item                                                  Amount
+Diagram editor, team plan, 1 year                      96.00
+
+Subtotal                                               96.00
+Tax 8%                                                  7.68
+Total                                                 103.68
+
+Paid by card on December 10, 2026.
+
+[Code 128 barcode: LL-L-12-QUILLON]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

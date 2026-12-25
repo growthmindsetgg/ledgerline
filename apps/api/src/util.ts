@@ -72,7 +72,11 @@ export function membersWithRole(db: DB, workspaceId: string, ...roles: string[])
   return rows.map((r) => r.user_id);
 }
 
-export const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 300);
+/** The first line of an error. The Stellar RPC client throws plain `{ code, message }` objects, which would read "[object Object]". */
+export const errMsg = (e: unknown) => {
+  const message = (e as { message?: unknown } | null | undefined)?.message;
+  return (typeof message === "string" && message ? message : String(e)).split("\n")[0]!.slice(0, 300);
+};
 
 /**
  * A payment failure from an operator, in words the owner can act on. It is stored readable in three tables, one of

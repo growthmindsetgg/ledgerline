@@ -492,7 +492,16 @@ function ScheduleCard({ workspace, isOwner, allowance }: { workspace: WorkspaceI
   if (workspace.operatorsStatus !== "ready") pill = <StatusPill status={workspace.operatorsStatus.startsWith("failed") ? "failed" : workspace.operatorsStatus} />;
   else if (!isOwner) pill = null; // only the owner can see the allowance
   else if (workspace.sealed?.payroll && allowance.state !== "live") pill = null; // the owner approves each run instead
-  else if (allowance.state === "live") pill = <Pill tone={allowance.left > 0n ? "ok" : "warn"}>{formatAmount(allowance.left)} left</Pill>;
+  else if (allowance.state === "live") {
+    pill = (
+      <span className="flex items-center gap-3">
+        <Pill tone={allowance.left > 0n ? "ok" : "warn"}>{formatAmount(allowance.left)} left</Pill>
+        <Link to="/treasury" className="relative text-ink underline decoration-ink/30 underline-offset-2 before:absolute before:-inset-x-2 before:-inset-y-3 hover:decoration-ink">
+          Change<span className="sr-only"> automatic payroll payments</span>
+        </Link>
+      </span>
+    );
+  }
   else if (allowance.state === "none" || allowance.state === "expired") {
     pill = (
       <span className="flex items-center gap-3">

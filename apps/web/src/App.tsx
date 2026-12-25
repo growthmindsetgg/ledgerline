@@ -64,9 +64,14 @@ const NAV: { to: string; label: string; roles: Role[] }[] = [
 ];
 
 export function App() {
-  const { ready, identity, workspace, switching, loadError, closedCompany } = useSession();
+  const { ready, identity, workspace, switching, confirming, loadError, closedCompany } = useSession();
   const { pathname } = useLocation();
   const toast = useToast();
+  // How often the server answered and loading the person still failed; each time the next try waits longer.
+  const retries = useRef(0);
+  useEffect(() => {
+    if (ready && !switching && !loadError) retries.current = 0;
+  }, [ready, switching, loadError]);
   // Signed in at any time since the page loaded: an app page left behind by signing out is not a link to come back to.
   const wasIn = useRef(false);
   if (identity) wasIn.current = true;
@@ -81,7 +86,7 @@ export function App() {
     return (
       <div className="flex min-h-screen items-center justify-center gap-3 text-ink-soft">
         <span className="size-3 animate-spin rounded-full border-2 border-ink-soft border-t-transparent" aria-hidden />
-        Loading…
+        {confirming ? CONFIRM_IN_WALLET : "Loading…"}
       </div>
     );
   return (
@@ -105,13 +110,13 @@ export function App() {
       ) : loadError ? (
         <>
           <Route path="/docs" element={<Docs />} />
-          <Route path="*" element={<SignInFailed />} />
+          <Route path="*" element={<SignInFailed retries={retries} />} />
         </>
       ) : (
         <>
           <Route path="/start" element={<Navigate to="/" replace />} />
           <Route path="/demo" element={<Navigate to="/" replace />} />
-          <Route path="*" element={<Shell>{workspace ? <WorkspaceRoutes /> : switching ? <PageFallback /> : <NoWorkspace />}</Shell>} />
+          <Route path="*" element={<Shell>{workspace ? <WorkspaceRoutes /> : switching ? <Opening /> : <NoWorkspace />}</Shell>} />
         </>
       )}
     </Routes>
@@ -125,9 +130,45 @@ const SIGN_IN_FAILED: Record<LoadErrorKind, string> = {
   refused: "Couldn't sign in",
 };
 
+const CONFIRM_IN_WALLET = "Confirm the sign-in in your wallet.";
+
+/** Someone is being opened. Not known yet whether they have a company, so nothing asks them to create one. */
+function Opening() {
+  const { confirming } = useSession();
+  return (
+    <>
+      {confirming && <p role="status" className="mb-6 text-ink-soft">{CONFIRM_IN_WALLET}</p>}
+      <PageFallback />
+    </>
+  );
+}
+
 /** The person chosen here couldn't be loaded. Shown in place of the app's pages; the public ones stay open. */
-function SignInFailed() {
+function SignInFailed({ retries }: { retries: React.RefObject<number> }) {
   const { identity, loadError, switchIdentity } = useSession();
+  const pk = identity?.publicKey;
+  const recovers = !!loadError?.recovers;
+  // The server was away: ask it, which needs no sign-in, until it answers, then load the person again.
+  useEffect(() => {
+    if (!pk || !recovers) return;
+    let stopped = false;
+    let timer: number | undefined;
+    const later = () => {
+      timer = window.setTimeout(ask, Math.min(3000 * 2 ** retries.current, 30_000));
+    };
+    const ask = async () => {
+      const back = !document.hidden && (await api<{ ok?: boolean } | null>("/api/health").then((h) => h?.ok === true, () => false));
+      if (stopped) return;
+      if (!back) return later();
+      retries.current++;
+      void switchIdentity(pk, true).catch(() => {});
+    };
+    later();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [pk, recovers, switchIdentity, retries]);
   const nav = useNavigate();
   const { pathname, search } = useLocation();
   if (!identity || !loadError) return null;
@@ -145,6 +186,7 @@ function SignInFailed() {
         {oneStop(sentence(humanError(loadError.message)))}
         {loadError.kind === "wallet" ? " To sign in, try again and approve the message in your wallet. It doesn't move any money." : ""}
       </p>
+      {recovers && <p className="mt-2 text-ink-soft">This page opens by itself as soon as the server answers.</p>}
       <div className="mt-6 flex flex-wrap gap-2">
         {/* If it fails again, this page is shown again with the new reason. */}
         <Button onClick={() => void switchIdentity(identity.publicKey).catch(() => {})}>Try again</Button>

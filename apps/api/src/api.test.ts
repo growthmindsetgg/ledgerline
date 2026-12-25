@@ -20,7 +20,8 @@ const { extractWithRules, extractReceipt, setExtractionClient } = await import("
 const { textPdf } = await import("./pdf.ts");
 /** A receipt as a digital PDF (text layer = the given text): typed .txt uploads no longer count as receipt files. */
 const pdfFile = (text: string, name = "receipt.pdf") => new File([new Uint8Array(textPdf(text.split("\n")))], name.replace(/\.txt$/, ".pdf"), { type: "application/pdf" });
-const { encAmount, encrypt, of } = await import("./crypto.ts");
+const { encrypt, encAmount, encText, of } = await import("./crypto.ts");
+const { parseAmount } = await import("@ledgerline/core");
 const { useLeases, withLock } = await import("./chain.ts");
 const { recoverInterruptedPayments } = await import("./routes/payroll.ts");
 const { csvCell, renewsOn } = await import("./routes/misc.ts");
@@ -718,7 +719,7 @@ test("where the owner approves everything within budget, a claim doesn't wait un
   assert.equal(await autoOf("lodging"), "0");
   assert.equal((await claim({ uploadId: (await readable("Quay Hotel", "120.00")).uploadId, vendor: "Quay Hotel", amount: "120" })).status, "flagged");
   db.prepare("UPDATE expense_policies SET auto_default = 1 WHERE workspace_id = ? AND category = 'lodging'").run(ws);
-  assert.equal(await autoOf("lodging"), "1000000000", "an untouched older row follows the default: small claims only");
+  assert.equal(await autoOf("lodging"), "8000000000", "an untouched older row follows the default: anything within budget");
   await put("lodging", "0");
   assert.equal(await autoOf("lodging"), "0", "saving it turns the default off");
 });
@@ -1526,4 +1527,121 @@ test("a crash answers with a reference, never the internal message", async () =>
   }
   assert.equal((await call("/api/chain/faucet", { body: { address: "nope", amount: "1" } })).status, 400);
   assert.equal((await app.request("/api/chain/auditor-keys", { method: "POST", body: "{" })).status, 400);
+});
+
+// ----- long claim lists, the report's numbers and the CSV -------------------------------
+
+/** A company whose claims are written straight to the database, so many of them, in any state, stay quick. */
+async function claimsCompany(ws: string, ip: string) {
+  const owner = await signInFrom(ip, Keypair.random(), "Olive Owner");
+  fakeWorkspace(owner.userId, ws);
+  const join = async (role: "manager" | "employee", name: string) => {
+    const user = await signInFrom(ip, Keypair.random(), name);
+    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, onchain_status, created_at) VALUES (?, ?, ?, 'registered', ?)").run(ws, user.userId, role, now());
+    return user;
+  };
+  return { owner, join };
+}
+
+interface Claim {
+  status: "flagged" | "approved" | "paying" | "paid" | "failed" | "rejected";
+  amount?: string;
+  date?: string;
+  currency?: string;
+  error?: string;
+  tx?: string;
+  /** Minutes into 2025: a larger number is a newer claim. */
+  at?: number;
+}
+
+function putClaim(ws: string, userId: string, id: string, c: Claim): string {
+  const me = { id, employee_user_id: userId };
+  db.prepare(
+    `INSERT INTO expenses (id, workspace_id, employee_user_id, vendor, expense_date, amount_enc, category, ai_source, edited, policy_decision, ai_confidence, policy_json, status,
+       decision_reason_enc, payment_error, tx_hash, foreign_currency, created_at) VALUES (?, ?, ?, 'Corner Cafe', ?, ?, 'meals', 'manual', 0, 'needs_review', 1, '[]', ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id, ws, userId, c.date ?? "2026-03-10", encAmount(parseAmount(c.amount ?? "12.00"), of.claim(me)), c.status,
+    encText(`note on ${id}`, of.claimText(me, "reason")), c.error ?? null, c.tx ?? null, c.currency ?? null, new Date(Date.UTC(2025, 0, 1, 0, c.at ?? 0)).toISOString(),
+  );
+  return id;
+}
+
+test("the claim list keeps every unfinished claim however old, then the newest 200 settled ones; an employee sees only their own", async () => {
+  const ws = "ws_longlist";
+  const { owner, join } = await claimsCompany(ws, "203.0.113.90");
+  const ana = await join("employee", "Ana Long");
+  const ben = await join("employee", "Ben Long");
+  type Row = { id: string; userId: string; at: number; settled: boolean };
+  const rows: Row[] = [];
+  const add = (userId: string, id: string, status: Claim["status"], at: number, error?: string) => {
+    putClaim(ws, userId, id, { status, at, error });
+    rows.push({ id, userId, at, settled: status === "paid" || status === "rejected" });
+  };
+  // Older than every settled claim.
+  add(ana.userId, "ana_flagged", "flagged", 1);
+  add(ana.userId, "ana_waiting", "approved", 2, "the expense operator's allowance is too small for this payment");
+  add(ana.userId, "ana_failed", "failed", 3, "network error");
+  add(ana.userId, "ana_approved", "approved", 4);
+  add(ana.userId, "ana_paying", "paying", 5);
+  add(ben.userId, "ben_flagged", "flagged", 6);
+  for (let i = 0; i < 205; i++) add(ana.userId, `ana_done_${i}`, i % 2 ? "rejected" : "paid", 100 + i * 2);
+  // Newer than most of Ana's, so they would use up some of her 200 if the limit counted everybody's.
+  for (let i = 0; i < 8; i++) add(ben.userId, `ben_done_${i}`, "paid", 451 + i * 2);
+
+  const expected = (mine: Row[]) => {
+    const newestFirst = [...mine].sort((a, b) => b.at - a.at);
+    const kept = new Set(newestFirst.filter((r) => r.settled).slice(0, 200));
+    return newestFirst.filter((r) => !r.settled || kept.has(r)).map((r) => r.id);
+  };
+  type Listed = { id: string; status: string; amount: string; decision_reason: string };
+  const list = async (token: string) => (await (await call(`/api/workspaces/${ws}/expenses`, { token })).json()) as Listed[];
+  const settled = (l: Listed[]) => l.filter((x) => x.status === "paid" || x.status === "rejected").length;
+
+  const all = await list(owner.token);
+  assert.deepEqual(all.map((x) => x.id), expected(rows));
+  assert.equal(settled(all), 200);
+  assert.deepEqual([all.at(-1)!.id, all.at(-1)!.amount, all.at(-1)!.decision_reason], ["ana_flagged", "120000000", "note on ana_flagged"]);
+
+  const hers = await list(ana.token);
+  assert.deepEqual(hers.map((x) => x.id), expected(rows.filter((r) => r.userId === ana.userId)));
+  assert.equal(settled(hers), 200);
+  assert.equal(hers.length, 205);
+});
+
+test("the report never adds a claim in another currency to a dollar total, and counts it instead", async () => {
+  const ws = "ws_summary";
+  const { owner, join } = await claimsCompany(ws, "203.0.113.91");
+  const emp = await join("employee", "Eli Employee");
+  const put = (id: string, c: Claim) => putClaim(ws, emp.userId, id, c);
+  put("sum_usd", { status: "flagged", amount: "10.00" });
+  put("sum_jpy", { status: "flagged", amount: "2500.00", currency: "JPY" });
+  put("sum_chf", { status: "flagged", amount: "90.00", currency: "CHF" });
+  put("sum_owed", { status: "approved", amount: "20.00" });
+  put("sum_eur", { status: "rejected", amount: "33.00", currency: "EUR" });
+
+  const s = (await (await call(`/api/workspaces/${ws}/reports/summary?month=2026-03`, { token: owner.token })).json()) as Record<string, unknown>;
+  assert.deepEqual(
+    [s.expensesPending, s.expensesPendingCount, s.expensesPendingForeign, s.expensesToPay, s.expensesPaid],
+    ["100000000", 3, 2, "200000000", "0"],
+  );
+});
+
+test("the CSV puts a claim in another currency in its own column, never under the dollar amount", async () => {
+  const ws = "ws_csv";
+  const { owner, join } = await claimsCompany(ws, "203.0.113.92");
+  const emp = await join("employee", "Cleo Csv");
+  putClaim(ws, emp.userId, "csv_usd", { status: "paid", amount: "1234.50", date: "2026-03-12", tx: "abc123" });
+  putClaim(ws, emp.userId, "csv_jpy", { status: "flagged", amount: "2500.00", currency: "JPY", date: "2026-03-11" });
+
+  const res = await call(`/api/workspaces/${ws}/reports/ledger.csv`, { token: owner.token });
+  assert.equal(res.status, 200);
+  assert.equal(
+    await res.text(),
+    [
+      "date,kind,party,category,amount_tusdc,status,tx_hash,amount_other_currency",
+      "2026-03-11,expense,Cleo Csv,meals,,flagged,,2500.00 JPY",
+      // A paid claim is dated the day it was paid; this one has no such day, so the day it was sent in.
+      "2025-01-01,expense,Cleo Csv,meals,1234.50,paid,abc123,",
+    ].join("\n") + "\n",
+  );
 });

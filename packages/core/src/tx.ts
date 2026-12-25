@@ -98,10 +98,42 @@ export function otherApprovals(auth: xdr.SorobanAuthorizationEntry[], call: { co
   return auth.flatMap((a) => all(a.rootInvocation()).filter((i, at) => !expected(i, at)).map((i) => `${i.contract}.${i.method}`));
 }
 
-/** The token SDK's client, sending contract calls through `sendAndWait` with a fee that holds up on a busy network. */
+/** What the network's public servers answer while they have too much to do. */
+const BUSY = /queue full|retry later|status code (429|503)/i;
+
+/** Ask something that changes nothing, and ask again a little later while the network is only too busy to answer. */
+export async function whenNotBusy<T>(ask: () => Promise<T>): Promise<T> {
+  for (const wait of [1_000, 3_000]) {
+    try {
+      return await ask();
+    } catch (e) {
+      if (!BUSY.test(e instanceof Error ? e.message : String(e))) throw e;
+    }
+    await sleep(wait);
+  }
+  return ask();
+}
+
+/** What a contract call would do. Throws with the reason if it would fail. */
+export function simulateCall(server: rpc.Server, tx: Transaction, method: string): Promise<rpc.Api.SimulateTransactionSuccessResponse> {
+  return whenNotBusy(async () => {
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) throw new Error(`simulate ${method} failed: ${sim.error}`);
+    return sim;
+  });
+}
+
+/**
+ * The token SDK's client, sending contract calls through `sendAndWait` with a fee that holds up on a busy network, and
+ * asking again when a read is turned away.
+ */
 export class NetworkClient extends ChainClient {
   /** Set for a person's own wallet: the dollar a deposit may take. Any call that would approve something else is not signed. */
   dollar?: string;
+
+  override simulateAt(contractId: string, method: string, args: xdr.ScVal[]): Promise<{ retval: xdr.ScVal; latestLedger: number }> {
+    return whenNotBusy(() => super.simulateAt(contractId, method, args));
+  }
 
   override async invoke(contractId: string, method: string, args: xdr.ScVal[], signer: Signer): Promise<InvokeResult> {
     const { networkPassphrase } = this.cfg;
@@ -109,8 +141,7 @@ export class NetworkClient extends ChainClient {
       .addOperation(new Contract(contractId).call(method, ...args))
       .setTimeout(180)
       .build();
-    const sim = await this.server.simulateTransaction(tx);
-    if (rpc.Api.isSimulationError(sim)) throw new Error(`simulate ${method} failed: ${sim.error}`);
+    const sim = await simulateCall(this.server, tx, method);
     if (this.dollar) {
       const other = otherApprovals(sim.result?.auth ?? [], { contract: contractId, method, args }, this.dollar);
       if (other.length) throw new Error(`This contract asks for more than it should: signing would also approve ${other.join(" and ")}. Nothing was signed.`);
@@ -140,7 +171,7 @@ export async function submitOperations(
   let tx = builder.build();
   // Soroban ops need simulation for resources/auth; RPC refuses to simulate classic ops.
   const SOROBAN_OPS = new Set(["invokeHostFunction", "extendFootprintTtl", "restoreFootprint"]);
-  if (ops.some((op) => SOROBAN_OPS.has(op.body().switch().name))) tx = await server.prepareTransaction(tx);
+  if (ops.some((op) => SOROBAN_OPS.has(op.body().switch().name))) tx = await whenNotBusy(() => server.prepareTransaction(tx));
   const signed = TransactionBuilder.fromXDR(await signer.sign(tx.toXDR()), net.passphrase);
   const { hash, returnValue } = await sendAndWait(server, signed);
   return { hash, returnValue };

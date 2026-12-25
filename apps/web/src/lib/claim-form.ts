@@ -13,8 +13,8 @@ export interface Extraction {
   risk?: { currency?: string | null } | null;
 }
 export interface Policy { category: string; perClaimMax: string; monthlyMax: string; receiptRequiredOver: string; autoApproveUnder: string }
-/** What one person may have approved without a manager in a month, across every category, and how much of it the caller has used. */
-export interface AutoMonth { monthMax: string; used: string }
+/** What one person may have approved without a manager in a month, across every category (null: no total), and how much of it the caller has used. */
+export interface AutoMonth { monthMax: string | null; used: string }
 
 const fmt = (units: string | bigint) => formatAmount(BigInt(units));
 
@@ -82,9 +82,9 @@ export const withinBudgetAuto = (p: Policy) => BigInt(p.autoApproveUnder) > 0n &
 export function whatNext(
   p: Policy,
   units: bigint | null,
-  about: { auto?: AutoMonth; month: MonthLeft | null; hasFile: boolean; unread: boolean; currency: string | null; foreign: boolean },
+  about: { auto?: AutoMonth; month: MonthLeft | null; hasFile: boolean; unread: boolean; currency: string | null; foreign: boolean; isOwner?: boolean },
 ): string | null {
-  const { auto, month, hasFile, unread, currency, foreign } = about;
+  const { auto, month, hasFile, unread, currency, foreign, isOwner } = about;
   if (foreign) return `This receipt is in ${currency}, so a manager checks it and enters the amount in US dollars.`;
   if (!units && currency) return `This receipt is in ${currency}. Enter what it is worth in US dollars.`;
   if (!units) {
@@ -92,10 +92,11 @@ export function whatNext(
     return month ? `${limits} ${fmt(month.left)} is left for ${monthName(month.month)}.` : limits;
   }
   if (overLimit(p, units, month)) return null; // the amount field already says so
+  if (isOwner) return "A manager or another owner has to approve your own claims.";
   if (currency) return `This receipt is in ${currency}, so a manager checks the US dollar amount you entered.`;
   if (units > BigInt(p.receiptRequiredOver) && !hasFile) return "Attach a photo or PDF of the receipt, or a manager has to check this one.";
   if (units > BigInt(p.receiptRequiredOver) && unread) return "We couldn't read the amount on this receipt, so a manager checks this one.";
   if (units >= BigInt(p.autoApproveUnder) && !withinBudgetAuto(p)) return "A manager checks this one.";
-  if (auto && BigInt(auto.used) + units > BigInt(auto.monthMax)) return "You've reached what is paid automatically each month, so a manager checks this one.";
+  if (auto && auto.monthMax !== null && BigInt(auto.used) + units > BigInt(auto.monthMax)) return "You've reached what is paid automatically each month, so a manager checks this one.";
   return "Paid automatically, unless something looks wrong.";
 }

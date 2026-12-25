@@ -50,6 +50,8 @@ export interface Summary {
   payrollPaid: string; payrollPeople: number; expensesPaid: string;
   /** Claims to review, and claims approved but not paid yet. */
   expensesPending: string; expensesPendingCount: number; expensesToPay: string; expensesToPayCount: number;
+  /** This month's claims still in another currency: in no amount here. */
+  expensesPendingForeign: number;
   expensesByCategory: Record<string, string>; subscriptionsMonthly: string; subscriptionsActive: number;
   upcomingRenewals: { vendor: string; date: string; amount: string }[]; trend: { month: string; payroll: string; expenses: string }[];
   /** What waits for the person reading, whichever month is open. */
@@ -113,6 +115,7 @@ function waitingMeta(s: Summary) {
   const parts = [
     s.expensesPendingCount > 0 && `${s.expensesPendingCount} to review (${formatAmount(BigInt(s.expensesPending))})`,
     s.expensesToPayCount > 0 && `${s.expensesToPayCount} to pay (${formatAmount(BigInt(s.expensesToPay))})`,
+    s.expensesPendingForeign > 0 && `${s.expensesPendingForeign} in another currency, not in the amount`,
   ];
   return parts.filter(Boolean).join(", ") || undefined;
 }
@@ -188,7 +191,7 @@ function MonthReport({ month, onExportAll, exporting }: { month: string; onExpor
             </Card>
             <p className="mt-3 text-xs text-ink-faint">
               Payments count on the day they were paid, here and in the ledger CSV (time zone: {s.zone.replaceAll("_", " ")}). Claims not paid yet count on their receipt date.{" "}
-              <button type="button" disabled={exporting} onClick={onExportAll} className="font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink">
+              <button type="button" disabled={exporting} onClick={onExportAll} className="relative font-medium text-ink underline decoration-ink/30 underline-offset-[3px] before:absolute before:-inset-x-1 before:-inset-y-3.5 hover:decoration-ink">
                 Export every month
               </button>
             </p>

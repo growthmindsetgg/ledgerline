@@ -57,15 +57,20 @@ interface SessionValue {
   switching: boolean;
   /** `openWorkspace` is still loading a company. */
   opening: boolean;
-  /** Set when loading a person failed, with whose side it failed on. */
-  loadError: { kind: LoadErrorKind; message: string } | null;
+  /**
+   * Set when loading a person failed, with whose side it failed on. `recovers`: the server didn't answer and loading
+   * again asks nothing of them, so the app may do it by itself.
+   */
+  loadError: { kind: LoadErrorKind; message: string; recovers: boolean } | null;
+  /** A wallet person is being opened and their wallet has a sign-in to confirm. */
+  confirming: boolean;
   /** The session ran out while the app was open, and only the person can start a new one (`signInAgain`). */
   ended: boolean;
   signInAgain: () => Promise<void>;
   /** The company they had open here and are no longer in, by name ("" when the name isn't known). */
   closedCompany: string | null;
-  /** Switch the active person; resolves with their memberships (empty when signing out). */
-  switchIdentity: (pk: string | null) => Promise<Membership[]>;
+  /** Switch the active person; resolves with their memberships (empty when signing out). `quiet`: nobody asked for it, so no wallet prompt. */
+  switchIdentity: (pk: string | null, quiet?: boolean) => Promise<Membership[]>;
   /** Resolves to false when another person or company was chosen before this one was open. */
   openWorkspace: (id: string) => Promise<boolean>;
   refresh: () => Promise<void>;
@@ -119,6 +124,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [switching, setSwitching] = useState(false);
   const [opening, setOpening] = useState(false);
   const [loadError, setLoadError] = useState<SessionValue["loadError"]>(null);
+  const [confirming, setConfirming] = useState(false);
   const [ended, setEnded] = useState(false);
   const [closedCompany, setClosedCompany] = useState<string | null>(null);
   // Read the active person through a ref so callbacks captured before a switch never act as the previous person.
@@ -160,7 +166,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loadMe = useCallback(
-    async (id: Identity, still: () => boolean): Promise<Membership[]> => {
+    async (id: Identity, still: () => boolean, asked: () => void, quiet: boolean): Promise<Membership[]> => {
       const load = async (token: string): Promise<Membership[]> => {
         // Signing in can wait on a wallet prompt. If another person was chosen meanwhile, this one changes nothing.
         if (!still()) return [];
@@ -175,7 +181,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           if (!expired(e) || !still()) throw e;
         }
       }
-      return load(await signIn(id));
+      const wallet = id.kind === "wallet";
+      if (wallet) {
+        if (quiet) throw new WalletSignError("Your sign-in has run out.");
+        asked();
+        setConfirming(true);
+      }
+      return load(await signIn(id).finally(() => wallet && still() && setConfirming(false)));
     },
     [readMe],
   );
@@ -195,7 +207,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         if (!last()) return false;
         // Chosen while the person was still loading, so there is no company to fall back on: an error to retry, not "you have no company yet".
-        if (loadingPerson.current) setLoadError({ kind: loadErrorKind(e), message: e instanceof Error ? e.message : String(e) });
+        const kind = loadErrorKind(e);
+        if (loadingPerson.current) setLoadError({ kind, message: e instanceof Error ? e.message : String(e), recovers: kind === "unreachable" });
         throw e;
       } finally {
         if (last()) {
@@ -209,11 +222,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const switchIdentity = useCallback(
-    async (pk: string | null): Promise<Membership[]> => {
+    async (pk: string | null, quiet = false): Promise<Membership[]> => {
       const person = ++personChoice.current;
       const choice = ++companyChoice.current;
       const still = () => personChoice.current === person;
       setLoadError(null);
+      setConfirming(false);
       setEnded(false);
       setClosedCompany(null);
       setActiveKey(pk);
@@ -234,8 +248,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         forgetKeys();
         return [];
       }
+      let asked = false;
       try {
-        const ms = await loadMe(id, still);
+        const ms = await loadMe(id, still, () => (asked = true), quiet);
         if (!still()) return [];
         const { open, closed } = companyToOpen(ms, localStorage.getItem(WS_KEY(id.publicKey)));
         const closedName = localStorage.getItem(WS_NAME(id.publicKey)) ?? "";
@@ -251,7 +266,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return ms;
       } catch (e) {
         if (!still()) return []; // switched person meanwhile
-        setLoadError({ kind: loadErrorKind(e), message: e instanceof Error ? e.message : String(e) });
+        const kind = loadErrorKind(e);
+        // Once their wallet has been asked, loading again could ask it again: that is for them to start.
+        setLoadError({ kind, message: e instanceof Error ? e.message : String(e), recovers: kind === "unreachable" && !asked });
         throw e;
       } finally {
         // If they chose another company meanwhile, the page waits for that one.
@@ -392,7 +409,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   return (
     <Ctx.Provider
-      value={{ identity, user, memberships, workspace, wallet, walletLocked, unlockWallet, ready, switching, opening, loadError, ended, signInAgain, closedCompany, switchIdentity, openWorkspace, refresh }}
+      value={{ identity, user, memberships, workspace, wallet, walletLocked, unlockWallet, ready, switching, opening, confirming, loadError, ended, signInAgain, closedCompany, switchIdentity, openWorkspace, refresh }}
     >
       {children}
     </Ctx.Provider>

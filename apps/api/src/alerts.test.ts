@@ -40,7 +40,7 @@ alerts.setAlertTransport({
   fetch: async (url, init) => {
     if (throwAll) throw new TypeError(`fetch failed for ${url}`);
     sent.push({ url, body: JSON.parse(init.body) });
-    if (failTelegram && url.includes("api.telegram.org"))
+    if (failTelegram && new URL(url).hostname === "api.telegram.org")
       return { ok: false, status: 429, text: async () => JSON.stringify({ ok: false, description: "Too Many Requests: retry after 5" }) };
     return { ok: true, status: 200, text: async () => "{}" };
   },

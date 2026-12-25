@@ -1,0 +1,14 @@
+Ravensmere Court Hotel
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+300 Ravensmere Drive, Specimen City
+Guest bill LL-L-27-RAVEN
+Date: 3 December 2026
+Guest: Jordan Vale, Ledgerline Demo Co.
+Arrival: 1 December 2026     Departure: 3 December 2026     Room 218
+
+Standard room, 3 nights @ 110.00     $330.00
+Room tax 10%                          $33.00
+Total                                $363.00
+Paid by card at departure
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

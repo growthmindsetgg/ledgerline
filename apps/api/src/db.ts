@@ -477,6 +477,13 @@ const MIGRATIONS = [
   // Set while a payday still has to pay the run or tell the owner about it: when it took the run on. Cleared once it has,
   // or once a person starts the run. Left over, the payday was cut off: payroll.ts, carryOnCutOffPaydays.
   "ALTER TABLE payroll_runs ADD COLUMN due_at TEXT",
+  // The invoice number printed on the receipt, letters and digits only: finds one invoice sent again with its date changed.
+  "ALTER TABLE expenses ADD COLUMN read_invoice_no TEXT",
+  // The category the receipt itself reads as, when it says: its budget and its limit count, whatever the claim was filed under.
+  "ALTER TABLE expenses ADD COLUMN read_category TEXT",
+  // Times in a row a claim's payment failed with nothing sent. While set, a failed claim is tried again by itself
+  // (routes/expenses.ts, TRY_AGAIN_AFTER). NULL: it is left to a person.
+  "ALTER TABLE expenses ADD COLUMN pay_tries INTEGER",
 ];
 
 /**
@@ -509,7 +516,7 @@ const FOLLOW_DEFAULT = `UPDATE expense_policies SET auto_default = 1 WHERE NOT E
      SELECT 1 FROM audit_events a WHERE a.workspace_id = expense_policies.workspace_id
        AND json_extract(a.body_json, '$.action') = 'policy.updated' AND json_extract(a.body_json, '$.subject') = expense_policies.category)`;
 const AUTO_DEFAULT = ["ALTER TABLE expense_policies ADD COLUMN auto_default INTEGER NOT NULL DEFAULT 0", FOLLOW_DEFAULT];
-/** What one person may have approved automatically in a month. NULL: the default (policy.ts). Companies made until then stored the old default as if it were saved. */
+/** What one person may have approved automatically in a month. NULL: no total. Companies made until then stored the old default as if it were saved. */
 const AUTO_MONTH = ["ALTER TABLE workspaces ADD COLUMN auto_month_max_enc TEXT", FOLLOW_DEFAULT];
 
 /** When someone was last offboarded: only an invite made after that lets them back in. */

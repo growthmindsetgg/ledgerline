@@ -1,0 +1,14 @@
+Xqzzkw Vbbnmpt Jjjfg
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+77 Ghghgh Rd, Specimen City
+Cab receipt LL-K-07-XQZZ
+Dec 16, 2026 6:20 PM
+Passenger: Jordan Vale, Ledgerline Demo Co.
+Driver: Wwwwwwww
+
+Fare       $31.00
+Tip         $5.00
+Total      $36.00
+Paid by card
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

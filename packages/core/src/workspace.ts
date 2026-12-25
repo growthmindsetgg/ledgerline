@@ -23,7 +23,7 @@ import {
 } from "stellar-confidential-token-sdk";
 import type { Deployments } from "./deployments.ts";
 import { TESTNET, type NetworkConfig } from "./network.ts";
-import { NetworkClient, submitOperations } from "./tx.ts";
+import { NetworkClient, submitOperations, whenNotBusy } from "./tx.ts";
 import type { WorkspaceContracts } from "./wallet.ts";
 
 export function chainClient(d: Deployments, token = "", net: NetworkConfig = TESTNET): ChainClient {
@@ -36,7 +36,7 @@ export function chainClient(d: Deployments, token = "", net: NetworkConfig = TES
 
 /** The code a contract runs (its sha256, null when it is not a wasm) and what it keeps in its own storage, by name. */
 async function contractFacts(client: ChainClient, contract: string): Promise<{ code: string | null; kept: (name: string) => unknown }> {
-  const entry: rpc.Api.LedgerEntryResult = await client.server.getContractData(contract, xdr.ScVal.scvLedgerKeyContractInstance());
+  const entry: rpc.Api.LedgerEntryResult = await whenNotBusy(() => client.server.getContractData(contract, xdr.ScVal.scvLedgerKeyContractInstance()));
   const instance = entry.val.contractData().val().instance();
   const code = instance.executable();
   return {
