@@ -156,10 +156,17 @@ export async function extractReceipt(
   const typed = text ?? (file && !real && (file.mime.startsWith("text/") || /\.(txt|text)$/i.test(file.name)) ? file.bytes.toString("utf8") : null);
   const layer = pdf?.text ?? null;
   // Text in the PDF that nobody can see on the page: reported, and kept out of the fields.
-  const unseen = layer ? await unseenPdfText(file!.bytes) : [];
+  const examined = layer ? await unseenPdfText(file!.bytes) : { lines: [], checked: true };
+  const unseen = examined.lines;
   const asText = typed ?? (layer && withoutUnseen(layer, unseen));
   const textFrom: Extraction["textFrom"] = typed ? "typed" : layer ? "pdf_text" : null;
-  const tag = (x: Extraction): Extraction => ({ ...x, textFrom: x.textFrom !== undefined ? x.textFrom : textFrom, receiptFile });
+  const unchecked = examined.checked ? null : "the PDF could not be checked for text that can't be seen";
+  const tag = (x: Extraction): Extraction => ({
+    ...x,
+    textFrom: x.textFrom !== undefined ? x.textFrom : textFrom,
+    receiptFile,
+    ...(unchecked ? { risk: { ...(x.risk ?? NO_RISK()), doubt: joined(x.risk?.doubt, unchecked) } } : {}),
+  });
 
   let capped = false;
   if ((opts.ai ?? true) && claudeEnabled() && (file || text)) {
@@ -179,12 +186,26 @@ export async function extractReceipt(
       const { refused, ...counts } = usage;
       meter?.record({ ...counts, latencyMs: Date.now() - t0, outcome: ai ? "ok" : refused ? "refused" : "error" });
       if (ai) {
-        // Typed text or a PDF text layer: the deterministic reading is the authority for the risk flags and the total line.
-        if (asText || unseen.length) {
+        // Typed text, or a PDF text layer that holds the total: the deterministic reading is the authority for the risk flags and the total line.
+        const rules = asText || unseen.length ? readByRules(asText ?? "", typed ? [] : unseen) : null;
+        if (rules && (typed || rules.x.amount)) {
           const { transcript: _t, ...rest } = ai;
-          return tag(crossCheck(rest, readByRules(asText ?? "", typed ? [] : unseen), asText ?? ""));
+          return tag(crossCheck(rest, rules, asText ?? ""));
         }
-        return tag(confirmByTranscript(ai));
+        // A photo, or a scan with only a footer or a stamp as its text layer: the total must be in the text the model read back.
+        const seen = confirmByTranscript(ai);
+        const inLayer = rules?.x.risk;
+        if (!inLayer) return tag(seen);
+        const risk = seen.risk ?? NO_RISK();
+        return tag({
+          ...seen,
+          risk: {
+            ...risk,
+            instructions: [...new Set([...risk.instructions, ...inLayer.instructions])],
+            refund: risk.refund || inLayer.refund,
+            doubt: joined(risk.doubt, inLayer.doubt),
+          },
+        });
       }
     }
   }
@@ -933,8 +954,8 @@ const NUMBER_WORD = "numbers?|numero|número|numéro|nummer|num|nr|no|n[°º]|id
 const LABEL_LINE = 200;
 // In the three patterns below no two neighbouring repeats may match the same character: every way of sharing out a long
 // run between them would be tried, and one crafted receipt could keep the server busy for minutes.
-/** "Invoice no. LL-4471", "Receipt #100442", "Rechnungsnummer: 2026/118". A separator or the word "number" is needed. */
-const DOC_NUMBER = new RegExp(`(?<![\\p{L}\\d])(?:(?<inv>${INVOICE_WORD})|(?:${RECEIPT_WORD}))[\\s-]*(?:(?:${NUMBER_WORD})(?![\\p{L}])[\\s.:#№-]*|[:#№][\\s:#№]*)(?<no>[\\p{L}\\d][\\p{L}\\d/._-]*)(?=$|[\\s,;)|])`, "iu");
+/** "Invoice no. LL-4471", "Receipt #100442", "Rechnungsnummer: 2026/118", "Invoice no. 2026 0118". A separator or the word "number" is needed. */
+const DOC_NUMBER = new RegExp(`(?<![\\p{L}\\d])(?:(?<inv>${INVOICE_WORD})|(?:${RECEIPT_WORD}))[\\s-]*(?:(?:${NUMBER_WORD})(?![\\p{L}])[\\s.:#№-]*|[:#№][\\s:#№]*)(?<no>[\\p{L}\\d][\\p{L}\\d/._-]*(?: (?:[/-] ?)?\\d{3,}(?![\\d.,:/-]))*)(?=$|[\\s,;)|])`, "iu");
 /** "Delivery invoice LL-05-PARCEL": no number word, so the line must end there and the number must look like one. */
 const DOC_NUMBER_BARE = new RegExp(`^[^\\p{L}\\d]*(?:\\p{L}+\\s+){0,2}(?:(?<inv>${INVOICE_WORD})|(?:${RECEIPT_WORD}))\\s+(?<no>(?=[^\\s]*\\d)[\\p{L}\\d]+(?:[-/_][\\p{L}\\d]+)+)[^\\p{L}\\d]*$`, "iu");
 /** The label alone on its line, with the number on the next. */
@@ -952,8 +973,10 @@ function documentNumber(lines: string[]): string | undefined {
     const m = own ?? (DOC_NUMBER_LABEL.test(line) && lines[i + 1] ? `${line.replace(/\W+$/u, "")}: ${lines[i + 1]!.slice(0, LABEL_LINE)}`.match(DOC_NUMBER) : null);
     const printed = m?.groups?.no;
     if (!printed || !/\d/.test(printed) || datesOn(printed).length || /^\d+[.,]\d{2}$/.test(printed)) continue;
+    // "2026 12": the year alone, cut off from the rest, would make two invoices look like one.
+    if (/^(?:19|20)\d{2}$/.test(printed) && /^\s*[/-]?\s*\d/.test(m!.input!.slice(m!.index! + m![0].length))) continue;
     const key = printed.normalize("NFKC").toUpperCase().replace(/[^\p{L}\d]/gu, "");
-    if (key.length >= (m!.groups!.inv ? 3 : 5)) return key.slice(0, 40);
+    if ((m!.groups!.inv ? key : key.replace(/^0+/, "")).length >= (m!.groups!.inv ? 3 : 5)) return key.slice(0, 40);
   }
   return undefined;
 }
@@ -1273,6 +1296,8 @@ function outlines(path: ArrayLike<number>, ctm: Matrix): Point[][] {
 interface Shape {
   outlines: Point[][];
   box: [number, number, number, number];
+  /** Made with the non-zero rule: where its parts overlap is inside too. */
+  nonzero?: boolean;
 }
 function shapeOf(path: ArrayLike<number>, ctm: Matrix): Shape {
   const lines = outlines(path, ctm);
@@ -1281,28 +1306,44 @@ function shapeOf(path: ArrayLike<number>, ctm: Matrix): Shape {
   return { outlines: lines, box };
 }
 /** Is the point inside the shape? A frame's hole is not. */
-function inside({ outlines: shape, box }: Shape, [x, y]: Point): boolean {
+function inside({ outlines: shape, box, nonzero }: Shape, [x, y]: Point, look: (n: number) => void): boolean {
+  look(1);
   if (x < box[0] || y < box[1] || x > box[2] || y > box[3]) return false;
-  let odd = false;
-  for (const o of shape) o.forEach(([ax, ay], i) => {
-    const [bx, by] = o[(i + 1) % o.length]!;
-    if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) odd = !odd;
-  });
-  return odd;
+  let crossings = 0;
+  let turns = 0;
+  for (const o of shape) {
+    look(o.length);
+    o.forEach(([ax, ay], i) => {
+      const [bx, by] = o[(i + 1) % o.length]!;
+      if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) {
+        crossings++;
+        turns += by > ay ? 1 : -1;
+      }
+    });
+  }
+  return nonzero ? turns !== 0 : crossings % 2 === 1;
 }
+
+/** How much comparing one PDF may cost. A file made to keep the server busy stops here, and a person looks at it. */
+const MAX_LOOKS = 4_000_000;
 
 /**
  * Text in a PDF's text layer that doesn't show on the page: the colour of what is behind it, transparent, drawn
- * without ink, painted over, too small to read, or off the page. The invisible text under a scan (its OCR) is not reported.
- * Returned a line at a time; empty when the file can't be examined.
+ * without ink, painted over, cut off by a clip, too small to read, or off the page. The invisible text under a scan
+ * (its OCR) is not reported. A line at a time; `checked` is false when the file could not be examined to the end.
  */
-async function unseenPdfText(bytes: Buffer): Promise<string[]> {
+async function unseenPdfText(bytes: Buffer): Promise<{ lines: string[]; checked: boolean }> {
+  const out: string[] = [];
+  const found = () => bounded(out.join("\n")).split(/\r?\n/).map(tidy).filter((l) => l.replace(/\s/g, "").length >= 3);
+  let looks = 0;
+  const look = (n: number) => {
+    if ((looks += n) > MAX_LOOKS) throw new Error("too much to compare");
+  };
   try {
     const { OPS } = await getResolvedPDFJS();
     const FILLS = new Set([OPS.fill, OPS.eoFill, OPS.fillStroke, OPS.eoFillStroke, OPS.closeFillStroke, OPS.closeEOFillStroke]);
     const IMAGES = new Set([OPS.paintImageXObject, OPS.paintInlineImageXObject, OPS.paintImageMaskXObject]);
     const doc = await getDocumentProxy(new Uint8Array(bytes));
-    const out: string[] = [];
     for (let p = 1; p <= Math.min(doc.numPages, 10); p++) {
       const page = await doc.getPage(p);
       const [x0, y0, x1, y1] = page.view as [number, number, number, number];
@@ -1310,13 +1351,39 @@ async function unseenPdfText(bytes: Buffer): Promise<string[]> {
       let s = { ctm: matrix(undefined), fill: [0, 0, 0] as Rgb | null, alpha: 1, blend: "source-over", clips: [] as Shape[], mode: 0, size: 0, leading: 0 };
       const stack: (typeof s)[] = [];
       let line = matrix(undefined);
-      // What has been painted so far. rgb null: a picture or a pattern.
-      const painted: { shape: Shape; clips: Shape[]; rgb: Rgb | null; picture: boolean }[] = [];
-      const covers = (b: (typeof painted)[number], at: Point) => inside(b.shape, at) && b.clips.every((c) => inside(c, at));
+      // What has been painted so far. rgb null: a picture or a pattern. Not solid: what is under it shows through.
+      const painted: { shape: Shape; clips: Shape[]; rgb: Rgb | null; picture: boolean; solid: boolean; alpha: number; multiply: boolean }[] = [];
+      const covers = (b: (typeof painted)[number], at: Point) => inside(b.shape, at, look) && b.clips.every((c) => inside(c, at, look));
+      /** The colour behind a point, seen through whatever lets light through. Null: a picture or a pattern. */
+      const behind = (at: Point): Rgb | null => {
+        const veils: typeof painted = [];
+        let colour: Rgb | null = [255, 255, 255];
+        for (let k = painted.length - 1; k >= 0; k--) {
+          const b = painted[k]!;
+          if (!covers(b, at)) continue;
+          if (b.solid) {
+            colour = b.rgb;
+            break;
+          }
+          veils.push(b);
+        }
+        for (const b of veils.reverse()) {
+          if (colour) colour = colour.map((c, k) => c * (1 - b.alpha) + (b.multiply ? (b.rgb![k]! * c) / 255 : b.rgb![k]!) * b.alpha) as Rgb;
+        }
+        return colour;
+      };
+      /** Is the point under one of the shapes painted from `from` on? */
+      const under = (from: number, kind: (b: (typeof painted)[number]) => boolean, at: Point) => {
+        for (let k = from; k < painted.length; k++) {
+          look(1);
+          if (kind(painted[k]!) && covers(painted[k]!, at)) return true;
+        }
+        return false;
+      };
       const UNIT = [0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 4];
       const everywhere = shapeOf(UNIT, [x1 - x0, 0, 0, y1 - y0, x0, y0]);
       const runs: { text: string; at: Point; y: number; hidden: boolean; noInk: boolean; before: number }[] = [];
-      let clipping = false;
+      let clipping: "nonzero" | "evenodd" | null = null;
       fnArray.forEach((fn: number, i: number) => {
         const a = argsArray[i] as any;
         if (fn === OPS.save) stack.push({ ...s });
@@ -1342,39 +1409,50 @@ async function unseenPdfText(bytes: Buffer): Promise<string[]> {
           if (fn === OPS.setLeadingMoveText) s.leading = -a[1];
         }
         else if (fn === OPS.nextLine) line = times(line, [1, 0, 0, 1, 0, -s.leading]); // down the page
-        else if (fn === OPS.clip || fn === OPS.eoClip) clipping = true;
+        else if (fn === OPS.clip || fn === OPS.eoClip) clipping = fn === OPS.clip ? "nonzero" : "evenodd";
         else if (fn === OPS.constructPath) {
-          if (FILLS.has(a[0]) && a[1]?.[0] && s.alpha > 0.9 && s.blend === "source-over") painted.push({ shape: shapeOf(a[1][0], s.ctm), clips: s.clips, rgb: s.fill, picture: false });
-          if (clipping && a[1]?.[0]) s.clips = [...s.clips, shapeOf(a[1][0], s.ctm)];
-          clipping = false;
-        } else if (fn === OPS.shadingFill) painted.push({ shape: everywhere, clips: s.clips, rgb: null, picture: false });
-        else if (IMAGES.has(fn)) painted.push({ shape: shapeOf(UNIT, s.ctm), clips: s.clips, rgb: null, picture: true });
+          const path = a[1]?.[0];
+          const solid = s.alpha > 0.9 && s.blend === "source-over";
+          const veil = !!s.fill && s.alpha > 0.02 && (s.blend === "source-over" || s.blend === "multiply");
+          if (FILLS.has(a[0]) && path && (solid || veil)) painted.push({ shape: shapeOf(path, s.ctm), clips: s.clips, rgb: s.fill, picture: false, solid, alpha: s.alpha, multiply: s.blend === "multiply" });
+          if (clipping && path) {
+            const clip = shapeOf(path, s.ctm);
+            look(s.clips.length); // the list is copied
+            if (clip.outlines.length) s.clips = [...s.clips, { ...clip, nonzero: clipping === "nonzero" }];
+          }
+          clipping = null;
+        } else if (fn === OPS.shadingFill) painted.push({ shape: everywhere, clips: s.clips, rgb: null, picture: false, solid: true, alpha: 1, multiply: false });
+        else if (IMAGES.has(fn)) painted.push({ shape: shapeOf(UNIT, s.ctm), clips: s.clips, rgb: null, picture: true, solid: true, alpha: 1, multiply: false });
         else if (fn === OPS.showText) {
-          const text = (a[0] as (number | { unicode?: string })[]).map((g) => (typeof g === "number" ? "" : (g.unicode ?? ""))).join("");
+          const glyphs = a[0] as (number | { unicode?: string; width?: number })[];
+          const text = glyphs.map((g) => (typeof g === "number" ? "" : (g.unicode ?? ""))).join("");
           const at = times(s.ctm, line);
           const height = s.size * Math.hypot(at[2], at[3]);
           const [x, y] = [at[4] + height * 0.2, at[5] + height * 0.3];
-          const behind = painted.filter((b) => covers(b, [x, y]));
-          const back = behind.length ? behind.at(-1)!.rgb : ([255, 255, 255] as Rgb);
+          const back = behind([x, y]);
           const sameColour = !!s.fill && !!back && s.fill.every((c, k) => Math.abs(c - back[k]!) <= 12);
           const noInk = s.mode === 3 || s.mode === 7;
           const offPage = x < x0 - 1 || x > x1 + 1 || y < y0 - 1 || y > y1 + 1;
-          runs.push({ text, noInk, at: [x, y], before: painted.length, y: at[5], hidden: (s.mode < 3 && sameColour) || s.alpha < 0.05 || (height > 0 && height < 1.5) || offPage });
+          // Cut off: a clip leaves out its start, its middle and its end.
+          const wide = (glyphs.reduce((w: number, g) => w + (typeof g === "number" ? -g : (g.width ?? 0)), 0) / 1000) * s.size;
+          const along = [0, 0.5, 1].map((part): Point => [x + at[0] * wide * part, y + at[1] * wide * part]);
+          const cutOff = !noInk && s.clips.some((c) => !along.some((q) => inside(c, q, look)));
+          runs.push({ text, noInk, at: [x, y], before: painted.length, y: at[5], hidden: (s.mode < 3 && sameColour) || s.alpha < 0.05 || (height > 0 && height < 1.5) || offPage || cutOff });
         }
       });
       let open: { text: string; y: number } | null = null;
       for (const r of runs) {
         // The text of a scan lies under or over its picture, whichever is drawn first.
-        r.hidden ||= r.noInk ? !painted.some((b) => b.picture && covers(b, r.at)) : painted.slice(r.before).some((b) => !!b.rgb && covers(b, r.at));
+        r.hidden ||= r.noInk ? !under(0, (b) => b.picture, r.at) : under(r.before, (b) => b.solid && !!b.rgb, r.at);
         if (r.hidden && open && Math.abs(open.y - r.y) < 1) open.text += r.text;
         else if (r.hidden) out.push(...(open ? [open.text] : [])), (open = { text: r.text, y: r.y });
         else if (r.text.trim() && open) out.push(open.text), (open = null);
       }
       if (open) out.push(open.text);
     }
-    return bounded(out.join("\n")).split(/\r?\n/).map(tidy).filter((l) => l.replace(/\s/g, "").length >= 3);
+    return { lines: found(), checked: true };
   } catch {
-    return [];
+    return { lines: found(), checked: false };
   }
 }
 
