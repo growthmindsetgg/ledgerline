@@ -528,7 +528,7 @@ function ComingUp({
                 {i.kind === "payday" ? <CalendarClock className="size-4" /> : <Repeat className="size-4" />}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm text-ink">{i.kind === "payday" ? "Payday" : i.vendor}</span>
+                <span className="line-clamp-2 text-sm text-ink">{i.kind === "payday" ? "Payday" : i.vendor}</span>
                 <span className="block text-xs text-ink-faint">{i.kind === "payday" ? how : `Renews ${fmtDayMonth(i.date)}`}</span>
               </span>
               {i.kind === "payday" ? <span className="text-sm text-ink tabular-nums">{fmtPayday(i.date, workspace.paydayZone)}</span> : <Amount units={i.amount} className="text-sm text-ink" />}

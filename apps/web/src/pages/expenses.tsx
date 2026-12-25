@@ -689,7 +689,7 @@ function ExpenseRow({
           <span className="flex min-w-0 items-center gap-3">
             <span className="shrink-0 max-sm:hidden"><Initials name={e.vendor} square /></span>
             <span className="min-w-0">
-              <span className="font-medium text-ink max-sm:line-clamp-2 sm:block sm:truncate">{e.vendor}</span>
+              <span className="font-medium text-ink max-lg:line-clamp-2 lg:block lg:truncate">{e.vendor}</span>
               <span className="block text-xs text-ink-faint">
                 {showEmployee ? `${e.employee_name}, ` : null}
                 {sentence(e.category)}
@@ -730,7 +730,7 @@ function ExpenseRow({
                   )}
                   {e.payment_error && e.status !== "paid" && e.status !== "paying" && !kept && <p className="mt-1 text-alert">{payProblem(e.payment_error)}</p>}
                   {e.checks.some((c) => !c.pass) && (
-                    <ul className="mt-3 space-y-1.5">
+                    <ul className="mt-3 space-y-1.5 first:mt-0">
                       {e.checks.filter((c) => !c.pass).map((c) => (
                         <li key={c.rule} className="flex gap-2">
                           <CheckMark severity={c.severity} />

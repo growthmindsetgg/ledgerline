@@ -294,12 +294,12 @@ export function TourPrompt() {
   if (!promptable) return null;
   return (
     <aside aria-label="Quick tour" className="mb-4 flex min-h-12 flex-wrap items-center gap-x-4 gap-y-1 rounded-[12px] border border-rule bg-card py-1.5 pr-1.5 pl-5 text-sm sm:mb-6">
-      <p className="min-w-0 flex-1 text-ink-soft">
+      <p className="min-w-0 flex-1 text-ink-soft max-sm:basis-full max-sm:pt-2">
         <span className="font-medium text-ink">New here?</span> Take a one-minute tour.
       </p>
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 max-sm:w-full max-sm:[&>:last-child]:ml-auto">
         {identity.kind === "demo" && me.role === "owner" && (
-          <Button variant="ghost" size="sm" className="max-sm:min-h-11" onClick={openGuide}>Open the guided demo</Button>
+          <Button variant="ghost" size="sm" className="max-sm:-ml-3 max-sm:min-h-11" onClick={openGuide}>Open the guided demo</Button>
         )}
         <Button variant="quiet" size="sm" className="max-sm:min-h-11" onClick={openTour}>Start the tour</Button>
         <button

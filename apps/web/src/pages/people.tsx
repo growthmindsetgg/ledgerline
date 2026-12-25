@@ -213,7 +213,7 @@ export function People() {
             {(allInvites ? pending : pending.slice(0, FEW)).map((i) => {
               const whose = i.label ? `${i.label}'s` : "this";
               return (
-                <CardRow key={i.code} label={<span className="block truncate font-medium">{i.label ?? "Unnamed"}</span>} meta={roleName(i.role)}>
+                <CardRow key={i.code} label={<span className="block font-medium break-words">{i.label ?? "Unnamed"}</span>} meta={roleName(i.role)}>
                   <span className="flex items-center gap-2 sm:gap-3">
                     <CopyLink url={inviteLink(i)} whose={whose} />
                     <MoreMenu

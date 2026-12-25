@@ -88,7 +88,7 @@ export function Docs({ inApp = false }: { inApp?: boolean }) {
           {inApp ? (
             <nav aria-label="On this page" className="mb-6 border-b border-rule">
               {/* One line that scrolls sideways where the links don't fit. */}
-              <ol className="-mx-1 my-0 flex list-none gap-x-5 overflow-x-auto px-1 text-sm whitespace-nowrap [scrollbar-width:none]">
+              <ol className="-mx-1 my-0 flex list-none gap-x-5 overflow-x-auto px-1 text-sm whitespace-nowrap [scrollbar-width:none] max-lg:pr-10 max-lg:[mask-image:linear-gradient(to_right,black_calc(100%-3rem),transparent)]">
                 {sections.map((s) => (
                   <li key={s.id}>
                     <a href={`#${s.id}`} className="inline-flex min-h-11 items-center text-ink-soft -outline-offset-2 hover:text-ink">{s.title}</a>

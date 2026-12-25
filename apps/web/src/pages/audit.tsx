@@ -369,7 +369,7 @@ export function Audit() {
                           <span className="block font-medium text-ink sm:truncate">{actionText(r.body.action)}</span>
                           {subject && <span className="block truncate text-xs text-ink-soft">{subject}</span>}
                           <span className="block text-xs text-ink-faint lg:hidden">
-                            {actor}<span className="tabular-nums sm:hidden">, {when}</span>
+                            <span className="tabular-nums sm:hidden">Entry {r.seq}, </span>{actor}<span className="tabular-nums sm:hidden">, {when}</span>
                           </span>
                         </td>
                         <td className={`${td} ${whoCol}`}>

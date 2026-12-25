@@ -278,6 +278,8 @@ export function Payroll() {
         <div className={colMain}>
           {current ? (
             <CurrentRun key={current.id} run={current} isOwner={isOwner} reload={reloadRuns} allowance={allowance} onSigning={onSigning} />
+          ) : earlier[0] ? (
+            <LastRun run={earlier[0]} />
           ) : (
             <Card as="section" className="flex-1" aria-labelledby="run-title">
               <PanelTitle id="run-title" title="Pay runs" />
@@ -288,7 +290,7 @@ export function Payroll() {
                 </div>
               ) : (
                 <p className="mt-2 text-sm text-ink-soft">
-                  {list.length > 0 ? "No open pay run." : "No pay runs yet."}
+                  No pay runs yet.
                   {nobodyToPay ? " First set pay on Team for someone whose wallet is set up." : ""}
                 </p>
               )}
@@ -314,7 +316,7 @@ export function Payroll() {
 
       {earlier.length > 0 && (
         <section className="mt-10" aria-labelledby="earlier-title">
-          <PanelTitle id="earlier-title" title="Earlier runs" />
+          <PanelTitle id="earlier-title" title={current ? "Earlier runs" : "All pay runs"} />
           <div className={`${tableWrap} mt-2`}>
             <table className={tableCls}>
               <thead>
@@ -408,6 +410,21 @@ function runStatusText(run: Run) {
 }
 function RunStatus({ run }: { run: Run }) {
   return run.status === "partial" ? <Pill tone="warn">{runStatusText(run)}</Pill> : <Status status={run.status} />;
+}
+
+/** With nothing left to pay, the plate shows the run that was paid last. */
+function LastRun({ run }: { run: Run }) {
+  return (
+    <Card raised as="section" className="flex-1" aria-labelledby="run-title">
+      <PanelTitle id="run-title" title="Last pay run" aside={<RunStatus run={run} />} />
+      <div className="mt-3 flex flex-wrap items-baseline gap-x-2 text-[2rem] leading-10 font-medium tracking-[-0.03em] sm:text-[2.5rem] sm:leading-[48px]">
+        <FigureText text={formatAmount(BigInt(run.total))} suffix="tUSDC" />
+      </div>
+      <p className="mt-1.5 text-sm text-ink-soft">
+        {run.period_label}, {people(run.items.length)}, paid {fmtDate(run.completed_at ?? run.created_at)}
+      </p>
+    </Card>
+  );
 }
 
 /** The current run as the hero: total, progress and the ways to pay it. */

@@ -1196,7 +1196,7 @@ function AllowanceRow({
               "Reading…"
             ) : allowance ? (
               <>
-                <span className="text-ink"><Sealed units={allowance.v} /></span> left, {allowance.status === "expired" ? "expired" : `about ${Math.max(0, Math.round(allowance.ledgersRemaining / LEDGERS_PER_DAY))} days`}
+                <span className="text-ink"><Sealed units={allowance.v} /></span> left, <span className="whitespace-nowrap">{allowance.status === "expired" ? "expired" : `about ${Math.max(0, Math.round(allowance.ledgersRemaining / LEDGERS_PER_DAY))} days`}</span>
               </>
             ) : (
               off
