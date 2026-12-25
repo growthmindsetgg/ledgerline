@@ -1,0 +1,200 @@
+{
+  "_notes": [
+    "All times are film seconds. A time may be a number, an event name from `events`, or an event with an offset: 'sealed+0.6'.",
+    "`events` take their time from promo/audio/cues.json: a `sound` (interface_sounds, by kind) or a `word` (sync_words), the `nth` of its scene. A picture change with both follows the sound. Only events with neither have a time here, in `at`.",
+    "Crops, points and boxes are CSS pixels of the 1440x810 app screen. A crop is x, y and width; its height follows the plate.",
+    "`sync` puts a moment of the clip on a film time: a click or a typed text by its label (a typed text counts from its last letter), or a mark, all from promo/capture/<shot>.json. Without that moment, `in` is the clip second shown at the segment's `from`. Set \"useIn\": true to force `in`.",
+    "The label in `waiting` has no times here. It shows wherever the film skips a wait of at least `shortest` seconds that a clip's JSON records in `cuts`. It stays for `hold` seconds or until the next straight cut; `at` is its place in each layout.",
+    "Caption words and times come from cues.json only. A caption stays on for at least `captionMin` seconds and `captionRate` characters a second where the next one leaves room. `captionSplits` shows one cue in parts.",
+    "A `moves` entry changes a segment's crop: over `dur` seconds, or at once with `dur` 0. `ease` \"glide\" starts it softly, for a long travel.",
+    "A box `name` is looked up in the shot's JSON (`boxes`: { name: {x, y, w, h} }); x, y, w, h here are the fallback."
+  ],
+  "fps": 30,
+  "frames": 2250,
+  "sceneStarts": [0, 9, 13, 22.5, 29, 43, 54.5, 68.5],
+
+  "events": {
+    "hash":         { "scene": 1, "sound": "ticks", "nth": 1 },
+    "whoPaid":      { "scene": 1, "sound": "ticks", "nth": 2 },
+    "wasPaid":      { "scene": 1, "sound": "ticks", "nth": 3 },
+    "when":         { "scene": 1, "sound": "ticks", "nth": 4 },
+    "sealed":       { "scene": 1, "sound": "closing" },
+    "payrollIn":    { "at": 11.5 },
+    "clickPay1":    { "scene": 3, "sound": "click", "nth": 1 },
+    "approves":     { "scene": 3, "word": "approves" },
+    "clickPay250":  { "scene": 3, "sound": "click", "nth": 2 },
+    "paidRun":      { "scene": 3, "sound": "cut" },
+    "runPaid":      { "scene": 3, "sound": "paid" },
+    "toAna":        { "at": 21.7 },
+    "readPay":      { "scene": 4, "word": "read" },
+    "receiptRead":  { "scene": 5, "sound": "tick", "nth": 1 },
+    "field2":       { "scene": 5, "sound": "tick", "nth": 2 },
+    "field3":       { "scene": 5, "sound": "tick", "nth": 3 },
+    "field4":       { "scene": 5, "sound": "tick", "nth": 4 },
+    "readsReceipt": { "scene": 5, "word": "read" },
+    "rulesDecide":  { "scene": 5, "word": "fixed" },
+    "paidAuto":     { "scene": 5, "sound": "paid" },
+    "doesntAdd":    { "scene": 5, "word": "doesn't" },
+    "mismatch":     { "scene": 5, "sound": "mismatch" },
+    "person":       { "scene": 5, "word": "person" },
+    "moneyOut":     { "scene": 6, "word": "moves" },
+    "amountPublic": { "scene": 6, "sound": "opening" },
+    "public":       { "scene": 6, "sound": "cut", "nth": 3 },
+    "clickBuy":     { "scene": 6, "sound": "click" },
+    "lensIn":       { "at": 60.0 },
+    "lensGrow":     { "scene": 7, "sound": "swell" },
+    "opens":        { "scene": 7, "sound": "opening" },
+    "matchesWord":  { "scene": 7, "word": "matches" },
+    "matches":      { "scene": 7, "sound": "matches" },
+    "twoViews":     { "scene": 7, "sound": "cut" },
+    "name":         { "scene": 8, "word": "ledgerline" }
+  },
+
+  "layouts": {
+    "page":     { "x": 192, "y": 80,  "w": 1536, "h": 864 },
+    "detail":   { "x": 640, "y": 96,  "w": 1184, "h": 832 },
+    "twoViews": { "x": 368, "y": 232, "w": 1184, "h": 700 }
+  },
+
+  "crops": {
+    "full":      { "x": 0,   "y": 0,   "w": 1440 },
+    "paySheet":  { "x": 420, "y": 53,  "w": 600 },
+    "payingRun": { "x": 264, "y": 243, "w": 590 },
+    "paidRun":   { "x": 836, "y": 378, "w": 596 },
+    "myBalance": { "x": 264, "y": 140, "w": 580 },
+    "paidToYou": { "x": 835, "y": 221, "w": 580 },
+    "newClaim":  { "x": 872, "y": 188, "w": 566 },
+    "claimRow":  { "x": 936, "y": 66,  "w": 484 },
+    "reviewRow": { "x": 264, "y": 78,  "w": 532 },
+    "decide":    { "x": 836, "y": 150, "w": 580 },
+    "withdraw":  { "x": 430, "y": 0,   "w": 580 },
+    "investTable": { "x": 264, "y": 318, "w": 890 },
+    "investTop": { "x": 264, "y": 66,  "w": 600 },
+    "buySheet":  { "x": 800, "y": 142, "w": 640 },
+    "buyToast":  { "x": 888, "y": 459, "w": 540 },
+    "auditOpen": { "x": 264, "y": 76,  "w": 770 },
+    "auditHero": { "x": 580, "y": 201, "w": 454 }
+  },
+
+  "clips": {
+    "P1": {}, "P2": {}, "P3": {}, "E1": {}, "E2": {}, "X1": {}, "X2": {}, "X3": {},
+    "A1": {}, "A2": { "sameTakeAs": "A1" },
+    "I1": {}, "I2": {}, "I3": {}
+  },
+
+  "plates": [
+    {
+      "id": "olivia", "from": "payrollIn", "to": 22.5, "outlineIn": 0.7, "contentIn": { "at": "payrollIn+0.65", "dur": 0.45 },
+      "layout": [{ "at": 0, "to": "page" }, { "at": 14.5, "to": "detail", "dur": 0.7 }],
+      "segments": [
+        { "shot": "P1", "from": "payrollIn", "crop": "full", "moves": [{ "at": 14.5, "dur": 0.7, "crop": "paySheet" }], "sync": { "event": "Pay 1 person", "at": "clickPay1" }, "in": 0.5 },
+        { "shot": "P2", "from": 14.7, "dissolve": 0.2, "crop": "full", "moves": [{ "at": 14.5, "dur": 0.7, "crop": "paySheet" }, { "at": "clickPay250+0.16", "dur": 0, "crop": "payingRun" }], "sync": { "event": "Pay 250.00 tUSDC", "at": "clickPay250+0.1" }, "in": 0.5 },
+        { "shot": "P3", "from": "paidRun", "crop": "payingRun", "moves": [{ "at": "runPaid", "dur": 0, "crop": "paidRun" }], "sync": { "event": "paid", "at": "runPaid" }, "in": 1 }
+      ]
+    },
+    {
+      "id": "ana", "from": 22.5, "to": 29, "layout": [{ "at": 0, "to": "detail" }],
+      "segments": [
+        { "shot": "E1", "from": 22.5, "crop": "myBalance", "moves": [{ "at": "readPay-0.7", "dur": 0.7, "ease": "glide", "crop": "paidToYou" }], "in": 0.25 }
+      ]
+    },
+    {
+      "id": "receipts", "from": 29, "to": 43, "layout": [{ "at": 0, "to": "detail" }],
+      "segments": [
+        { "shot": "X1", "from": 29, "crop": "newClaim", "sync": { "event": "filled", "at": "receiptRead" }, "in": 0 },
+        { "shot": "X2", "from": 35.2, "crop": "claimRow", "sync": { "event": "paid", "at": "paidAuto" }, "in": 0 },
+        { "shot": "X3", "from": 38.5, "crop": "reviewRow", "sync": { "event": "open", "at": "person+1.4" }, "in": 0.5 },
+        { "shot": "X3", "from": "person", "crop": "decide", "sync": { "event": "open", "at": "person" }, "in": 4 }
+      ]
+    },
+    {
+      "id": "invest", "from": 43, "to": 54.5, "fadeOut": 0.4, "layout": [{ "at": 0, "to": "page" }, { "at": 44.8, "to": "detail", "dur": 0 }],
+      "strip": { "h": 84, "strong": "Test assets. Simulated prices.", "rest": "Not real gold, silver or shares." },
+      "segments": [
+        { "shot": "I2", "from": 43, "crop": "investTable", "sync": { "event": "table", "at": 43 }, "in": 5 },
+        { "shot": "I1", "from": 44.8, "crop": "withdraw", "sync": { "event": "Amount", "at": 44.267 }, "in": 1 },
+        { "shot": "I2", "from": "public", "crop": "investTop", "sync": { "event": "top", "at": "public" }, "in": 0.5 },
+        { "shot": "I3", "from": 51.2, "crop": "buySheet", "sync": { "event": "Buy", "at": "clickBuy+0.1333" }, "in": 1 },
+        { "shot": "I3", "from": "clickBuy+0.2", "crop": "buyToast", "sync": { "event": "toast", "at": "clickBuy+0.0333" }, "in": 5 }
+      ]
+    },
+    {
+      "id": "audit", "from": "lensIn", "to": 69, "throughLens": true, "drop": { "at": 68.5, "dur": 0.4 },
+      "layout": [{ "at": 0, "to": "page" }, { "at": "twoViews", "to": "twoViews", "dur": 0.7 }],
+      "segments": [
+        { "shot": "A1", "from": "lensIn", "crop": "auditOpen", "sync": { "event": "opened", "at": "opens" }, "in": 2 },
+        { "shot": "A2", "from": "opens", "crop": "auditOpen", "moves": [{ "at": "twoViews", "dur": 0.7, "crop": "auditHero" }], "sync": { "event": "opened", "at": "opens" }, "in": 0 }
+      ],
+      "spotlight": {
+        "at": "matchesWord", "until": "matches", "level": 0.46, "across": true,
+        "boxes": [{ "shot": "A2", "name": "heroRow", "x": 269, "y": 357, "w": 761, "h": 60 }]
+      }
+    }
+  ],
+
+  "cursors": [
+    { "plate": "olivia",   "shot": "P1", "event": "Pay 1 person",     "at": "clickPay1",   "x": 357.9, "y": 449, "dx": 34, "dy": 5, "fromDx": 260, "fromDy": 170,  "travel": 1.0, "ring": "yellow" },
+    { "plate": "olivia",   "shot": "P2", "event": "Pay 250.00 tUSDC", "at": "clickPay250", "x": 873.8, "y": 397.7, "dx": 54, "dy": 8, "fromDx": -210, "fromDy": -120, "reach": "approves", "travel": 0.8, "ring": "yellow" },
+    { "plate": "invest",   "shot": "I3", "event": "Buy",              "at": "clickBuy",    "x": 1353.4, "y": 507, "dx": 50, "dy": 8, "fromDx": -250, "fromDy": 24, "travel": 1.0, "ring": "yellow" }
+  ],
+
+  "spindles": {
+    "leaveRow":  { "from": "toAna", "to": 22.5, "plate": "olivia", "box": { "shot": "P3", "name": "payslipRow", "x": 269, "y": 459, "w": 1142, "h": 60 } },
+    "enterCard": { "from": 22.5, "fromX": 20, "travel": 0.8, "hold": 0.35, "plate": "ana", "box": { "shot": "E1", "name": "myBalance", "x": 281, "y": 161, "w": 1118, "h": 134 } },
+    "drain":     { "at": "moneyOut", "opens": "amountPublic", "open": 0.5, "until": "public", "plate": "invest", "box": { "shot": "I1", "name": "amountField", "x": 489, "y": 188, "w": 361, "h": 36 }, "typed": "Amount", "figure": "50.00", "figureX": 96 }
+  },
+
+  "record": { "placeholder": "to be filled" },
+  "lens": { "diameter": 520, "x": 924, "y": 704, "slide": 0.8, "growAt": "lensGrow", "grow": 1.4, "magnify": 1.16 },
+  "twoViews": {
+    "strip": { "x": 368, "y": 96, "w": 1184, "h": 104 },
+    "labelX": 96, "publicLabel": "The public chain", "auditorLabel": "The auditor's key",
+    "heroRow": { "shot": "A2", "name": "heroRow", "x": 269, "y": 357, "w": 761, "h": 60 }
+  },
+
+  "tag": { "text": "Stellar testnet", "from": 9, "to": 68.5 },
+  "waiting": { "text": "Waiting time cut", "hold": 2.2, "shortest": 0.5, "at": { "detail": { "x": 96, "y": 894 }, "page": { "x": 192, "y": 32 } } },
+
+  "texts": [
+    { "id": "s1-label",   "from": 0, "to": 8.4, "still": true, "withRecord": true, "style": "label", "x": 480, "y": 804, "lines": ["One payment on Stellar testnet. Record redrawn from the real transaction."] },
+    { "id": "s3-who",     "from": 14.9, "to": 22.5, "cutOut": true, "style": "side", "x": 96, "y": 664, "lines": ["Olivia", "[soft|company owner]"] },
+    { "id": "s4-who",     "from": 22.5, "to": 29, "cutOut": true, "style": "side", "x": 96, "y": 664, "lines": ["Ana", "[soft|employee]"] },
+    { "id": "s5-reader",  "from": "readsReceipt", "to": 35.2, "style": "side", "x": 96, "y": 664, "lines": ["The reader fills in", "the form."] },
+    { "id": "s5-rules",   "from": "rulesDecide", "to": 35.2, "style": "side", "x": 96, "y": 772, "lines": ["Fixed rules decide."] },
+    { "id": "s5-within",  "from": 35.3, "to": 38.5, "cutOut": true, "style": "side", "x": 96, "y": 664, "lines": ["Within budget,", "checks passed:"] },
+    { "id": "s5-paid",    "from": "paidAuto", "to": 38.5, "cutOut": true, "style": "side", "x": 96, "y": 772, "lines": ["[ok|paid]"] },
+    { "id": "s5-items",   "from": "doesntAdd", "to": 43, "cutOut": true, "style": "side", "x": 96, "y": 664, "lines": ["Items 15.00,", "total 45.00:"] },
+    { "id": "s5-review",  "from": "person", "to": 43, "cutOut": true, "style": "side", "x": 96, "y": 772, "lines": ["[warn|needs review]"] },
+    { "id": "s6-public",  "from": "public", "to": "clickBuy+0.2", "style": "side", "x": 96, "y": 664, "lines": ["Amounts here", "are public"] },
+    { "id": "s7-chain",   "from": 54.7, "to": 59.5, "style": "side", "x": 480, "y": 166, "lines": ["The public chain"] },
+    { "id": "s7-key",     "from": 59.55, "to": 62.4, "underLens": true, "style": "side", "x": 480, "y": 166, "lines": ["The auditor's key"] }
+  ],
+
+  "scene2": {
+    "x": 288, "headlineY": 340, "headline": "Payroll in Ledgerline", "lineY": 540, "labelY": 660, "label": "Stellar testnet. Test dollars.",
+    "textFrom": 9.0, "textTo": "payrollIn+0.6", "pan": 480, "panDur": 2.5
+  },
+
+  "receipts": {
+    "x": 96, "y": 96, "w": 432,
+    "A": { "from": 29, "to": 38.5, "vendor": "Fennimore Noodle Kitchen", "note": "Test receipt", "date": "2026-12-18", "reads": ["receiptRead", "field2", "field3", "field4"],
+      "items": [["Miso soup", "7.50"], ["Udon with prawn", "21.00"], ["Jasmine tea", "6.50"]], "sums": [["Subtotal", "35.00"], ["Tax", "2.80"]], "total": "$37.80" },
+    "B": { "from": 38.5, "to": 43, "vendor": "Dunmore Burger Bar", "note": "Test receipt", "date": "2026-12-18",
+      "items": [["Bean burger", "9.00"], ["Lemonade", "6.00"]], "sums": [], "total": "$45.00", "flagAt": "mismatch" }
+  },
+
+  "endCard": {
+    "lineAt": 68.5, "closeAt": 68.75, "closeDur": 1.1, "bloomAt": 69.3, "bloomDur": 1.7, "restAt": 71,
+    "cx": 960, "cy": 500, "size": 920,
+    "name": "Ledgerline", "nameAt": "name", "descriptor": "Payroll and expenses with sealed amounts", "descriptorAt": "name+0.4",
+    "url": "ledgerline-stellar.vercel.app", "urlAt": "name+0.7", "legal": "Stellar testnet. Test dollars and test assets only.", "legalAt": "name+1.0"
+  },
+
+  "captionMin": 1.5,
+  "captionRate": 17,
+  "captionSplits": [
+    { "parts": [{ "text": "With the auditor's key, it opens:", "from": 61.4 }, { "text": "250.", "from": 63.7 }], "to": 64.85 }
+  ],
+
+  "encode": { "crf": 17, "preset": "slow", "audioBitrate": "192k" }
+}
