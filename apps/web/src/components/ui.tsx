@@ -1,4 +1,5 @@
-import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SelectHTMLAttributes } from "react";
+import { createPortal } from "react-dom";
 import { ArrowUpRight } from "lucide-react";
 import { InsufficientBalanceError, TESTNET, formatAmount } from "@ledgerline/core";
 import { onLive, sameData } from "../lib/live";
@@ -136,8 +137,19 @@ export function Scramble({
  * A confidential amount. Sealed (lock and •••• tUSDC in seal violet) until
  * decrypted in this browser; then it scrambles open. `units` undefined = not
  * decrypted. `label` replaces "•••• tUSDC" with a state such as "decrypting…".
+ * `title` says who can read it: the usual one is about a payment, and fewer people can read a wallet's balance.
  */
-export function Sealed({ units, label, className = "" }: { units?: bigint | null; label?: string; className?: string }) {
+export function Sealed({
+  units,
+  label,
+  title = "Private. Only the person paid, the owner and managers, the auditor and the Ledgerline server can see this amount.",
+  className = "",
+}: {
+  units?: bigint | null;
+  label?: string;
+  title?: string;
+  className?: string;
+}) {
   const sealed = units === undefined || units === null;
   // Scramble only on the sealed -> revealed transition, not for values that were already readable when mounted.
   const wasSealed = useRef(sealed);
@@ -148,7 +160,7 @@ export function Sealed({ units, label, className = "" }: { units?: bigint | null
     return (
       <span
         className={`seal-capsule inline-flex items-center gap-1.5 rounded-full bg-seal-soft px-2.5 py-0.5 align-middle text-xs font-medium tracking-normal whitespace-nowrap text-seal ${className}`}
-        title="Private. Only the person it belongs to and the company's auditor can see this amount."
+        title={title}
       >
         <LockIcon className="size-3 shrink-0" />
         {label ?? (
@@ -199,13 +211,19 @@ export function TxIcon({ hash, what }: { hash: string; what: string }) {
   );
 }
 
-export function Notice({ tone = "info", children }: { tone?: "info" | "error" | "ok"; children: ReactNode }) {
+/** `tx` adds a link to the transaction the notice is about (for a failed action: `useAction`'s `tx`). */
+export function Notice({ tone = "info", tx, children }: { tone?: "info" | "error" | "ok"; tx?: string | null; children: ReactNode }) {
   const styles = {
     info: "border-rule bg-card text-ink-soft",
     error: "border-alert/30 bg-alert-soft text-alert",
     ok: "border-ok/30 bg-ok-soft text-ok",
   }[tone];
-  return <div role={tone === "error" ? "alert" : "status"} className={`rounded-xl border px-3.5 py-2.5 text-sm ${styles}`}>{children}</div>;
+  return (
+    <div role={tone === "error" ? "alert" : "status"} className={`rounded-xl border px-3.5 py-2.5 text-sm ${styles}`}>
+      {children}
+      {tx ? <div className="mt-1"><TxLink hash={tx} label="See the transaction on Stellar" /></div> : null}
+    </div>
+  );
 }
 
 const OK = "bg-ok-soft text-ok before:bg-ok";
@@ -283,10 +301,6 @@ export function Section({ title, help, aside, children }: { title: string; help?
   );
 }
 
-/**
- * Page title, an optional "i" explanation, and the page's actions. `primary` is the one yellow action:
- * on a phone it sits full width under the title, with the secondary `actions` as a row of smaller pills.
- */
 /** The browser tab's title while a page is open. */
 export function usePageTitle(title: string) {
   useEffect(() => {
@@ -297,6 +311,10 @@ export function usePageTitle(title: string) {
   }, [title]);
 }
 
+/**
+ * Page title, an optional "i" explanation, and the page's actions. `primary` is the one yellow action:
+ * on a phone it sits full width under the title, with the secondary `actions` as a row of smaller pills.
+ */
 export function PageHeader({ title, lede, help, actions, primary }: { title: string; lede?: ReactNode; help?: ReactNode; actions?: ReactNode; primary?: ReactNode }) {
   usePageTitle(title);
   return (
@@ -464,10 +482,7 @@ export function Info({ label, children, align = "start" }: { label: string; chil
   );
 }
 
-/**
- * A modal sheet built on <dialog>: focus is trapped, Escape closes, the page
- * behind is inert. `side` slides it in from the right as a drawer.
- */
+/** What `useConfirm` asks. */
 export interface Question {
   title: string;
   body: ReactNode;
@@ -507,6 +522,36 @@ export function useConfirm(): [(q: Question) => void, ReactNode] {
   return [setQ, dialog];
 }
 
+/** The modal dialogs open now, the top one last. Escape is for the top one, and toasts are drawn inside it. */
+let dialogs: HTMLDialogElement[] = [];
+const dialogWatchers = new Set<() => void>();
+const setDialogs = (next: HTMLDialogElement[]) => {
+  dialogs = next;
+  for (const fn of dialogWatchers) fn();
+};
+/** Say that a modal <dialog> has opened. Call what it returns when the dialog closes. */
+export function dialogOpened(d: HTMLDialogElement): () => void {
+  setDialogs([...dialogs, d]);
+  return () => setDialogs(dialogs.filter((x) => x !== d));
+}
+const topDialog = () => dialogs.at(-1) ?? null;
+const watchDialogs = (fn: () => void) => {
+  dialogWatchers.add(fn);
+  return () => void dialogWatchers.delete(fn);
+};
+
+function showSheet(d: HTMLDialogElement) {
+  d.showModal();
+  // showModal focuses the Close button; start in the first field instead, as the forms' autoFocus intends.
+  requestAnimationFrame(() => d.querySelector<HTMLElement>("input:not([type=file]):not([type=checkbox]), select, textarea")?.focus());
+}
+
+/**
+ * A modal sheet built on <dialog>: focus is trapped and the page behind is inert. `side` slides it in from
+ * the right as a drawer. Close, Escape and a press outside ask the page through `onClose`; the sheet closes
+ * only when `open` turns false, so a page can keep it open while it works. A press outside does nothing once
+ * something was typed.
+ */
 export function Sheet({
   open,
   onClose,
@@ -529,26 +574,52 @@ export function Sheet({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const typed = useRef(false);
+  const ask = useRef(onClose);
+  ask.current = onClose;
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
-    if (open && !d.open) {
-      d.showModal();
-      // showModal focuses the Close button; start in the first field instead, as the forms' autoFocus intends.
-      requestAnimationFrame(() => d.querySelector<HTMLElement>("input:not([type=file]):not([type=checkbox]), select, textarea")?.focus());
+    if (!open) {
+      if (d.open) d.close();
+      return;
     }
-    if (!open && d.open) d.close();
+    typed.current = false;
+    if (!d.open) showSheet(d);
+    const closed = dialogOpened(d);
+    // Handled before the browser does: Chrome closes a dialog on a second Escape whatever the page says. On the
+    // document, because focus leaves the sheet when the button that was pressed turns busy.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || topDialog() !== d) return;
+      e.preventDefault();
+      ask.current();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      closed();
+    };
   }, [open]);
   return (
     <dialog
       ref={ref}
-      // The browser's close event can arrive after the sheet was opened again; then it isn't about this opening.
-      onClose={() => !ref.current?.open && onClose()}
+      // The browser closed it by itself (a phone's Back button can): put it back, then let the page decide.
+      // An event that arrives after the page closed or reopened the sheet needs nothing.
+      onClose={(e) => {
+        if (e.target !== e.currentTarget || e.currentTarget.open || !open) return;
+        showSheet(e.currentTarget);
+        onClose();
+      }}
+      // Also sent by a file field inside whose picker was dismissed, and by a sheet inside this one.
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         onClose();
       }}
-      onMouseDown={(e) => e.target === ref.current && onClose()}
+      onInput={() => {
+        typed.current = true;
+      }}
+      onMouseDown={(e) => e.target === ref.current && !typed.current && onClose()}
       aria-labelledby={titleId}
       className={`sheet m-0 max-h-none bg-transparent p-0 text-ink ${
         side ? "sheet-side ml-auto h-dvh w-full max-w-[30rem]" : "sheet-center mx-auto mt-[12vh] w-[calc(100%-2rem)] max-w-lg"
@@ -576,10 +647,35 @@ export function Sheet({
   );
 }
 
-/** Segmented tabs. Purely visual state: the caller renders the selected panel. */
-export function Tabs<T extends string>({ value, onChange, items, label }: { value: T; onChange: (v: T) => void; items: { id: T; label: string; count?: number }[]; label: string }) {
+/** Which tab a key moves to: the arrows go round, Home and End go to the ends. Null for any other key. */
+export function tabForKey(key: string, at: number, count: number): number | null {
+  if (key === "ArrowRight") return (at + 1) % count;
+  if (key === "ArrowLeft") return (at - 1 + count) % count;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return null;
+}
+
+/** What the element showing the selected tab's content needs: `<div {...tabPanel("claims", tab)}>` beside `<Tabs panel="claims" …>`. */
+export const tabPanel = (panel: string, value: string) => ({ role: "tabpanel", id: panel, "aria-labelledby": `${panel}-${value}` });
+
+/**
+ * Segmented tabs: one stop for the Tab key, then the arrow keys, Home and End. The caller renders the selected
+ * panel; `panel` is that element's id (see tabPanel), so a screen reader can go from the tab to it.
+ */
+export function Tabs<T extends string>({ value, onChange, items, label, panel }: { value: T; onChange: (v: T) => void; items: { id: T; label: string; count?: number }[]; label: string; panel?: string }) {
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return; // Alt and an arrow is the browser's Back
+    const to = tabForKey(e.key, items.findIndex((it) => it.id === value), items.length);
+    if (to === null) return;
+    e.preventDefault();
+    onChange(items[to]!.id);
+    // The page may refuse to switch while it works, so focus goes to whichever tab is selected afterwards.
+    const list = e.currentTarget;
+    requestAnimationFrame(() => list.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
+  };
   return (
-    <div role="tablist" aria-label={label} className="seg-track inline-flex rounded-[10px] bg-lift p-0.5">
+    <div role="tablist" aria-label={label} onKeyDown={onKeyDown} className="seg-track inline-flex rounded-[10px] bg-lift p-0.5">
       {items.map((it) => {
         const on = it.id === value;
         return (
@@ -587,7 +683,10 @@ export function Tabs<T extends string>({ value, onChange, items, label }: { valu
             key={it.id}
             type="button"
             role="tab"
+            id={panel ? `${panel}-${it.id}` : undefined}
             aria-selected={on}
+            aria-controls={on ? panel : undefined}
+            tabIndex={on ? 0 : -1}
             onClick={() => onChange(it.id)}
             className={`inline-flex min-h-8 items-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors duration-[120ms] ${on ? "seg-key bg-lift-2 text-ink" : "text-ink-soft hover:text-ink"}`}
           >
@@ -625,10 +724,11 @@ export function Empty({ children, action }: { children: ReactNode; action?: Reac
   );
 }
 
-/** Run an async action with busy + error state. */
+/** Run an async action with busy + error state. `tx` is the transaction the error is about, if it names one: show it as a link beside the error. */
 export function useAction<A extends unknown[], R>(fn: (...a: A) => Promise<R>) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ text: string; tx: string | null } | null>(null);
+  const setError = useCallback((text: string | null) => setFailed(text === null ? null : { text, tx: null }), []);
   const run = async (...a: A): Promise<R | undefined> => {
     setBusy(true);
     setError(null);
@@ -636,16 +736,15 @@ export function useAction<A extends unknown[], R>(fn: (...a: A) => Promise<R>) {
       return await fn(...a);
     } catch (e) {
       console.error(e);
-      setError(humanError(e));
+      setFailed({ text: humanError(e), tx: txHashIn(e) });
       return undefined;
     } finally {
       setBusy(false);
     }
   };
-  return { run, busy, error, setError };
+  return { run, busy, error: failed?.text ?? null, setError, tx: failed?.tx ?? null };
 }
 
-/** Turn chain and API errors into a sentence that says what to do. */
 /** SealedPay contract errors (contracts/sealed-pay/src/lib.rs). */
 const SEALED_ERRORS: Record<string, string> = {
   4001: "This was already signed on chain. Reload the page to see where it stands.",
@@ -669,6 +768,7 @@ function errorText(e: unknown): string {
 
 const NO_REASON = "Something went wrong and no reason was given. Try again.";
 
+/** Turn chain and API errors into a sentence that says what to do. Employees see these too. */
 export function humanError(e: unknown): string {
   const m = errorText(e);
   if (/StateDiverged|StateUnverified/.test(e instanceof Error ? e.name : "")) return "Your balance here doesn't match the network yet. Wait a minute and refresh; your money is safe on chain.";
@@ -680,7 +780,7 @@ export function humanError(e: unknown): string {
   if (left) return `Only ${left} tUSDC is set aside for automatic payments. Set more aside on Treasury.`;
   if (/operators? (are )?(still being set up|not ready)/i.test(m)) return "Automatic payments are still being set up. Try again in a minute.";
   if (e instanceof InsufficientBalanceError)
-    return `Not enough in the private balance: this needs ${formatAmount(e.needed)} tUSDC and ${formatAmount(e.available)} is available. Add funds on Treasury first.`;
+    return `Not enough in the private balance: this needs ${formatAmount(e.needed)} tUSDC and ${formatAmount(e.available)} is available. Use a smaller amount, or try again once there is enough.`;
   const sealed = /Error\(Contract, #(400\d)\)/.exec(m)?.[1];
   if (sealed && SEALED_ERRORS[sealed]) return SEALED_ERRORS[sealed];
   if (/op_underfunded|underfunded/i.test(m)) return "Not enough public tUSDC in this account. Request test funds first.";
@@ -695,7 +795,7 @@ export function humanError(e: unknown): string {
   if (/txTooLate|tx_too_late/i.test(m)) return "The approval took too long, so the transaction expired. Nothing was sent. Try again.";
   if (/ expired: the network was too busy/.test(m)) return "The network was too busy to include this in time. Nothing was sent. Try again.";
   if (/confirmation timed out/.test(m) || (/NOT_FOUND/.test(m) && /\btx\b|transaction/i.test(m)))
-    return "The network hasn't confirmed this transaction yet. It may still go through: check the explorer link before trying again.";
+    return "The network hasn't confirmed this transaction yet, and it may still go through. Wait a minute, then reload the page to see if it did before trying again.";
   if (/faucet amount must be/i.test(m)) return "Request between 1 and 10,000 tUSDC at a time.";
   if (/user (declined|rejected)|rejected by (the )?user|request (was )?declined/i.test(m)) return "You declined the request in your wallet. Nothing was sent.";
   const first = m.trim().split("\n")[0]!;
@@ -824,31 +924,41 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     },
     [dismiss],
   );
+  // The browser draws an open dialog over the whole page and makes the rest unclickable and silent, so toasts go
+  // inside it. Both regions are there before a toast is, or a screen reader would not read it out.
+  const dialog = useSyncExternalStore(watchDialogs, topDialog);
+  // A <section>, because index.css styles and animates every <div> directly inside a sheet as the sheet itself.
+  const region = (shown: ToastItem[], place: string) => (
+    <section aria-live="polite" className={`pointer-events-none fixed z-[70] flex flex-col items-end gap-2 ${place}`}>
+      {shown.map((t) => (
+        <div
+          key={t.id}
+          role={t.tone === "error" ? "alert" : "status"}
+          className="toast-in pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border border-edge bg-lift-2 px-4 py-3 text-sm text-ink shadow-[var(--lift-pop)]"
+        >
+          <span aria-hidden className={`mt-1.5 size-2 shrink-0 rounded-full ${t.tone === "error" ? "bg-alert" : t.tone === "ok" ? "bg-ok" : "bg-ink-soft"}`} />
+          <div className="min-w-0 flex-1">
+            <div>{t.text}</div>
+            {t.tx ? (
+              <div className="mt-1 text-[13px] text-ink-soft">
+                <TxLink hash={t.tx} label="View transaction" />
+              </div>
+            ) : null}
+          </div>
+          <button type="button" onClick={() => dismiss(t.id)} aria-label="Dismiss" className="-mr-1 grid size-6 place-items-center rounded-full text-ink-soft hover:bg-veil hover:text-ink">
+            <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </div>
+      ))}
+    </section>
+  );
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      <div aria-live="polite" className="pointer-events-none fixed inset-x-3 bottom-3 z-[70] flex flex-col items-end gap-2 sm:inset-x-auto sm:right-5 sm:bottom-5">
-        {items.map((t) => (
-          <div
-            key={t.id}
-            role={t.tone === "error" ? "alert" : "status"}
-            className="toast-in pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border border-edge bg-lift-2 px-4 py-3 text-sm text-ink shadow-[var(--lift-pop)]"
-          >
-            <span aria-hidden className={`mt-1.5 size-2 shrink-0 rounded-full ${t.tone === "error" ? "bg-alert" : t.tone === "ok" ? "bg-ok" : "bg-ink-soft"}`} />
-            <div className="min-w-0 flex-1">
-              <div>{t.text}</div>
-              {t.tx ? (
-                <div className="mt-1 text-[13px] text-ink-soft">
-                  <TxLink hash={t.tx} label="View transaction" />
-                </div>
-              ) : null}
-            </div>
-            <button type="button" onClick={() => dismiss(t.id)} aria-label="Dismiss" className="-mr-1 grid size-6 place-items-center rounded-full text-ink-soft hover:bg-veil hover:text-ink">
-              <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden><path d="M4 4l8 8M12 4l-8 8" /></svg>
-            </button>
-          </div>
-        ))}
-      </div>
+      {region(dialog ? [] : items, "inset-x-3 bottom-3 sm:inset-x-auto sm:right-5 sm:bottom-5")}
+      {/* A sheet's own buttons are at its bottom right and Close at its top right, so not there: bottom left, and on
+          a phone near the top, under the header of a full-height sheet or above a centred one. */}
+      {dialog ? createPortal(region(items, "max-sm:inset-x-3 max-sm:top-16 max-sm:in-[.sheet-center]:top-3 sm:bottom-5 sm:left-5"), dialog) : null}
     </ToastCtx.Provider>
   );
 }
