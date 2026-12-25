@@ -30,6 +30,7 @@ import {
 } from "../components/ui";
 import { TourPrompt } from "../components/welcome-tour";
 import { formatAmount, sipReason } from "@ledgerline/core";
+import { MyCaps } from "../components/spending-caps";
 import { api } from "../lib/api";
 import { balanceHelp } from "../lib/money";
 import { moneyRows, type MoneyRow } from "../lib/overview";
@@ -198,6 +199,8 @@ export function EmployeeHome() {
               </ul>
             )}
           </Card>
+
+          {canClaim && <MyCaps className={`order-1 ${columns ? "xl:order-none" : "xl:col-span-12"}`} stacked={columns} changed={(claims.data ?? []).map((c) => `${c.id}:${c.status}`).join()} />}
 
           {unpaid.length > 0 ? (
             <Card as="section" className={`order-3 ${columns ? "xl:order-none" : buys ? "xl:col-span-8" : "xl:col-span-12"}`} aria-labelledby="unpaid-title">

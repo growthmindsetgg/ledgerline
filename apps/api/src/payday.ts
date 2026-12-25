@@ -53,3 +53,23 @@ export function nextPayday(from: string, day: number, after = Date.now(), zone =
     if (at > after) return new Date(at).toISOString();
   }
 }
+
+export interface Period {
+  /** The first moment that counts. */
+  from: string;
+  /** The first moment that doesn't: when the next one starts. */
+  to: string;
+}
+
+/**
+ * The week and the month of spending caps that `at` falls in, midnight to midnight on that clock. `weekStart` is a day of
+ * the week, 0 for Sunday; `monthStart` a day every month has (1 to 28).
+ */
+export function capPeriods(at: string, { weekStart, monthStart, zone }: { weekStart: number; monthStart: number; zone: string }): { week: Period; month: Period } {
+  const d = new Date(wallClock(Date.parse(at), zone));
+  const [y, m, day] = [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()];
+  const midnight = (month: number, dayOfMonth: number) => new Date(momentOf(Date.UTC(y, month, dayOfMonth), zone)).toISOString();
+  const first = day - ((d.getUTCDay() - weekStart + 7) % 7);
+  const started = day >= monthStart ? m : m - 1;
+  return { week: { from: midnight(m, first), to: midnight(m, first + 7) }, month: { from: midnight(started, monthStart), to: midnight(started + 1, monthStart) } };
+}

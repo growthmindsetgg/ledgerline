@@ -74,6 +74,9 @@ export const of = {
   reading: (e: { id: string }) => `reading|${e.id}`,
   limit: (p: { workspace_id: string; category: string }, which: "claim" | "month" | "receipt" | "auto") => `limit|${p.workspace_id}|${p.category}|${which}`,
   autoMonth: (w: { id: string }) => `auto-month|${w.id}`,
+  /** Spending caps, of a role and of one person. */
+  roleCap: (r: { id: string }, which: "week" | "month") => `role-cap|${r.id}|${which}`,
+  personCap: (m: { workspace_id: string; user_id: string }, which: "week" | "month") => `person-cap|${m.workspace_id}|${m.user_id}|${which}`,
   subscription: (s: { id: string }) => `subscription|${s.id}`,
   /** Texts that quote amounts: what was read on an uploaded receipt, and a claim's checks, purpose and decision. */
   upload: (u: { id: string }) => `upload|${u.id}`,

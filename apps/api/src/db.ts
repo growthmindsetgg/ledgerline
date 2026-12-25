@@ -130,6 +130,19 @@ CREATE TABLE IF NOT EXISTS memberships (
   PRIMARY KEY (workspace_id, user_id)
 );
 
+-- Weekly and monthly spending caps by role (spending-caps.ts). for_role marks the two standard ones, kept here once the
+-- owner changes them; until then the numbers in @ledgerline/core apply.
+CREATE TABLE IF NOT EXISTS spending_roles (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  name TEXT NOT NULL,
+  for_role TEXT CHECK (for_role IN ('employee','manager')),
+  week_cap_enc TEXT NOT NULL,
+  month_cap_enc TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (workspace_id, for_role)
+);
+
 CREATE TABLE IF NOT EXISTS invites (
   code TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL REFERENCES workspaces(id),
@@ -484,6 +497,16 @@ const MIGRATIONS = [
   // Times in a row a claim's payment failed with nothing sent. While set, a failed claim is tried again by itself
   // (routes/expenses.ts, TRY_AGAIN_AFTER). NULL: it is left to a person.
   "ALTER TABLE expenses ADD COLUMN pay_tries INTEGER",
+  // Spending caps (spending-caps.ts). NULL: the standard role for what the person is here, and that role's caps.
+  "ALTER TABLE memberships ADD COLUMN spending_role_id TEXT",
+  "ALTER TABLE memberships ADD COLUMN week_cap_enc TEXT",
+  "ALTER TABLE memberships ADD COLUMN month_cap_enc TEXT",
+  // The spending role somebody gets on joining with this invite.
+  "ALTER TABLE invites ADD COLUMN spending_role_id TEXT",
+  // When a week (0 Sunday, 1 Monday) and a month of caps start, and on whose clock. No zone: the paydays' one, else UTC.
+  "ALTER TABLE workspaces ADD COLUMN cap_week_start INTEGER NOT NULL DEFAULT 1",
+  "ALTER TABLE workspaces ADD COLUMN cap_month_start INTEGER NOT NULL DEFAULT 1",
+  "ALTER TABLE workspaces ADD COLUMN cap_zone TEXT",
 ];
 
 /**

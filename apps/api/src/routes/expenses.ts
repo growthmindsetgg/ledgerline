@@ -9,6 +9,8 @@
  *   (never fields or flags from the client) and re-runs the policy.
  * - A claim within budget that passes every check is approved without a person. The owner can set a lower amount
  *   for a category, and a monthly total for each person across every category.
+ * - A claim that takes its sender past their weekly or monthly spending cap (spending-caps.ts) always goes to a manager,
+ *   whatever else is true of it. Their approval is what lets it through, and the audit log says a cap was passed.
  * - A field the employee typed or corrected is noted on the claim and doesn't hold it. Where a receipt is
  *   required, one whose amount nothing could read never auto-approves.
  * - Near-copies (same vendor, date and total, or an invoice number claimed before) and receipts whose totals don't
@@ -42,6 +44,7 @@ import { LIMITS, rateLimit } from "../ratelimit.ts";
 import { keepReceipt, readReceipt } from "../receipt-files.ts";
 import { checkOwnerPayment, landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
 import { paySealed, sealedAccount, sealedAllowance, sealedClaim, sealedPaid, type SealedClaimRow } from "../sealed-service.ts";
+import { capBalances, capsPassed } from "../spending-caps.ts";
 import { approvedName, background, body, errMsg, membersWithRole, newId, notify, operatorPaymentError } from "../util.ts";
 import { getWorkspace, operatorWallet, ownerAddress, publicKeyOf, type WorkspaceRow } from "../workspace-service.ts";
 import { requireChainApproval, requireNoChainApproval } from "./sealed.ts";
@@ -347,6 +350,8 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
     const unreceipted = monthTotal(db, wsId, user.id, b.category, b.date, [...SPENT, "flagged"], undefined, true);
 
     const monthMax = autoMonthMax(db, wsId);
+    const sentAt = now();
+    const caps = capBalances(db, wsId, user.id, sentAt) ?? undefined;
     const result = evaluateExpense(
       {
         amount,
@@ -382,7 +387,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         readingDoubt: ex && !risk ? "this receipt was never screened" : (risk?.doubt ?? null),
         edits: read ? describeEdits(read, { vendor: b.vendor, amount: b.amount, date: b.date, category: b.category }) : undefined,
       },
-      { policy: loadPolicy(db, wsId, b.category), spentThisMonth: spent, pendingThisMonth: pending, unreceiptedThisMonth: unreceipted, auto: monthMax === null ? undefined : { approvedThisMonth: autoApprovedThisMonth(db, wsId, user.id), monthMax }, today: now().slice(0, 10) },
+      { policy: loadPolicy(db, wsId, b.category), spentThisMonth: spent, pendingThisMonth: pending, unreceiptedThisMonth: unreceipted, caps, auto: monthMax === null ? undefined : { approvedThisMonth: autoApprovedThisMonth(db, wsId, user.id), monthMax }, today: now().slice(0, 10) },
       (v) => formatAmount(v),
     );
     const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
@@ -411,7 +416,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
       encText(JSON.stringify(result.checks), of.claimText({ id }, "checks")),
       status,
       encText(result.summary, of.claimText({ id }, "reason")),
-      now(),
+      sentAt,
       readFacts?.vendor ?? null,
       readFacts?.date ?? null,
       readFacts ? encAmount(readFacts.amount, of.reading({ id })) : null,
@@ -576,7 +581,7 @@ function monthTotal(db: DB, wsId: string, userId: string, category: string, date
   return rows.reduce((s, r) => s + decAmount(r.amount_enc, of.claim(r)), 0n);
 }
 
-interface ExpenseRow { id: string; status: string; employee_user_id: string; policy_decision: string; amount_enc: string; category: string; expense_date: string; paid_via: string | null; foreign_currency: string | null }
+interface ExpenseRow { id: string; status: string; employee_user_id: string; policy_decision: string; amount_enc: string; category: string; expense_date: string; paid_via: string | null; foreign_currency: string | null; created_at: string }
 
 export function loadExpense(db: DB, wsId: string, id: string): ExpenseRow {
   const e = db.prepare("SELECT * FROM expenses WHERE id = ? AND workspace_id = ?").get(id, wsId) as ExpenseRow | undefined;
@@ -630,9 +635,10 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireM
     if (cur.status !== "flagged") throw new HTTPException(409, { message: `expense is ${cur.status}` });
     if (amount) cur.amount_enc = encAmount(parseAmount(amount), of.claim(cur));
     checkLimits(db, wsId, cur);
+    const overCaps = capsPassed(db, wsId, cur, decAmount(cur.amount_enc, of.claim(cur)));
     if (amount) db.prepare("UPDATE expenses SET amount_enc = ?, foreign_currency = NULL WHERE id = ?").run(cur.amount_enc, e.id);
     db.prepare("UPDATE expenses SET status = 'approved', decided_by = ?, decision_reason = NULL, decision_reason_enc = ? WHERE id = ?").run(c.get("user").id, encText(note ?? "approved by supervisor", of.claimText(e, "reason")), e.id);
-    appendAudit(db, wsId, actorOf(c), "expense.approved", e.id, { note: note ?? null, ...(amount ? { convertedFrom: e.foreign_currency } : {}) });
+    appendAudit(db, wsId, actorOf(c), "expense.approved", e.id, { note: note ?? null, ...(amount ? { convertedFrom: e.foreign_currency } : {}), ...(overCaps.length ? { overCaps } : {}) });
   });
   background(payExpense(db, c.req.param("ws"), e.id, actorOf(c)));
   return c.json({ ok: true });

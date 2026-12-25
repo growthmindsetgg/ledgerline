@@ -39,6 +39,7 @@ import {
   type MenuItem,
 } from "../components/ui";
 import { api } from "../lib/api";
+import type { CapRole } from "../lib/caps";
 import { editable } from "../lib/amount";
 import { findAuditorKey } from "../lib/auditor-key";
 import { activeKey, listIdentities } from "../lib/identity";
@@ -486,16 +487,22 @@ function InviteSheet({
 }) {
   const [role, setRole] = useState("employee");
   const [label, setLabel] = useState("");
+  // Only the owner decides about caps. "" is the standard role that goes with the job.
+  const [spending, setSpending] = useState("");
+  const caps = useLoad(() => (open && isOwner ? api<{ roles: CapRole[] }>(`/api/workspaces/${ws}/spending-caps/people`) : Promise.resolve(undefined)), [open, isOwner, ws]);
+  const capRoles = role === "auditor" ? [] : (caps.data?.roles ?? []);
+  const capRole = capRoles.find((r) => r.id === (spending || role));
   const [created, setCreated] = useState<{ url: string; label: string; role: string } | null>(null);
   // Said in the sheet, not in a toast that goes away: it stays with the link until a copy works.
   const [blocked, setBlocked] = useState(false);
   const { copied, copy } = useCopied(() => setBlocked(true));
   const a = useAction(async () => {
     const sent = { role, label: label.trim() };
-    const { code } = await api<{ code: string }>(`/api/workspaces/${ws}/invites`, { body: sent });
+    const { code } = await api<{ code: string }>(`/api/workspaces/${ws}/invites`, { body: { ...sent, ...(spending && role !== "auditor" ? { spendingRoleId: spending } : {}) } });
     // The next person starts plain: a role kept from the last one could make somebody a manager by accident.
     setLabel("");
     setRole("employee");
+    setSpending("");
     setCreated({ ...sent, url: linkFor({ code, role: sent.role }) });
     setBlocked(false);
     await onCreated();
@@ -556,6 +563,14 @@ function InviteSheet({
               {isOwner && <option value="auditor">Auditor</option>}
             </Select>
           </Field>
+          {capRoles.length > 0 && (
+            <Field label="Spending role" hint={capRole ? `${formatAmount(BigInt(capRole.week))} a week, ${formatAmount(BigInt(capRole.month))} a month. Over that, a manager approves each claim.` : undefined}>
+              <Select value={spending} onChange={(e) => setSpending(e.target.value)}>
+                <option value="">{capRoles.find((r) => r.id === role)?.name ?? "Standard"}</option>
+                {capRoles.filter((r) => !r.standard).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+              </Select>
+            </Field>
+          )}
           {role === "auditor" && auditorKeyMissing && <Notice>This browser doesn't have the auditor key, so this link won't let them read amounts.</Notice>}
         </form>
       )}

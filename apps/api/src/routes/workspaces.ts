@@ -24,6 +24,7 @@ import { now, tx, type DB } from "../db.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
 import { ensureSponsor } from "../sponsor.ts";
 import { payrollAccount, sealedAccount } from "../sealed-service.ts";
+import { ownSpendingRole } from "./spending-caps.ts";
 import { background, body, membersWithRole, nameKey, newId, notify } from "../util.ts";
 import {
   agentSigner,
@@ -372,12 +373,19 @@ const INVITE_USED = "This invite was already used. Ask for a new link.";
 
 workspaceRoutes.post("/workspaces/:ws/invites", requireUser, requireMember("owner", "manager"), async (c) => {
   const db = c.get("db");
-  const b = await body(c, z.object({ role: z.enum(["manager", "employee", "auditor"]), label: z.string().max(60).optional() }));
+  const b = await body(c, z.object({ role: z.enum(["manager", "employee", "auditor"]), label: z.string().max(60).optional(), spendingRoleId: z.string().max(40).optional() }));
   if (c.get("member").role === "manager" && b.role !== "employee") {
     throw new HTTPException(403, { message: "managers can only invite employees" });
   }
+  // Spending roles say how much somebody may spend without a manager, so only the owner gives them out.
+  if (b.spendingRoleId) {
+    if (c.get("member").role !== "owner") throw new HTTPException(403, { message: "only the owner can choose a spending role" });
+    if (b.role === "auditor") throw new HTTPException(400, { message: "an auditor has no spending role" });
+  }
+  const spendingRole = b.spendingRoleId ? ownSpendingRole(db, c.req.param("ws"), b.spendingRoleId) : null;
+  if (b.spendingRoleId && !spendingRole) throw new HTTPException(404, { message: "That spending role is gone. Refresh the page." });
   const code = newId("inv").slice(4);
-  db.prepare("INSERT INTO invites (code, workspace_id, role, label, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+  db.prepare("INSERT INTO invites (code, workspace_id, role, label, created_by, created_at, expires_at, spending_role_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
     code,
     c.req.param("ws"),
     b.role,
@@ -385,8 +393,9 @@ workspaceRoutes.post("/workspaces/:ws/invites", requireUser, requireMember("owne
     c.get("user").id,
     now(),
     new Date(Date.now() + INVITE_DAYS * 86_400_000).toISOString(),
+    spendingRole?.id ?? null,
   );
-  appendAudit(db, c.req.param("ws"), actorOf(c), "invite.created", inviteRef(code), { role: b.role, label: b.label ?? null });
+  appendAudit(db, c.req.param("ws"), actorOf(c), "invite.created", inviteRef(code), { role: b.role, label: b.label ?? null, ...(spendingRole ? { spendingRole: spendingRole.name } : {}) });
   return c.json({ code });
 });
 
@@ -428,7 +437,7 @@ workspaceRoutes.post("/invites/:code/accept", requireUser, (c) => {
   // Read and used in one write transaction: of two people opening the link at once, only the first gets in.
   const joined = tx(db, () => {
     const inv = db.prepare("SELECT * FROM invites WHERE code = ?").get(c.req.param("code")) as
-      | { workspace_id: string; role: Role; label: string | null; accepted_by: string | null; created_by: string; created_at: string; expires_at: string | null }
+      | { workspace_id: string; role: Role; label: string | null; accepted_by: string | null; created_by: string; created_at: string; expires_at: string | null; spending_role_id: string | null }
       | undefined;
     if (!inv) throw new HTTPException(404, { message: "invite not found" });
     if (!inv.accepted_by && inviteExpired(inv)) throw new HTTPException(410, { message: INVITE_GONE });
@@ -444,15 +453,16 @@ workspaceRoutes.post("/invites/:code/accept", requireUser, (c) => {
     db.prepare("UPDATE invites SET accepted_by = ? WHERE code = ?").run(user.id, c.req.param("code"));
     if (existing) {
       // Someone who left is back on a new invite. They start over: the owner approves their wallet again
-      // before it can be paid, and their old pay stays off until someone sets it. Their wallet may still be on the
+      // before it can be paid, and their old pay stays off until someone sets it. Their spending caps are the ones the new invite gives. Their wallet may still be on the
       // token's allowlist, so closing the account again has to look (maybe_listed).
       db.prepare(
-        `UPDATE memberships SET role = ?, status = 'active', joined_name = ?, maybe_listed = CASE WHEN onchain_status IN ('allowlisted','registered') THEN 1 ELSE maybe_listed END, onchain_status = 'pending'
+        `UPDATE memberships SET role = ?, status = 'active', joined_name = ?, maybe_listed = CASE WHEN onchain_status IN ('allowlisted','registered') THEN 1 ELSE maybe_listed END, onchain_status = 'pending',
+           spending_role_id = ?, week_cap_enc = NULL, month_cap_enc = NULL
          WHERE workspace_id = ? AND user_id = ?`,
-      ).run(inv.role, user.display_name, inv.workspace_id, user.id);
+      ).run(inv.role, user.display_name, inv.spending_role_id, inv.workspace_id, user.id);
       db.prepare("DELETE FROM member_approvals WHERE workspace_id = ? AND user_id = ?").run(inv.workspace_id, user.id);
     } else {
-      db.prepare("INSERT INTO memberships (workspace_id, user_id, role, joined_name, created_at) VALUES (?, ?, ?, ?, ?)").run(inv.workspace_id, user.id, inv.role, user.display_name, now());
+      db.prepare("INSERT INTO memberships (workspace_id, user_id, role, joined_name, created_at, spending_role_id) VALUES (?, ?, ?, ?, ?, ?)").run(inv.workspace_id, user.id, inv.role, user.display_name, now(), inv.spending_role_id);
     }
     appendAudit(db, inv.workspace_id, `${user.display_name} <${user.stellar_address}>`, "invite.accepted", inviteRef(c.req.param("code")), { role: inv.role, ...(existing ? { rejoined: true } : {}) });
     const others = db

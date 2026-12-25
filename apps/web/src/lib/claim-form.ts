@@ -3,6 +3,7 @@
  * limits will do. The server decides (packages/core/src/policy.ts); this only tells people early.
  * No page code, so it can be tested.
  */
+import { capsOver, type PersonCaps } from "./caps";
 import { formatAmount, parseAmount } from "@ledgerline/core";
 import { parseAmountInput } from "./amount";
 
@@ -78,13 +79,17 @@ export function overLimit(p: Policy, units: bigint | null, m: MonthLeft | null):
 /** Every claim the limits allow is approved without a manager. The same test as packages/core/src/policy.ts. */
 export const withinBudgetAuto = (p: Policy) => BigInt(p.autoApproveUnder) > 0n && BigInt(p.autoApproveUnder) >= BigInt(p.perClaimMax);
 
+/** "You have 40.00 left of your weekly cap." For a claim over both caps, both. */
+const capLeftLine = (over: ("weekly" | "monthly")[], caps: Pick<PersonCaps, "week" | "month">) =>
+  `You have ${over.map((k) => `${fmt((k === "weekly" ? caps.week : caps.month).left)} left of your ${k} cap`).join(" and ")}.`;
+
 /** One line under the claim form: the limits, then, once there is an amount, what happens to it or what it still needs. */
 export function whatNext(
   p: Policy,
   units: bigint | null,
-  about: { auto?: AutoMonth; month: MonthLeft | null; hasFile: boolean; unread: boolean; currency: string | null; foreign: boolean; isOwner?: boolean },
+  about: { auto?: AutoMonth; month: MonthLeft | null; hasFile: boolean; unread: boolean; currency: string | null; foreign: boolean; isOwner?: boolean; caps?: Pick<PersonCaps, "week" | "month"> | null },
 ): string | null {
-  const { auto, month, hasFile, unread, currency, foreign, isOwner } = about;
+  const { auto, month, hasFile, unread, currency, foreign, isOwner, caps } = about;
   if (foreign) return `This receipt is in ${currency}, so a manager checks it and enters the amount in US dollars.`;
   if (!units && currency) return `This receipt is in ${currency}. Enter what it is worth in US dollars.`;
   if (!units) {
@@ -94,6 +99,8 @@ export function whatNext(
   if (overLimit(p, units, month)) return null; // the amount field already says so
   if (isOwner) return "A manager or another owner has to approve your own claims.";
   if (currency) return `This receipt is in ${currency}, so a manager checks the US dollar amount you entered.`;
+  const over = caps ? capsOver(caps, units) : [];
+  if (caps && over.length) return `${capLeftLine(over, caps)} You can still send this: a manager has to approve it.`;
   if (units > BigInt(p.receiptRequiredOver) && !hasFile) return "Attach a photo or PDF of the receipt, or a manager has to check this one.";
   if (units > BigInt(p.receiptRequiredOver) && unread) return "We couldn't read the amount on this receipt, so a manager checks this one.";
   if (units >= BigInt(p.autoApproveUnder) && !withinBudgetAuto(p)) return "A manager checks this one.";

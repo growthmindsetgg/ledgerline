@@ -45,6 +45,8 @@ import {
 } from "../components/ui";
 import { editable } from "../lib/amount";
 import { api, apiFile } from "../lib/api";
+import { ClaimCaps, MyCaps } from "../components/spending-caps";
+import type { PersonCaps } from "../lib/caps";
 import { EMPTY_FORM, fillForm, foreignOf, leftIn, overLimit, parseCents, spentIn, takeBack, unitsOf, whatNext, withinBudgetAuto, type AutoMonth, type Extraction, type Policy } from "../lib/claim-form";
 import { monthOf } from "../lib/month";
 import { fitForUpload } from "../lib/receipt-file";
@@ -91,6 +93,9 @@ const receiptDate = (d: string) => (d.slice(0, 4) === String(new Date().getFullY
 
 /** An approved claim whose payment is still being made (by the operator, right after approval). */
 const money = (e: Expense) => `${fmt(e.amount)} ${e.foreign_currency ?? "tUSDC"}`;
+/** Changes whenever a claim is added or moves on, which is when balances have to be read again. */
+const claimsKey = (list: Expense[]) => list.map((e) => `${e.id}:${e.status}`).join();
+
 const inFlight = (e: Expense) => e.status === "paying" || (e.status === "approved" && !e.payment_error);
 
 /** Approved, but the payment didn't happen: someone still has to pay it, so it stays with the claims to review. */
@@ -242,6 +247,9 @@ export function Expenses() {
         primary={canClaim ? newClaim : undefined}
       />
 
+      {/* Managers have caps too; an owner has none, and then nothing is drawn. */}
+      {canClaim && !isOwner && <MyCaps className="mb-6" changed={claimsKey(all.filter((e) => e.employee_user_id === user.id))} />}
+
       {tabbed && (
         <div className="mb-4">
           <Tabs<TabId>
@@ -360,6 +368,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
   const policies = useLoad(() => api<Policy[]>(`/api/workspaces/${workspace!.id}/expense-policies`), [workspace?.id]);
   // Read again each time the form opens: every automatic claim uses some of it up.
   const auto = useLoad(() => api<AutoMonth>(`/api/workspaces/${workspace!.id}/auto-approval`), [workspace?.id, open]);
+  const caps = useLoad(() => api<{ person: PersonCaps | null }>(`/api/workspaces/${workspace!.id}/spending-caps`), [workspace?.id, open]);
   // For what is left of a category's monthly limit. Without it the form only names the limits.
   const claims = useLoad(() => (open ? api<Expense[]>(`/api/workspaces/${workspace!.id}/expenses`) : Promise.resolve(undefined)), [workspace?.id, open]);
 
@@ -552,7 +561,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
           <p className="-mt-1 text-xs text-ink-faint empty:hidden">
             {foreign && fixed
               ? null // the amount field already says what to do
-              : whatNext(policy, units, { auto: auto.data, month: monthLeft, hasFile: !!file, unread: !!x && (!x.amount || x.textFrom === "typed"), currency: x?.risk?.currency ?? null, foreign: !!foreign, isOwner: workspace?.me.role === "owner" })}
+              : whatNext(policy, units, { auto: auto.data, caps: caps.data?.person, month: monthLeft, hasFile: !!file, unread: !!x && (!x.amount || x.textFrom === "typed"), currency: x?.risk?.currency ?? null, foreign: !!foreign, isOwner: workspace?.me.role === "owner" })}
           </p>
         ) : policies.error ? (
           <p className="-mt-1 text-xs text-ink-faint">Couldn't load the spending limits. They still apply.</p>
@@ -964,6 +973,7 @@ function ApproveSealedSheet({ e, onClose, onReject, onApproved, onDone }: { e: E
               <p className="text-xs leading-relaxed text-ink-soft">
                 This is the wallet the owner approved for {checked.claimant}. Once you sign, exactly this amount is paid to it, once.
               </p>
+              <ClaimCaps claimId={e.id} amount={BigInt(checked.amount)} />
             </>
           )}
         </div>
@@ -1036,6 +1046,7 @@ function ApproveSheet({ e, onClose, onReject, onApproved, onDone }: { e: Expense
               <Input inputMode="decimal" value={usd} onChange={(ev) => setUsd(ev.target.value)} placeholder="0.00" data-autofocus />
             </Field>
           )}
+          <ClaimCaps claimId={e.id} amount={foreign ? (typed.value && !usdError ? parseAmount(typed.value) : null) : BigInt(e.amount)} />
         </form>
       )}
     </Sheet>
@@ -1192,7 +1203,7 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
       open={open}
       onClose={close}
       title="Spending limits"
-      help="Per person. A claim over a limit is rejected."
+      help="By category, per person. A claim over a limit is rejected."
       error={save.error}
       footer={
         <>
@@ -1212,12 +1223,16 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
         {/* Even a convincing fake receipt gets one person no further than this in a month without a manager looking. */}
         {auto.error && !auto.data ? (
           <LoadError what="the automatic approval limit" error={auto.error} onRetry={() => void auto.reload()} />
-        ) : (
-          <Field label="Approved automatically, per person each month" hint="All categories together. A manager checks the rest. Leave it empty for no total." error={monthError}>
-            <AmountInput placeholder={auto.data ? "No total" : undefined} value={month ?? (savedMonth === null ? "" : toText(savedMonth))} readOnly={!auto.data || save.busy} onChange={(e) => setMonth(e.target.value)} />
-          </Field>
-        )}
-        <div className="mt-6 border-t border-rule pt-6">
+        ) : savedMonth !== null || month !== null ? (
+          // From before the weekly and monthly caps, which do the same and more: only shown where a company still has one.
+          <div className="mb-6 border-b border-rule pb-6">
+            <Field label="Approved automatically, per person each month" hint="Counts next to the weekly and monthly caps. Leave it empty to use only the caps." error={monthError}>
+              <AmountInput placeholder="No total" value={month ?? toText(savedMonth!)} readOnly={!auto.data || save.busy} onChange={(e) => setMonth(e.target.value)} />
+            </Field>
+          </div>
+        ) : null}
+        <p className="mb-6 text-sm text-ink-soft">Weekly and monthly caps for each person are in <Link className="text-ink underline underline-offset-[3px]" to="/company">Settings</Link>.</p>
+        <div>
           {policies.error && !policies.data ? (
             <LoadError what="the spending limits" error={policies.error} onRetry={() => void policies.reload()} />
           ) : !policies.data ? (

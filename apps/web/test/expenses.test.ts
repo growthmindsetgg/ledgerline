@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EMPTY_FORM, fillForm, foreignOf, leftIn, overLimit, parseCents, spentIn, takeBack, unitsOf, whatNext, type Extraction, type Policy } from "../src/lib/claim-form.ts";
+import type { CapBalance } from "../src/lib/caps.ts";
 import { changeUnrecorded, followUnrecorded, parseUnrecorded } from "../src/lib/unrecorded.ts";
 
 const usd = (n: number) => BigInt(Math.round(n * 100)) * 100_000n;
@@ -78,6 +79,20 @@ test("a claim over what is left this month is said to be rejected before it is s
   assert.equal(whatNext(meals, null, about), "Meals: up to 100.00 a claim, 150.00 a month.");
   assert.equal(whatNext(meals, usd(60), { ...about, month: december(30) }), null);
   assert.equal(whatNext(meals, usd(20), { ...about, month: december(30) }), "Paid automatically, unless something looks wrong.");
+});
+
+const balance = (cap: number, used: number): CapBalance => ({ cap: `${usd(cap)}`, used: `${usd(used)}`, left: `${usd(Math.max(0, cap - used))}`, waiting: "0", from: "2026-12-21T00:00:00Z", to: "2026-12-28T00:00:00Z" });
+
+test("the claim form says when a cap sends the claim to a manager, and only then", () => {
+  const caps = { week: balance(100, 60), month: balance(300, 60) };
+  const auto = "Paid automatically, unless something looks wrong.";
+  assert.equal(whatNext(meals, usd(39), { ...about, caps }), auto);
+  assert.equal(whatNext(meals, usd(40), { ...about, caps }), auto, "exactly at the cap is within it");
+  assert.equal(whatNext(meals, usd(41), { ...about, caps }), "You have 40.00 left of your weekly cap. You can still send this: a manager has to approve it.");
+  assert.match(whatNext(meals, usd(41), { ...about, caps: { week: balance(500, 60), month: balance(300, 280) } })!, /^You have 20\.00 left of your monthly cap\./);
+  assert.match(whatNext(meals, usd(41), { ...about, caps: { week: balance(100, 60), month: balance(300, 290) } })!, /^You have 40\.00 left of your weekly cap and 10\.00 left of your monthly cap\./);
+  assert.equal(whatNext(meals, usd(41), { ...about, caps: null }), auto, "an owner or auditor has no caps");
+  assert.equal(whatNext(meals, usd(101), { ...about, caps }), null, "over the category limit it is rejected, which the field says");
 });
 
 test("a receipt in another currency goes to a manager, not to a rejection", () => {

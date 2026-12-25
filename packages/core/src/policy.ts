@@ -9,7 +9,7 @@
  * approve past them in-app; an owner must change the policy first, which is
  * itself audited. A claim within budget is approved without a person, unless the
  * owner set a lower amount or a monthly total for each person, or a soft check
- * finds a sign of a problem: a likely duplicate, an invoice number that was already claimed, one bill claimed in
+ * finds a sign of a problem: a claim past the person's weekly or monthly spending cap (caps.ts), a likely duplicate, an invoice number that was already claimed, one bill claimed in
  * parts that together pass the per-claim limit, a vendor name that is not a business, a missing receipt,
  * a required receipt whose amount nothing could read, an amount above the
  * printed total, another vendor or currency, many small claims without receipts,
@@ -17,6 +17,7 @@
  * a note on the record, not a reason to wait. The automatic path is further capped on
  * chain by the expense agent's confidential allowance.
  */
+import { overCap, type CapUse } from "./caps.ts";
 
 export interface CategoryPolicy {
   category: string;
@@ -119,6 +120,8 @@ export interface PolicyContext {
   unreceiptedThisMonth?: bigint;
   /** What this employee already had approved without a person this month, in every category, and how much they may. Left out where the owner set no total. */
   auto?: { approvedThisMonth: bigint; monthMax: bigint };
+  /** This employee's spending caps (caps.ts), and what they have spent in the week and the month they send this in. Left out for an owner, who has none. */
+  caps?: { week: CapUse; month: CapUse };
   /** Today, ISO date (injected for determinism). */
   today: string;
 }
@@ -467,6 +470,18 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
     "note",
     claim.confidence >= MIN_AUTO_CONFIDENCE ? "details read from the receipt" : "Some details were typed in or corrected by hand",
   );
+
+  // Both caps, together. A claim in another currency goes to a person anyway and counts once it is approved in dollars.
+  if (ctx.caps && !claim.currency?.amountIsForeign) {
+    for (const [rule, name, u] of [
+      ["weekly_cap", "weekly", ctx.caps.week],
+      ["monthly_cap", "monthly", ctx.caps.month],
+    ] as const) {
+      const over = overCap(u, claim.amount);
+      const total = fmt(u.used + claim.amount);
+      add(rule, !over, "soft", over ? `This would bring their spending to ${total}, over the ${name} cap of ${fmt(u.cap)}` : `${total} of the ${fmt(u.cap)} ${name} cap`);
+    }
+  }
 
   const hardFail = checks.filter((c) => !c.pass && c.severity === "hard");
   const softFail = checks.filter((c) => !c.pass && c.severity === "soft");

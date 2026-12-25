@@ -1312,6 +1312,8 @@ test("in: a new company pays every claim within budget by itself, and none over 
   assert.deepEqual((await call(ana, `/workspaces/${c.id}/auto-approval`)).json, { monthMax: null, used: "1000000000" });
   await setLimits(c, "meals", { perClaimMax: "1500", monthlyMax: "4000", autoApproveUnder: "1500", receiptRequiredOver: "0" });
   db.prepare("UPDATE expense_policies SET auto_default = 1 WHERE workspace_id = ?").run(c.id);
+  // Every person's own weekly and monthly cap (spending-caps.test.ts) is out of the way here.
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/spending-caps/people/${ana.id}`, { roleId: null, week: "9000", month: "9000" }, "PUT")).status, 200);
   assert.equal((await claim(c, ana, "1500.00")).json.status, "approved");
   assert.equal((await claim(c, ana, "1400.00")).json.status, "approved", "no total per person until the owner sets one");
   assert.equal((await claim(c, ana, "1000.01")).json.status, "rejected", "the category's month still binds");

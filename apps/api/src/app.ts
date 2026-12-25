@@ -9,6 +9,7 @@ import { alertRoutes } from "./routes/alerts.ts";
 import { bookRoutes } from "./routes/books.ts";
 import { chainRoutes } from "./routes/chain.ts";
 import { expenseRoutes } from "./routes/expenses.ts";
+import { spendingCapRoutes } from "./routes/spending-caps.ts";
 import { miscRoutes } from "./routes/misc.ts";
 import { payApprovalRoutes } from "./routes/pay-approval.ts";
 import { payrollRoutes } from "./routes/payroll.ts";
@@ -57,6 +58,7 @@ export function buildApp(db: DB, extra?: (app: Hono<AppEnv>) => void): Hono<AppE
   app.route("/api", payrollRoutes);
   app.route("/api", payApprovalRoutes);
   app.route("/api", expenseRoutes);
+  app.route("/api", spendingCapRoutes);
   app.route("/api", sealedRoutes);
   app.route("/api", miscRoutes);
   app.route("/api", bookRoutes);

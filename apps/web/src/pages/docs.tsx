@@ -178,12 +178,16 @@ function Simple({ inApp }: { inApp: boolean }) {
         <P>Upload a receipt, check the details, submit. Then one of three things happens:</P>
         <ul className={`${listCls} list-disc`}>
           <li><b>Paid automatically:</b> it's within the limits and nothing looks wrong.</li>
-          <li><b>Checked by a person:</b> the receipt is missing or can't be read, it looks like a duplicate, or something doesn't add up.</li>
+          <li><b>Checked by a person:</b> it takes you over your weekly or monthly cap, the receipt is missing or can't be read, it looks like a duplicate, or something doesn't add up.</li>
           <li><b>Rejected:</b> it's over a limit or the same receipt was already claimed. You see why.</li>
         </ul>
         <P>
           A claim within budget needs no manager. It's paid from money the owner has set aside; until there is enough, it waits and is then paid by itself. A
           payment that doesn't go through is marked failed, the owner is told, and it is tried again by itself.
+        </P>
+        <P>
+          <b>Your caps:</b> each employee and manager has a weekly and a monthly cap across all categories. You see what is left on your Overview and
+          Expenses pages. You can still send a claim that goes over: a manager has to approve it. Claims waiting for a decision don't use up your cap.
         </P>
         <P>Nobody can approve their own claim. An owner's claim waits for someone else.</P>
       </Section>
@@ -415,13 +419,13 @@ function Roles() {
   const rows: { role: string; does: ReactNode; cannot: ReactNode }[] = [
     {
       role: "Owner",
-      does: "Creates the company and holds its treasury. Pays from it, sets the monthly schedule and expense limits, grants the automatic payers their allowances, approves each member's wallet, offboards people.",
+      does: "Creates the company and holds its treasury. Pays from it, sets the monthly schedule, expense limits and each person's weekly and monthly caps, grants the automatic payers their allowances, approves each member's wallet, offboards people.",
       cannot: "Approve their own expense claim.",
     },
     {
       role: "Manager",
       does: "Adds people to payroll, prepares this month's pay and runs it through the payroll operator, reviews expense claims, invites employees.",
-      cannot: "Prepare extra pay or another month, pay from the treasury, change limits or the schedule, invite managers, offboard anyone, approve their own claim.",
+      cannot: "Prepare extra pay or another month, pay from the treasury, change limits, caps or the schedule, invite managers, offboard anyone, approve their own claim.",
     },
     {
       role: "Employee",
@@ -610,6 +614,7 @@ function Expenses() {
           items={[
             "there is no photo, scan or PDF above the receipt threshold (typed text doesn't count)",
             "it claims more than the receipt's total",
+            "it takes the person over their weekly or monthly cap, whatever the category",
             "it is over an automatic limit the owner set, for the category or for one person's month",
             "it looks like an earlier claim, its invoice number was claimed before, or its totals don't add up",
             "it may be one bill claimed in parts to stay under a limit",
@@ -623,6 +628,17 @@ function Expenses() {
         />
       </div>
       <P>Nobody can approve their own claim. Owners and managers see every check, passed or failed, beside each claim.</P>
+      <h3 className="mt-6 mb-0 text-[16px] font-medium text-ink">Weekly and monthly caps</h3>
+      <P>
+        Every employee and manager has two caps, set by the owner in Settings. They come from the person's spending role: Employee (1,000 a week, 3,000 a month)
+        and Manager (2,500 and 7,500) to begin with, plus any role the owner adds. The owner can also give one person their own caps. Owners have none, because
+        someone else checks each of their claims.
+      </P>
+      <P>
+        A claim counts in the week and month it was sent, once it is approved. Up to and including the cap, the usual checks decide. Over either one, it goes to
+        a manager or the owner, who sees the cap, what is used and what it would become, and approves or rejects it. A category limit still can't be approved past.
+        Weeks start on Monday and months on the 1st, in the payday time zone, until the owner changes that.
+      </P>
     </Section>
   );
 }
@@ -646,7 +662,7 @@ function Privacy() {
     ["Payroll and reimbursement amounts", "Encrypted", "seal", "The person paid, the owner and managers, the auditor and the Ledgerline server"],
     ["Private balances", "Encrypted", "seal", "The holder, the auditor and the company's owner, who made the auditor key"],
     ["Amounts moved into or out of a private balance", "Public", "plain", "Anyone. Withdrawing a whole salary at once reveals it."],
-    ["Salaries and expense limits", "Not on chain", "plain", "Salaries: the person paid, the owner and managers, and the auditor. Limits: everyone in the company. The Ledgerline server keeps both encrypted with its own key, so it can read them too."],
+    ["Salaries, expense limits and caps", "Not on chain", "plain", "Salaries: the person paid, the owner and managers, and the auditor. Limits: everyone in the company. Caps: the person, the owner and managers; the auditor sees each role's. The Ledgerline server keeps both encrypted with its own key, so it can read them too."],
   ];
   return (
     <Section id="privacy" title="Who sees what">

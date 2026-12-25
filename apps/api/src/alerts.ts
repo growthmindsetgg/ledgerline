@@ -124,6 +124,8 @@ const RULE_WORDS: Record<string, string> = {
   second_person: "an owner's own claim",
   vendor_matches_receipt: "vendor differs from the receipt",
   unreceipted_month: "several claims without a receipt this month",
+  weekly_cap: "over the person's weekly spending cap",
+  monthly_cap: "over the person's monthly spending cap",
   auto_approve_month: "past the monthly total that is approved automatically",
   date_reasonable: "date outside the policy window",
   extraction_confidence: "low extraction confidence",
@@ -243,6 +245,9 @@ export function messageFor(
     }
     case "policy.updated":
       return { subject: "Expense policy changed", body: `${who} changed the expense policy for ${clip(ev.subject, 30)}. Limits are not included in alerts.`, path: "/expenses" };
+
+    case "caps.updated":
+      return { subject: "Spending caps changed", body: `${who} changed the company's spending caps. The amounts are not included in alerts.`, path: "/expenses" };
 
     case "expense.submitted": {
       const x = expenseInfo(db, ev.subject);

@@ -536,6 +536,7 @@ const ACTIONS: Record<string, string> = {
   "payroll.approved": "Pay run approved on chain",
   "workspace.operators_retried": "Automatic payments set up again",
   "expense.submitted": "Claim submitted",
+  "caps.updated": "Spending caps changed",
   "expense.approved": "Claim approved",
   "expense.rejected": "Claim rejected",
   "expense.paid": "Claim paid",

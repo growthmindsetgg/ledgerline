@@ -79,6 +79,7 @@ after the response -> flushAlerts -> Resend  POST https://api.resend.com/emails
 | `payroll.schedule_set` | Next payroll date; automatic payment on/off |
 | `employee.created` / `employee.updated` | Person added to payroll / payroll details changed (field names only) |
 | `policy.updated` | Expense policy for _category_ changed (limits not included) |
+| `caps.updated` | Spending caps changed: a role, a person or the periods (amounts not included) |
 | `expense.submitted` | Claim uploaded: auto-approved, flagged for review, or rejected by policy; over-budget claims say so in the subject |
 | `expense.approved` / `rejected` / `paid` / `payment_failed` | Claim decision, reimbursement, or reimbursement waiting |
 | `expense.approval_cancelled` | Claim needs approval again: its approver was removed before it was paid |
