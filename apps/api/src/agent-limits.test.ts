@@ -37,6 +37,7 @@ Object.assign(process.env, {
 });
 const { openDb, now } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const { sep53Digest, siteName } = await import("./auth.ts");
 const { nameKey } = await import("./util.ts");
 const { decAmount, encAmount, encrypt, of } = await import("./crypto.ts");
@@ -48,7 +49,7 @@ const { setTxFate } = await import("./sent-payments.ts");
 const { setSealedChain } = await import("./sealed-service.ts");
 
 const db = openDb(":memory:");
-const app = buildApp(db);
+const app = withWallets(buildApp(db));
 const $ = parseAmount;
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const today = now().slice(0, 10);
@@ -205,7 +206,10 @@ const committed = (c: Company, who: Person, category = "meals") =>
 
 // ===== in ================================================================================================
 
-test("in: the per-claim limit is exact to the cent, and nobody can approve past it", async () => {
+/** Which category limits the log says an approval went over. */
+const overLimits = (id: string) => (JSON.parse((db.prepare("SELECT body_json FROM audit_events WHERE body_json LIKE ? AND body_json LIKE '%\"expense.approved\"%'").get(`%"${id}"%`) as { body_json: string }).body_json) as { data: { overLimits?: string[] } }).data.overLimits ?? [];
+
+test("in: the per-claim limit is exact to the cent, and over it a person decides", async () => {
   const c = await company(1);
   const [ana] = c.staff as [Person];
   const atLimit = await claim(c, ana, "100.00");
@@ -214,14 +218,15 @@ test("in: the per-claim limit is exact to the cent, and nobody can approve past 
 
   const c2 = await company(1);
   const over = await claim(c2, c2.staff[0]!, "100.01");
-  assert.equal(over.json.status, "rejected");
+  assert.equal(over.json.status, "flagged");
   assert.ok(failed(over, "per_claim_max"));
-  for (const who of [c2.manager, c2.owner]) assert.equal((await call(who, at(c2, over.json.id, "approve"), {})).status, 409);
-  assert.equal((await pay(c2, over.json.id)).status, 409);
-  assert.equal(row(over.json.id).status, "rejected");
+  assert.equal((await pay(c2, over.json.id)).status, 409, "not paid before somebody approved it");
+  assert.equal((await call(c2.staff[0]!, at(c2, over.json.id, "approve"), {})).status, 403);
+  assert.equal((await call(c2.manager, at(c2, over.json.id, "approve"), {})).status, 200);
+  assert.deepEqual(overLimits(over.json.id), ["claim"]);
 });
 
-test("in: a month may be filled exactly, and one cent more is refused", async () => {
+test("in: a month may be filled exactly, and one cent more waits for a person", async () => {
   const c = await company(2);
   const [ana, ben] = c.staff as [Person, Person];
   seed(c, ana, "110.01", "paid");
@@ -231,7 +236,7 @@ test("in: a month may be filled exactly, and one cent more is refused", async ()
 
   seed(c, ben, "110.01", "paid");
   const over = await claim(c, ben, "40.00");
-  assert.equal(over.json.status, "rejected");
+  assert.equal(over.json.status, "flagged");
   assert.ok(failed(over, "monthly_max"));
 });
 
@@ -242,7 +247,7 @@ test("in: approved, paying, paid and failed claims all use up the month; rejecte
     seed(c, who, "95", status);
     seed(c, who, "50", status);
     const r = await claim(c, who, "5.01");
-    assert.equal(r.json.status, "rejected", `${status} claims must count`);
+    assert.equal(r.json.status, "flagged", `${status} claims must count`);
     assert.ok(failed(r, "monthly_max"));
   }
   const eve = c.staff[4]!;
@@ -251,18 +256,19 @@ test("in: approved, paying, paid and failed claims all use up the month; rejecte
   assert.equal((await claim(c, eve, "20.00")).json.status, "approved");
 });
 
-test("in: claims waiting together cannot all be approved past the month", async () => {
+test("in: claims waiting together are approved past the month only on the record", async () => {
   const c = await company(1);
   const [ana] = c.staff as [Person];
   const waiting = ["60", "50", "45", "40", "30"].map((a) => seed(c, ana, a, "flagged"));
   const answers: number[] = [];
   for (const id of waiting) answers.push((await approve(c, id)).status);
-  // 60 + 50 = 110; 45 would make 155 (refused); 40 makes exactly 150; nothing fits after that.
-  assert.deepEqual(answers, [200, 200, 409, 200, 409]);
-  assert.equal(committed(c, ana), $("150"));
+  assert.deepEqual(answers, [200, 200, 200, 200, 200]);
+  // 60 + 50 = 110 is within 150; everything after that is over it, and the log says so.
+  assert.deepEqual(waiting.map(overLimits), [[], [], ["month"], ["month"], ["month"]]);
+  assert.equal(committed(c, ana), $("225"));
 });
 
-test("in: a clean claim within budget is approved while others wait; the waiting ones then have to fit in what is left", async () => {
+test("in: a clean claim within budget is approved while others wait, and uses up what is left for them", async () => {
   const c = await company(1);
   const [ana] = c.staff as [Person];
   const [a, b] = [seed(c, ana, "80", "flagged"), seed(c, ana, "50", "flagged")];
@@ -270,16 +276,17 @@ test("in: a clean claim within budget is approved while others wait; the waiting
   assert.equal(r.json.decision, "auto_approve", r.json.summary);
   assert.ok(failed(r, "monthly_max_incl_pending"), "the record still notes it");
   assert.equal((await approve(c, a)).status, 200);
-  assert.equal((await approve(c, b)).status, 409, "20.01 + 80 + 50 is over 150");
+  assert.equal((await approve(c, b)).status, 200);
+  assert.deepEqual([overLimits(a), overLimits(b)], [[], ["month"]], "20.01 + 80 + 50 is over 150");
 });
 
-test("in: two approvals at the same moment cannot both pass when only one fits", async () => {
+test("in: of two approvals at the same moment, the log says which one went over the month", async () => {
   const c = await company(1);
   const [ana] = c.staff as [Person];
   const [a, b] = [seed(c, ana, "80", "flagged"), seed(c, ana, "80", "flagged")];
   const answers = await Promise.all([approve(c, a), approve(c, b), call(c.owner, at(c, a, "approve"), {}), call(c.owner, at(c, b, "approve"), {})]);
-  assert.equal(answers.filter((r) => r.status === 200).length, 1);
-  assert.equal(committed(c, ana), $("80"));
+  assert.equal(answers.filter((r) => r.status === 200).length, 2, "each claim is approved once");
+  assert.deepEqual([overLimits(a), overLimits(b)].sort(), [[], ["month"]]);
 });
 
 test("in: a burst of clean claims submitted at once stops at the month", async () => {
@@ -287,7 +294,7 @@ test("in: a burst of clean claims submitted at once stops at the month", async (
   const [ana] = c.staff as [Person];
   const rs = await Promise.all(Array.from({ length: 8 }, () => claim(c, ana, "40.00")));
   assert.equal(rs.filter((r) => r.json.status === "approved").length, 3, "3 x 40 = 120; a fourth would be 160");
-  assert.ok(rs.filter((r) => r.json.status !== "approved").every((r) => r.json.status === "rejected"));
+  assert.ok(rs.filter((r) => r.json.status !== "approved").every((r) => r.json.status === "flagged"));
   assert.equal(committed(c, ana), $("120"));
 });
 
@@ -297,7 +304,7 @@ test("in: each person has their own month, and one person's claims never use up 
   seed(c, ana, "100", "paid");
   seed(c, ana, "50", "paid");
   seed(c, ana, "100", "flagged");
-  assert.equal((await claim(c, ana, "10.00")).json.status, "rejected");
+  assert.equal((await claim(c, ana, "10.00")).json.status, "flagged");
   assert.equal((await claim(c, ben, "10.00")).json.status, "approved");
 });
 
@@ -306,7 +313,7 @@ test("in: each category has its own month; moving a receipt to another category 
   const [ana] = c.staff as [Person];
   seed(c, ana, "100", "paid");
   seed(c, ana, "50", "paid");
-  assert.equal((await claim(c, ana, "10.00")).json.status, "rejected", "meals are full");
+  assert.equal((await claim(c, ana, "10.00")).json.status, "flagged", "meals are full");
   // Travel still has room. A meal receipt relabelled as travel, or dated last month, must not slip through on its own.
   const relabelled = await claim(c, ana, "10.00", { category: "travel" });
   assert.notEqual(relabelled.json.decision, "auto_approve", relabelled.json.summary);
@@ -331,22 +338,22 @@ test("in: a month that is not on the calendar cannot open a fresh budget", async
 test("in: malformed and extreme amounts are refused, never rounded into something payable", async () => {
   const c = await company(1);
   const [ana] = c.staff as [Person];
-  for (const amount of ["-5", "+5", "1e3", "49.999", "0x10", "5,00", " 5", "", "NaN", 5]) assert.equal((await typed(c, ana, { amount })).status, 400, JSON.stringify(amount));
-  for (const amount of ["0", "0.00", "9".repeat(60)]) assert.equal((await typed(c, ana, { amount })).json.status, "rejected", amount);
+  for (const amount of ["-5", "+5", "1e3", "49.999", "0x10", "5,00", " 5", "", "NaN", 5, "9".repeat(60), "1000000000000"]) assert.equal((await typed(c, ana, { amount })).status, 400, JSON.stringify(amount));
+  for (const amount of ["0", "0.00"]) assert.equal((await typed(c, ana, { amount })).json.status, "rejected", amount);
   assert.equal(committed(c, ana), 0n);
 });
 
-test("in: lowering a limit stops claims that were already waiting", async () => {
+test("in: lowering a limit counts for claims that were already waiting", async () => {
   const c = await company(1);
   const [ana] = c.staff as [Person];
   const id = seed(c, ana, "90", "flagged");
   await setLimits(c, "meals", { perClaimMax: "80", monthlyMax: "150" });
-  assert.equal((await approve(c, id)).status, 409);
+  assert.equal((await approve(c, id)).status, 200);
+  assert.deepEqual(overLimits(id), ["claim"]);
   await setLimits(c, "meals", { perClaimMax: "80", monthlyMax: "80", autoApproveUnder: "0" });
   const id2 = seed(c, ana, "79", "flagged");
-  seed(c, ana, "2", "paid");
-  assert.equal((await approve(c, id2)).status, 409);
-  assert.equal(committed(c, ana), $("2"));
+  assert.equal((await approve(c, id2)).status, 200);
+  assert.deepEqual(overLimits(id2), ["month"]);
 });
 
 // ===== out ===============================================================================================
@@ -467,21 +474,23 @@ test("in: one bill in parts is held once the parts pass the per-claim limit, to 
   assert.equal((await bill(c, ben, { shop: "Thornwick Grill", amount: "90.00" })).json.status, "approved");
   // Typing another name over the printed one doesn't make it another shop, and a refused claim doesn't count.
   assert.ok(failed(await bill(c, ben, { shop: "Thornwick Grill", amount: "20.00" }, { vendor: "Another Place" }), "split_bill"));
-  assert.equal((await bill(c, eve, { shop: "Thornwick Grill", amount: "100.01" })).json.status, "rejected");
+  const refused = (await bill(c, eve, { shop: "Thornwick Grill", amount: "100.01" })).json;
+  assert.equal(refused.status, "flagged");
+  assert.equal((await call(c.manager, at(c, refused.id, "reject"), { reason: "too much" })).status, 200);
   assert.equal((await bill(c, eve, { shop: "Thornwick Grill", amount: "100.00" })).json.status, "approved");
 });
 
 test("in: filing the parts under two categories doesn't hide one bill", async () => {
   const c = await company(2, WHOLE_BUDGET);
   const [ana, ben] = c.staff as [Person, Person];
-  await setLimits(c, "other", { ...WHOLE_BUDGET, perClaimMax: "80", autoApproveUnder: "80" });
+  await setLimits(c, "office", { ...WHOLE_BUDGET, perClaimMax: "80", autoApproveUnder: "80" });
   assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "60.00" })).json.status, "approved");
-  assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "40.00" }, { category: "other" })).json.status, "approved", "100.00, the larger of the two limits");
-  const third = await bill(c, ana, { shop: "Thornwick Grill", amount: "0.01" }, { category: "other" });
+  assert.equal((await bill(c, ana, { shop: "Thornwick Grill", amount: "40.00" }, { category: "office" })).json.status, "approved", "100.00, the larger of the two limits");
+  const third = await bill(c, ana, { shop: "Thornwick Grill", amount: "0.01" }, { category: "office" });
   assert.equal(third.json.status, "flagged");
   assert.ok(failed(third, "split_bill"));
   // The order they are sent in doesn't matter.
-  assert.equal((await bill(c, ben, { shop: "Thornwick Grill", amount: "40.01" }, { category: "other" })).json.status, "approved");
+  assert.equal((await bill(c, ben, { shop: "Thornwick Grill", amount: "40.01" }, { category: "office" })).json.status, "approved");
   assert.ok(failed(await bill(c, ben, { shop: "Thornwick Grill", amount: "60.00" }), "split_bill"));
 });
 
@@ -538,7 +547,7 @@ test("in: a month in one category closes at its limit exactly, whichever month t
   for (const date of [lastMonth, today]) {
     for (const amount of ["90.00", "60.00"]) assert.equal((await bill(c, ana, { shop: `Hollybrook Kitchen ${++shops}`, amount, date })).json.status, "approved", date);
     const over = await bill(c, ana, { shop: "Marrowfield Deli", amount: "0.01", date });
-    assert.equal(over.json.status, "rejected");
+    assert.equal(over.json.status, "flagged");
     assert.ok(failed(over, "monthly_max"));
   }
 });
@@ -852,7 +861,14 @@ test("in and out: a storm of claims, approvals, retries and failures never break
   assert.ok(out(c) <= $("400"), "never more than the allowance");
   assert.equal(c.allowance.left, $("400") - out(c));
   assert.equal(c.allowance.mostBusy, 1);
-  for (const p of c.staff) assert.ok(committed(c, p) <= $("150"), `${committed(c, p)} is over this person's month`);
+  // What nobody looked at stays within the month; past it, every single claim was let through by a person, on the record.
+  for (const p of c.staff) {
+    const mine = db.prepare("SELECT id, employee_user_id, amount_enc, decided_by FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND status != 'rejected' AND status != 'flagged'").all(c.id, p.id) as { id: string; employee_user_id: string; amount_enc: string; decided_by: string | null }[];
+    const total = (some: typeof mine) => some.reduce((s, r) => s + decAmount(r.amount_enc, of.claim(r)), 0n);
+    assert.ok(total(mine.filter((r) => !r.decided_by)) <= $("150"), "nothing is approved by itself past the month");
+    const recorded = mine.filter((r) => r.decided_by && overLimits(r.id).includes("month"));
+    assert.ok(total(mine.filter((r) => !recorded.includes(r))) <= $("150"), "every approval past the month says so");
+  }
   // Every transfer belongs to one paid claim, for its exact amount, to its claimant.
   const paid = db.prepare("SELECT e.id, e.employee_user_id, e.tx_hash, e.amount_enc, u.stellar_address AS payee FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.workspace_id = ? AND e.status = 'paid'").all(c.id) as { id: string; employee_user_id: string; tx_hash: string; amount_enc: string; payee: string }[];
   const key = (t: { tx: string; to: string; amount: bigint }) => `${t.tx} ${t.to} ${t.amount}`;
@@ -963,11 +979,14 @@ test("out: a manager can't set their own pay, and the owner hears about what the
   await onPayroll(c, c.manager);
   const { id } = db.prepare("SELECT id FROM employees WHERE workspace_id = ? AND user_id = ?").get(c.id, c.manager.id) as { id: string };
   assert.equal((await call(c.manager, `/workspaces/${c.id}/employees/${id}`, { salary: "49000" }, "PATCH")).status, 403);
-  assert.equal((await call(c.manager, `/workspaces/${c.id}/employees`, { userId: ana.id, title: "Designer", salary: "100", payFrequency: "monthly" })).status, 200);
+  const pay = { userId: ana.id, title: "Designer", salary: "100", payFrequency: "monthly" };
+  assert.deepEqual((await call(c.manager, `/workspaces/${c.id}/employees`, pay)).json, { waiting: true });
+  assert.equal(db.prepare("SELECT 1 FROM employees WHERE workspace_id = ? AND user_id = ?").get(c.id, ana.id), undefined, "nobody is on payroll because a manager said so");
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/employees`, pay)).status, 200);
   const anas = db.prepare("SELECT id FROM employees WHERE workspace_id = ? AND user_id = ?").get(c.id, ana.id) as { id: string };
   assert.equal((await call(c.owner, `/workspaces/${c.id}/employees/${anas.id}`, { salary: "0" }, "PATCH")).status, 400);
   const told = db.prepare("SELECT message AS text FROM notifications WHERE workspace_id = ? AND user_id = ?").all(c.id, c.owner.id) as { text: string }[];
-  assert.ok(told.some((n) => n.text === "Mina set pay for Ana 1"), JSON.stringify(told));
+  assert.ok(told.some((n) => n.text === "Mina asked to set pay for Ana 1. Check it on Team"), JSON.stringify(told));
 });
 
 test("out: a prepared run skips people who have left, and can be closed", async () => {
@@ -1200,6 +1219,8 @@ test("access: someone who left can't come back on their old link, or on one from
   const [mia, ana] = [await person("Mia"), await person("Ana")];
   const [mias, anas] = [await inviteFrom(c, c.owner, "manager"), await inviteFrom(c, c.owner)];
   assert.equal((await accept(mia, mias)).status, 200);
+  assert.equal(await inviteFrom(c, mia), undefined, "not a manager until the owner confirms them");
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/members/${mia.id}/approve`, { address: mia.kp.publicKey() })).status, 200);
   assert.equal((await accept(ana, anas)).status, 200);
   assert.equal((await accept(ana, anas)).status, 200, "opening it again while still in changes nothing");
   const [spare, seen, theirs] = [await inviteFrom(c, c.owner, "auditor"), await inviteFrom(c, c.owner), await inviteFrom(c, mia)];
@@ -1303,12 +1324,12 @@ test("in: made-up receipts stop at the monthly total the owner sets for one pers
   assert.equal((await claim(c, ben, "6.00")).json.status, "approved", "no total any more");
 });
 
-test("in: a new company pays every claim within budget by itself, and none over it", async () => {
+test("in: a new company pays every claim within budget by itself, and none over it without a person", async () => {
   const c = await company(1);
   db.prepare("UPDATE expense_policies SET auto_default = 1 WHERE workspace_id = ?").run(c.id);
   const [ana] = c.staff as [Person];
   assert.equal((await claim(c, ana, "100.00")).json.status, "approved", "the per-claim limit exactly");
-  assert.equal((await claim(c, ana, "100.01")).json.status, "rejected", "one cent over");
+  assert.equal((await claim(c, ana, "100.01")).json.status, "flagged", "one cent over");
   assert.deepEqual((await call(ana, `/workspaces/${c.id}/auto-approval`)).json, { monthMax: null, used: "1000000000" });
   await setLimits(c, "meals", { perClaimMax: "1500", monthlyMax: "4000", autoApproveUnder: "1500", receiptRequiredOver: "0" });
   db.prepare("UPDATE expense_policies SET auto_default = 1 WHERE workspace_id = ?").run(c.id);
@@ -1316,7 +1337,7 @@ test("in: a new company pays every claim within budget by itself, and none over 
   assert.equal((await call(c.owner, `/workspaces/${c.id}/spending-caps/people/${ana.id}`, { roleId: null, week: "9000", month: "9000" }, "PUT")).status, 200);
   assert.equal((await claim(c, ana, "1500.00")).json.status, "approved");
   assert.equal((await claim(c, ana, "1400.00")).json.status, "approved", "no total per person until the owner sets one");
-  assert.equal((await claim(c, ana, "1000.01")).json.status, "rejected", "the category's month still binds");
+  assert.equal((await claim(c, ana, "1000.01")).json.status, "flagged", "over the category's month a person decides");
   assert.equal((await claim(c, ana, "1000.00")).json.status, "approved", "4,000 exactly");
 });
 

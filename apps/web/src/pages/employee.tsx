@@ -32,6 +32,7 @@ import { TourPrompt } from "../components/welcome-tour";
 import { formatAmount, sipReason } from "@ledgerline/core";
 import { MyCaps } from "../components/spending-caps";
 import { api } from "../lib/api";
+import { categoryName } from "../lib/claim-form";
 import { balanceHelp } from "../lib/money";
 import { moneyRows, type MoneyRow } from "../lib/overview";
 import { useSession, type Role } from "../lib/session";
@@ -187,7 +188,7 @@ export function EmployeeHome() {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium text-ink">{c.vendor}</span>
                       <span className="block text-xs text-ink-soft">
-                        <span className="capitalize">{c.category}</span>, {fmtDate(c.expense_date)}. {claimNote(c, workspace.me.role)}
+                        {categoryName(c.category)}, {fmtDate(c.expense_date)}. {claimNote(c, workspace.me.role)}
                       </span>
                     </span>
                     <span className="flex shrink-0 flex-col items-end gap-1">

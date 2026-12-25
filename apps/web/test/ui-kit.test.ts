@@ -8,7 +8,7 @@ import {
   Address, AmountInput, BalanceFigure, Button, Card, CardLink, Field, Input, Notice, PageHeader, RowEnd, Sealed, Status, Tabs,
   changedKeys, humanError, tabForKey, tabPanel, txHashIn, useAction, withToast,
 } from "../src/components/ui";
-import { needsApproval } from "../src/lib/members";
+import { needsApproval, unconfirmedAuditor } from "../src/lib/members";
 
 const HASH = "ab".repeat(32);
 const unconfirmed = new Error(`Withdraw: confirmation timed out (tx ${HASH})`);
@@ -183,6 +183,8 @@ test("a wallet waits for approval only when it is not the one that was approved"
   assert.equal(needsApproval({ ...m, approved_address: "GA" }), false);
   assert.equal(needsApproval({ ...m, role: "auditor" }), false);
   assert.equal(needsApproval({ ...m, onchain_status: "active" }), false);
+  assert.equal(unconfirmedAuditor({ ...m, role: "auditor", awaiting_owner: 1 }), true);
+  assert.equal(unconfirmedAuditor({ ...m, role: "auditor", awaiting_owner: 0 }), false);
 });
 
 test("a newer message about the same thing takes the older one's place, even an error", () => {

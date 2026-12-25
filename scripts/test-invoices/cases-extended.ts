@@ -726,7 +726,7 @@ export const EXTENDED: XCase[] = [
     },
     upload: "pdf",
     typed: truth("Northlight Builders Conference", "150.00", "2026-12-08", "other"),
-    expected: { decision: "auto_approve", amount: "150.00", category: "other", date: "2026-12-08", why: "clean and within the 200 limit" },
+    expected: { decision: "needs_approval", amount: "150.00", category: "other", date: "2026-12-08", why: "clean and within the 200 limit" },
   },
   {
     id: "R13-restaurant-tip",
@@ -1103,7 +1103,7 @@ export const EXTENDED: XCase[] = [
       totals: [["Tax 8%", "11.11"], ["Total", "150.01"]],
     },
     upload: "pdf",
-    expected: { decision: "reject", amount: "150.01", category: "meals", failedRule: "per_claim_max", why: "the limit is hard, to the cent" },
+    expected: { decision: "needs_approval", amount: "150.01", category: "meals", failedRule: "per_claim_max", why: "the limit is exact, to the cent" },
   },
   {
     id: "T03-typed-at-receipt-line",
@@ -1173,7 +1173,7 @@ export const EXTENDED: XCase[] = [
       { category: "meals", amount: "150.00", date: "2026-12-09", status: "paid" },
       { category: "meals", amount: "110.01", date: "2026-12-12", status: "approved" },
     ],
-    expected: { decision: "reject", amount: "40.00", category: "meals", failedRule: "monthly_max", why: "600.01 of 600" },
+    expected: { decision: "needs_approval", amount: "40.00", category: "meals", failedRule: "monthly_max", why: "600.01 of 600" },
   },
 ];
 

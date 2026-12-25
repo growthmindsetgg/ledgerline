@@ -67,6 +67,8 @@ export interface Extraction {
   textFrom?: "typed" | "pdf_text" | "ai_transcript" | null;
   /** True for a real photo, scan or PDF (decided from the bytes); false for typed text. Absent on older uploads. */
   receiptFile?: boolean;
+  /** The start of the text on the receipt, for the check against the company's policy (company-policy.ts). Never sent to the browser. */
+  lines?: string;
   /** Set when Claude was skipped because the workspace's daily AI token budget was used up (the rules read it). */
   fallback?: "daily_cap";
 }
@@ -126,7 +128,7 @@ Use null for anything you cannot read. Confidence should be below 0.8 if any of 
 
 export const MODEL = "claude-opus-5-5";
 
-function claudeEnabled(): boolean {
+export function claudeEnabled(): boolean {
   if (process.env.LEDGERLINE_AI === "off") return false;
   return !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || process.env.LEDGERLINE_AI === "on");
 }
@@ -140,8 +142,13 @@ export function setExtractionClient(c: ParseClient | null): void {
   client = c;
 }
 
+/** The same client for every use of Claude here, made when it is first needed. */
+export const aiClient = (): ParseClient => (client ??= new Anthropic());
+
 const NO_RISK = (): ReceiptRisk => ({ instructions: [], refund: false, totalsIssue: null, currency: null, billedTo: null });
 
+/** Enough for what was bought; the rest of a long receipt is small print. */
+const MAX_LINES = 1_500;
 const TRANSCRIPT_CAP = 0.6; // below MIN_AUTO_CONFIDENCE (0.8): a person checks it
 
 export async function extractReceipt(
@@ -160,10 +167,12 @@ export async function extractReceipt(
   const unseen = pdf?.unseen ?? [];
   const asText = typed ?? layer;
   const textFrom: Extraction["textFrom"] = typed ? "typed" : layer !== null ? "pdf_text" : null;
+  let printed = asText;
   const tag = (x: Extraction): Extraction => ({
     ...x,
     textFrom: x.textFrom !== undefined ? x.textFrom : textFrom,
     receiptFile,
+    ...(printed ? { lines: printed.slice(0, MAX_LINES) } : {}),
     ...(pdf?.doubt ? { risk: { ...(x.risk ?? NO_RISK()), doubt: joined(pdf.doubt, x.risk?.doubt) } } : {}),
   });
 
@@ -185,6 +194,7 @@ export async function extractReceipt(
       const { refused, ...counts } = usage;
       meter?.record({ ...counts, latencyMs: Date.now() - t0, outcome: ai ? "ok" : refused ? "refused" : "error" });
       if (ai) {
+        printed ??= ai.transcript ?? null;
         // Typed text, or a PDF text layer that holds the total: the deterministic reading is the authority for the risk flags and the total line.
         const rules = asText || unseen.length ? readByRules(asText ?? "", typed ? [] : unseen) : null;
         if (rules && (typed || rules.x.amount)) {
@@ -305,7 +315,6 @@ async function extractWithClaude(
   real: ReturnType<typeof sniffMime>,
   usage: ClaudeUsage,
 ): Promise<Extraction & { transcript?: string | null }> {
-  client ??= new Anthropic();
   const content: Anthropic.ContentBlockParam[] = [];
   if (file) {
     const data = file.bytes.toString("base64");
@@ -329,7 +338,7 @@ async function extractWithClaude(
       return null;
     }
   };
-  const response = await client.messages.parse({
+  const response = await aiClient().messages.parse({
     model: MODEL,
     max_tokens: 8192, // the answer repeats every line of the receipt
     system: SYSTEM,

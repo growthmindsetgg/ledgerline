@@ -175,14 +175,14 @@ function Simple({ inApp }: { inApp: boolean }) {
       </Section>
 
       <Section id="expenses" title="Expense claims">
-        <P>Upload a receipt, check the details, submit. Then one of three things happens:</P>
+        <P>Claims are for money you spent on the company's work. Upload a receipt, check the details, say what it was for, and submit. Then one of three things happens:</P>
         <ul className={`${listCls} list-disc`}>
-          <li><b>Paid automatically:</b> it's within the limits and nothing looks wrong.</li>
-          <li><b>Checked by a person:</b> it takes you over your weekly or monthly cap, the receipt is missing or can't be read, it looks like a duplicate, or something doesn't add up.</li>
-          <li><b>Rejected:</b> it's over a limit or the same receipt was already claimed. You see why.</li>
+          <li><b>Paid automatically:</b> it's a work expense within the limits, the company's expense policy allows it, and nothing looks wrong.</li>
+          <li><b>Checked by a manager:</b> it goes over a limit or cap, however small it is, no rule in the policy covers it, it's miscellaneous, or something doesn't add up.</li>
+          <li><b>Rejected:</b> it's personal spending, such as a night at a pub, the policy forbids it, or the same receipt was already claimed. You see why.</li>
         </ul>
         <P>
-          A claim within budget needs no manager. It's paid from money the owner has set aside; until there is enough, it waits and is then paid by itself. A
+          The owner writes the policy in <b>Settings</b>, or uploads it as a text file. AI checks each claim against it. If a team event or a client meeting looked like a night out, claim it again and say who it was with: a manager decides. Automatic claims are paid from money the owner has set aside; until there is enough, it waits and is then paid by itself. A
           payment that doesn't go through is marked failed, the owner is told, and it is tried again by itself.
         </P>
         <P>
@@ -202,10 +202,14 @@ function Simple({ inApp }: { inApp: boolean }) {
       <Section id="roles" title="Who does what">
         <ul className={`${listCls} list-disc`}>
           <li><b>Owner:</b> holds the money, approves wallets, sets limits, pays people.</li>
-          <li><b>Manager:</b> sets employees' pay, prepares pay runs, reviews claims.</li>
+          <li><b>Manager:</b> asks the owner to set pay, prepares pay runs, reviews claims.</li>
           <li><b>Employee:</b> gets paid, claims expenses, withdraws, invests.</li>
           <li><b>Auditor:</b> reads every amount. Can't move money.</li>
         </ul>
+        <P>
+          Changes that could redirect money or show pay, such as a new manager, a wallet or someone's pay, need the owner's wallet to confirm them each time. A new
+          manager or auditor sees nothing until the owner confirms them.
+        </P>
       </Section>
 
       <Section id="limits" title="Good to know">
@@ -419,13 +423,13 @@ function Roles() {
   const rows: { role: string; does: ReactNode; cannot: ReactNode }[] = [
     {
       role: "Owner",
-      does: "Creates the company and holds its treasury. Pays from it, sets the monthly schedule, expense limits and each person's weekly and monthly caps, grants the automatic payers their allowances, approves each member's wallet, offboards people.",
+      does: "Creates the company and holds its treasury. Pays from it, sets the monthly schedule, expense limits and each person's weekly and monthly caps, grants the automatic payers their allowances, approves each member's wallet, offboards people. Each of these, and each change of pay, needs a fresh signature from the owner's wallet.",
       cannot: "Approve their own expense claim.",
     },
     {
       role: "Manager",
-      does: "Adds people to payroll, prepares this month's pay and runs it through the payroll operator, reviews expense claims, invites employees.",
-      cannot: "Prepare extra pay or another month, pay from the treasury, change limits, caps or the schedule, invite managers, offboard anyone, approve their own claim.",
+      does: "Asks the owner to set or change pay, prepares this month's pay and runs it through the payroll operator, reviews expense claims, invites employees.",
+      cannot: "Do any of this before the owner confirms them, change pay by themselves, prepare extra pay or another month, pay from the treasury, change limits, caps or the schedule, invite managers, offboard anyone, approve their own claim.",
     },
     {
       role: "Employee",
@@ -574,7 +578,7 @@ function Expenses() {
           </P>
       <Figure
         caption={
-          "Receipt flags are stored with the upload on the server and read back at submit, never taken from the client. Approval re-checks the per-claim and monthly limits in one transaction."
+          "Receipt flags are stored with the upload on the server and read back at submit, never taken from the client. Approval works out which limits it goes over in one transaction and writes them to the audit log."
         }
       >
         <Flow
@@ -594,12 +598,12 @@ function Expenses() {
           </li>
           <li>
             <Box title="A person checks it" tone="warn">
-              needs_approval → review queue; approve re-checks limits (409 if over). With sealed claims on, the SealedPay contract (not audited) pays it only after the approver signs on chain; once filed and signed, the server can't change its amount or payee, and the approver's browser shows the full payee address and checks it is the owner-approved wallet.
+              needs_approval → review queue; the approver sees which limits it goes over, and the audit log keeps them. With sealed claims on, the SealedPay contract (not audited) pays it only after the approver signs on chain; once filed and signed, the server can't change its amount or payee, and the approver's browser shows the full payee address and checks it is the owner-approved wallet.
             </Box>
           </li>
           <li>
             <Box title="Turned down" tone="alert">
-              reject: a hard check failed; nothing is queued or paid.
+              reject: a hard check failed; nothing is queued or paid. If AI rejected it, sending it again takes it to a manager.
             </Box>
           </li>
         </ul>
@@ -607,14 +611,18 @@ function Expenses() {
       <div className="grid gap-3 @2xl:grid-cols-2">
         <CheckList
           title="Turned down when"
-          items={["it is over the per-claim limit", "it would take the month over the monthly limit", "the exact same receipt was already claimed", "it is a refund, a credit note or zero"]}
+          items={["it is personal spending, with no work reason given", "a rule in the company's expense policy forbids it, with no work reason given", "the exact same receipt was already claimed", "it is a refund, a credit note or zero"]}
         />
         <CheckList
           title="Sent to a person when"
           items={[
             "there is no photo, scan or PDF above the receipt threshold (typed text doesn't count)",
             "it claims more than the receipt's total",
-            "it takes the person over their weekly or monthly cap, whatever the category",
+            "it is over a limit for its category, or takes the person over their weekly or monthly cap",
+            "no rule in the company's expense policy clearly allows it, or AI couldn't check it",
+            "it looks like leisure, but the claim names a work reason such as a team event or a client",
+            "a claim like it was rejected before",
+            "it is miscellaneous, a category for what fits nowhere else",
             "it is over an automatic limit the owner set, for the category or for one person's month",
             "it looks like an earlier claim, its invoice number was claimed before, or its totals don't add up",
             "it may be one bill claimed in parts to stay under a limit",
@@ -636,7 +644,7 @@ function Expenses() {
       </P>
       <P>
         A claim counts in the week and month it was sent, once it is approved. Up to and including the cap, the usual checks decide. Over either one, it goes to
-        a manager or the owner, who sees the cap, what is used and what it would become, and approves or rejects it. A category limit still can't be approved past.
+        a manager or the owner, who sees the cap, what is used and what it would become, and approves or rejects it. Category limits work the same way.
         Weeks start on Monday and months on the 1st, in the payday time zone, until the owner changes that.
       </P>
     </Section>

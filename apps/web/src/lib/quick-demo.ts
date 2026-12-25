@@ -23,6 +23,7 @@ import { createIdentity, identitySigner, listIdentities, loadToken, saveAuditorS
 import { browserProvers } from "./prover";
 import type { WorkspaceInfo } from "./session";
 import { companySponsor } from "./sponsor";
+import { confirmation } from "./confirm";
 import { payslipFor, readAnswer, type PayRun } from "./starting";
 
 export const QUICK_STEPS = [
@@ -134,14 +135,19 @@ const LEDGERS_PER_DAY = 17_280; // ~5 s per ledger
 
 /** The API as one demo person, with their own token (never the app's session). Re-signs in once on 401. */
 async function as<T>(id: DemoIdentity, path: string, body?: unknown, method?: string): Promise<T> {
-  const send = (token: string) =>
+  const send = (token: string, confirmed: Record<string, string> = {}) =>
     fetch(path, {
       method: method ?? (body === undefined ? "GET" : "POST"),
-      headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), authorization: `Bearer ${token}` },
+      headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), authorization: `Bearer ${token}`, ...confirmed },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-  let res = await send(loadToken(id.publicKey) ?? (await signIn(id)));
-  if (res.status === 401) res = await send(await signIn(id));
+  let token = loadToken(id.publicKey) ?? (await signIn(id));
+  let res = await send(token);
+  if (res.status === 401) res = await send((token = await signIn(id)));
+  if (res.status === 428) {
+    const confirmed = await confirmation(res.status, await res.clone().json(), (message) => signMessage(id, message));
+    if (confirmed) res = await send(token, confirmed);
+  }
   return readAnswer<T>(res, await res.text());
 }
 
@@ -420,6 +426,7 @@ export async function runQuickDemo(emit: (e: QuickEvent) => void): Promise<{ own
     st.auditorInvite ??= (await as<{ code: string }>(owner, `/api/workspaces/${wsId}/invites`, { role: "auditor", label: avery.name })).code;
     save();
     await as(avery, `/api/invites/${st.auditorInvite}/accept`, undefined, "POST");
+    await as(owner, `/api/workspaces/${wsId}/members/${st.users!.auditor}/approve`, { address: avery.publicKey });
     saveAuditorSecret(avery.publicKey, wsId, st.auditorKey!.secretHex);
   });
 

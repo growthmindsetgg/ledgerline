@@ -13,6 +13,7 @@ process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 process.env.LEDGERLINE_AI = "off";
 const { openDb, now } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const { sep53Digest } = await import("./auth.ts");
 const { encrypt } = await import("./crypto.ts");
 const { setSealedChain } = await import("./sealed-service.ts");
@@ -20,7 +21,7 @@ const { payWaitingClaims } = await import("./routes/expenses.ts");
 const { settleLostPayments } = await import("./routes/payroll.ts");
 
 const db = openDb(":memory:");
-const app = buildApp(db);
+const app = withWallets(buildApp(db));
 const chain = new Map<string, SealedClaim>();
 const payments: { claimId: string; payee: string; amount: bigint }[] = [];
 let failNextPay: "before" | "after" | null = null;
@@ -161,15 +162,18 @@ test("a claim on chain for another amount or payee is not accepted", async () =>
   assert.equal((await call(ana, at(e.id, "filed"), { tx: null })).status, 409);
 });
 
-test("limits are checked before the approver signs, and again after", async () => {
+test("over a limit the approver can still sign, but nothing is approved without their signature", async () => {
   const a = await submit("60"); // 42.50 of 150 already spent on meals
   const b = await submit("60");
-  await file(a.id);
+  const idA = await file(a.id);
   const idB = await file(b.id);
-  await call(owner, `/workspaces/${WS}/expense-policies/meals`, { ...limits, perClaimMax: "80", monthlyMax: "80" }, "PUT");
-  assert.equal((await call(manager, at(b.id, "sealed") + "?for=approve")).status, 409);
+  await call(owner, `/workspaces/${WS}/expense-policies/meals`, { ...limits, perClaimMax: "50", monthlyMax: "80" }, "PUT");
+  assert.equal((await call(manager, at(a.id, "sealed") + "?for=approve")).status, 200);
+  assert.equal((await call(manager, at(a.id, "approve"), {})).status, 409, "not signed on chain yet");
+  chain.get(idA)!.status = "approved";
+  assert.equal((await call(manager, at(a.id, "approve"), {})).status, 200);
+  await settled(a.id);
   chain.get(idB)!.status = "approved";
-  assert.equal((await call(manager, at(b.id, "approve"), {})).status, 409);
   assert.equal(row(b.id).status, "flagged");
   // Approved on chain means payable: the app will not call it rejected until that is withdrawn.
   assert.equal((await call(manager, at(b.id, "reject"), { reason: "over budget" })).status, 409);

@@ -23,6 +23,7 @@ import { appendAudit } from "../audit.ts";
 import { actorOf, memberName, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { withLock } from "../chain.ts";
 import { checkApprovedWallet } from "../approvals.ts";
+import { oneLine, personIn, signed } from "../confirm.ts";
 import { decAmount, encAmount, of, scrubAmounts } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { recordJob } from "../jobs.ts";
@@ -83,50 +84,119 @@ function tellOwner(c: Context<AppEnv>, text: string, link: string): void {
 }
 const nameOf = (db: DB, wsId: string, userId: string) => (db.prepare(`SELECT ${approvedName("?")} AS name FROM users u WHERE u.id = ?`).get(wsId, userId) as { name: string }).name;
 
-payrollRoutes.post("/workspaces/:ws/employees", requireUser, requireMember("owner", "manager"), async (c) => {
+type Paid = { role: string; workspace_id: string; user_id: string; stellar_address: string };
+
+/**
+ * A manager's pay change is a request. Nobody is paid by it until the owner has set that pay themselves, with their
+ * wallet: otherwise one manager, and one friend on the payroll, could empty what is set aside for pay.
+ */
+function requestPay(c: Context<AppEnv>, who: Paid, jobTitle: string, salary: bigint) {
   const db = c.get("db");
-  const b = await body(c, z.object({ userId: z.string(), title, salary: amount, payFrequency }));
-  const member = db
-    .prepare("SELECT m.role, m.workspace_id, m.user_id, u.stellar_address FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ? AND m.status = 'active'")
-    .get(c.req.param("ws"), b.userId) as { role: string; workspace_id: string; user_id: string; stellar_address: string } | undefined;
-  if (!member) throw new HTTPException(404, { message: "not an active member of this workspace" });
-  payIsTheirsToSet(c, member.role);
-  const salary = parseAmount(b.salary);
-  if (salary <= 0n) throw new HTTPException(400, { message: "salary must be positive" });
+  tx(db, () => {
+    db.prepare(
+      `INSERT INTO pay_requests (workspace_id, user_id, title, salary_enc, requested_by, created_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (workspace_id, user_id) DO UPDATE SET title = excluded.title, salary_enc = excluded.salary_enc, requested_by = excluded.requested_by, created_at = excluded.created_at`,
+    ).run(who.workspace_id, who.user_id, jobTitle, encAmount(salary, of.payRequest(who)), c.get("user").id, now());
+    appendAudit(db, who.workspace_id, actorOf(c), "pay.requested", who.user_id, { userId: who.user_id });
+    tellOwner(c, `asked to set pay for ${nameOf(db, who.workspace_id, who.user_id)}. Check it on Team`, "/people");
+  });
+  return c.json({ waiting: true });
+}
+const requestDone = (db: DB, wsId: string, userId: string) => Number(db.prepare("DELETE FROM pay_requests WHERE workspace_id = ? AND user_id = ?").run(wsId, userId).changes) > 0;
+
+/** What managers asked for and the owner hasn't answered yet. */
+payrollRoutes.get("/workspaces/:ws/pay-requests", requireUser, requireMember("owner", "manager"), (c) => {
+  const db = c.get("db");
+  const rows = db
+    .prepare(
+      `SELECT r.workspace_id, r.user_id, r.title, r.salary_enc, r.created_at, u.stellar_address, r.requested_by FROM pay_requests r JOIN users u ON u.id = r.user_id
+       JOIN memberships m ON m.workspace_id = r.workspace_id AND m.user_id = r.user_id AND m.status = 'active' WHERE r.workspace_id = ? ORDER BY r.created_at`,
+    )
+    .all(c.req.param("ws")) as { workspace_id: string; user_id: string; title: string; salary_enc: string; created_at: string; stellar_address: string; requested_by: string }[];
+  return c.json(rows.map((r) => ({ user_id: r.user_id, title: r.title, salary: decAmount(r.salary_enc, of.payRequest(r)).toString(), by: nameOf(db, r.workspace_id, r.requested_by), created_at: r.created_at })));
+});
+
+/** The owner says no, or a manager takes it back. */
+payrollRoutes.delete("/workspaces/:ws/pay-requests/:userId", requireUser, requireMember("owner", "manager"), (c) => {
+  const db = c.get("db");
+  const [wsId, userId] = [c.req.param("ws"), c.req.param("userId")];
+  if (!requestDone(db, wsId, userId)) throw new HTTPException(404, { message: "There is no pay change waiting for this person." });
+  appendAudit(db, wsId, actorOf(c), "pay.request_declined", userId, { userId });
+  return c.json({ ok: true });
+});
+
+const payWords = (salary: unknown) => `${oneLine(salary, 20)} tUSDC a month`;
+
+/** Puts an active member on payroll. Called by the owner only, after their signature. */
+export function setFirstPay(c: Context<AppEnv>, member: Paid, jobTitle: string, salary: bigint, frequency: "monthly" = "monthly"): string {
+  const db = c.get("db");
   const id = newId("emp");
   try {
     db.prepare("INSERT INTO employees (id, workspace_id, user_id, title, salary_enc, pay_frequency, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
       id,
-      c.req.param("ws"),
-      b.userId,
-      b.title,
+      member.workspace_id,
+      member.user_id,
+      jobTitle,
       encAmount(salary, of.salary(member)),
-      b.payFrequency,
+      frequency,
       now(),
     );
   } catch {
     throw new HTTPException(409, { message: "this member already has an employee record" });
   }
+  requestDone(db, member.workspace_id, member.user_id);
   // Audit records that compensation changed, never the amount.
-  appendAudit(db, c.req.param("ws"), actorOf(c), "employee.created", id, { userId: b.userId, title: b.title, payFrequency: b.payFrequency });
-  tellOwner(c, `set pay for ${nameOf(db, c.req.param("ws"), b.userId)}`, "/people");
-  return c.json({ id });
+  appendAudit(db, member.workspace_id, actorOf(c), "employee.created", id, { userId: member.user_id, title: jobTitle, payFrequency: frequency });
+  return id;
+}
+
+/** The pay typed next to a wallet approval. Checked like any other. */
+export const payAmount = amount;
+
+const signedPay = signed((c, b) => {
+  if (c.get("member").role !== "owner") return null;
+  const id = c.req.param("id");
+  if (!id) return `Set ${personIn(c, b.userId)?.name ?? "a member"}'s pay to ${payWords(b.salary)}`;
+  const e = c.get("db").prepare("SELECT user_id FROM employees WHERE id = ? AND workspace_id = ?").get(id, c.req.param("ws")!) as { user_id: string } | undefined;
+  const name = personIn(c, e?.user_id)?.name ?? "a member";
+  if (b.salary !== undefined) return `Set ${name}'s pay to ${payWords(b.salary)}`;
+  return b.active === true ? `Put ${name} back on payroll` : null;
 });
 
-payrollRoutes.patch("/workspaces/:ws/employees/:id", requireUser, requireMember("owner", "manager"), async (c) => {
+payrollRoutes.post("/workspaces/:ws/employees", requireUser, requireMember("owner", "manager"), signedPay, async (c) => {
+  const db = c.get("db");
+  const b = await body(c, z.object({ userId: z.string(), title, salary: amount, payFrequency }));
+  const member = db
+    .prepare("SELECT m.role, m.workspace_id, m.user_id, u.stellar_address FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.user_id = ? AND m.status = 'active'")
+    .get(c.req.param("ws"), b.userId) as Paid | undefined;
+  if (!member) throw new HTTPException(404, { message: "not an active member of this workspace" });
+  payIsTheirsToSet(c, member.role);
+  const salary = parseAmount(b.salary);
+  if (salary <= 0n) throw new HTTPException(400, { message: "salary must be positive" });
+  if (c.get("member").role === "manager") {
+    if (db.prepare("SELECT 1 FROM employees WHERE workspace_id = ? AND user_id = ?").get(member.workspace_id, member.user_id)) throw new HTTPException(409, { message: "this member already has an employee record" });
+    return requestPay(c, member, b.title, salary);
+  }
+  return c.json({ id: setFirstPay(c, member, b.title, salary, b.payFrequency) });
+});
+
+payrollRoutes.patch("/workspaces/:ws/employees/:id", requireUser, requireMember("owner", "manager"), signedPay, async (c) => {
   const db = c.get("db");
   const b = await body(c, z.object({ title: title.optional(), salary: amount.optional(), active: z.boolean().optional() }));
   const row = db
     .prepare(
-      `SELECT e.id, e.workspace_id, e.user_id, u.stellar_address, mb.role, mb.status AS member_status FROM employees e JOIN users u ON u.id = e.user_id
+      `SELECT e.id, e.workspace_id, e.user_id, e.title, e.salary_enc, u.stellar_address, mb.role, mb.status AS member_status FROM employees e JOIN users u ON u.id = e.user_id
        JOIN memberships mb ON mb.workspace_id = e.workspace_id AND mb.user_id = e.user_id WHERE e.id = ? AND e.workspace_id = ?`,
     )
-    .get(c.req.param("id"), c.req.param("ws")) as { id: string; workspace_id: string; user_id: string; stellar_address: string; role: string; member_status: string } | undefined;
+    .get(c.req.param("id"), c.req.param("ws")) as (Paid & { id: string; title: string; salary_enc: string; member_status: string }) | undefined;
   if (!row) throw new HTTPException(404, { message: "employee not found" });
   // Offboarded people stay off payroll: their account may already be off the allowlist.
   if (row.member_status !== "active") throw new HTTPException(409, { message: "this person was offboarded; their pay record is closed" });
   payIsTheirsToSet(c, row.role);
   if (b.salary && parseAmount(b.salary) <= 0n) throw new HTTPException(400, { message: "salary must be positive" });
+  // More pay, or pay again, is the owner's to give. A manager can still correct a job title or take someone off payroll.
+  if (c.get("member").role === "manager" && (b.salary || b.active)) return requestPay(c, row, b.title ?? row.title, b.salary ? parseAmount(b.salary) : decAmount(row.salary_enc, of.salary(row)));
+  if (b.salary || b.active !== undefined) requestDone(db, c.req.param("ws"), row.user_id);
   if (b.title) db.prepare("UPDATE employees SET title = ? WHERE id = ?").run(b.title, c.req.param("id"));
   if (b.salary) db.prepare("UPDATE employees SET salary_enc = ? WHERE id = ?").run(encAmount(parseAmount(b.salary), of.salary(row)), c.req.param("id"));
   if (b.active !== undefined) db.prepare("UPDATE employees SET active = ? WHERE id = ?").run(b.active ? 1 : 0, c.req.param("id"));
@@ -306,7 +376,10 @@ function needsOwner(db: DB, wsId: string, runId: string): boolean {
 /** The month `n` months from now, as YYYY-MM. */
 const monthAhead = (n: number) => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + n, 1)).toISOString().slice(0, 7);
 
-payrollRoutes.post("/workspaces/:ws/payroll/runs", requireUser, requireMember("owner", "manager"), async (c) => {
+/** Extra pay is the one run that pays people twice, and it can be prepared as often as someone likes. */
+const signedBonus = signed((_c, b) => (b.kind === "bonus" ? `Prepare extra pay for everyone on payroll: ${oneLine(b.periodLabel, 40)}` : null));
+
+payrollRoutes.post("/workspaces/:ws/payroll/runs", requireUser, requireMember("owner", "manager"), signedBonus, async (c) => {
   const b = await body(
     c,
     z.object({
@@ -735,7 +808,9 @@ payrollRoutes.get("/workspaces/:ws/payroll/mine", requireUser, requireMember(), 
 
 // ----- schedule ----------------------------------------------------------------
 
-payrollRoutes.put("/workspaces/:ws/payroll/schedule", requireUser, requireMember("owner"), async (c) => {
+const signedSchedule = signed((_c, b) => (b.auto === true && b.nextPayrollAt ? `Pay everyone automatically each month, first on ${oneLine(b.nextPayrollAt, 10)}` : null));
+
+payrollRoutes.put("/workspaces/:ws/payroll/schedule", requireUser, requireMember("owner"), signedSchedule, async (c) => {
   // `timeZone`: where the owner is, by their browser, so a payday is a date there and not in UTC.
   const b = await body(c, z.object({ nextPayrollAt: z.string().datetime().nullable(), auto: z.boolean(), timeZone: z.string().max(64).optional() }));
   if (b.timeZone && !knownZone(b.timeZone)) throw new HTTPException(400, { message: "This server doesn't know that time zone." });

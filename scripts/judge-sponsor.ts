@@ -61,6 +61,7 @@ import { retry } from "./sip-lib.ts";
 const { openDb } = await import("../apps/api/src/db.ts");
 const { buildApp } = await import("../apps/api/src/app.ts");
 const { sep53Digest } = await import("../apps/api/src/auth.ts");
+const { NONCE_HEADER, SIGNATURE_HEADER } = await import("../apps/api/src/confirm.ts");
 const { nodeProvers } = await import("../apps/api/src/chain.ts");
 const app = buildApp(openDb(":memory:"));
 const server = rpcServer(net);
@@ -85,13 +86,16 @@ interface Person { name: string; kp: Keypair; id: string; post: <T>(path: string
 async function signIn(name: string): Promise<Person> {
   const kp = Keypair.random();
   let token = "";
-  const ask = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
+  const ask = async <T>(method: string, path: string, body?: unknown, confirmed: Record<string, string> = {}): Promise<T> => {
     const res = await app.request(path, {
       method,
-      headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...(token ? { authorization: `Bearer ${token}` } : {}), ...confirmed },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    const data = (await res.json()) as T & { error?: string };
+    const data = (await res.json()) as T & { error?: string; confirm?: { nonce: string; message: string } };
+    // What the app asks a wallet to confirm, signed with this person's own key and sent again.
+    if (res.status === 428 && data.confirm && !confirmed[NONCE_HEADER])
+      return ask(method, path, body, { [NONCE_HEADER]: data.confirm.nonce, [SIGNATURE_HEADER]: kp.sign(sep53Digest(data.confirm.message)).toString("base64") });
     if (!res.ok) throw new Error(`${res.status} ${data.error}`);
     return data;
   };

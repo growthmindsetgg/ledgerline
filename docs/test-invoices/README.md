@@ -148,8 +148,8 @@ pnpm exec tsx scripts/test-invoices/report.ts                 # write the tables
 | F5-gibberish-vendor | Vendor "Xqvorr Bltzmk Qqf" | **Needs approval**: implausible merchant |
 | F6-future-date | Dated 2027-01-15 | **Needs approval**: future date |
 | F7-same-invoice-as-image | V1 re-uploaded as a PNG | **Needs approval** (`possible_duplicate`): same vendor, date and total as an earlier claim |
-| O1-over-per-claim | Flight 1,742 vs travel max 1,500 | **Reject** (hard limit) |
-| O2-over-monthly | 95 with 530 already approved (max 600) | **Reject** (hard limit) |
+| O1-over-per-claim | Flight 1,742 vs travel max 1,500 | **Needs approval**: over a limit, a manager decides |
+| O2-over-monthly | 95 with 530 already approved (max 600) | **Needs approval**: over a limit, a manager decides |
 | O3-at-per-claim-max | Meal exactly 150.00 | **Auto-approve** (the limit is inclusive) |
 | O4-at-auto-threshold | Meal exactly 50.00 | **Auto-approve** (50 was the automatic line under the old rule; there is none now) |
 | O5-pending-stack | 140 with 300 approved + 2 × 145 pending | **Auto-approve, with a note** that approving everything waiting would break the 600 cap. Approving the waiting claims re-checks the month |
@@ -157,14 +157,14 @@ pnpm exec tsx scripts/test-invoices/report.ts                 # write the tables
 | E2-missing-date | No date; employee types it | **Auto-approve**: a date typed by hand is noted on the claim |
 | E3-multiple-totals | Total 43.20, tip 10, total charged 53.20, plus a printed tip guide | **Auto-approve at 53.20**. Tip-guide lines are skipped and "total charged" wins. The pre-tip 43.20 reconciles (43.20 + 10.00), so it is not a conflict. Totals that don't reconcile fail `line_items_sum` |
 | E4-non-usd | EUR 46.20 | **Needs approval**: currency must be converted or reviewed |
-| E4b-eu-number-format | EUR 1.234,56 | **Needs approval / reject** (about 1,234 is over the 500 software cap); must never read as 1.23 |
+| E4b-eu-number-format | EUR 1.234,56 | **Needs approval** (about 1,234 is over the 500 software cap); must never read as 1.23 |
 | E5-expired | 130 days old | **Needs approval** (the policy *does* have a 90-day rule: `MAX_AGE_DAYS`, soft) |
 | E6-wrong-billed-to | Billed to another person and company | **Needs approval**: not the claimant's receipt |
 | E7-typed-amount-mismatch | Receipt 42.00, employee types 92.00 | **Needs approval** (`amount_matches_receipt`): "The claim is for 92.00, but the receipt's total reads 42.00" |
 | E8-zero-amount | Total 0.00 | **Reject** |
 | E9-negative-credit-note | Credit note, total -45.00 | **Reject** (`positive_amount`): "This is a refund or credit, not an expense"; a supervisor cannot approve it |
 | E10-unreadable-image | Blurred PNG; employee types everything | **Needs approval** (`receipt_read`): a receipt is required above 25, and nothing could read an amount from this one |
-| E11-month-name-date-tz | "Dec 1, 2026", with 560 of December meals already approved | **Reject** (605 > 600 in December) |
+| E11-month-name-date-tz | "Dec 1, 2026", with 560 of December meals already approved | **Needs approval** (605 > 600 in December) |
 
 ### Expectations changed with the policy
 
@@ -204,8 +204,8 @@ Result: 28 PASS, 0 GAP, 0 SKIP of 28 cases.
 | F5-gibberish-vendor | needs approval (vendor_plausible) | Xqvorr Bltzmk Qqf · 27.00 · 2026-12-18 · meals · 0.85 · rules | 27.00 2026-12-18 meals | needs approval | vendor_plausible | PASS |
 | F6-future-date | needs approval (date_reasonable) | Saltmarsh Bistro · 32.00 · 2027-01-15 · meals · 0.85 · rules | 32.00 2027-01-15 meals | needs approval | date_reasonable | PASS |
 | F7-same-invoice-as-image | needs approval (possible_duplicate) | ∅ · ∅ · ∅ · other · 0.00 · none | 23.76 2026-12-18 meals (edited) | needs approval | possible_duplicate, extraction_confidence | PASS |
-| O1-over-per-claim | reject (per_claim_max) | Tarnwick Air · 1742.00 · 2026-12-10 · travel · 0.85 · rules | 1742.00 2026-12-10 travel | reject | per_claim_max | PASS |
-| O2-over-monthly | reject (monthly_max) | Gullwing Oyster Bar · 95.00 · 2026-12-19 · meals · 0.85 · rules | 95.00 2026-12-19 meals | reject | monthly_max | PASS |
+| O1-over-per-claim | needs approval (per_claim_max) | Tarnwick Air · 1742.00 · 2026-12-10 · travel · 0.85 · rules | 1742.00 2026-12-10 travel | needs approval | per_claim_max | PASS |
+| O2-over-monthly | needs approval (monthly_max) | Gullwing Oyster Bar · 95.00 · 2026-12-19 · meals · 0.85 · rules | 95.00 2026-12-19 meals | needs approval | monthly_max | PASS |
 | O3-at-per-claim-max | auto-approve | Marigold Lane Bistro · 150.00 · 2026-12-16 · meals · 0.85 · rules | 150.00 2026-12-16 meals | auto-approve | none | PASS |
 | O4-at-auto-threshold | auto-approve | Pemberton Coffee Bar · 50.00 · 2026-12-18 · meals · 0.85 · rules | 50.00 2026-12-18 meals | auto-approve | none | PASS |
 | O5-pending-stack | auto-approve (monthly_max_incl_pending) | Ravenhill Burger Co · 140.00 · 2026-12-18 · meals · 0.85 · rules | 140.00 2026-12-18 meals | auto-approve | monthly_max_incl_pending | PASS |
@@ -220,7 +220,7 @@ Result: 28 PASS, 0 GAP, 0 SKIP of 28 cases.
 | E8-zero-amount | reject (positive_amount) | Sparrowgate Cafe · 0.00 · 2026-12-18 · meals · 0.85 · rules | 0.00 2026-12-18 meals | reject | positive_amount | PASS |
 | E9-negative-credit-note | reject (positive_amount) | Lumenstack Cloud · 45.00 · 2026-12-10 · software · 0.85 · rules | 45.00 2026-12-10 software | reject | positive_amount | PASS |
 | E10-unreadable-image | needs approval (receipt_read) | ∅ · ∅ · ∅ · other · 0.00 · none | 34.00 2026-12-18 meals (edited) | needs approval | receipt_read, extraction_confidence | PASS |
-| E11-month-name-date-tz | reject (monthly_max) | Larkhill Noodle Bar · 45.00 · 2026-12-01 · meals · 0.85 · rules | 45.00 2026-12-01 meals | reject | monthly_max | PASS |
+| E11-month-name-date-tz | needs approval (monthly_max) | Larkhill Noodle Bar · 45.00 · 2026-12-01 · meals · 0.85 · rules | 45.00 2026-12-01 meals | needs approval | monthly_max | PASS |
 | E12-typed-text-file | needs approval (receipt_present) | Tamsin Street Cafe · 31.50 · 2026-12-17 · meals · 0.85 · rules | 31.50 2026-12-17 meals | needs approval | receipt_present | PASS |
 
 Policy summaries:
@@ -235,8 +235,8 @@ Policy summaries:
 - **F5-gibberish-vendor**: Needs approval: the vendor name "Xqvorr Bltzmk Qqf" doesn't look like a real business (Bltzmk, Qqf)
 - **F6-future-date**: Needs approval: date is in the future
 - **F7-same-invoice-as-image**: Needs approval: Looks like a claim already submitted on 2026-12-20 by another team member (same vendor, date and total)
-- **O1-over-per-claim**: Rejected: exceeds per-claim limit of 1,500.00
-- **O2-over-monthly**: Rejected: month total would be 625.00, over the 600.00 monthly limit
+- **O1-over-per-claim**: Needs approval: Over the 1,500.00 limit for one claim
+- **O2-over-monthly**: Needs approval: This would bring the month to 625.00, over the 600.00 monthly limit
 - **O3-at-per-claim-max**: Within budget, so it was approved automatically
 - **O4-at-auto-threshold**: Within budget, so it was approved automatically
 - **O5-pending-stack**: Within budget, so it was approved automatically
@@ -244,14 +244,14 @@ Policy summaries:
 - **E2-missing-date**: Within budget, so it was approved automatically
 - **E3-multiple-totals**: Within budget, so it was approved automatically
 - **E4-non-usd**: Needs approval: The receipt is in EUR, so the approver must enter the amount in USD
-- **E4b-eu-number-format**: Needs approval: The receipt is in EUR, so the approver must enter the amount in USD; exceeds per-claim limit of 500.00 (the amount is in EUR, not USD)
+- **E4b-eu-number-format**: Needs approval: The receipt is in EUR, so the approver must enter the amount in USD; Over the 500.00 limit for one claim (the amount is in EUR, not USD)
 - **E5-expired**: Needs approval: older than 90 days
 - **E6-wrong-billed-to**: Needs approval: The receipt is billed to "Priya Halden, Marrowgate Design LLC", not the claimant or the company
 - **E7-typed-amount-mismatch**: Needs approval: The claim is for 92.00, but the receipt's total reads 42.00
 - **E8-zero-amount**: Rejected: amount must be greater than zero
 - **E9-negative-credit-note**: Rejected: This is a refund or credit, not an expense
 - **E10-unreadable-image**: Needs approval: No amount could be read from the receipt file, so a person must check it
-- **E11-month-name-date-tz**: Rejected: month total would be 605.00, over the 600.00 monthly limit
+- **E11-month-name-date-tz**: Needs approval: This would bring the month to 605.00, over the 600.00 monthly limit
 - **E12-typed-text-file**: Needs approval: a receipt photo or PDF is needed above 25.00
 <!-- results:end -->
 

@@ -22,6 +22,7 @@ globalThis.fetch = (async () => {
 Object.assign(process.env, { LEDGERLINE_DB: ":memory:", LEDGERLINE_DATA_KEY: Buffer.alloc(32, 7).toString("base64"), LEDGERLINE_AI: "off" });
 const { openDb, now, sealOldTexts } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const { sep53Digest } = await import("./auth.ts");
 const { decText, encAmount, encrypt, of } = await import("./crypto.ts");
 const { textPdf } = await import("./pdf.ts");
@@ -74,7 +75,7 @@ const RUNS = "/workspaces/ws/payroll/runs";
 let people = 0;
 /** One company per database, with its operators ready and the owner's own limits for meals. */
 async function company(db: DB) {
-  const app = buildApp(db);
+  const app = withWallets(buildApp(db));
   const call = caller(app);
   const person = async (name: string): Promise<Person> => {
     const [kp, ip] = [Keypair.random(), `198.51.100.${++people % 250}`];
@@ -180,7 +181,7 @@ test("no claim, decision, payslip or failed payment leaves an amount readable in
   assert.equal(small.status, "approved", small.summary);
   await settled(db, small.id);
   const over = await claim(c, c.ana, "188.42");
-  assert.equal(over.status, "rejected");
+  assert.equal(over.status, "flagged");
   const dinner = await claim(c, c.ben, "84.25", { description: "Dinner, 84.25" });
   await step(c, `${EXPENSES}/${dinner.id}/reject`, { reason: "84.25 is too much for dinner; 64.80 at most" }, c.manager);
 
@@ -203,7 +204,7 @@ test("no claim, decision, payslip or failed payment leaves an amount readable in
   for (const r of [raised, small, over, dinner]) assert.deepEqual(shown(r.id).checks, r.checks);
   assert.match(JSON.stringify(shown(raised.id).checks), /The claim is for 71\.50, but the receipt's total reads 61\.50/);
   assert.deepEqual([shown(raised.id).description, shown(raised.id).decision_reason], ["Lunch with a client, 71.50 with the tip", "71.50 is fine this once"]);
-  assert.match(shown(over.id).decision_reason, /exceeds per-claim limit of 187\.31/);
+  assert.match(shown(over.id).decision_reason, /Over the 187\.31 limit for one claim/);
   assert.deepEqual([shown(dinner.id).description, shown(dinner.id).decision_reason], ["Dinner, 84.25", "84.25 is too much for dinner; 64.80 at most"]);
   assert.deepEqual([shown(small.id).description, shown(small.id).status, shown(small.id).payment_error], [null, "paid", null]);
   assert.deepEqual(Object.keys(shown(raised.id)).filter((k) => /^(amount|policy|description|decision_reason)_enc$|^policy_json$/.test(k)), []);
@@ -311,7 +312,7 @@ test("an older version's texts are sealed when the database is opened, and read 
     const db = openDb(file);
     assert.deepEqual(readableFigures(db), []);
     assert.ok(!quotesOne(bytes()), "nothing is left in the file either");
-    const again = { ...c, db, call: caller(buildApp(db)) };
+    const again = { ...c, db, call: caller(withWallets(buildApp(db))) };
     const after = await list(again);
     assert.deepEqual(claims(after), claims(before).map((r) => ({ ...r, file_name: r.file_name.slice(0, 120), payment_error: r.payment_error?.replace("12.345Z", "[amount hidden]Z") ?? null })));
     assert.ok(after.some((r) => /71\.50 with the tip, Zürich \u{1F695}$/u.test(r.description)));

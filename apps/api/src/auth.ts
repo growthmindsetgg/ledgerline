@@ -31,6 +31,8 @@ export interface Membership {
   onchain_status: "pending" | "allowlisted" | "registered" | "removed";
   /** The name they joined under, which the owner saw when approving them. Null only on a row from before it was kept. */
   joined_name: string | null;
+  /** A manager or an auditor the owner hasn't confirmed yet. They have none of the role's powers. */
+  awaiting_owner?: number;
 }
 
 export type AppEnv = { Variables: { user: SessionUser; member: Membership; db: DB } };
@@ -127,7 +129,16 @@ export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
 };
 
-/** Load the caller's active membership of :ws and require one of `roles`. */
+/** All an auditor may open before the owner confirms them: the page that says they are waiting. */
+const WAITING_ROOM = /^\/api\/workspaces\/[^/]+(\/pulse|\/notifications(\/read)?)?$/;
+
+/**
+ * Load the caller's active membership of :ws and require one of `roles`.
+ *
+ * An invite link gets whoever opens it first into the company, so a manager's or an auditor's role alone gives nothing:
+ * the owner confirms the person first (POST /members/:userId/approve). Until then a manager is treated as an employee,
+ * who can set up their wallet, and an auditor sees nothing.
+ */
 export function requireMember(...roles: Role[]): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const ws = c.req.param("ws");
@@ -143,7 +154,10 @@ export function requireMember(...roles: Role[]): MiddlewareHandler<AppEnv> {
       throw new HTTPException(403, { message: "you have been offboarded from this workspace; you can still cash out your balance" });
     }
     // Whatever their role was, an offboarding member reads only what an employee may (their own pay and claims).
-    const role: Role = m.status === "offboarding" ? "employee" : m.role;
+    const waits = !!m.awaiting_owner && m.role !== "owner";
+    if (waits && m.role === "auditor" && !WAITING_ROOM.test(c.req.path)) throw new HTTPException(403, { message: "The owner has to confirm you as auditor first." });
+    const role: Role = m.status === "offboarding" || (waits && m.role === "manager") ? "employee" : m.role;
+    if (waits && roles.length && !roles.includes(role)) throw new HTTPException(403, { message: "The owner has to confirm you as manager first." });
     if (roles.length && !roles.includes(role)) {
       throw new HTTPException(403, { message: `requires role: ${roles.join(" or ")} (you are ${role})` });
     }

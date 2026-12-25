@@ -297,6 +297,31 @@ CREATE TABLE IF NOT EXISTS member_approvals (
 );
 
 -- The address an expense is paid to, fixed when the claim is submitted (approvals.ts).
+-- Messages waiting for a person's signature before an action goes through (confirm.ts).
+CREATE TABLE IF NOT EXISTS action_challenges (
+  nonce TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+-- Pay a manager asked for. Nobody is paid by it until the owner sets it (routes/payroll.ts).
+CREATE TABLE IF NOT EXISTS pay_requests (
+  workspace_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  salary_enc TEXT NOT NULL,
+  requested_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, user_id)
+);
+-- The company's own expense policy, in its own words. Every version is kept; the newest one counts (company-policy.ts).
+CREATE TABLE IF NOT EXISTS company_policies (
+  workspace_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  text_enc TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, version)
+);
 CREATE TABLE IF NOT EXISTS expense_payees (
   expense_id TEXT PRIMARY KEY REFERENCES expenses(id),
   address TEXT NOT NULL,
@@ -507,6 +532,11 @@ const MIGRATIONS = [
   "ALTER TABLE workspaces ADD COLUMN cap_week_start INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE workspaces ADD COLUMN cap_month_start INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE workspaces ADD COLUMN cap_zone TEXT",
+  // 1 from the moment a manager or an auditor joins until the owner confirms them: no powers until then (auth.ts).
+  // People who were in the company before this existed keep theirs.
+  "ALTER TABLE memberships ADD COLUMN awaiting_owner INTEGER NOT NULL DEFAULT 0",
+  // What the hourly check of the company's contracts found wrong, so the owner is told once (ownership.ts).
+  "ALTER TABLE workspaces ADD COLUMN ownership_alert TEXT",
 ];
 
 /**

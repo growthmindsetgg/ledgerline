@@ -64,10 +64,10 @@ export function notify(db: DB, workspaceId: string, userIds: string[], kind: str
   for (const u of new Set(userIds)) stmt.run(newId("ntf"), workspaceId, u, kind, message, link ?? null, now());
 }
 
-/** User ids of active members with any of `roles`. */
+/** User ids of active members with any of `roles`. A manager or auditor the owner hasn't confirmed yet is not one. */
 export function membersWithRole(db: DB, workspaceId: string, ...roles: string[]): string[] {
   const rows = db
-    .prepare(`SELECT user_id FROM memberships WHERE workspace_id = ? AND status = 'active' AND role IN (${roles.map(() => "?").join(",")})`)
+    .prepare(`SELECT user_id FROM memberships WHERE workspace_id = ? AND status = 'active' AND awaiting_owner = 0 AND role IN (${roles.map(() => "?").join(",")})`)
     .all(workspaceId, ...roles) as { user_id: string }[];
   return rows.map((r) => r.user_id);
 }

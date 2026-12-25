@@ -78,6 +78,8 @@ after the response -> flushAlerts -> Resend  POST https://api.resend.com/emails
 | `payroll.item_failed` | A payroll payment for _period_ failed: _reason_; _x_ of _N_ paid so far |
 | `payroll.schedule_set` | Next payroll date; automatic payment on/off |
 | `employee.created` / `employee.updated` | Person added to payroll / payroll details changed (field names only) |
+| `pay.requested` | A manager asked the owner to set someone's pay (no amount) |
+| `ownership.changed` | Security: something on Stellar changed who controls the company |
 | `policy.updated` | Expense policy for _category_ changed (limits not included) |
 | `caps.updated` | Spending caps changed: a role, a person or the periods (amounts not included) |
 | `expense.submitted` | Claim uploaded: auto-approved, flagged for review, or rejected by policy; over-budget claims say so in the subject |

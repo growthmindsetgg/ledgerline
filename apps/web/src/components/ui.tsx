@@ -379,7 +379,7 @@ const NEUTRAL_STRONG = "bg-veil-2 text-ink before:bg-ink";
 
 export const sentence = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
-const STATUS_LABEL: Record<string, string> = { needs_approval: "wallet to approve", not_paid: "not paid yet", flagged: "needs review", completed: "paid" };
+const STATUS_LABEL: Record<string, string> = { needs_approval: "wallet to approve", to_confirm: "to confirm", not_paid: "not paid yet", flagged: "needs review", completed: "paid" };
 export const statusText = (status: string) => sentence(STATUS_LABEL[status] ?? status.replace(/_/g, " "));
 
 const SETTLED = new Set(["paid", "active", "completed", "cancelled", "offboarded"]);
@@ -400,6 +400,7 @@ export function StatusPill({ status }: { status: string }) {
     flagged: WARN,
     pending: WARN,
     needs_approval: WARN,
+    to_confirm: WARN,
     not_paid: WARN,
     setting_up: WARN,
     failed: BAD,

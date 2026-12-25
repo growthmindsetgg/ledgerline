@@ -78,7 +78,7 @@ function cardsFor(role: string, company: string): Card[] {
         lede: "Your pay, your claims and your money, in one place.",
         points: [
           { icon: Banknote, text: <>Your pay lands in your private balance.</> },
-          { icon: ReceiptText, text: <>Choose <b>New claim</b> and add a receipt. Most are paid automatically. A manager checks unusual ones, and ones over a limit are rejected.</> },
+          { icon: ReceiptText, text: <>Choose <b>New claim</b> and add a receipt. Most are paid automatically. A manager checks unusual ones and ones over a limit.</> },
           { icon: Send, text: <>Choose <b>Withdraw</b> to cash out. That amount becomes public.</> },
         ],
       },
@@ -142,7 +142,7 @@ function cardsFor(role: string, company: string): Card[] {
       title: "Less to approve",
       lede: "Let the routine payments run by themselves.",
       points: [
-        { icon: ReceiptText, text: <>Claims within your limits are paid automatically. Unusual ones wait for you on <b>Expenses</b>, and ones over a limit are rejected.</> },
+        { icon: ReceiptText, text: <>Claims within your limits are paid automatically. Unusual ones and ones over a limit wait for you on <b>Expenses</b>.</> },
         { icon: Sparkles, text: <>On <b>Treasury</b>, set money aside and pay goes out without your signature.</> },
       ],
     },

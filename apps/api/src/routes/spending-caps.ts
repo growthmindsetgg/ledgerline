@@ -8,6 +8,7 @@ import { z } from "zod";
 import { capLeft, formatAmount, parseAmount } from "@ledgerline/core";
 import { appendAudit } from "../audit.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
+import { oneLine, personIn, signed } from "../confirm.ts";
 import { encAmount, of } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { capPeriods, knownZone } from "../payday.ts";
@@ -35,6 +36,23 @@ function parseCaps(b: { week: string; month: string }) {
   return caps;
 }
 
+// Caps bound what is paid without anybody looking, so whoever has only the owner's session can't change them.
+const capWords = (b: Record<string, unknown>) => `${oneLine(b.week, 14)} a week, ${oneLine(b.month, 14)} a month`;
+const signedRole = signed((c, b) => {
+  const id = c.req.param("id");
+  const role = id ? spendingRoles(c.get("db"), c.req.param("ws")!).find((r) => r.id === id) : undefined;
+  if (c.req.method === "DELETE") return `Delete the spending role ${oneLine(role?.name ?? id, 40)}`;
+  const name = oneLine(role?.standard ? role.name : (b.name ?? role?.name ?? id), 40);
+  return `${id ? "Set the caps of the spending role" : "Add the spending role"} ${name}: ${capWords(b)}`;
+});
+const signedPerson = signed((c, b) => {
+  const db = c.get("db");
+  const role = b.roleId ? (ownSpendingRole(db, c.req.param("ws")!, String(b.roleId))?.name ?? "a role that is gone") : "the standard one";
+  const own = (v: unknown) => (v === null || v === undefined ? "the role's" : oneLine(v, 14));
+  return `Set ${oneLine(personIn(c, c.req.param("userId"))?.name ?? "someone", 60)}'s spending caps. Spending role: ${oneLine(role, 40)}. A week: ${own(b.week)}. A month: ${own(b.month)}`;
+});
+const signedPeriods = signed((_c, b) => `Change when spending caps start again: weeks on day ${oneLine(b.weekStart, 2)} (0 is Sunday), months on the ${oneLine(b.monthStart, 2)}, in ${oneLine(b.zone, 64)} time`);
+
 /** One of the company's own spending roles, or null. The two standard ones are nobody's to give: they follow from what the person is here. */
 export function ownSpendingRole(db: DB, wsId: string, id: string): SpendingRole | null {
   return spendingRoles(db, wsId).find((r) => r.id === id && !r.standard) ?? null;
@@ -56,7 +74,7 @@ spendingCapRoutes.get("/workspaces/:ws/spending-caps/people", requireUser, requi
   const members = db
     .prepare(
       `SELECT m.*, COALESCE(m.joined_name, u.display_name) AS name FROM memberships m JOIN users u ON u.id = m.user_id
-       WHERE m.workspace_id = ? AND m.status != 'offboarded' ORDER BY m.created_at`,
+       WHERE m.workspace_id = ? AND m.status != 'offboarded' ORDER BY m.created_at, m.rowid`,
     )
     .all(ws) as unknown as (Parameters<typeof personCaps>[0] & { name: string })[];
   // What each person spent is for those who approve claims; an auditor gets the rules, and opens single amounts with their key.
@@ -81,7 +99,7 @@ spendingCapRoutes.get("/workspaces/:ws/expenses/:id/caps", requireUser, requireM
 });
 
 /** When a week and a month start, and on whose clock. */
-spendingCapRoutes.put("/workspaces/:ws/spending-caps/periods", requireUser, requireMember("owner"), async (c) => {
+spendingCapRoutes.put("/workspaces/:ws/spending-caps/periods", requireUser, requireMember("owner"), signedPeriods, async (c) => {
   const [db, ws] = [c.get("db"), c.req.param("ws")];
   const b = await body(c, z.object({ weekStart: z.number().int().min(0).max(6), monthStart: z.number().int().min(1).max(28), zone: z.string().max(64).refine(knownZone, "Unknown time zone.") }));
   tx(db, () => {
@@ -98,7 +116,7 @@ function refuseSameName(db: DB, ws: string, name: string, exceptId?: string): vo
 
 const roleBody = z.object({ name: z.string().trim().min(1).max(40), week: amountStr, month: amountStr });
 
-spendingCapRoutes.post("/workspaces/:ws/spending-roles", requireUser, requireMember("owner"), async (c) => {
+spendingCapRoutes.post("/workspaces/:ws/spending-roles", requireUser, requireMember("owner"), signedRole, async (c) => {
   const [db, ws] = [c.get("db"), c.req.param("ws")];
   const b = await body(c, roleBody);
   const caps = parseCaps(b);
@@ -120,7 +138,7 @@ spendingCapRoutes.post("/workspaces/:ws/spending-roles", requireUser, requireMem
 });
 
 /** `:id` is "employee" or "manager" for the standard roles, whose names stay. */
-spendingCapRoutes.put("/workspaces/:ws/spending-roles/:id", requireUser, requireMember("owner"), async (c) => {
+spendingCapRoutes.put("/workspaces/:ws/spending-roles/:id", requireUser, requireMember("owner"), signedRole, async (c) => {
   const [db, ws, id] = [c.get("db"), c.req.param("ws"), c.req.param("id")];
   const b = await body(c, roleBody.partial({ name: true }));
   const caps = parseCaps(b);
@@ -138,7 +156,7 @@ spendingCapRoutes.put("/workspaces/:ws/spending-roles/:id", requireUser, require
 });
 
 /** Its people go back to the standard role for what they are here. Caps set for one of them alone stay. */
-spendingCapRoutes.delete("/workspaces/:ws/spending-roles/:id", requireUser, requireMember("owner"), (c) => {
+spendingCapRoutes.delete("/workspaces/:ws/spending-roles/:id", requireUser, requireMember("owner"), signedRole, (c) => {
   const [db, ws, id] = [c.get("db"), c.req.param("ws"), c.req.param("id")];
   tx(db, () => {
     const role = ownSpendingRole(db, ws, id);
@@ -152,7 +170,7 @@ spendingCapRoutes.delete("/workspaces/:ws/spending-roles/:id", requireUser, requ
 });
 
 /** One person's spending role (null: the standard one) and their own caps (null: the role's). */
-spendingCapRoutes.put("/workspaces/:ws/spending-caps/people/:userId", requireUser, requireMember("owner"), async (c) => {
+spendingCapRoutes.put("/workspaces/:ws/spending-caps/people/:userId", requireUser, requireMember("owner"), signedPerson, async (c) => {
   const [db, ws, userId] = [c.get("db"), c.req.param("ws"), c.req.param("userId")];
   const b = await body(c, z.object({ roleId: z.string().max(40).nullable(), week: amountStr.nullable(), month: amountStr.nullable() }));
   tx(db, () => {

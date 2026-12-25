@@ -18,12 +18,13 @@ process.env.LEDGERLINE_AI = "off";
 const { openDb, now } = await import("./db.ts");
 const { encAmount, encrypt, of } = await import("./crypto.ts");
 const { buildApp, listenOn } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const { sep53Digest } = await import("./auth.ts");
 const { LIMITS, clientIp, limitKey, takeSlot } = await import("./ratelimit.ts");
 const { contractKeys, keepAliveTick } = await import("./keepalive.ts");
 
 const db = openDb();
-const app = buildApp(db, (a) => {
+const app = withWallets(buildApp(db, (a) => {
   a.get("/api/test/broken", () => {
     throw new Error("made to fail");
   });
@@ -31,7 +32,7 @@ const app = buildApp(db, (a) => {
     c.header("Cache-Control", "private, no-store");
     return c.json({});
   });
-});
+}));
 
 interface Person {
   id: string;
@@ -76,6 +77,7 @@ async function join(c: { id: string; owner: Person }, name: string, role: "manag
   const p = await signIn(Keypair.random(), name);
   const { json } = await call(c.owner, `/workspaces/${c.id}/invites`, { role });
   assert.equal((await call(p, `/invites/${json.code}/accept`, {})).status, 200);
+  if (role === "manager") assert.equal((await call(c.owner, `/workspaces/${c.id}/members/${p.id}/approve`, { address: p.address })).status, 200);
   return p;
 }
 

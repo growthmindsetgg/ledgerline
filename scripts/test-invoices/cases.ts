@@ -275,7 +275,7 @@ export const CASES: Case[] = [
       totals: [["Total", "1,742.00"]],
     },
     upload: "pdf",
-    expected: { decision: "reject", amount: "1742.00", category: "travel", failedRule: "per_claim_max", why: "hard limit" },
+    expected: { decision: "needs_approval", amount: "1742.00", category: "travel", failedRule: "per_claim_max", why: "over the limit, so a manager decides" },
   },
   {
     id: "O2-over-monthly",
@@ -301,7 +301,7 @@ export const CASES: Case[] = [
       { category: "meals", amount: "135.00", date: "2026-12-11", status: "approved" },
       { category: "meals", amount: "110.00", date: "2026-12-15", status: "approved" },
     ],
-    expected: { decision: "reject", amount: "95.00", category: "meals", failedRule: "monthly_max", why: "625 > 600 monthly" },
+    expected: { decision: "needs_approval", amount: "95.00", category: "meals", failedRule: "monthly_max", why: "625 > 600 monthly" },
   },
   {
     id: "O3-at-per-claim-max",
@@ -587,7 +587,7 @@ export const CASES: Case[] = [
       { category: "meals", amount: "140.00", date: "2026-12-12", status: "approved" },
       { category: "meals", amount: "120.00", date: "2026-12-16", status: "approved" },
     ],
-    expected: { decision: "reject", amount: "45.00", category: "meals", date: "2026-12-01", failedRule: "monthly_max", why: "605 > 600 in December" },
+    expected: { decision: "needs_approval", amount: "45.00", category: "meals", date: "2026-12-01", failedRule: "monthly_max", why: "605 > 600 in December" },
   },
   {
     id: "E12-typed-text-file",

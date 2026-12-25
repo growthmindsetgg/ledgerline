@@ -25,7 +25,7 @@ test("with the automatic limit at the per-claim limit, everything within budget 
   const whole = { ...ctx, policy: { ...meals, autoApproveUnder: meals.perClaimMax } };
   assert.equal(evaluateExpense({ ...base, amount: A("149.99") }, whole).decision, "auto_approve");
   assert.equal(evaluateExpense({ ...base, amount: A("150") }, whole).decision, "auto_approve");
-  assert.equal(evaluateExpense({ ...base, amount: A("150.01") }, whole).decision, "reject");
+  assert.equal(evaluateExpense({ ...base, amount: A("150.01") }, whole).decision, "needs_approval");
   // Within budget doesn't switch off the checks for a problem.
   assert.equal(evaluateExpense({ ...base, amount: A("120"), hasReceipt: false }, whole).decision, "needs_approval");
   assert.equal(evaluateExpense({ ...base, amount: A("120"), similarClaim: { submittedOn: "2026-12-10", sameEmployee: true } }, whole).decision, "needs_approval");
@@ -35,14 +35,18 @@ test("exactly at the threshold is not auto-approved", () => {
   assert.equal(evaluateExpense({ ...base, amount: A("50") }, ctx).decision, "needs_approval");
 });
 
-test("over per-claim max is rejected, never approvable", () => {
-  const r = evaluateExpense({ ...base, amount: A("150.01") }, ctx);
-  assert.equal(r.decision, "reject");
+test("over the per-claim limit a person decides, to the cent", () => {
+  const whole = { ...ctx, policy: { ...meals, autoApproveUnder: meals.perClaimMax } };
+  const r = evaluateExpense({ ...base, amount: A("150.01") }, whole);
+  assert.equal(r.decision, "needs_approval");
   assert.ok(r.checks.find((c) => c.rule === "per_claim_max" && !c.pass));
+  assert.equal(evaluateExpense({ ...base, amount: A("150") }, whole).decision, "auto_approve");
 });
 
-test("monthly limit counts prior spend", () => {
-  assert.equal(evaluateExpense({ ...base, amount: A("40") }, { ...ctx, spentThisMonth: A("380") }).decision, "reject");
+test("over the monthly limit a person decides, even on the smallest claim", () => {
+  assert.equal(evaluateExpense({ ...base, amount: A("40") }, { ...ctx, spentThisMonth: A("380") }).decision, "needs_approval");
+  const penny = evaluateExpense({ ...base, amount: A("0.01") }, { ...ctx, spentThisMonth: A("400") });
+  assert.deepEqual([penny.decision, penny.checks.find((c) => c.rule === "monthly_max")?.pass], ["needs_approval", false]);
   assert.equal(evaluateExpense({ ...base, amount: A("20") }, { ...ctx, spentThisMonth: A("380") }).decision, "auto_approve");
 });
 
@@ -69,8 +73,6 @@ test("a required receipt whose amount nothing could read needs a person", () => 
   assert.equal(evaluateExpense({ ...base, receiptUnread: false }, whole).decision, "auto_approve");
   // Where the company asks for no receipt, attaching an unreadable one is not worse than attaching none.
   assert.equal(evaluateExpense({ ...base, amount: A("20"), confidence: 0, receiptUnread: true }, whole).decision, "auto_approve");
-  // The hard limits still come first.
-  assert.equal(evaluateExpense({ ...base, amount: A("150.01"), receiptUnread: true }, whole).decision, "reject");
 });
 
 test("claiming more than the receipt's total needs a person; claiming less doesn't", () => {
@@ -201,9 +203,9 @@ test("by default everything within budget is approved, and nothing over it", () 
   const policy = { ...ctx.policy!, perClaimMax: A("1500"), monthlyMax: A("4000"), autoApproveUnder: defaultAutoApprove(A("1500")) };
   const at = (amount: string, spent = "0") => evaluateExpense({ ...base, amount: A(amount), printedTotal: null }, { ...ctx, policy, spentThisMonth: A(spent) }).decision;
   assert.equal(at("1500"), "auto_approve", "the limit itself");
-  assert.equal(at("1500.01"), "reject");
+  assert.equal(at("1500.01"), "needs_approval");
   assert.equal(at("1500", "2500"), "auto_approve", "the month exactly full");
-  assert.equal(at("1500", "2500.01"), "reject");
+  assert.equal(at("1500", "2500.01"), "needs_approval");
 });
 
 test("a decimal comma is refused, never read as a hundred times the amount", () => {
@@ -257,8 +259,8 @@ test("bills from one vendor on one day are held only when together they pass the
   assert.equal(over.decision, "needs_approval");
   assert.ok(over.checks.some((k) => k.rule === "split_bill" && !k.pass && k.severity === "soft"));
   assert.match(over.summary, /150\.01, over the per-claim limit of 150\.00/);
-  // Alone over the limit is refused as before; with nothing earlier there is nothing to say.
-  assert.equal(at("150.01", "10.00").decision, "reject");
+  // Alone over the limit, the limit itself says so; with nothing earlier there is nothing to say.
+  assert.ok(!at("150.01", "10.00").checks.some((k) => k.rule === "split_bill"));
   assert.ok(!at("150.00", "0").checks.some((k) => k.rule === "split_bill"));
 });
 
@@ -334,4 +336,23 @@ test("a bill in parts that together reach the automatic limit goes to a person, 
   assert.match(parts.summary, /this comes to 50\.00, and a claim of 50\.00 or more goes to a person/);
   // Where everything within budget is automatic there is no such limit to stay under.
   assert.equal(at("30.00", "20.00", { ...meals, autoApproveUnder: meals.perClaimMax }).decision, "auto_approve");
+});
+
+test("the check for work and policy can hold or reject a claim, never let one through", () => {
+  const allowed = { verdict: "allowed" as const, detail: "Allowed" };
+  assert.equal(evaluateExpense({ ...base, companyPolicy: allowed }, ctx).decision, "auto_approve");
+  assert.equal(evaluateExpense({ ...base, companyPolicy: { verdict: "ask", detail: "Not sure" } }, ctx).decision, "needs_approval");
+  const pub = evaluateExpense({ ...base, amount: A("10"), companyPolicy: { verdict: "reject", detail: "A night at a pub." } }, ctx);
+  assert.deepEqual([pub.decision, pub.summary], ["reject", "Rejected: A night at a pub. If it was for work, claim it again and say what for."]);
+  // Sent again, a person decides, whatever the check says this time. Other hard rules still reject it.
+  const again = { ...base, companyPolicy: { verdict: "reject" as const, detail: "A night at a pub" }, rejectedBefore: "2026-12-20" };
+  assert.equal(evaluateExpense(again, ctx).decision, "needs_approval");
+  assert.equal(evaluateExpense({ ...again, duplicate: true }, ctx).decision, "reject");
+  assert.equal(evaluateExpense({ ...base, companyPolicy: allowed, duplicate: true }, ctx).decision, "reject");
+  for (const worse of [{ amount: A("150.01") }, { amount: A("80") }, { hasReceipt: false }, { rejectedBefore: "2026-12-20" }]) assert.equal(evaluateExpense({ ...base, companyPolicy: allowed, ...worse }, ctx).decision, "needs_approval");
+});
+
+test("a miscellaneous claim goes to a manager, whatever the policy says of it", () => {
+  const other = { ...ctx, policy: { ...meals, category: "other" } };
+  assert.equal(evaluateExpense({ ...base, category: "other", companyPolicy: { verdict: "allowed", detail: "Allowed" } }, other).decision, "needs_approval");
 });

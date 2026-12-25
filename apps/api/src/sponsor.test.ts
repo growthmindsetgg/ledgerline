@@ -8,13 +8,14 @@ process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 process.env.LEDGERLINE_AI = "off";
 const { openDb, now } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
+const { withWallets } = await import("./test-wallets.ts");
 const { sep53Digest } = await import("./auth.ts");
 const { encrypt } = await import("./crypto.ts");
 const { LIMITS } = await import("./ratelimit.ts");
 const { COMPANY_DAILY, PERSON_DAILY, coveredBy, setSponsorChain } = await import("./sponsor.ts");
 
 const db = openDb(":memory:");
-const app = buildApp(db);
+const app = withWallets(buildApp(db));
 const contractId = () => StrKey.encodeContract(Keypair.random().rawPublicKey());
 const token = contractId();
 const USD = `tUSDC:${Keypair.random().publicKey()}`;

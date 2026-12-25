@@ -70,14 +70,14 @@ test("only the person's own decided claims of that category and month use up the
   assert.equal(leftIn(meals, usd(160)), 0n, "a limit lowered later never leaves less than nothing");
 });
 
-test("a claim over what is left this month is said to be rejected before it is sent", () => {
-  assert.equal(overLimit(meals, usd(60), december(30)), "Only 30.00 tUSDC is left of the meals limit for December 2026. This claim will be rejected.");
+test("a claim over a limit is said to go to a manager before it is sent", () => {
+  assert.equal(overLimit(meals, usd(60), december(30)), "Only 30.00 tUSDC is left of the meals limit for December 2026.");
   assert.equal(overLimit(meals, usd(30), december(30)), null, "exactly what is left is fine");
   assert.match(overLimit(meals, usd(101), december(150))!, /^Over the meals limit of 100\.00 tUSDC per claim\./);
   assert.equal(overLimit(meals, usd(60), null), null, "no claims loaded: nothing is promised");
   assert.equal(whatNext(meals, null, { ...about, month: december(30) }), "Meals: up to 100.00 a claim, 150.00 a month. 30.00 is left for December 2026.");
   assert.equal(whatNext(meals, null, about), "Meals: up to 100.00 a claim, 150.00 a month.");
-  assert.equal(whatNext(meals, usd(60), { ...about, month: december(30) }), null);
+  assert.equal(whatNext(meals, usd(60), { ...about, month: december(30) }), "Only 30.00 tUSDC is left of the meals limit for December 2026. You can still send this: a manager has to approve it.");
   assert.equal(whatNext(meals, usd(20), { ...about, month: december(30) }), "Paid automatically, unless something looks wrong.");
 });
 
@@ -92,7 +92,7 @@ test("the claim form says when a cap sends the claim to a manager, and only then
   assert.match(whatNext(meals, usd(41), { ...about, caps: { week: balance(500, 60), month: balance(300, 280) } })!, /^You have 20\.00 left of your monthly cap\./);
   assert.match(whatNext(meals, usd(41), { ...about, caps: { week: balance(100, 60), month: balance(300, 290) } })!, /^You have 40\.00 left of your weekly cap and 10\.00 left of your monthly cap\./);
   assert.equal(whatNext(meals, usd(41), { ...about, caps: null }), auto, "an owner or auditor has no caps");
-  assert.equal(whatNext(meals, usd(101), { ...about, caps }), null, "over the category limit it is rejected, which the field says");
+  assert.match(whatNext(meals, usd(101), { ...about, caps })!, /^Over the meals limit of 100\.00 tUSDC per claim\. You can still send this/, "the category's limit comes first");
 });
 
 test("a receipt in another currency goes to a manager, not to a rejection", () => {
@@ -104,7 +104,7 @@ test("a receipt in another currency goes to a manager, not to a rejection", () =
   assert.equal(foreignOf(null, usd(400)), null);
   assert.match(whatNext(meals, usd(400), { ...about, currency: "EUR", foreign: true })!, /in EUR, so a manager checks it and enters the amount in US dollars/);
   assert.match(whatNext(meals, usd(50), { ...about, currency: "EUR" })!, /a manager checks the US dollar amount you entered/);
-  assert.equal(whatNext(meals, usd(400), { ...about, currency: "EUR" }), null, "a dollar amount over the limit is still rejected");
+  assert.match(whatNext(meals, usd(400), { ...about, currency: "EUR" })!, /^Over the meals limit/, "a dollar amount over the limit says so");
 });
 
 const a = { tx: "aa", confirmed: true };

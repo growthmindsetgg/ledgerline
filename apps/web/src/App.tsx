@@ -205,8 +205,24 @@ function SignInFirst() {
 
 const closedLine = (company: string) => (company ? `Your account at ${company} was closed.` : "You're no longer in the company you had open here.");
 
+/** An auditor the owner hasn't confirmed yet. The page goes on by itself once they have (lib/live.ts). */
+function WaitingAuditor() {
+  const { workspace } = useSession();
+  return (
+    <div className="max-w-xl">
+      <PageHeader title="You've joined" lede={`The owner of ${workspace?.name} has been told and needs to confirm you before you can see anything.`} />
+      <p role="status" className="flex items-center gap-2.5 text-sm text-ink-soft">
+        <span className="size-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />
+        Waiting for the owner. This page moves on by itself.
+      </p>
+    </div>
+  );
+}
+
 function WorkspaceRoutes() {
   const { workspace } = useSession();
+  const { pathname } = useLocation();
+  if (workspace?.me.role === "auditor" && workspace.me.awaiting_owner && !["/docs", "/new", "/join"].includes(pathname)) return <WaitingAuditor />;
   return (
     <Routes>
       {/* Employees get their own Overview: pay, pending claims, transfers. Everyone else keeps the company Overview. */}
@@ -467,6 +483,11 @@ function Shell({ children }: { children: React.ReactNode }) {
                   You were offboarded from {workspace.name}.{" "}
                   {workspace.me.onchain_status === "registered" ? "Withdraw your balance from My wallet before the owner closes your account." : "Your access has ended."}
                 </Notice>
+              </div>
+            )}
+            {workspace?.ownershipAlert && (
+              <div className="mb-6">
+                <Notice tone="error">{workspace.ownershipAlert} If this wasn't you, stop payroll and move the money now.</Notice>
               </div>
             )}
             {/* Mounted for every page and during the guided demo: the account menu and How it works open it anywhere. */}
@@ -1025,6 +1046,18 @@ function AccountMenu({
   const { identity, workspace, memberships, opening, switchIdentity, openWorkspace } = useSession();
   const nav = useNavigate();
   const toast = useToast();
+  /** For a lost laptop, or a session someone may have copied. */
+  const signOutEverywhere = async () => {
+    try {
+      await api("/api/auth/sign-out-everywhere", { method: "POST" });
+      endSession(identity!.publicKey);
+      await switchIdentity(null);
+      nav("/");
+      toast({ text: "Signed out on all devices." });
+    } catch (e) {
+      toast({ tone: "error", text: `Couldn't sign out on your other devices. ${humanError(e)}` });
+    }
+  };
   const [open, setOpen] = useState(false);
   const [directory, setDirectory] = useState<{ identity: Identity; memberships: Membership[] | null }[] | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -1209,6 +1242,18 @@ function AccountMenu({
             }}
           >
             Sign out
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className={`${menuItemCls} px-2.5 text-ink-soft hover:text-ink focus-visible:text-ink`}
+            onClick={() => {
+              setOpen(false);
+              void signOutEverywhere();
+            }}
+          >
+            Sign out on all devices
           </button>
         </div>
       )}

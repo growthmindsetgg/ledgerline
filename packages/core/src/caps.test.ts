@@ -20,9 +20,9 @@ test("a claim up to both caps goes through; one cent past either needs a person"
   assert.deepEqual(decide("100.01", ["500", "400"], ["1000", "900"]), ["needs_approval", "weekly_cap", "monthly_cap"]);
 });
 
-test("a cap of zero sends every claim to a person, and a category's own limit still refuses", () => {
+test("a cap of zero sends every claim to a person, and a category's own limit still counts", () => {
   assert.deepEqual(decide("0.01", ["0", "0"], ["1000", "0"]), ["needs_approval", "weekly_cap"]);
-  assert.equal(decide("60", ["10", "0"], ["10", "0"], { ...open, perClaimMax: A("50"), autoApproveUnder: A("50") })[0], "reject");
+  assert.equal(decide("60", ["10", "0"], ["10", "0"], { ...open, perClaimMax: A("50"), autoApproveUnder: A("50") })[0], "needs_approval");
 });
 
 test("what is left never goes below nothing, and one's own cap replaces only that cap of the role", () => {

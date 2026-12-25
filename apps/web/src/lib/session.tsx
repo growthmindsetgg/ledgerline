@@ -5,7 +5,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ConfidentialWallet, LocalStorageStore, confidentialKeysFromRoot, signerRootMessage, type Deployments, type KeyPair, type WorkspaceContracts } from "@ledgerline/core";
-import { api, ApiError, eventArchive, getSessionToken, setSessionToken } from "./api";
+import { api, ApiError, eventArchive, getSessionToken, setConfirmSigner, setSessionToken } from "./api";
 import { forgetKeys, recallKeys, rememberKeys } from "./key-vault";
 import { reloadPages, sameData, useLivePulse } from "./live";
 import { activeKey, identitySigner, listIdentities, loadToken, saveToken, setActiveKey, signMessage, signMessageRaw, type Identity } from "./identity";
@@ -39,7 +39,9 @@ export interface WorkspaceInfo {
   /** The owner's time zone when the payday was saved. Older companies have none. */
   paydayZone?: string | null;
   payrollAuto: boolean;
-  me: { role: Role; status: Membership["status"]; onchain_status: Membership["onchain_status"]; user_id: string; wallet_approved?: boolean };
+  me: { role: Role; status: Membership["status"]; onchain_status: Membership["onchain_status"]; user_id: string; wallet_approved?: boolean; awaiting_owner?: number };
+  /** For the owner: something on Stellar changed who controls the company. */
+  ownershipAlert?: string | null;
   deployments: Deployments;
 }
 
@@ -131,6 +133,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const identityRef = useRef<Identity | null>(null);
   const workspaceRef = useRef<WorkspaceInfo | null>(null);
   workspaceRef.current = workspace;
+  useEffect(() => {
+    setConfirmSigner((message) => {
+      const id = identityRef.current;
+      return id ? signMessage(id, message) : Promise.reject(new Error("Sign in again to confirm this."));
+    });
+    return () => setConfirmSigner(null);
+  }, []);
   // Count the choices of person and of company. An answer that belongs to an earlier choice changes nothing.
   const personChoice = useRef(0);
   const companyChoice = useRef(0);

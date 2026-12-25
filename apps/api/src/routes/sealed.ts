@@ -21,7 +21,7 @@ import type { DB } from "../db.ts";
 import { createSealedAccount, sealedAccount, sealedChain, sealedClaim, verifySealedAccount } from "../sealed-service.ts";
 import { body, errMsg, membersWithRole, notify } from "../util.ts";
 import { getWorkspace, ownerAddress } from "../workspace-service.ts";
-import { checkLimits, loadExpense, refuseForeignSealed } from "./expenses.ts";
+import { loadExpense, refuseClosed, refuseForeignSealed } from "./expenses.ts";
 
 export const sealedRoutes = new Hono<AppEnv>();
 
@@ -140,7 +140,7 @@ sealedRoutes.post("/workspaces/:ws/expenses/:id/filed", requireUser, requireMemb
   return c.json({ ok: true });
 });
 
-/** What an approver's browser needs to open the claim itself. Refused while the claim is over a limit, before they sign. */
+/** What an approver's browser needs to open the claim itself. Refused, before they sign, for a claim that could never be paid. */
 sealedRoutes.get("/workspaces/:ws/expenses/:id/sealed", requireUser, requireMember("owner", "manager"), async (c) => {
   const db = c.get("db");
   const { e, s, account, payee } = sealedExpense(db, c.req.param("ws"), c.req.param("id"));
@@ -148,7 +148,7 @@ sealedRoutes.get("/workspaces/:ws/expenses/:id/sealed", requireUser, requireMemb
   if (s.status !== "filed") throw new HTTPException(409, { message: "the employee has not signed this claim yet" });
   if (e.status === "flagged" && c.req.query("for") === "approve") {
     refuseForeignSealed(e);
-    checkLimits(db, c.req.param("ws"), e);
+    refuseClosed(db, c.req.param("ws"), e);
   }
   return c.json({ contract: account.contract, claimId: s.claim_id, payee, blinding: decrypt(s.blinding_enc!) });
 });
