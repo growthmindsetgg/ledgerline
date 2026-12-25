@@ -1,10 +1,63 @@
-import { useEffect, useRef, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router-dom";
 import { saveIntent } from "../lib/identity";
 import { QUICK_STEPS, clearQuickState, loadQuickState, runQuickDemo, type QuickEvent } from "../lib/quick-demo";
+import { kept } from "../lib/kept";
 import { useSession } from "../lib/session";
 import { StepLinks, StepRun, explainStepError, freshSteps, secs, useTicker, type RunStep } from "./step-run";
 import { Button, Notice } from "./ui";
+
+type Run = {
+  phase: "idle" | "paused" | "running" | "done" | "failed";
+  steps: RunStep[];
+  error: { label: string; message: string } | null;
+  startedAt: number | null;
+  endedAt: number | null;
+  result: { ownerPk: string; wsId: string } | null;
+};
+/** What this browser remembers of an earlier setup: finished, half way, or none. */
+function remembered(): Run {
+  const s = loadQuickState();
+  return {
+    phase: s?.finishedAt ? "done" : s ? "paused" : "idle",
+    steps: freshSteps(QUICK_STEPS).map((x) => (s?.doneSteps.includes(x.id as never) ? { ...x, state: "done" as const } : x)),
+    error: null,
+    startedAt: null,
+    endedAt: null,
+    result: s?.finishedAt && s.ownerPk && s.wsId ? { ownerPk: s.ownerPk, wsId: s.wsId } : null,
+  };
+}
+/** The run goes on when its page is left, so it is kept here: coming back shows it, and can't start a second one beside it. */
+const demo = kept<Run | null>(null);
+const change = (f: (r: Run) => Run) => demo.set((r) => f(r ?? remembered()));
+
+const patch = (id: string, f: (s: RunStep) => RunStep) => change((r) => ({ ...r, steps: r.steps.map((s) => (s.id === id ? f(s) : s)) }));
+const onEvent = (e: QuickEvent) => {
+  if (e.kind === "start") patch(e.step, (s) => ({ ...s, state: "doing", startedAt: Date.now(), endedAt: undefined }));
+  else if (e.kind === "tx") patch(e.step, (s) => (s.txs.some((t) => t.tx === e.tx) ? s : { ...s, txs: [...s.txs, { label: e.label, tx: e.tx }] }));
+  else patch(e.step, (s) => (s.state === "done" && !s.startedAt ? s : { ...s, state: "done", endedAt: Date.now(), detail: e.detail ?? s.detail }));
+};
+
+async function start() {
+  if (demo.get()?.phase === "running") return;
+  change((r) => ({ ...r, phase: "running", error: null, startedAt: Date.now(), endedAt: null }));
+  try {
+    const result = await runQuickDemo(onEvent);
+    change((r) => ({ ...r, phase: "done", result, endedAt: Date.now() }));
+  } catch (e) {
+    console.error(e);
+    const step = (e as { step?: string }).step;
+    const cause = (e as { reason?: unknown }).reason ?? e;
+    if (step) patch(step, (s) => ({ ...s, state: "error", endedAt: Date.now() }));
+    const error = { label: QUICK_STEPS.find((s) => s.id === step)?.label ?? "Setup", message: explainStepError(cause) };
+    change((r) => ({ ...r, phase: "failed", error, endedAt: Date.now() }));
+  }
+}
+
+const startOver = () => {
+  clearQuickState();
+  demo.set(remembered);
+};
 
 /**
  * "Set up a test company for me" on /demo: one click runs the real flows (lib/quick-demo.ts) and
@@ -14,65 +67,12 @@ import { Button, Notice } from "./ui";
 export function QuickDemo() {
   const { switchIdentity, openWorkspace } = useSession();
   const nav = useNavigate();
-  const saved = useRef(loadQuickState());
-  const initial = saved.current;
-  const [phase, setPhase] = useState<"idle" | "paused" | "running" | "done" | "failed">(initial?.finishedAt ? "done" : initial ? "paused" : "idle");
-  const [steps, setSteps] = useState<RunStep[]>(() =>
-    freshSteps(QUICK_STEPS).map((s) => (initial?.doneSteps.includes(s.id as never) ? { ...s, state: "done" as const } : s)),
-  );
-  const [error, setError] = useState<{ label: string; message: string } | null>(null);
-  const [startedAt, setStartedAt] = useState<number | null>(null);
-  const [endedAt, setEndedAt] = useState<number | null>(null);
-  const [result, setResult] = useState<{ ownerPk: string; wsId: string } | null>(null);
+  const [before] = useState(remembered);
+  const { phase, steps, error, startedAt, endedAt, result } = useSyncExternalStore(demo.watch, demo.get, demo.get) ?? before;
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
-  const running = useRef(false);
   const now = useTicker(phase === "running");
   const companyName = loadQuickState()?.companyName;
-
-  useEffect(() => {
-    if (initial?.finishedAt && initial.ownerPk && initial.wsId) setResult({ ownerPk: initial.ownerPk, wsId: initial.wsId });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const patch = (id: string, f: (s: RunStep) => RunStep) => setSteps((all) => all.map((s) => (s.id === id ? f(s) : s)));
-  const onEvent = (e: QuickEvent) => {
-    if (e.kind === "start") patch(e.step, (s) => ({ ...s, state: "doing", startedAt: Date.now(), endedAt: undefined }));
-    else if (e.kind === "tx") patch(e.step, (s) => (s.txs.some((t) => t.tx === e.tx) ? s : { ...s, txs: [...s.txs, { label: e.label, tx: e.tx }] }));
-    else patch(e.step, (s) => (s.state === "done" && !s.startedAt ? s : { ...s, state: "done", endedAt: Date.now(), detail: e.detail ?? s.detail }));
-  };
-
-  const start = async () => {
-    if (running.current) return;
-    running.current = true;
-    setError(null);
-    setEndedAt(null);
-    setStartedAt(Date.now());
-    setPhase("running");
-    try {
-      setResult(await runQuickDemo(onEvent));
-      setPhase("done");
-    } catch (e) {
-      console.error(e);
-      const step = (e as { step?: string }).step;
-      const cause = (e as { reason?: unknown }).reason ?? e;
-      if (step) patch(step, (s) => ({ ...s, state: "error", endedAt: Date.now() }));
-      setError({ label: QUICK_STEPS.find((s) => s.id === step)?.label ?? "Setup", message: explainStepError(cause) });
-      setPhase("failed");
-    } finally {
-      setEndedAt(Date.now());
-      running.current = false;
-    }
-  };
-
-  const startOver = () => {
-    clearQuickState();
-    saved.current = null;
-    setSteps(freshSteps(QUICK_STEPS));
-    setError(null);
-    setResult(null);
-    setStartedAt(null);
-    setPhase("idle");
-  };
 
   const open = async () => {
     if (!result) return;

@@ -1,7 +1,44 @@
-import { useRef, useState } from "react";
+import { useSyncExternalStore } from "react";
+import { kept } from "../lib/kept";
 import { LAB_STEPS, type LabEvent } from "../lib/lab-steps";
 import { StepRun, explainStepError, freshSteps, secs, useTicker, type RunStep } from "./step-run";
 import { Button, Notice } from "./ui";
+
+type Run = {
+  phase: "idle" | "running" | "done" | "failed";
+  steps: RunStep[];
+  error: { step: string; message: string } | null;
+  result: string[];
+  startedAt: number | null;
+  endedAt: number | null;
+};
+/** The run goes on when its page is left, so it is kept here: coming back shows it, and can't start a second one beside it. */
+const live = kept<Run>({ phase: "idle", steps: freshSteps(LAB_STEPS), error: null, result: [], startedAt: null, endedAt: null });
+
+const patch = (id: string, f: (s: RunStep) => RunStep) => live.set((r) => ({ ...r, steps: r.steps.map((s) => (s.id === id ? f(s) : s)) }));
+const onEvent = (e: LabEvent) => {
+  if (e.kind === "start") patch(e.step, (s) => ({ ...s, state: "doing", startedAt: Date.now() }));
+  else if (e.kind === "tx") patch(e.step, (s) => ({ ...s, txs: [...s.txs, { label: e.label, tx: e.tx }] }));
+  else if (e.kind === "done") patch(e.step, (s) => ({ ...s, state: "done", endedAt: Date.now(), detail: e.detail }));
+  else live.set((r) => ({ ...r, result: e.lines }));
+};
+
+async function start() {
+  if (live.get().phase === "running") return;
+  live.set(() => ({ phase: "running", steps: freshSteps(LAB_STEPS), error: null, result: [], startedAt: Date.now(), endedAt: null }));
+  try {
+    const { runLab } = await import("../lib/lab");
+    await runLab(onEvent);
+    live.set((r) => ({ ...r, phase: "done", endedAt: Date.now() }));
+  } catch (e) {
+    const step = (e as { step?: string }).step ?? "accounts";
+    const cause = (e as { reason?: unknown }).reason ?? e;
+    console.error(e);
+    patch(step, (s) => ({ ...s, state: "error", endedAt: Date.now() }));
+    const error = { step: LAB_STEPS.find((s) => s.id === step)?.label ?? step, message: explainStepError(cause) };
+    live.set((r) => ({ ...r, phase: "failed", error, endedAt: Date.now() }));
+  }
+}
 
 /**
  * "Watch it run": the full scenario on Stellar testnet with throwaway accounts, every proof made in
@@ -9,49 +46,8 @@ import { Button, Notice } from "./ui";
  * The prover code loads only when the test starts.
  */
 export function LiveTest({ cta = "Run a live test on Stellar testnet" }: { cta?: string }) {
-  const [steps, setSteps] = useState<RunStep[]>(() => freshSteps(LAB_STEPS));
-  const [phase, setPhase] = useState<"idle" | "running" | "done" | "failed">("idle");
-  const [error, setError] = useState<{ step: string; message: string } | null>(null);
-  const [result, setResult] = useState<string[]>([]);
-  const [startedAt, setStartedAt] = useState<number | null>(null);
-  const [endedAt, setEndedAt] = useState<number | null>(null);
-  const running = useRef(false);
+  const { phase, steps, error, result, startedAt, endedAt } = useSyncExternalStore(live.watch, live.get, live.get);
   const now = useTicker(phase === "running");
-
-  const patch = (id: string, f: (s: RunStep) => RunStep) => setSteps((all) => all.map((s) => (s.id === id ? f(s) : s)));
-  const onEvent = (e: LabEvent) => {
-    if (e.kind === "start") patch(e.step, (s) => ({ ...s, state: "doing", startedAt: Date.now() }));
-    else if (e.kind === "tx") patch(e.step, (s) => ({ ...s, txs: [...s.txs, { label: e.label, tx: e.tx }] }));
-    else if (e.kind === "done") patch(e.step, (s) => ({ ...s, state: "done", endedAt: Date.now(), detail: e.detail }));
-    else setResult(e.lines);
-  };
-
-  const start = async () => {
-    if (running.current) return;
-    running.current = true;
-    setSteps(freshSteps(LAB_STEPS));
-    setResult([]);
-    setError(null);
-    setEndedAt(null);
-    setStartedAt(Date.now());
-    setPhase("running");
-    try {
-      const { runLab } = await import("../lib/lab");
-      await runLab(onEvent);
-      setPhase("done");
-    } catch (e) {
-      const step = (e as { step?: string }).step ?? "accounts";
-      const cause = (e as { reason?: unknown }).reason ?? e;
-      console.error(e);
-      patch(step, (s) => ({ ...s, state: "error", endedAt: Date.now() }));
-      setError({ step: LAB_STEPS.find((s) => s.id === step)?.label ?? step, message: explainStepError(cause) });
-      setPhase("failed");
-    } finally {
-      setEndedAt(Date.now());
-      running.current = false;
-    }
-  };
-
   const total = startedAt ? secs((endedAt ?? now) - startedAt) : null;
   return (
     <div className="surface rounded-[14px] p-5 sm:p-6">
