@@ -380,3 +380,18 @@ test("the owner hears that receipts are no longer kept, once a day and not per r
   assert.deepEqual(told(c.owner), ["Receipt storage is almost full. Once it is, new receipts won't be kept", "Receipt storage is full. New receipts are read but not kept, so reviewers can't open them"]);
   assert.deepEqual(told(c.ana), []);
 });
+
+test("a claim AI turned down stays known after it was asked about: neither withdrawing it nor a manager's no lets it through reworded, with another day", async () => {
+  const before = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+  const again = { vendor: "The Crown", amount: "42", category: "meals", description: "Lunch with a client", date: before(3) };
+
+  const taken = await pub();
+  assert.equal((await act(c.ana, taken.id, "ask")).status, 200);
+  assert.equal((await act(c.ana, taken.id, "withdraw")).status, 200);
+  assert.equal((await claim(again)).status, "flagged", "after taking it back");
+
+  const refused = await pub({ vendor: "Red Lion", amount: "38" });
+  assert.equal((await act(c.ana, refused.id, "ask")).status, 200);
+  assert.equal((await act(c.mina, refused.id, "reject", { reason: "Personal" })).status, 200);
+  assert.equal((await claim({ ...again, vendor: "Red Lion", amount: "38" })).status, "flagged", "after a manager's no");
+});

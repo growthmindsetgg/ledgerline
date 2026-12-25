@@ -323,11 +323,11 @@ function findSimilarClaim(db: DB, wsId: string, userId: string, typed: Facts, re
 function triedBefore(db: DB, wsId: string, userId: string, typed: Facts, read: ReadFacts | null, sha256: string | null): Pick<ExpenseClaim, "rejectedBefore" | "withdrawnBefore"> {
   const rows = db
     .prepare(
-      `SELECT e.id, e.employee_user_id, e.vendor, e.expense_date, e.amount_enc, e.read_vendor, e.read_date, e.read_amount_enc, e.policy_json, e.policy_enc, e.created_at, e.withdrawn_at, u.sha256
+      `SELECT e.id, e.employee_user_id, e.vendor, e.expense_date, e.amount_enc, e.read_vendor, e.read_date, e.read_amount_enc, e.policy_json, e.policy_enc, e.created_at, e.withdrawn_at, e.asked_at, u.sha256
        FROM expenses e LEFT JOIN uploads u ON u.id = e.upload_id
-       WHERE e.workspace_id = ? AND e.status = 'rejected' AND e.decided_by IS NULL ORDER BY e.created_at DESC`,
+       WHERE e.workspace_id = ? AND e.status = 'rejected' AND (e.decided_by IS NULL OR e.asked_at IS NOT NULL) ORDER BY e.created_at DESC`,
     )
-    .all(wsId) as { id: string; employee_user_id: string; vendor: string | null; expense_date: string; amount_enc: string; read_vendor: string | null; read_date: string | null; read_amount_enc: string | null; policy_json: string; policy_enc: string | null; created_at: string; withdrawn_at: string | null; sha256: string | null }[];
+    .all(wsId) as { id: string; employee_user_id: string; vendor: string | null; expense_date: string; amount_enc: string; read_vendor: string | null; read_date: string | null; read_amount_enc: string | null; policy_json: string; policy_enc: string | null; created_at: string; withdrawn_at: string | null; asked_at: string | null; sha256: string | null }[];
   const alike = rows.flatMap((r) => {
     const amounts = [decAmount(r.amount_enc, of.claim(r)), ...(r.read_amount_enc ? [decAmount(r.read_amount_enc, of.reading(r))] : [])];
     const day = [r.expense_date, r.read_date].some((d) => !!d && (d === typed.date || d === read?.date));
@@ -335,9 +335,10 @@ function triedBefore(db: DB, wsId: string, userId: string, typed: Facts, read: R
     const receipt = !!sha256 && r.sha256 === sha256;
     return receipt || same >= (r.employee_user_id === userId ? 2 : 3) ? [{ ...r, day: receipt || day }] : [];
   });
-  const personal = (r: (typeof rows)[number]) => checksOf(r).some((k) => k.rule === "company_policy" && !k.pass && k.severity === "hard");
+  // One they asked about was turned down first, whoever ended it: asking and then withdrawing must not wipe that out.
+  const personal = (r: (typeof rows)[number]) => !!r.asked_at || checksOf(r).some((k) => k.rule === "company_policy" && !k.pass && k.severity === "hard");
   return {
-    rejectedBefore: alike.find((r) => !r.withdrawn_at && personal(r))?.created_at.slice(0, 10) ?? null,
+    rejectedBefore: alike.find(personal)?.created_at.slice(0, 10) ?? null,
     withdrawnBefore: alike.find((r) => r.withdrawn_at && r.day)?.withdrawn_at?.slice(0, 10) ?? null,
   };
 }
