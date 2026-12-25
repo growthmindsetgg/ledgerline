@@ -7,10 +7,12 @@ Ledgerline is a hackathon build on **Stellar testnet**. Nothing here is audited.
 | Data | On chain | In the Ledgerline database |
 | --- | --- | --- |
 | Confidential balances | Encrypted (commitments). Readable by the holder and the workspace auditor. | Not stored |
-| Payroll and reimbursement amounts | Encrypted. Readable by sender, recipient, auditor. | Encrypted at rest (AES-256-GCM, server key) |
+| Payroll and reimbursement amounts | Encrypted. Readable by sender, recipient, auditor. | Encrypted at rest (AES-256-GCM, server key), with what was read from the receipt and the checks and reasons that quote a claim's amount |
 | Who paid whom, and when | **Public** | Stored |
 | Wrap (deposit) and unwrap (withdraw) amounts | **Public** | Not stored |
-| Salaries, policy limits | Not on chain | Encrypted at rest (server key) |
+| Salaries | Not on chain | Encrypted at rest (server key) |
+| Policy limits | Not on chain | Encrypted at rest (server key). The audit log also keeps each change of a limit readable, for the owner, managers and the auditor |
+| What a reviewer writes when deciding a claim | Not on chain | Encrypted with the claim. The audit log and the notice to the claimant keep it readable |
 
 An employee who unwraps a whole salary in one go reveals it. The wallet page says that unwrapped amounts are public.
 

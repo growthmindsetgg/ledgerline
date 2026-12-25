@@ -5,7 +5,9 @@
  *
  * Money columns ending in `_enc` hold AES-256-GCM ciphertext (see crypto.ts):
  * salaries and expense amounts are encrypted at rest, each sealed to its own row
- * (seal-amounts.ts). The server key lives in .secrets/, so this protects a leaked
+ * (seal-amounts.ts). So are the words that quote a claim's amount: `decision_reason`
+ * and each check's `detail` in `policy_json`, and what was read from a receipt
+ * (`extraction_json`). The server key lives in .secrets/, so this protects a leaked
  * or edited DB file, not a compromised server.
  */
 import { DatabaseSync } from "node:sqlite";

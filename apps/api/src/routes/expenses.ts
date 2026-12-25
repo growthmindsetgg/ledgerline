@@ -32,7 +32,7 @@ import { appendAudit } from "../audit.ts";
 import { payeeFor, pinPayee } from "../approvals.ts";
 import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { withLock } from "../chain.ts";
-import { decAmount, decrypt, encAmount, of } from "../crypto.ts";
+import { decAmount, decChecks, decReading, decText, decrypt, encAmount, encChecks, encText, of } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { CATEGORIES, extractReceipt, type Extraction } from "../extract.ts";
 import { LIMITS, rateLimit } from "../ratelimit.ts";
@@ -152,7 +152,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, rateLimit(LI
     f?.name ?? "pasted-text.txt",
     f?.mime ?? "text/plain",
     sha256,
-    JSON.stringify(extraction),
+    encText(JSON.stringify(extraction), of.upload({ id: uploadId, user_id: c.get("user").id })),
     now(),
   );
   if (f) keepReceipt(db, c.req.param("ws"), uploadId, f.bytes);
@@ -223,7 +223,9 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
     upload = db.prepare("SELECT file_name, sha256, extraction_json FROM uploads WHERE id = ? AND workspace_id = ? AND user_id = ?").get(b.uploadId, wsId, user.id) as typeof upload;
     if (!upload) throw new HTTPException(404, { message: "upload not found" });
   }
-  const ex: Extraction | null = upload ? JSON.parse(upload.extraction_json) : null;
+  const reading = upload ? decReading(upload.extraction_json, of.upload({ id: b.uploadId!, user_id: user.id })) : null;
+  if (upload && !reading) throw new HTTPException(409, { message: "what was read from this receipt was changed outside Ledgerline, so it can't be used; upload the receipt again" });
+  const ex: Extraction | null = reading ? JSON.parse(reading) : null;
   const edited =
     !ex ||
     ex.source === "none" ||
@@ -315,9 +317,9 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
       edited ? 1 : 0,
       result.decision,
       confidence,
-      JSON.stringify(result.checks),
+      encChecks(result.checks, of.why({ id, employee_user_id: user.id })),
       status,
-      result.summary,
+      encText(result.summary, of.why({ id, employee_user_id: user.id })),
       now(),
       readFacts?.vendor ?? null,
       readFacts?.date ?? null,
@@ -362,8 +364,15 @@ expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) 
        LEFT JOIN sealed_claims s ON s.expense_id = e.id
        WHERE e.workspace_id = ? ${own ? "AND e.employee_user_id = ?" : ""} ORDER BY e.created_at DESC LIMIT 200`,
     )
-    .all(...[c.req.param("ws"), ...(own ? [m.user_id] : [])]) as ({ id: string; employee_user_id: string; amount_enc: string; policy_json: string } & Record<string, unknown>)[];
-  return c.json(rows.map(({ amount_enc, policy_json, ...r }) => ({ ...r, amount: decAmount(amount_enc, of.claim(r)).toString(), checks: JSON.parse(policy_json) })));
+    .all(...[c.req.param("ws"), ...(own ? [m.user_id] : [])]) as ({ id: string; employee_user_id: string; amount_enc: string; policy_json: string; decision_reason: string | null } & Record<string, unknown>)[];
+  return c.json(
+    rows.map(({ amount_enc, policy_json, decision_reason, ...r }) => ({
+      ...r,
+      amount: decAmount(amount_enc, of.claim(r)).toString(),
+      decision_reason: decision_reason && decText(decision_reason, of.why(r)),
+      checks: decChecks(policy_json, of.why(r)),
+    })),
+  );
 });
 
 /** The receipt itself: for the person who claimed it, and everyone who sees every claim (reviewers, the auditor). */
@@ -460,7 +469,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireM
     if (amount) cur.amount_enc = encAmount(parseAmount(amount), of.claim(cur));
     checkLimits(db, wsId, cur);
     if (amount) db.prepare("UPDATE expenses SET amount_enc = ?, foreign_currency = NULL WHERE id = ?").run(cur.amount_enc, e.id);
-    db.prepare("UPDATE expenses SET status = 'approved', decided_by = ?, decision_reason = ? WHERE id = ?").run(c.get("user").id, note ?? "approved by supervisor", e.id);
+    db.prepare("UPDATE expenses SET status = 'approved', decided_by = ?, decision_reason = ? WHERE id = ?").run(c.get("user").id, encText(note ?? "approved by supervisor", of.why(e)), e.id);
     appendAudit(db, wsId, actorOf(c), "expense.approved", e.id, { note: note ?? null, ...(amount ? { convertedFrom: e.foreign_currency } : {}) });
   });
   background(payExpense(db, c.req.param("ws"), e.id, actorOf(c)));
@@ -477,7 +486,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/reject", requireUser, requireMe
   // Only from a state where no payment is under way: one may have started since the check above.
   const r = db
     .prepare("UPDATE expenses SET status = 'rejected', decided_by = ?, decision_reason = ? WHERE id = ? AND status IN ('flagged','approved','failed')")
-    .run(c.get("user").id, reason, e.id);
+    .run(c.get("user").id, encText(reason, of.why(e)), e.id);
   if (r.changes === 0) throw new HTTPException(409, { message: `expense is ${loadExpense(db, c.req.param("ws"), e.id).status}` });
   appendAudit(db, c.req.param("ws"), actorOf(c), "expense.rejected", e.id, { reason });
   notify(db, c.req.param("ws"), [e.employee_user_id], "expense", `Your expense was rejected: ${reason}`, "/expenses");
@@ -599,7 +608,7 @@ export async function payExpense(db: DB, wsId: string, id: string, actor: string
     notify(db, wsId, [e.employee_user_id], "expense", "Your expense was reimbursed (confidential)", "/wallet");
   } catch (err) {
     if (err instanceof ApprovalCancelled) {
-      db.prepare("UPDATE expenses SET status = 'flagged', decided_by = NULL, decision_reason = ?, payment_error = NULL WHERE id = ?").run(err.message, id);
+      db.prepare("UPDATE expenses SET status = 'flagged', decided_by = NULL, decision_reason = ?, payment_error = NULL WHERE id = ?").run(encText(err.message, of.why(e)), id);
       appendAudit(db, wsId, actor, "expense.approval_cancelled", id, {});
       notify(db, wsId, membersWithRole(db, wsId, "owner", "manager").filter((u) => u !== e.employee_user_id), "expense", `An expense needs approval again: ${err.message}`, "/expenses");
       return;

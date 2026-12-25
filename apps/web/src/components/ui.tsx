@@ -676,6 +676,8 @@ export function humanError(e: unknown): string {
   if (/Error\(Contract, #3505\)|DelegationExpired/.test(m)) return "The money set aside for automatic payments has run past its end date. The owner can set it aside again on Treasury.";
   if (/operator has no allowance/i.test(m)) return "No money is set aside for automatic payments. Set some aside on Treasury.";
   if (/operator's allowance has expired/i.test(m)) return "The money set aside for automatic payments has run past its end date. Set it aside again on Treasury.";
+  if (/operator's allowance doesn't cover/i.test(m)) return "The money set aside for automatic payments doesn't cover this one. Set more aside on Treasury.";
+  // As it was stored before the amount was left out.
   const left = /operator's allowance has ([\d,.]+) left/i.exec(m)?.[1];
   if (left) return `Only ${left} tUSDC is set aside for automatic payments. Set more aside on Treasury.`;
   if (/operators? (are )?(still being set up|not ready)/i.test(m)) return "Automatic payments are still being set up. Try again in a minute.";

@@ -362,13 +362,13 @@ test("out: exactly enough allowance pays the claim to the claimant's wallet and 
   // The next one is approved but not paid: there is nothing left to pay it from.
   const next = await settled(c, (await claim(c, ben, "0.01")).json.id);
   assert.equal(next.status, "approved");
-  assert.match(next.payment_error ?? "", /allowance has 0\.00 left/);
+  assert.match(next.payment_error ?? "", /allowance doesn't cover this payment/);
   assert.equal(out(c), $("40"));
 });
 
 for (const [what, set, fix, says] of [
   ["missing", () => {}, (a: Allowance) => (a.left = $("40")), /no allowance/],
-  ["short by a cent", (a: Allowance) => (a.left = $("39.99")), (a: Allowance) => (a.left = $("40")), /allowance has 39\.99 left/],
+  ["short by a cent", (a: Allowance) => (a.left = $("39.99")), (a: Allowance) => (a.left = $("40")), /allowance doesn't cover this payment; (?!.*39\.99)/],
   ["expired", (a: Allowance) => ((a.left = $("500")), (a.expired = true)), (a: Allowance) => (a.expired = false), /has expired/],
 ] as [string, (a: Allowance) => void, (a: Allowance) => void, RegExp][]) {
   test(`out: allowance ${what}: nothing leaves, the claim stays owed and still counts, and is paid once after the owner fixes it`, async () => {
@@ -1146,6 +1146,51 @@ test("access: the database holds nothing that signs anyone in", async () => {
   assert.equal((await call(ana, "/me")).status, 200);
   assert.equal((await call(ana, "/auth/sign-out", {})).status, 200);
   assert.equal((await call(ana, "/me")).status, 401);
+});
+
+test("access: the database doesn't say in words what a claim is worth, and the people who may know still read it", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  await setLimits(c, "meals", { perClaimMax: "432.10", monthlyMax: "765.43", autoApproveUnder: "20.50" });
+  const [one, two] = [(await claim(c, ana, "123.45")).json.id as string, (await claim(c, ana, "67.89")).json.id as string];
+  const stored = (id: string) => JSON.stringify(db.prepare("SELECT * FROM expenses WHERE id = ?").get(id));
+  const listed = async (who: Person, id: string) => {
+    const r = await call(who, `/workspaces/${c.id}/expenses`);
+    assert.equal(r.status, 200);
+    return (r.json as unknown as { id: string; decision_reason: string; checks: { rule: string; pass: boolean; detail: string }[] }[]).find((e) => e.id === id)!;
+  };
+  const waiting = await listed(ana, one);
+  assert.ok(["123.45", "432.10", "765.43"].every((n) => waiting.checks.some((k) => k.detail.includes(n))), JSON.stringify(waiting.checks));
+  assert.match(waiting.decision_reason, /20\.50/);
+  assert.equal((await call(c.manager, at(c, one, "reject"), { reason: "Over by 23.45, split it" })).status, 200);
+  assert.equal((await listed(ana, one)).decision_reason, "Over by 23.45, split it");
+  assert.equal((await approve(c, two)).status, 200);
+  assert.equal((await listed(ana, two)).decision_reason, "approved by supervisor");
+  for (const id of [one, two]) assert.doesNotMatch(stored(id), /123\.45|67\.89|432\.10|765\.43|20\.50|23\.45|supervisor/);
+  assert.doesNotMatch(JSON.stringify(db.prepare("SELECT * FROM uploads WHERE workspace_id = ?").all(c.id)), /123\.45|67\.89/);
+  assert.match(stored(one), /per-claim|limit/i, "which rules were checked stays readable");
+
+  // Words copied from one claim to another belong to neither, and the list still opens.
+  db.prepare("UPDATE expenses SET (decision_reason, policy_json) = (SELECT decision_reason, policy_json FROM expenses WHERE id = ?) WHERE id = ?").run(one, two);
+  const moved = await listed(c.manager, two);
+  assert.deepEqual(new Set([moved.decision_reason, ...moved.checks.map((k) => k.detail)]), new Set(["This note was changed outside Ledgerline, so it can't be shown."]));
+  assert.equal((await listed(c.manager, one)).decision_reason, "Over by 23.45, split it");
+});
+
+test("access: a receipt's reading that was swapped or written into the database is refused, not believed", async () => {
+  const c = await company(1);
+  const [ana] = c.staff as [Person];
+  for (const amount of ["45.00", "61.00"]) assert.equal((await claim(c, ana, amount)).status, 200);
+  const [one, two] = db.prepare("SELECT id, extraction_json AS stored FROM uploads WHERE workspace_id = ? ORDER BY rowid").all(c.id) as { id: string; stored: string }[];
+  const claims = () => (db.prepare("SELECT count(*) AS n FROM expenses WHERE workspace_id = ?").get(c.id) as { n: number }).n;
+  const facts = { vendor: "Hollybrook", amount: "61.00", date: today, category: "meals" };
+  for (const planted of [two!.stored, JSON.stringify({ ...facts, confidence: 1, source: "claude", receiptFile: true })]) {
+    db.prepare("UPDATE uploads SET extraction_json = ? WHERE id = ?").run(planted, one!.id);
+    const r = await call(ana, `/workspaces/${c.id}/expenses`, { uploadId: one!.id, ...facts });
+    assert.equal(r.status, 409);
+    assert.match(r.json.error!, /upload the receipt again/);
+  }
+  assert.equal(claims(), 2);
 });
 
 // ===== names, addresses and the sign-in message ============================================================

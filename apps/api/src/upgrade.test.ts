@@ -8,7 +8,7 @@ import { Keypair } from "@stellar/stellar-sdk";
 
 process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
 const { openDb, now } = await import("./db.ts");
-const { SEALED, decAmount, encrypt, of } = await import("./crypto.ts");
+const { SEALED, decAmount, decChecks, decReading, decText, encrypt, of } = await import("./crypto.ts");
 const { sealOldAmounts } = await import("./seal-amounts.ts");
 
 test("an older database: amounts are sealed to their rows, tokens go, and old defaults and leavers are caught up", () => {
@@ -35,6 +35,12 @@ test("an older database: amounts are sealed to their rows, tokens go, and old de
     const claim = (id: string, read: string | null) => db.prepare("INSERT INTO expenses (id, workspace_id, employee_user_id, amount_enc, category, ai_source, policy_decision, ai_confidence, policy_json, status, created_at, read_amount_enc) VALUES (?, 'ws', 'ana', ?, 'meals', 'manual', 'auto_approve', 1, '[]', 'paid', ?, ?)").run(id, encrypt("5"), now(), read && encrypt(read));
     claim("x1", "6");
     claim("x2", null);
+    // What was written about a claim used to be stored as it is, amounts included.
+    const checks = [{ rule: "limit", pass: true, detail: '45.00 is within 150.00, as "detail":"v2:" says' }, { rule: "month", pass: false, severity: "soft", detail: "total 612.40 over 600.00" }];
+    db.prepare("UPDATE expenses SET policy_json = ?, decision_reason = ? WHERE id = 'x1'").run(JSON.stringify(checks), "612.40 is over the month's 600.00");
+    db.prepare("UPDATE expenses SET policy_json = ? WHERE id = 'x2'").run('{"detail":"cut off');
+    // So was what had been read from a receipt.
+    db.prepare("INSERT INTO uploads (id, workspace_id, user_id, extraction_json, created_at) VALUES ('up1', 'ws', 'ana', ?, ?)").run('{"amount":"612.40"}', now());
     db.prepare("INSERT INTO subscriptions (id, workspace_id, vendor, amount_enc, cycle, next_renewal, created_at) VALUES ('s1', 'ws', 'v', ?, 'monthly', '2027-01-01', ?)").run(encrypt("7"), now());
     for (const cat of ["meals", "travel"]) db.prepare("INSERT INTO expense_policies VALUES ('ws', ?, ?, ?, ?, ?, 0)").run(cat, encrypt("1"), encrypt("2"), encrypt("3"), encrypt("4"));
     db.prepare("INSERT INTO subscriptions (id, workspace_id, vendor, amount_enc, cycle, next_renewal, created_at) VALUES ('s2', 'ws', 'v', 'not an amount', 'monthly', '2027-01-01', ?)").run(now());
@@ -46,6 +52,14 @@ test("an older database: amounts are sealed to their rows, tokens go, and old de
     assert.equal(decAmount(get("SELECT amount_enc v FROM expenses WHERE id = 'x1'").v, of.claim({ id: "x1", employee_user_id: "ana" })), 5n);
     assert.equal(decAmount(get("SELECT read_amount_enc v FROM expenses WHERE id = 'x1'").v, of.reading({ id: "x1" })), 6n);
     assert.equal(get("SELECT read_amount_enc v FROM expenses WHERE id = 'x2'").v, null);
+    const x1 = get("SELECT * FROM expenses WHERE id = 'x1'");
+    const why = of.why({ id: "x1", employee_user_id: "ana" });
+    assert.doesNotMatch(JSON.stringify(x1), /612\.40|150\.00/);
+    assert.deepEqual(decChecks(x1.policy_json, why), checks);
+    assert.equal(decText(x1.decision_reason, why), "612.40 is over the month's 600.00");
+    assert.deepEqual({ ...get("SELECT policy_json, decision_reason FROM expenses WHERE id = 'x2'") }, { policy_json: '{"detail":"cut off', decision_reason: null }, "what can't be read stays as it was");
+    const read = get("SELECT extraction_json v FROM uploads").v;
+    assert.deepEqual([decReading(read, of.upload({ id: "up1", user_id: "ana" })), decReading(read, of.upload({ id: "up1", user_id: "ben" }))], ['{"amount":"612.40"}', null]);
     assert.equal(decAmount(get("SELECT amount_enc v FROM subscriptions WHERE id = 's1'").v, of.subscription({ id: "s1" })), 7n);
     const p = get("SELECT * FROM expense_policies WHERE category = 'travel'");
     const at = { workspace_id: "ws", category: "travel" };
@@ -65,6 +79,7 @@ test("an older database: amounts are sealed to their rows, tokens go, and old de
     assert.ok(salary.startsWith(SEALED));
     sealOldAmounts(db);
     assert.equal(get("SELECT salary_enc v FROM employees").v, salary);
+    assert.deepEqual({ ...get("SELECT policy_json, decision_reason FROM expenses WHERE id = 'x1'") }, { policy_json: x1.policy_json, decision_reason: x1.decision_reason });
   } finally {
     try { rmSync(dir, { recursive: true, force: true }); } catch {} // Windows keeps the open file until the process ends
   }

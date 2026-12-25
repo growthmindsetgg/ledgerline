@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { z } from "zod";
-import { InsufficientBalanceError, formatAmount } from "@ledgerline/core";
+import { InsufficientBalanceError } from "@ledgerline/core";
 import { waitUntil } from "@vercel/functions";
 import { now, type DB } from "./db.ts";
 
@@ -82,8 +82,9 @@ export function operatorPaymentError(e: unknown, operator: "payroll" | "expense"
   const raw = errMsg(e);
   // A sealed claim can only be paid by its contract, so the treasury is not a way out for it.
   const elsewhere = operator === "sealed claims" ? "" : "pay from the treasury or ";
+  // Without saying how much is left: this is stored, logged and shown to whoever is owed. The owner sees it on Treasury.
   if (e instanceof InsufficientBalanceError)
-    return { msg: `the ${operator} operator's allowance has ${formatAmount(e.available)} left; ${elsewhere}grant a larger allowance on the Treasury page`, stop: true };
+    return { msg: `the ${operator} operator's allowance doesn't cover this payment; ${elsewhere}grant a larger allowance on the Treasury page`, stop: true };
   if (name === "DelegationNotFoundError" || /Error\(Contract, #3504\)|DelegationNotFound/.test(raw))
     return { msg: `the ${operator} operator has no allowance; grant one on the Treasury page`, stop: true };
   if (name === "DelegationExpiredError" || /Error\(Contract, #3505\)|DelegationExpired/.test(raw))
