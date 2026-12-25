@@ -5,7 +5,7 @@ import { DEMO_RECEIPTS } from "../lib/demo-receipts";
 import { listIdentities } from "../lib/identity";
 import { useSession } from "../lib/session";
 import { stepProgress, useGuideSignals, type MemberRow, type StepKey } from "./guide-progress";
-import { humanError } from "./ui";
+import { humanError, useToast } from "./ui";
 
 /** Who a step is done as. Matched to the people of the open company, not to fixed names. */
 type Who = "owner" | "employee" | "auditor";
@@ -28,7 +28,7 @@ const STEPS: {
   title: string;
   who: Who;
   /** A second person the step switches to part-way, and where they start. */
-  then?: { who: Who; to: string };
+  then?: { who: Who; to: string; go: string };
   link: (c: LinkCtx) => { to: string; go: string };
   body: (c: Cast) => ReactNode;
   receipts?: boolean;
@@ -115,8 +115,8 @@ const STEPS: {
     receipts: true,
     body: () => (
       <>
-        Choose <b>New claim</b>, then <b>Paste receipt text instead</b>, and submit the coffee receipt below: it's paid automatically. Do the same with the hotel
-        folio: it waits for a person.
+        Copy the coffee receipt below. Choose <b>New claim</b>, then <b>Paste receipt text instead</b>, paste it and submit: it's paid automatically. Do the same
+        with the hotel folio: it waits for a person.
       </>
     ),
   },
@@ -176,11 +176,11 @@ const STEPS: {
     key: "offboard",
     title: "Withdraw, then offboard",
     who: "employee",
-    then: { who: "owner", to: "/people" },
+    then: { who: "owner", to: "/people", go: "Open Team" },
     link: () => ({ to: "/", go: "Open your Overview" }),
     body: (c) => (
       <>
-        As {nm(c.employee, "the employee")}, choose <b>Withdraw</b> and take out 100. That amount becomes public. Then, as {nm(c.owner, "the owner")}, on Team,
+        As {nm(c.employee, "the employee")}, choose <b>Withdraw</b> and take out everything. That amount becomes public. Then, as {nm(c.owner, "the owner")}, on Team,
         open <b>More</b> on that person's row and choose <b>Offboard</b>, then <b>Close account</b> on the row.
       </>
     ),
@@ -220,7 +220,7 @@ const secondary = `${btn} bg-veil text-ink hover:bg-veil-2 disabled:hover:bg-vei
 /**
  * The guided demo: docs/DEMO.md as a drawer docked bottom-right (a bottom
  * sheet on small screens). Non-modal, so the app stays usable beside it; Tab
- * stays inside while focus is in it, and Escape closes it.
+ * stays inside while focus is in it, and Escape minimises it.
  *
  * It is the one progress tracker while it is on (the Overview hides its setup
  * bar). Each step checks the company's data to see when it is done and then
@@ -239,6 +239,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
 
   // Who you're acting as, and who this step needs: the open company's members, matched to the people saved on this device.
   const { identity, workspace, wallet, switchIdentity, openWorkspace } = useSession();
+  const toast = useToast();
   const nav = useNavigate();
   const { pathname } = useLocation();
   const [switching, setSwitching] = useState(false);
@@ -291,7 +292,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
   // On a two-person step, offer the other person too.
   const other = hereMain && s.then ? { p: personFor(s.then.who), who: s.then.who, to: s.then.to } : hereThen ? { p: target, who: s.who, to: s.link({ hasCompany: true, registered: true, here: true, found: true }).to } : null;
   const linkCtx = { hasCompany: !!workspace, registered: workspace?.me.onchain_status === "registered", here, found: !!target };
-  const link = s.link(linkCtx);
+  const link = hereThen ? s.then! : s.link(linkCtx);
   const missing: Record<Who, string> = {
     owner: "The company's owner isn't saved in this browser. Switch people with Acting as.",
     employee: `Nobody has joined as an employee yet. Step ${stepNo("accept")} has you open their invite link from Team.`,
@@ -328,16 +329,18 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
     return () => clearTimeout(t);
   }, [copied]);
 
-  const close = () => {
+  const close = (words: string) => {
     const back = returnTo.current;
     onClose();
+    toast({ tone: "info", text: words });
     if (back && document.contains(back)) back.focus();
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
       e.stopPropagation();
-      close();
+      setCollapsed(true);
+      requestAnimationFrame(() => expandBtn.current?.focus());
       return;
     }
     if (e.key !== "Tab" || !root.current) return;
@@ -435,7 +438,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
         </button>
         <button
           type="button"
-          onClick={close}
+          onClick={() => close(roleNow === "owner" ? "Guided demo closed. Open it again from Settings, Testing tools." : "Guided demo closed. The owner can open it again from Settings, Testing tools.")}
           className="grid size-10 place-items-center rounded-full text-ink-soft hover:bg-veil hover:text-ink"
           aria-label="Close the guided demo"
         >
@@ -577,7 +580,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
                 } catch {
                   /* storage unavailable */
                 }
-                close();
+                close("That's the whole demo. The company and its people stay here to try more.");
               }}
             >
               Finish

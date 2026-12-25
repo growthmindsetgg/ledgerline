@@ -184,3 +184,10 @@ test("a wallet waits for approval only when it is not the one that was approved"
   assert.equal(needsApproval({ ...m, role: "auditor" }), false);
   assert.equal(needsApproval({ ...m, onchain_status: "active" }), false);
 });
+
+test("a newer message about the same thing takes the older one's place, even an error", () => {
+  const old = { id: 1, tone: "error", about: "claim-a" };
+  const other = { id: 2, tone: "error", about: "claim-b" };
+  assert.deepEqual(withToast([old, other], { id: 3, tone: "ok", about: "claim-a" }).map((t) => t.id), [2, 3]);
+  assert.deepEqual(withToast([old, other], { id: 3, tone: "ok" } as typeof old).map((t) => t.id), [1, 2, 3]);
+});

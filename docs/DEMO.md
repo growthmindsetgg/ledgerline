@@ -8,7 +8,7 @@ Proofs are made in the browser tab. A registration proof takes about 10 seconds 
 
 ## 1. Owner: create the company (2 min)
 
-1. Open **/demo** (on the landing page: **Try the demo**). Keep **Login as Company** selected, enter "Olivia" and choose **Create demo account**. This signs you in with a fresh testnet key. (With a Stellar wallet set to Testnet, choose **Sign in** at the bottom, enter your name and **Connect** instead. Before you can pay anyone you approve up to six requests: a sign-in message, the company's deployment, the same unlock message twice, a tUSDC trustline and your registration. Joining someone else's company takes up to five.)
+1. Open **/demo** (on the landing page: **Try the demo**). Keep **Log in as Company** selected, enter "Olivia" and choose **Create demo account**. This signs you in with a fresh testnet key. (With a Stellar wallet set to Testnet, choose **Sign in** at the bottom, enter your name and **Connect** instead. Before you can pay anyone you approve up to six requests: a sign-in message, the company's deployment, the same unlock message twice, a tUSDC trustline and your registration. Joining someone else's company takes up to five.)
 2. **Create company:** "Northwind Studio". Watch the steps:
    - Your account is funded.
    - The server prepares the company's agent and two operator keys.
@@ -34,7 +34,7 @@ On **Team**:
 2. Choose **Add another** and create one for "Priya" (auditor). The auditor link carries the auditor key after `#k=`; that part of a URL is never sent to the server.
 3. Open Ana's link (also listed under **Pending invites**). Olivia is already in the company, so the page asks for the invited person's name: keep or enter "Ana Ruiz", choose **Accept invite**. Ana's wallet now waits for the owner's approval, so nobody can slip another address in: open the account menu, switch to Olivia under **Business**, open **Team** and choose **Approve wallet** on Ana's row (the full address is shown to check). Leave the pay empty for now. Switch back to Ana under **Employee**: her setup starts by itself (with a connected wallet, choose **Set up wallet**). Then choose **Skip to Overview**: her balance, latest payslip, pending bill payments and history.
 
-Someone joining on their own device chooses **Login as Employee** on the sign-in page instead, then pastes the invite link (or its code).
+Someone joining on their own device chooses **Log in as Employee** on the sign-in page instead, then pastes the invite link (or its code).
 
 ## 4. Employee: claims that pay themselves, and claims that don't (2 min)
 

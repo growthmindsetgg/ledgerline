@@ -151,7 +151,7 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
           <>
             <InviteForm quiet state={demo ? { demo: true } : undefined} />
             {demo ? (
-              <p className="mt-4 text-sm text-ink-soft">No invite? Choose Login as Company to try both sides on your own.</p>
+              <p className="mt-4 text-sm text-ink-soft">No invite? Choose Log in as Company to try both sides on your own.</p>
             ) : (
               <section className="mt-6" aria-labelledby="joined-h">
                 <h2 id="joined-h" className="mb-2 text-sm font-medium text-ink-soft">Already joined?</h2>
@@ -217,8 +217,8 @@ export function Welcome({ mode = "wallet" }: { mode?: "wallet" | "demo" }) {
 }
 
 const ENTRY: { id: EntryIntent; title: string; body: string; icon: typeof Building2 }[] = [
-  { id: "company", title: "Login as Company", body: "Pay your team and approve claims.", icon: Building2 },
-  { id: "employee", title: "Login as Employee", body: "Get paid and claim expenses.", icon: UserRound },
+  { id: "company", title: "Log in as Company", body: "Pay your team and approve claims.", icon: Building2 },
+  { id: "employee", title: "Log in as Employee", body: "Get paid and claim expenses.", icon: UserRound },
 ];
 
 /** The first choice on sign-in: two cards backed by real radio buttons (arrow keys move between them). */

@@ -595,7 +595,7 @@ function PrepareForm({
             <Notice tone="warn">Everyone listed gets a full month's pay again, even if {monthLabel(month)} is already paid.</Notice>
           </>
         )}
-        {allPaid && <Notice tone="info">Everyone already has a payslip for {monthLabel(month)}.{isOwner ? " Choose another month, or make this an extra run." : ""}</Notice>}
+        {allPaid && <Notice tone="info">Everyone who can be paid already has a payslip for {monthLabel(month)}.{isOwner ? " Choose another month, or make this an extra run." : ""}</Notice>}
         <div>
           {teamError ? (
             <LoadError what="who is on payroll" error={teamError} onRetry={onRetryTeam} />
@@ -605,8 +605,8 @@ function PrepareForm({
             <Empty action={<Link to="/people" className={buttonCls("quiet", "sm")}>Open Team</Link>}>No one can be paid yet. Set pay on Team for someone whose wallet is set up.</Empty>
           ) : (
             <>
-              <h3 className="text-[13px] font-medium text-ink-soft">Included ({included.length})</h3>
-              <ul className="m-0 mt-1 list-none divide-y divide-rule p-0 text-sm">
+              {included.length > 0 && <h3 className="text-[13px] font-medium text-ink-soft">Included ({included.length})</h3>}
+              {included.length > 0 && <ul className="m-0 mt-1 mb-5 list-none divide-y divide-rule p-0 text-sm">
                 {included.map((p) => (
                   <li key={p.id} className="flex min-h-10 items-center justify-between gap-4">
                     <span className="min-w-0 truncate">{p.name}</span>
@@ -617,10 +617,10 @@ function PrepareForm({
                   <span>Total</span>
                   <span className="tabular-nums"><span className="font-medium text-ink"><Amount units={total} /></span> tUSDC</span>
                 </li>
-              </ul>
+              </ul>}
               {excluded.length > 0 && (
                 <>
-                  <h3 className="mt-5 text-[13px] font-medium text-ink-soft">Not included ({excluded.length})</h3>
+                  <h3 className="text-[13px] font-medium text-ink-soft">Not included ({excluded.length})</h3>
                   <ul className="m-0 mt-1 list-none divide-y divide-rule p-0 text-sm">
                     {excluded.map((p) => (
                       <li key={p.id} className="flex min-h-10 items-center justify-between gap-4">
@@ -658,7 +658,7 @@ function PayslipTable({ items }: { items: Item[] }) {
             <tr key={i.id} className={`${rowHover} ${changed.has(i.id) ? "row-changed" : ""}`}>
               <td className={`${td} ${cols.name}`}>
                 <Person name={i.display_name}>
-                  {i.error ? <div className="mt-0.5 text-xs text-alert">{humanError(i.error)}</div> : null}
+                  {i.error && i.status !== "paying" && i.status !== "paid" ? <div className="mt-0.5 text-xs text-alert">{humanError(i.error)}</div> : null}
                 </Person>
               </td>
               <td className={`${td} ${cols.amount}`}>
@@ -666,7 +666,7 @@ function PayslipTable({ items }: { items: Item[] }) {
                 <div className="mt-0.5 lg:hidden"><Status status={i.status} /></div>
               </td>
               <td className={`${td} ${cols.status}`}><Status status={i.status} /></td>
-              <td className={`${td} ${cols.slot} max-sm:w-14`}><TxLink hash={i.tx_hash} label="View" /></td>
+              <td className={`${td} ${cols.slot} max-sm:w-14`}><TxLink hash={i.tx_hash} label="View" name={`View the payment to ${i.display_name}`} /></td>
             </tr>
           ))}
         </tbody>
@@ -943,7 +943,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
     return () => clearInterval(timer);
   }, [signing]);
   const watched = watch ? run.items.filter((i) => watch.ids.includes(i.id)) : [];
-  const failed = [paySigned, payOperator, payApproved, recordAgain, closeRun].find((a) => a.error);
+  const failed = acting ? undefined : [paySigned, payOperator, payApproved, recordAgain, closeRun].find((a) => a.error);
   /** One yellow button per screen: the run on the plate has it, or once that is paid, the next one. */
   const lead = main ? "primary" : "quiet";
 
@@ -994,7 +994,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
           </Button>
         </div>
       )}
-      {!acting && under > 0 && <p className="mt-4 text-sm text-ink-soft" role="status">Paying {people(under)}…</p>}
+      {!acting && under > 0 && <p className="mt-4 text-sm text-ink-soft" role="status">Paying {people(under)}. If this was interrupted, you can pay again in a few minutes.</p>}
       {progress && paySigned.busy && (
         <div className="mt-4">
           <p className="text-sm text-ink-soft" role="status">
@@ -1201,6 +1201,14 @@ function ApprovePay({ open, run, onClose, onApproved }: { open: boolean; run: Ru
       tx={sign.error ? sign.tx : check.tx}
       footer={
         <>
+          {/* Beside the button it turns off, so a long list can't push it out of sight. */}
+          {short !== null && (
+            <div className="basis-full max-sm:basis-full!">
+              <Notice tone="error">
+                Short by {formatAmount(short)} tUSDC. Set more aside for sealed claims and pay on <Link to="/treasury" className="underline decoration-current/40 underline-offset-2">Treasury</Link> first.
+              </Notice>
+            </div>
+          )}
           <Button variant="quiet" className="max-sm:basis-20!" disabled={sign.busy} onClick={onClose}>Cancel</Button>
           <Button className="max-sm:basis-auto!" busy={sign.busy} disabled={!checked || checked.slips.length === 0 || short !== null} onClick={() => checked && void sign.run(checked)}>
             {checked ? `Approve ${formatAmount(total)} tUSDC` : "Approve"}
@@ -1235,11 +1243,6 @@ function ApprovePay({ open, run, onClose, onApproved }: { open: boolean; run: Ru
           <div className="mt-4 space-y-3 empty:hidden">
             {!isRegular(run) && <Notice tone="info">This is extra pay, on top of the month's.</Notice>}
             {checked.leftOut.length > 0 && <Notice tone="info">Not included, no longer on payroll: {checked.leftOut.join(", ")}.</Notice>}
-            {short !== null && (
-              <Notice tone="error">
-                Short by {formatAmount(short)} tUSDC. Set more aside for sealed claims and pay on <Link to="/treasury" className="underline decoration-current/40 underline-offset-2">Treasury</Link> first.
-              </Notice>
-            )}
           </div>
         </>
       )}
@@ -1278,6 +1281,8 @@ function ScheduleForm({ open, onDone, onCancel }: { open: boolean; onDone: () =>
   const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
   // Saved in another time zone, the time here differs from the one on the card: say whose it is.
   const elsewhere = !!workspace?.nextPayrollAt && !!workspace.paydayZone && workspace.paydayZone !== own;
+  // Paying automatically needs a day to do it on.
+  const [noDate, setNoDate] = useState(false);
   const save = useAction(async () => {
     // With the time zone, so the server keeps the day and hour picked here. A browser that can't tell its zone sends none: UTC.
     const timeZone = own === "Etc/Unknown" ? undefined : own;
@@ -1303,8 +1308,8 @@ function ScheduleForm({ open, onDone, onCancel }: { open: boolean; onDone: () =>
         </>
       }
     >
-      <form id={id} className="space-y-5" onSubmit={(e) => { e.preventDefault(); void save.run(); }}>
-        <Field label="Next payday" hint={elsewhere ? `Repeats every month. This is your own time, ${own.replaceAll("_", " ")}.` : "Repeats every month."}><Input type="datetime-local" min={toLocalInput(new Date().toISOString())} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+      <form id={id} className="space-y-5" onSubmit={(e) => { e.preventDefault(); if (auto && !date) setNoDate(true); else void save.run(); }}>
+        <Field label="Next payday" error={noDate && auto && !date ? "Pick a date, or turn off automatic payment." : null} hint={elsewhere ? `Repeats every month. This is your own time, ${own.replaceAll("_", " ")}.` : "Repeats every month."}><Input type="datetime-local" min={toLocalInput(new Date().toISOString())} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="size-4" />
           Pay automatically

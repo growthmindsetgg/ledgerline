@@ -349,7 +349,7 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/close", requireUser, requi
   }
   const left = tx(db, () => {
     if (db.prepare("SELECT 1 FROM payroll_items WHERE run_id = ? AND status = 'paying'").get(runId)) throw new HTTPException(409, { message: "a payment in this run is under way; wait for it to finish" });
-    if (db.prepare(`SELECT 1 FROM payroll_items WHERE run_id = ? AND status != 'paid' AND ${BEING_SIGNED}`).get(runId, offeredSince())) throw new HTTPException(409, { message: SIGNING });
+    if (db.prepare(`SELECT 1 FROM payroll_items WHERE run_id = ? AND status != 'paid' AND ${BEING_SIGNED}`).get(runId, offeredSince())) throw new HTTPException(409, { message: "A signature for this pay run was asked for a few minutes ago. If nobody signed it, you can close the run in up to 10 minutes." });
     db.prepare("DELETE FROM sealed_payslips WHERE item_id IN (SELECT id FROM payroll_items WHERE run_id = ? AND status IN ('pending','failed') AND sent_json IS NULL)").run(runId);
     const dropped = Number(db.prepare("DELETE FROM payroll_items WHERE run_id = ? AND status IN ('pending','failed') AND sent_json IS NULL").run(runId).changes);
     if (dropped === 0) throw new HTTPException(409, { message: "everyone in this run has been paid" });
@@ -1017,10 +1017,10 @@ export function recoverInterruptedPayments(db: DB, olderThanMs = 0): void {
   const cutoff = before(olderThanMs);
   const ownerCutoff = before(Math.min(olderThanMs, OWNER_GAVE_UP_MS));
   const r = db
-    .prepare("UPDATE payroll_items SET status = 'failed', error = 'interrupted; paying again will check the chain first' WHERE status = 'paying' AND tx_hash IS NULL AND (paying_since IS NULL OR paying_since <= CASE paying_by WHEN 'owner' THEN ? ELSE ? END)")
+    .prepare("UPDATE payroll_items SET status = 'failed', error = 'The payment was interrupted. Paying again first checks whether it went through.' WHERE status = 'paying' AND tx_hash IS NULL AND (paying_since IS NULL OR paying_since <= CASE paying_by WHEN 'owner' THEN ? ELSE ? END)")
     .run(ownerCutoff, cutoff);
   const e = db
-    .prepare("UPDATE expenses SET status = 'failed', payment_error = 'payment interrupted; Retry will check the chain first' WHERE status = 'paying' AND (paying_since IS NULL OR paying_since <= CASE paid_via WHEN 'owner' THEN ? ELSE ? END)")
+    .prepare("UPDATE expenses SET status = 'failed', payment_error = 'The payment was interrupted. Paying again first checks whether it went through.' WHERE status = 'paying' AND (paying_since IS NULL OR paying_since <= CASE paid_via WHEN 'owner' THEN ? ELSE ? END)")
     .run(ownerCutoff, cutoff);
   if (r.changes || e.changes) console.warn(`[recover] ${r.changes} payroll items and ${e.changes} expenses marked for review`);
 }

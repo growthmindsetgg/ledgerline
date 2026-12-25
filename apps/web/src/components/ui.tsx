@@ -325,7 +325,7 @@ function KnownBalance({ units, reveal, className }: { units: bigint; reveal: boo
   );
 }
 
-export function TxLink({ hash, label }: { hash?: string | null; label?: string }) {
+export function TxLink({ hash, label, name }: { hash?: string | null; label?: string; /** For screen readers, where many links share a label. */ name?: string }) {
   if (!hash) return null;
   return (
     <a
@@ -333,6 +333,7 @@ export function TxLink({ hash, label }: { hash?: string | null; label?: string }
       href={TESTNET.explorerTx(hash)}
       target="_blank"
       rel="noreferrer"
+      aria-label={name}
     >
       {label ?? `${hash.slice(0, 8)}…`}
     </a>
@@ -609,7 +610,9 @@ export function menuKeys(e: ReactKeyboardEvent<HTMLElement>) {
 function placeBeside(el: HTMLElement, button: HTMLElement, align: "start" | "end") {
   el.showPopover?.();
   const r = button.getBoundingClientRect();
-  const left = align === "end" ? r.right - el.offsetWidth : r.left - 8;
+  // Lined up with the button's end, unless that would lay it over the side menu.
+  const fits = r.right - el.offsetWidth >= (button.closest("main")?.getBoundingClientRect().left ?? 0);
+  const left = align === "end" && fits ? r.right - el.offsetWidth : r.left - 8;
   const above = r.top - 6 - el.offsetHeight;
   el.style.left = `${Math.max(12, Math.min(left, window.innerWidth - el.offsetWidth - 12))}px`;
   el.style.top = `${above >= 12 ? above : Math.max(12, Math.min(r.bottom + 6, window.innerHeight - el.offsetHeight - 12))}px`;
@@ -1307,8 +1310,10 @@ export function SkeletonRows({ rows = 3, label = "Loading" }: { rows?: number; l
 export const Skeleton = ({ className = "" }: { className?: string }) => <span aria-hidden className={`skeleton block ${className}`} />;
 
 /* Toasts: short confirmations after an action, naming what happened and linking the transaction. */
-type ToastItem = { id: number; text: ReactNode; tx?: string | null; tone: "ok" | "error" | "info" };
-const ToastCtx = createContext<(t: { text: ReactNode; tx?: string | null; tone?: ToastItem["tone"] }) => void>(() => {});
+type ToastItem = { id: number; about?: string; text: ReactNode; tx?: string | null; tone: "ok" | "error" | "info" };
+/** `about` names what the message is about, such as one claim: a newer message about it takes the older one's place. */
+type NewToast = { about?: string; text: ReactNode; tx?: string | null; tone?: ToastItem["tone"] };
+const ToastCtx = createContext<(t: NewToast) => void>(() => {});
 export const useToast = () => useContext(ToastCtx);
 
 /** One message. It leaves after 7 seconds, but not while the pointer or the focus is on it; an error stays until it is closed. */
@@ -1382,19 +1387,26 @@ function ToastRegion({ items, place, onDismiss }: { items: ToastItem[]; place: s
 }
 
 /** At most three messages at once; the oldest goes first, but an error only when there is nothing else to drop. */
-export function withToast<T extends { tone: string }>(xs: T[], t: T): T[] {
+export function withToast<T extends { tone: string; about?: string }>(all: T[], t: T): T[] {
+  const xs = t.about ? all.filter((x) => x.about !== t.about) : all;
   if (xs.length < 3) return [...xs, t];
   const drop = Math.max(0, xs.findIndex((x) => x.tone !== "error"));
   return [...xs.filter((_, i) => i !== drop), t];
 }
 
-export function ToastProvider({ children }: { children: ReactNode }) {
+/** `person` is who is signed in: messages for one person are not left standing for the next. */
+export function ToastProvider({ person, children }: { person?: string; children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
+  const [shownTo, setShownTo] = useState(person);
+  if (shownTo !== person) {
+    setShownTo(person);
+    if (shownTo) setItems([]);
+  }
   const next = useRef(1);
   const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);
-  const push = useCallback((t: { text: ReactNode; tx?: string | null; tone?: ToastItem["tone"] }) => {
+  const push = useCallback((t: NewToast) => {
     const id = next.current++;
-    setItems((xs) => withToast(xs, { id, text: t.text, tx: t.tx, tone: t.tone ?? "ok" }));
+    setItems((xs) => withToast(xs, { id, about: t.about, text: t.text, tx: t.tx, tone: t.tone ?? "ok" }));
   }, []);
   // The browser draws an open dialog over the whole page and makes the rest unclickable and silent, so toasts go
   // inside it. Both regions are there before a toast is.

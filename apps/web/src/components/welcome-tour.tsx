@@ -259,6 +259,16 @@ export function WelcomeTour() {
 }
 
 /** The one-time offer of the tour, a strip under the Overview's title. */
+/** Turns the guided demo on, at the step it was left on. The app reads the switch when it loads. */
+function openGuide() {
+  try {
+    localStorage.setItem("ledgerline.guided", "1");
+  } catch {
+    /* storage unavailable: the guide can't be turned on */
+  }
+  location.assign("/");
+}
+
 export function TourPrompt() {
   const { identity, workspace, walletLocked } = useSession();
   const { pathname } = useLocation();
@@ -288,6 +298,9 @@ export function TourPrompt() {
         <span className="font-medium text-ink">New here?</span> Take a one-minute tour.
       </p>
       <div className="flex items-center gap-1">
+        {identity.kind === "demo" && me.role === "owner" && (
+          <Button variant="ghost" size="sm" className="max-sm:min-h-11" onClick={openGuide}>Open the guided demo</Button>
+        )}
         <Button variant="quiet" size="sm" className="max-sm:min-h-11" onClick={openTour}>Start the tour</Button>
         <button
           type="button"

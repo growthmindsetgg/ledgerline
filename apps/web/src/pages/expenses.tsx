@@ -186,10 +186,11 @@ export function Expenses() {
       if (e.paid_via === "owner" && !mine) continue;
       if (e.status === "paid")
         toast({
+          about: `claim-${e.id}`,
           text: mine ? `You were reimbursed ${fmt(e.amount)} tUSDC for ${e.vendor}.` : `Paid ${fmt(e.amount)} tUSDC to ${e.employee_name} for ${e.vendor}.`,
           tx: e.tx_hash,
         });
-      else if (e.status !== "rejected") toast({ tone: "error", text: `${e.vendor} (${fmt(e.amount)} tUSDC) was not paid. ${payProblem(e.payment_error ?? "The payment failed.")}` });
+      else if (e.status !== "rejected") toast({ about: `claim-${e.id}`, tone: "error", text: `${e.vendor} (${fmt(e.amount)} tUSDC) was not paid. ${payProblem(e.payment_error ?? "The payment failed.")}` });
     }
   }, [items, user, toast]);
 
@@ -596,7 +597,7 @@ function ExpenseRow({
   });
   const retry = useAction(async () => {
     await api(`${base}/pay`, { method: "POST" });
-    toast({ tone: "info", text: `Paying ${e.vendor}, ${amount} tUSDC.` });
+    toast({ about: `claim-${e.id}`, tone: "info", text: `Paying ${e.vendor}, ${amount} tUSDC.` });
     await onDone();
   });
   // Record an owner treasury payment. The money has already moved, so a failure here keeps the hash and offers
@@ -623,7 +624,7 @@ function ExpenseRow({
       throw err;
     }
     onUnrecorded(null);
-    toast({ text: `Paid ${amount} tUSDC to ${e.employee_name} for ${e.vendor} from the treasury.`, tx });
+    toast({ about: `claim-${e.id}`, text: `Paid ${amount} tUSDC to ${e.employee_name} for ${e.vendor} from the treasury.`, tx });
     await onDone();
   });
   const payDirect = useAction(async () => {
@@ -634,7 +635,7 @@ function ExpenseRow({
     // Claims it, so nothing else pays it meanwhile. An earlier payment may have landed with its answer lost: then it is paid already.
     const now = await api<{ status: string }>(`${base}/direct`, { method: "POST" });
     if (now.status === "paid") {
-      toast({ text: `${e.vendor} had already been paid. It's marked paid now.` });
+      toast({ about: `claim-${e.id}`, text: `${e.vendor} had already been paid. It's marked paid now.` });
       return onDone();
     }
     let tx: string;
@@ -910,7 +911,7 @@ function ApproveSealedSheet({ e, onClose, onReject, onApproved, onDone }: { e: E
   const sign = useAction(async (x: Expense, c: CheckedClaim) => {
     await approveCheckedClaim(wallet!, workspace!, c);
     await api(`/api/workspaces/${workspace!.id}/expenses/${x.id}/approve`, { body: {} });
-    toast({ tone: "info", text: `Approved ${x.vendor}, ${fmt(x.amount)} tUSDC. It's being paid now.` });
+    toast({ about: `claim-${x.id}`, tone: "info", text: `Approved ${x.vendor}, ${fmt(x.amount)} tUSDC. It's being paid now.` });
     onApproved(x);
     await onDone();
     return true;
@@ -972,7 +973,7 @@ function ApproveSheet({ e, onClose, onReject, onApproved, onDone }: { e: Expense
   const foreign = e?.foreign_currency ?? null;
   const approve = useAction(async (x: Expense) => {
     await api(`/api/workspaces/${workspace!.id}/expenses/${x.id}/approve`, { body: foreign ? { amount: typed.value } : {} });
-    toast({ tone: "info", text: `Approved ${x.vendor}, ${fmt(foreign ? parseAmount(typed.value!) : x.amount)} tUSDC. It's being paid now.` });
+    toast({ about: `claim-${x.id}`, tone: "info", text: `Approved ${x.vendor}, ${fmt(foreign ? parseAmount(typed.value!) : x.amount)} tUSDC. It's being paid now.` });
     onApproved(x);
     await onDone();
     return true;
