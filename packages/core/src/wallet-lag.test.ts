@@ -76,3 +76,23 @@ test("syncs never overlap: they share the stored state", async () => {
   await Promise.all([w.landed(), w.landed(), w.landed()]);
   assert.equal(most, 1);
 });
+
+test("two actions started at the same moment run one after the other, also when the first one fails", async () => {
+  const { w } = walletWith(async () => ({ syncedLedger: 105, v: 0n }));
+  const move = <T>(fn: () => Promise<T>) => (w as unknown as { move(fn: () => Promise<T>): Promise<T> }).move(fn);
+  const seen: string[] = [];
+  const action = (name: string, fails = false) =>
+    move(async () => {
+      seen.push(`${name} starts`);
+      await new Promise((r) => setTimeout(r, 5));
+      seen.push(`${name} ends`);
+      if (fails) throw new Error("refused");
+    });
+  const first = action("first", true);
+  const second = action("second");
+  assert.equal(w.busy, true);
+  await assert.rejects(first, /refused/);
+  await second;
+  assert.deepEqual(seen, ["first starts", "first ends", "second starts", "second ends"]);
+  assert.equal(w.busy, false);
+});
