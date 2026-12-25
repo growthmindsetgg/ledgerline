@@ -492,7 +492,9 @@ function InviteSheet({
   const a = useAction(async () => {
     const sent = { role, label: label.trim() };
     const { code } = await api<{ code: string }>(`/api/workspaces/${ws}/invites`, { body: sent });
+    // The next person starts plain: a role kept from the last one could make somebody a manager by accident.
     setLabel("");
+    setRole("employee");
     setCreated({ ...sent, url: linkFor({ code, role: sent.role }) });
     setBlocked(false);
     await onCreated();

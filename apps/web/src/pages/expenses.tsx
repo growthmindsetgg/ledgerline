@@ -150,8 +150,13 @@ export function Expenses() {
   const { workspace, user } = useSession();
   const toast = useToast();
   const [claimOpen, setClaimOpen] = useState(false);
-  const [params] = useSearchParams();
-  const [policyOpen, setPolicyOpen] = useState(params.get("policy") === "1"); // "Edit limits" on Company opens it
+  const [params, setParams] = useSearchParams();
+  const askedLimits = params.get("policy") === "1"; // "Edit limits" on Company opens them
+  const [policyOpen, setPolicyOpen] = useState(askedLimits);
+  // Taken out of the address, so a reload doesn't open them again.
+  useEffect(() => {
+    if (askedLimits) setParams((p) => { const next = new URLSearchParams(p); next.delete("policy"); return next; }, { replace: true, preventScrollReset: true });
+  }, [askedLimits, setParams]);
   const [picked, setPicked] = useState<TabId | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [keptIds, setKeptIds] = useState<string[]>([]);

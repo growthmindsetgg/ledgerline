@@ -118,8 +118,8 @@ expenseRoutes.put("/workspaces/:ws/expense-policies/:category", requireUser, req
   if (!(CATEGORIES as readonly string[]).includes(cat)) throw new HTTPException(400, { message: "unknown category" });
   const b = await body(c, z.object({ perClaimMax: amountStr, monthlyMax: amountStr, receiptRequiredOver: amountStr, autoApproveUnder: amountStr }));
   const v = Object.fromEntries(Object.entries(b).map(([k, s]) => [k, parseAmount(s)])) as Record<keyof typeof b, bigint>;
-  if (v.autoApproveUnder > v.perClaimMax) throw new HTTPException(400, { message: "auto-approve threshold cannot exceed the per-claim limit" });
-  if (v.perClaimMax > v.monthlyMax) throw new HTTPException(400, { message: "per-claim limit cannot exceed the monthly limit" });
+  if (v.autoApproveUnder > v.perClaimMax) throw new HTTPException(400, { message: "The amount approved automatically can't be more than the limit per claim." });
+  if (v.perClaimMax > v.monthlyMax) throw new HTTPException(400, { message: "The limit per claim can't be more than the limit per month." });
   const at = { workspace_id: c.req.param("ws"), category: cat };
   db.prepare(
     `INSERT INTO expense_policies (workspace_id, category, per_claim_max_enc, monthly_max_enc, receipt_required_over_enc, auto_approve_under_enc)

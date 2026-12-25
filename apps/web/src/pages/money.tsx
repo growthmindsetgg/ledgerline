@@ -83,6 +83,25 @@ export function signingText(kind: string | undefined, { proof, n, upTo, steps }:
   return `${body}${why}`;
 }
 
+/** Nobody can say yet whether the money moved. The form empties, so the same amount isn't one click from going twice. */
+class UnsureError extends Error {}
+const unsure = (e: unknown) => e instanceof UnsureError || (e instanceof Error && /confirmation timed out/.test(e.message));
+
+/** What a payment is waiting for; after a while also that this isn't the usual wait, and how it ends. */
+function Wait({ children }: { children: ReactNode }) {
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setLong(true), 90_000);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <p role="status" className="mt-2 text-xs text-ink-soft">
+      {children}
+      {long ? " It is taking longer than usual. If Stellar doesn't answer, this stops after a few minutes and says what happened." : null}
+    </p>
+  );
+}
+
 /** Balances decrypted in this browser. */
 export function useBalances() {
   const { wallet } = useSession();
@@ -294,6 +313,12 @@ function AmountForm({
       await (wallet ? inTurn(wallet, () => action(u), setWaiting) : action(u));
       setV("");
       setTried(false);
+    } catch (e) {
+      if (unsure(e)) {
+        setV("");
+        setTried(false);
+      }
+      throw e;
     } finally {
       onBusy?.(false);
     }
@@ -329,7 +354,7 @@ function AmountForm({
         <div className={formId ? "" : "sm:col-span-2 sm:row-start-2"}>
           {fieldError && <p id={`${id}-err`} role="alert" className="mt-1 text-xs text-alert">{fieldError}</p>}
           {hint && <p id={`${id}-hint`} className="mt-1 text-xs text-ink-faint">{hint}</p>}
-          {a.busy && (waiting || busyText) ? <p role="status" className="mt-2 text-xs text-ink-soft">{waiting ? WAITING_TEXT : busyText}</p> : null}
+          {a.busy && (waiting || busyText) ? <Wait>{waiting ? WAITING_TEXT : busyText}</Wait> : null}
         </div>
         {formId ? null : (
           <Button variant={primary ? "primary" : "quiet"} className="whitespace-nowrap max-sm:mt-4 max-sm:min-h-11 sm:col-start-2 sm:row-start-1" busy={a.busy} disabled={blocked}>{cta}</Button>
@@ -841,7 +866,7 @@ export function Treasury() {
                   setChecking(true);
                   const moved = await whereDeposit(wallet, before, u).finally(() => setChecking(false));
                   if (moved === "no") throw new Error(`${humanError(e)} The money is still in your public balance.`, { cause: e });
-                  if (moved === "unknown") throw new Error("This didn't finish, and we can't tell yet whether the money left your public balance. It is safe in one of your two balances. Wait a minute, then reload the page and check both before you add it again.", { cause: e });
+                  if (moved === "unknown") throw new UnsureError("This didn't finish, and we can't tell yet whether the money left your public balance. It is safe in one of your two balances. Wait a minute, then reload the page and check both before you add it again.", { cause: e });
                   await reload();
                   setUnfinished(u);
                   return;

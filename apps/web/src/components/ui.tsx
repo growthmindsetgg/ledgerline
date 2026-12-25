@@ -978,11 +978,11 @@ export function Sheet({
       onMouseDown={(e) => e.target === ref.current && !typed.current && onClose()}
       aria-labelledby={titleId}
       className={`sheet m-0 max-h-none bg-transparent p-0 text-ink ${
-        side ? "sheet-side ml-auto h-dvh w-full max-w-[30rem]" : "sheet-center mx-auto mt-[12vh] w-[calc(100%-2rem)] max-w-lg"
+        side ? "sheet-side ml-auto h-dvh w-full max-w-[30rem]" : "sheet-center mx-auto mt-[12vh] max-sm:mt-[5dvh] w-[calc(100%-2rem)] max-w-lg"
       }`}
     >
       {open ? (
-        <div className={`flex flex-col border border-edge bg-sheet ${side ? "h-full border-y-0 border-r-0 border-l-rule" : "max-h-[76vh] rounded-2xl"}`}>
+        <div className={`flex flex-col border border-edge bg-sheet ${side ? "h-full border-y-0 border-r-0 border-l-rule" : "max-h-[76vh] rounded-2xl max-sm:max-h-[90dvh]"}`}>
           <div className={`flex min-h-14 items-start justify-between gap-4 px-6 pt-4 ${side ? "border-b border-rule pb-3.5" : "pb-3"}`}>
             <div className="pt-1">
               <div className="flex items-center gap-1">

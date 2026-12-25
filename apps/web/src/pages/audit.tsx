@@ -88,7 +88,7 @@ export function Audit() {
   const newest = log ? (log.rows[0]?.hash ?? "") : error ? "" : null;
   const bookLoad = useLoad(async () => (ws && newest !== null ? fetchBooks() : null), [ws, newest], { live: false });
   const people = useLoad(
-    async () => (ws && newest !== null ? api<{ display_name: string; stellar_address: string }[]>(`/api/workspaces/${ws}/members`) : null),
+    async () => (ws && newest !== null ? api<{ user_id: string; display_name: string; stellar_address: string }[]>(`/api/workspaces/${ws}/members`) : null),
     [ws, newest],
     { live: false },
   );
@@ -98,7 +98,7 @@ export function Audit() {
     { live: false },
   );
   const recheck = useAction(async () => void (await check.reload()));
-  const names: Record<string, string> = Object.fromEntries((people.data ?? []).map((m) => [m.stellar_address, m.display_name]));
+  const names: Record<string, string> = Object.fromEntries((people.data ?? []).flatMap((m) => [[m.stellar_address, m.display_name], [m.user_id, m.display_name]]));
   if (workspace) {
     names[workspace.payrollOperator] = "Automatic payroll";
     names[workspace.expenseOperator] = "Automatic expenses";
@@ -200,7 +200,7 @@ export function Audit() {
           aside={
             log && (check.error || check.data?.state === "unreachable") ? (
               <Button variant="quiet" size="sm" className="max-sm:min-h-11" onClick={() => recheck.run()} busy={recheck.busy}>Check again</Button>
-            ) : canAnchor && log && check.data && mayStamp(check.data) ? (
+            ) : canAnchor && log && check.data && mayStamp(check.data) && !(check.data.state === "matches" && check.data.after === 0 && !anchor.busy) ? (
               <Button variant="quiet" size="sm" className="max-sm:min-h-11" onClick={() => anchor.run()} busy={anchor.busy}>Stamp on Stellar now</Button>
             ) : undefined
           }
