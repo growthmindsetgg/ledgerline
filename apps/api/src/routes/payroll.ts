@@ -31,7 +31,7 @@ import { approvedName, background, body, errMsg, membersWithRole, newId, notify,
 import { checkOwnerPayment, landedAttempt, noteSent, sentTx } from "../sent-payments.ts";
 import { getWorkspace, operatorWallet, ownerAddress, type WorkspaceRow } from "../workspace-service.ts";
 import { OFFER_MS, paySealed, payrollAccount, sealedPaid, sealedPayslip, type SealedPayslipRow } from "../sealed-service.ts";
-import { payWaitingClaims, recordIfLanded } from "./expenses.ts";
+import { payWaitingClaims, recordIfLanded, recoverInterruptedClaims } from "./expenses.ts";
 
 export { nextPayday };
 
@@ -1005,7 +1005,7 @@ export function startPayrollScheduler(db: DB, everyMs = 60_000): () => void {
 
 /**
  * Items left 'paying' by a crash may or may not have landed. Mark them failed; nothing is sent from here. Paying them
- * again, by hand or when payrollTick carries on with the run, looks up the transaction noted before it was sent
+ * again, by hand or when payrollTick or payWaitingClaims carries on, looks up the transaction noted before it was sent
  * (sent-payments.ts), so it can't pay twice.
  * The Node server runs this at start-up, when nothing else can be paying. On Vercel other instances may be
  * mid-payment, so the cron passes `olderThanMs` and only rows claimed longer ago than any function can run are touched.
@@ -1020,8 +1020,6 @@ export function recoverInterruptedPayments(db: DB, olderThanMs = 0): void {
   const r = db
     .prepare("UPDATE payroll_items SET status = 'failed', error = 'The payment was interrupted. Paying again first checks whether it went through.' WHERE status = 'paying' AND tx_hash IS NULL AND (paying_since IS NULL OR paying_since <= CASE paying_by WHEN 'owner' THEN ? ELSE ? END)")
     .run(ownerCutoff, cutoff);
-  const e = db
-    .prepare("UPDATE expenses SET status = 'failed', payment_error = 'The payment was interrupted. Paying again first checks whether it went through.' WHERE status = 'paying' AND (paying_since IS NULL OR paying_since <= CASE paid_via WHEN 'owner' THEN ? ELSE ? END)")
-    .run(ownerCutoff, cutoff);
-  if (r.changes || e.changes) console.warn(`[recover] ${r.changes} payroll items and ${e.changes} expenses marked for review`);
+  const claims = recoverInterruptedClaims(db, cutoff, ownerCutoff);
+  if (r.changes || claims) console.warn(`[recover] ${r.changes} payroll items and ${claims} expenses marked for review`);
 }

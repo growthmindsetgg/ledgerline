@@ -768,11 +768,16 @@ export async function recordIfLanded(db: DB, wsId: string, id: string, actor: st
  * Reimburse through the expense operator's allowance, or the SealedPay contract for a sealed claim. A claim the allowance
  * doesn't cover stays approved: payWaitingClaims pays it once it does, or the owner pays it directly. One that failed
  * is marked failed, and payWaitingClaims (`again`) also tries it again after a while, once nothing sent can still land.
+ * The try is counted before it starts, so one that is cut off (recoverInterruptedClaims) is tried again too, but not for ever.
  */
 export async function payExpense(db: DB, wsId: string, id: string, actor: string, again = false): Promise<void> {
   const ws = getWorkspace(db, wsId);
   const before = db.prepare("SELECT paying_since, pay_tries FROM expenses WHERE id = ?").get(id) as { paying_since: string | null; pay_tries: number | null } | undefined;
-  const claimed = db.prepare("UPDATE expenses SET status = 'paying', paying_since = ?, paid_via = NULL, pay_tries = NULL WHERE id = ? AND status IN ('approved','failed')").run(now(), id);
+  const since = now();
+  const tries = (again ? (before?.pay_tries ?? 0) : 0) + 1; // a person pressing Retry starts the count again
+  const claimed = db
+    .prepare("UPDATE expenses SET status = 'paying', paying_since = ?, paid_via = NULL, pay_tries = ? WHERE id = ? AND status IN ('approved','failed')")
+    .run(since, tries <= TRY_AGAIN_AFTER.length ? tries : null, id);
   if (claimed.changes === 0) return;
   const e = db.prepare("SELECT e.* FROM expenses e WHERE e.id = ?").get(id) as { id: string; amount_enc: string; employee_user_id: string; payment_error: string | null };
   const sealed = sealedClaim(db, id);
@@ -785,26 +790,33 @@ export async function payExpense(db: DB, wsId: string, id: string, actor: string
     ready = true;
     const { hash, via, earlier } = sealed ? await payClaim(db, ws, sealed, to, amount, e.payment_error) : await payFromOperator(db, ws, id, to, amount);
     // Paid by an attempt before this one: reports count it on that day, not on the day of this retry.
-    db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = ?, payment_error = NULL, paying_since = COALESCE(?, paying_since) WHERE id = ?").run(hash, via, earlier ? (before?.paying_since ?? null) : null, id);
+    db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = ?, payment_error = NULL, pay_tries = NULL, paying_since = COALESCE(?, paying_since) WHERE id = ?").run(hash, via, earlier ? (before?.paying_since ?? null) : null, id);
     appendAudit(db, wsId, actor, "expense.paid", id, { tx: hash, via, operator: publicKeyOf(ws.expense_operator_secret_enc) });
     notify(db, wsId, [e.employee_user_id], "expense", "Your expense was reimbursed (confidential)", "/wallet");
   } catch (err) {
     if (err instanceof ApprovalCancelled) {
-      db.prepare("UPDATE expenses SET status = 'flagged', decided_by = NULL, decision_reason = NULL, decision_reason_enc = ?, payment_error = NULL WHERE id = ?").run(encText(err.message, of.claimText({ id }, "reason")), id);
+      db.prepare("UPDATE expenses SET status = 'flagged', decided_by = NULL, decision_reason = NULL, decision_reason_enc = ?, payment_error = NULL, pay_tries = NULL WHERE id = ?").run(encText(err.message, of.claimText({ id }, "reason")), id);
       appendAudit(db, wsId, actor, "expense.approval_cancelled", id, {});
       notify(db, wsId, membersWithRole(db, wsId, "owner", "manager").filter((u) => u !== e.employee_user_id), "expense", `An expense needs approval again: ${err.message}`, "/expenses");
       return;
     }
     const { msg, stop: short } = operatorPaymentError(err, sealed ? "sealed claims" : "expense");
-    // Allowance missing, short or expired: refused before anything was sent, so the claim stays approved and payable.
-    // Other errors: mark failed for review.
-    db.prepare("UPDATE expenses SET status = ?, payment_error = ? WHERE id = ?").run(short ? "approved" : "failed", msg, id);
     // Most likely the network, so it is also tried again by itself: one noted as sent only once landedAttempt has found
     // that it can no longer land and dropped the note (payWaitingClaims leaves it alone until then). What the contract
-    // refuses gets one more try: the allowance may have changed under the proof. A person pressing Retry starts the count again.
-    const tries = (again ? (before?.pay_tries ?? 0) : 0) + 1;
-    const most = /\bError\(\w+, /.test(msg) ? 1 : TRY_AGAIN_AFTER.length;
-    if (ready && !short && tries <= most) db.prepare("UPDATE expenses SET pay_tries = ? WHERE id = ?").run(tries, id);
+    // refuses gets one more try: the allowance may have changed under the proof.
+    const refused = /\bError\(\w+, /.test(msg);
+    const left = ready && !short && tries <= (refused ? 1 : TRY_AGAIN_AFTER.length);
+    // Allowance missing, short or expired: refused before anything was sent, so the claim stays approved and payable.
+    // Other errors: mark failed for review. Only while the claim is still this try's: a server that hung long enough to be
+    // given up on must not say "failed" over what a later try did.
+    const mine = db
+      .prepare("UPDATE expenses SET status = ?, payment_error = ?, pay_tries = ? WHERE id = ? AND status = 'paying' AND paying_since = ?")
+      .run(short ? "approved" : "failed", msg, left ? tries : null, id, since);
+    if (mine.changes === 0) return;
+    // The tries are used up: from here on it waits for a person, so say so once. Not when the contract only refused the
+    // same thing twice: the owner read that a minute ago.
+    if (again && before?.pay_tries && ready && !short && !left && !(refused && msg === e.payment_error))
+      notify(db, wsId, membersWithRole(db, wsId, "owner"), "expense", "An expense still isn't paid after several tries, and it won't be tried again by itself. Open Expenses to see why and pay it.", "/expenses");
     // The owner has been told: another try that fails says nothing more, unless it now lacks the money.
     if (again && (msg === e.payment_error || (before?.pay_tries && !short))) return;
     appendAudit(db, wsId, actor, "expense.payment_failed", id, { error: msg });
@@ -900,6 +912,42 @@ export async function payWaitingClaims(db: DB, onlyWs?: string): Promise<void> {
       console.error(`[claims] ${wsId}: what is waiting couldn't be paid this time:`, scrubAmounts(errMsg(e)));
     }
   }
+}
+
+/**
+ * Claims left 'paying' by a server that was cut off, or by an owner who closed the tab: marked failed, and the owner is
+ * told. Nothing is sent from here. What the server was paying keeps its count of tries, so payWaitingClaims tries it
+ * again; one noted as sent only once settleLostPayments has found that it can no longer land. What the owner was paying
+ * from the treasury is theirs to finish. Returns how many there were.
+ */
+export function recoverInterruptedClaims(db: DB, cutoff: string, ownerCutoff: string): number {
+  const ABANDONED = "status = 'paying' AND (paying_since IS NULL OR paying_since <= CASE paid_via WHEN 'owner' THEN ? ELSE ? END)";
+  const found = db.prepare(`SELECT id, workspace_id, paid_via, pay_tries, created_at FROM expenses WHERE ${ABANDONED}`).all(ownerCutoff, cutoff) as {
+    id: string;
+    workspace_id: string;
+    paid_via: string | null;
+    pay_tries: number | null;
+    created_at: string;
+  }[];
+  const error = "The payment was interrupted. Paying again first checks whether it went through.";
+  let n = 0;
+  for (const e of found) {
+    const byItself = e.paid_via !== "owner" && !!e.pay_tries && e.created_at >= PAID_BY_ITSELF_SINCE;
+    try {
+      tx(db, () => {
+        // Several servers look at the same moment: one of them marks it, and tells the owner.
+        const r = db.prepare(`UPDATE expenses SET status = 'failed', payment_error = ? WHERE id = ? AND ${ABANDONED}`).run(error, e.id, ownerCutoff, cutoff);
+        if (r.changes === 0) return;
+        appendAudit(db, e.workspace_id, "payment-check", "expense.payment_failed", e.id, { error });
+        const next = byItself ? "If it didn't go through, it's paid again by itself." : "Open Expenses to pay it again. Whether it went through is checked first.";
+        notify(db, e.workspace_id, membersWithRole(db, e.workspace_id, "owner"), "expense", `An expense payment was cut off before it finished. ${next}`, "/expenses");
+        n++;
+      });
+    } catch (err) {
+      console.error(`[recover] ${e.id}: left for the next round:`, scrubAmounts(errMsg(err))); // the others are still looked at
+    }
+  }
+  return n;
 }
 
 /** What the owner has set aside for claims and is still there. Nothing, once it has expired. */
