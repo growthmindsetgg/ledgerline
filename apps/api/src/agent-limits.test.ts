@@ -868,11 +868,14 @@ test("out: a payday names its month and leaves out whoever was paid for it alrea
   await newRun(c, "By hand", { period: when.slice(0, 7) });
   due(c, when);
   await payrollTick(db);
-  assert.equal(c.payroll.sent.length, 0);
+  assert.equal(c.payroll.sent.length, 1, "what was prepared for the month before payday is paid on it");
+  due(c, when);
+  await payrollTick(db);
+  assert.equal(c.payroll.sent.length, 1, "paid for it already");
   db.prepare("UPDATE payroll_runs SET period = '2020-01' WHERE workspace_id = ?").run(c.id);
   due(c, when);
   await payrollTick(db);
-  assert.equal(c.payroll.sent.length, 1);
+  assert.equal(c.payroll.sent.length, 2);
   const label = new Date(when).toLocaleString("en", { month: "long", year: "numeric", timeZone: "UTC" });
   assert.ok(db.prepare("SELECT 1 FROM payroll_runs WHERE workspace_id = ? AND period_label = ?").get(c.id, label));
 });

@@ -208,10 +208,12 @@ export function messageFor(
     case "payroll.item_failed": {
       const run = runInfo(db, d.run);
       const period = run?.period ?? "a payroll run";
+      // Only too little money set aside is mended on the Treasury page. Everything else is retried where it failed.
+      const short = /allowance/i.test(String(d.error ?? ""));
       return {
         subject: `Payroll payment failed: ${period}`,
-        body: `A payroll payment for ${period} failed: ${failureReason(d.error)}. ${run ? `${run.paid} of ${run.total} paid so far. ` : ""}Retry from the Payroll page.`,
-        path: d.method === "operator" ? "/treasury" : "/payroll",
+        body: `A payroll payment for ${period} failed: ${failureReason(d.error)}. ${run ? `${run.paid} of ${run.total} paid so far. ` : ""}${short ? "Set more money aside on the Treasury page, then pay again from the Payroll page." : "Retry from the Payroll page."}`,
+        path: short ? "/treasury" : "/payroll",
         // At most one failure alert per run every 15 minutes, so a run of 30 failures is one ping.
         dedupe: `payroll.failed:${String(d.run)}:${Math.floor(Date.now() / FAILURE_BUCKET_MS)}`,
       };

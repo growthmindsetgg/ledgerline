@@ -133,7 +133,7 @@ expenseRoutes.put("/workspaces/:ws/expense-policies/:category", requireUser, req
 
 // ----- extraction -----------------------------------------------------------------
 
-expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, rateLimit(LIMITS.extract, "user"), requireMember(), bodyLimit({ maxSize: MAX_FORM, onError: tooBig }), async (c) => {
+expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, rateLimit(LIMITS.extract, "user"), requireMember("owner", "manager", "employee"), bodyLimit({ maxSize: MAX_FORM, onError: tooBig }), async (c) => {
   const db = c.get("db");
   const form = await c.req.formData();
   const file = form.get("file");
@@ -220,6 +220,8 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
       date: z.string().refine(isCalendarDate, "that date doesn't exist"),
       category: z.enum(CATEGORIES),
       description: z.string().max(200).optional(),
+      // Made once by the form. The same one again is the same claim: its answer got lost on the way.
+      key: z.string().regex(/^[0-9a-f-]{36}$/).optional(),
     }),
   );
   const amount = parseAmount(b.amount);
@@ -249,11 +251,13 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
   const receiptUnread = !read?.amount || read.textFrom === "typed";
   // The claim carries the receipt's own number in another currency: nobody has said what it is in USD yet.
   const foreign = risk?.currency && ex?.amount && parseAmount(ex.amount) === amount ? risk.currency : null;
-  const id = newId("exp");
+  const id = b.key ? `exp_${createHash("sha256").update(`${wsId}:${user.id}:${b.key}`).digest("hex").slice(0, 16)}` : newId("exp");
 
   // Lookups, decision and insert in one write transaction, so two near-identical claims submitted at once
   // cannot both pass the duplicate and monthly checks.
-  const { result, status, sealed } = tx(db, () => {
+  const { result, status, sealed, again } = tx(db, () => {
+    const had = b.key ? sentBefore(db, wsId, user.id, id) : null;
+    if (had) return { ...had, again: true };
     const duplicate = !!upload && !!db.prepare("SELECT 1 FROM expenses WHERE workspace_id = ? AND file_sha256 = ? AND status != 'rejected'").get(wsId, upload.sha256);
     const similarClaim = findSimilarClaim(db, wsId, user.id, { vendor: b.vendor, date: b.date, amount }, readFacts, upload?.sha256 ?? null);
     const heldBefore = !!upload && !!db.prepare("SELECT 1 FROM expenses WHERE workspace_id = ? AND file_sha256 = ?").get(wsId, upload.sha256);
@@ -348,12 +352,24 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
     const reviewers = membersWithRole(db, wsId, "owner", "manager").filter((u) => u !== user.id);
     if (status === "flagged" && !sealed) notify(db, wsId, reviewers, "expense", `${joinedName} submitted an expense for review`, "/expenses");
     if (status === "approved") notify(db, wsId, membersWithRole(db, wsId, "owner").filter((u) => u !== user.id), "expense", `${joinedName}'s ${b.category} claim was within budget and was approved automatically`, "/expenses");
-    if (status === "flagged" && !reviewers.length) result.summary += ". Nobody else here can approve it yet: invite a manager on the People page";
-    return { result, status, sealed };
+    if (status === "flagged" && !reviewers.length) result.summary += ". Nobody else here can approve it yet: invite a manager on the Team page";
+    return { result, status, sealed, again: false };
   });
-  if (status === "approved") background(payExpense(db, wsId, id, "expense-agent (policy auto-approval)"));
+  if (status === "approved" && !again) background(payExpense(db, wsId, id, "expense-agent (policy auto-approval)"));
   return c.json({ id, status, decision: result.decision, summary: result.summary, checks: result.checks, sealed });
 });
+
+/** A claim that is already here, answered as it was the first time. Nothing is decided, told or paid again. */
+function sentBefore(db: DB, wsId: string, userId: string, id: string) {
+  const e = db.prepare("SELECT * FROM expenses WHERE id = ? AND workspace_id = ? AND employee_user_id = ?").get(id, wsId, userId) as (ListedClaim & { status: string; policy_decision: string }) | undefined;
+  if (!e) return null;
+  const result = {
+    decision: e.policy_decision,
+    summary: textOf(e.decision_reason, null, e.decision_reason_enc, of.claimText(e, "reason")) ?? "",
+    checks: JSON.parse(textOf(e.policy_json, NO_CHECKS, e.policy_enc, of.claimText(e, "checks"))) as ReturnType<typeof evaluateExpense>["checks"],
+  };
+  return { result, status: e.status, sealed: sealedClaim(db, id)?.status === "offered" };
+}
 
 // ----- list & decide ---------------------------------------------------------------
 
@@ -373,6 +389,7 @@ interface ListedClaim {
 expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) => {
   const m = c.get("member");
   const own = m.role === "employee";
+  // Everything still open, however old, and the newest 200 finished ones.
   const rows = c
     .get("db")
     .prepare(
@@ -380,7 +397,9 @@ expenseRoutes.get("/workspaces/:ws/expenses", requireUser, requireMember(), (c) 
          EXISTS (SELECT 1 FROM receipt_files r WHERE r.upload_id = e.upload_id) AS receipt_kept FROM expenses e
        JOIN users u ON u.id = e.employee_user_id LEFT JOIN users d ON d.id = e.decided_by LEFT JOIN expense_payees p ON p.expense_id = e.id
        LEFT JOIN sealed_claims s ON s.expense_id = e.id
-       WHERE e.workspace_id = ? ${own ? "AND e.employee_user_id = ?" : ""} ORDER BY e.created_at DESC LIMIT 200`,
+       WHERE e.workspace_id = ? ${own ? "AND e.employee_user_id = ?" : ""} AND (e.status NOT IN ('paid','rejected') OR e.id IN
+         (SELECT f.id FROM expenses f WHERE f.workspace_id = e.workspace_id ${own ? "AND f.employee_user_id = e.employee_user_id" : ""} AND f.status IN ('paid','rejected') ORDER BY f.created_at DESC LIMIT 200))
+       ORDER BY e.created_at DESC`,
     )
     .all(...[c.req.param("ws"), ...(own ? [m.user_id] : [])]) as (ListedClaim & Record<string, unknown>)[];
   return c.json(
@@ -456,8 +475,9 @@ export function refuseForeignSealed(e: ExpenseRow): void {
   if (e.foreign_currency) throw new HTTPException(409, { message: `this claim is in ${e.foreign_currency} and its amount is already signed; reject it and ask for a new claim in USD` });
 }
 
-/** Would approving this claim now break its per-claim or monthly limit? Throws 409 if so. */
+/** Would approving this claim now break its per-claim or monthly limit, or could it never be paid? Throws 409 if so. */
 export function checkLimits(db: DB, wsId: string, e: ExpenseRow): void {
+  refuseClosed(db, wsId, e);
   const p = loadPolicy(db, wsId, e.category);
   if (!p) return;
   const amount = decAmount(e.amount_enc, of.claim(e));
@@ -468,12 +488,19 @@ export function checkLimits(db: DB, wsId: string, e: ExpenseRow): void {
     throw new HTTPException(409, { message: `approving would take this person's ${e.category} for the month to ${formatAmount(after)}, over the ${formatAmount(p.monthlyMax)} limit` });
 }
 
+/** A closed account's wallet is off the token's allowed list, so an approved claim could never be paid. */
+function refuseClosed(db: DB, wsId: string, e: ExpenseRow): void {
+  const m = db.prepare("SELECT status FROM memberships WHERE workspace_id = ? AND user_id = ?").get(wsId, e.employee_user_id) as { status: string } | undefined;
+  if (m?.status === "offboarded") throw new HTTPException(409, { message: "Reopen their account to pay this." });
+}
+
 expenseRoutes.post("/workspaces/:ws/expenses/:id/approve", requireUser, requireMember("owner", "manager"), async (c) => {
   const db = c.get("db");
   const e = loadExpense(db, c.req.param("ws"), c.req.param("id"));
   if (e.employee_user_id === c.get("user").id) throw new HTTPException(403, { message: "you cannot approve your own expense" });
   if (e.policy_decision === "reject") throw new HTTPException(409, { message: "this claim broke a hard policy limit; change the policy first if it should be allowed" });
   if (e.status !== "flagged") throw new HTTPException(409, { message: `expense is ${e.status}` });
+  refuseClosed(db, c.req.param("ws"), e);
   const { note, amount } = await body(c, z.object({ note: z.string().max(200).optional(), amount: amountStr.optional() }));
   const wsId = c.req.param("ws");
   if (sealedClaim(db, e.id)) refuseForeignSealed(e);
@@ -537,6 +564,7 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/direct", requireUser, requireMe
   if (sealedClaim(db, e.id)) throw new HTTPException(409, { message: SEALED_NOT_DIRECT });
   if (!["approved", "failed"].includes(e.status)) throw new HTTPException(409, { message: `expense is ${e.status}` });
   if (await recordIfLanded(db, wsId, e.id, actorOf(c))) return c.json({ status: "paid" });
+  payeeFor(db, wsId, e.id, e.employee_user_id); // refused now, not once the money has left
   const r = db.prepare("UPDATE expenses SET status = 'paying', paying_since = ?, paid_via = 'owner' WHERE id = ? AND status IN ('approved','failed')").run(now(), e.id);
   if (r.changes === 0) throw new HTTPException(409, { message: `expense is ${loadExpense(db, wsId, e.id).status}` });
   return c.json({ status: "paying" });
@@ -578,25 +606,28 @@ expenseRoutes.post("/workspaces/:ws/expenses/:id/paid", requireUser, requireMemb
 /** The approver was removed before their claim was paid, so the contract wants another approval. */
 class ApprovalCancelled extends Error {}
 
+/** `earlier`: an attempt before this one had already paid it. */
+interface Paid { hash: string | null; via: string; earlier: boolean }
+
 /** Pay a sealed claim through its contract, or find the payment an interrupted attempt had made. */
-async function payClaim(db: DB, ws: WorkspaceRow, s: SealedClaimRow, to: string, amount: bigint, lastError: string | null): Promise<string | null> {
+async function payClaim(db: DB, ws: WorkspaceRow, s: SealedClaimRow, to: string, amount: bigint, lastError: string | null): Promise<Paid> {
   const { status, tx } = await sealedPaid(db, ws, s.claim_id, lastError);
-  if (status === "paid") return tx;
+  if (status === "paid") return { hash: tx, via: "sealed-pay", earlier: true };
   // It was approved on chain when it was approved here (requireChainApproval); only removing the approver undoes that.
   if (status === "requested") throw new ApprovalCancelled("its approver was removed before it was paid, so it needs approval again");
   if (status !== "approved") throw new Error("this claim is not approved on chain");
-  return paySealed(db, ws, s, to, amount);
+  return { hash: await paySealed(db, ws, s, to, amount), via: "sealed-pay", earlier: false };
 }
 
 const viaOf = (by: "operator" | "owner") => (by === "owner" ? "owner" : "expense-operator");
 
-async function payFromOperator(db: DB, ws: WorkspaceRow, id: string, to: string, amount: bigint): Promise<{ hash: string; via: string }> {
+async function payFromOperator(db: DB, ws: WorkspaceRow, id: string, to: string, amount: bigint): Promise<Paid> {
   const op = await operatorWallet(ws, "expense", db);
   // Checked once it is this payment's turn: an earlier attempt may have been waiting in the same queue.
   return withLock(op.address, async () => {
     const landed = await landedAttempt(db, ws.id, "expenses", id);
-    if (landed) return { hash: landed.hash, via: viaOf(landed.by) };
-    return { hash: await op.payFromAllowance(ownerAddress(db, ws), to, amount, noteSent(db, "expenses", id)), via: viaOf("operator") };
+    if (landed) return { hash: landed.hash, via: viaOf(landed.by), earlier: true };
+    return { hash: await op.payFromAllowance(ownerAddress(db, ws), to, amount, noteSent(db, "expenses", id)), via: viaOf("operator"), earlier: false };
   });
 }
 
@@ -606,13 +637,17 @@ export async function recordIfLanded(db: DB, wsId: string, id: string, actor: st
   if (!landed) return false;
   const via = viaOf(landed.by);
   const r = db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = ?, payment_error = NULL WHERE id = ? AND status IN ('approved','failed')").run(landed.hash, via, id);
-  if (r.changes) appendAudit(db, wsId, actor, "expense.paid", id, { tx: landed.hash, via, found: "after a lost answer" });
+  if (r.changes) {
+    appendAudit(db, wsId, actor, "expense.paid", id, { tx: landed.hash, via, found: "after a lost answer" });
+    notify(db, wsId, [loadExpense(db, wsId, id).employee_user_id], "expense", "Your expense was reimbursed (confidential)", "/wallet");
+  }
   return true;
 }
 
 /** Reimburse through the expense operator's allowance, or the SealedPay contract for a sealed claim. Leaves the claim approved (owner can pay directly) if the allowance is short. */
 export async function payExpense(db: DB, wsId: string, id: string, actor: string): Promise<void> {
   const ws = getWorkspace(db, wsId);
+  const before = db.prepare("SELECT paying_since FROM expenses WHERE id = ?").get(id) as { paying_since: string | null } | undefined;
   const claimed = db.prepare("UPDATE expenses SET status = 'paying', paying_since = ?, paid_via = NULL WHERE id = ? AND status IN ('approved','failed')").run(now(), id);
   if (claimed.changes === 0) return;
   const e = db.prepare("SELECT e.* FROM expenses e WHERE e.id = ?").get(id) as { id: string; amount_enc: string; employee_user_id: string; payment_error: string | null };
@@ -622,10 +657,9 @@ export async function payExpense(db: DB, wsId: string, id: string, actor: string
     // Paid to the address pinned at submission, checked against the owner-approved wallet: never the live users row.
     const to = payeeFor(db, wsId, id, e.employee_user_id);
     const amount = decAmount(e.amount_enc, of.claim(e));
-    const { hash, via } = sealed
-      ? { hash: await payClaim(db, ws, sealed, to, amount, e.payment_error), via: "sealed-pay" }
-      : await payFromOperator(db, ws, id, to, amount);
-    db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = ?, payment_error = NULL WHERE id = ?").run(hash, via, id);
+    const { hash, via, earlier } = sealed ? await payClaim(db, ws, sealed, to, amount, e.payment_error) : await payFromOperator(db, ws, id, to, amount);
+    // Paid by an attempt before this one: reports count it on that day, not on the day of this retry.
+    db.prepare("UPDATE expenses SET status = 'paid', tx_hash = ?, paid_via = ?, payment_error = NULL, paying_since = COALESCE(?, paying_since) WHERE id = ?").run(hash, via, earlier ? (before?.paying_since ?? null) : null, id);
     appendAudit(db, wsId, actor, "expense.paid", id, { tx: hash, via, operator: publicKeyOf(ws.expense_operator_secret_enc) });
     notify(db, wsId, [e.employee_user_id], "expense", "Your expense was reimbursed (confidential)", "/wallet");
   } catch (err) {

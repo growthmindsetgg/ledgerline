@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
   payroll_operator_secret_enc TEXT NOT NULL,
   expense_operator_secret_enc TEXT NOT NULL,
   anchor_writer_secret_enc TEXT,
+  -- 0 = not registered yet, 1 = ours, 2 = another key holds this log's place in the stamp contract.
   anchor_registered INTEGER NOT NULL DEFAULT 0,
   operators_status TEXT NOT NULL DEFAULT 'pending',
   next_payroll_at TEXT,
@@ -407,6 +408,7 @@ CREATE TABLE IF NOT EXISTS lend_scans (
 CREATE TABLE IF NOT EXISTS job_runs (
   name TEXT PRIMARY KEY,
   finished_at TEXT NOT NULL,
+  -- 0 = stopped by an error, 1 = finished, 2 = skipped: keys missing, 3 = skipped: not set up.
   ok INTEGER NOT NULL,
   problems INTEGER NOT NULL,
   last_ok_at TEXT
@@ -467,7 +469,37 @@ const MIGRATIONS = [
   "ALTER TABLE expenses ADD COLUMN policy_enc TEXT",
   "ALTER TABLE expenses ADD COLUMN description_enc TEXT",
   "ALTER TABLE expenses ADD COLUMN decision_reason_enc TEXT",
+  // Who claimed the payslip to pay it, 'owner' (their browser) or 'operator' (this server). NULL on ones last tried before this.
+  "ALTER TABLE payroll_items ADD COLUMN paying_by TEXT",
+  // Which offer the owner last opened to sign, and until when the ones before it still count (as offered_at): pay-approval.ts.
+  "ALTER TABLE sealed_payslips ADD COLUMN offer_id TEXT",
+  "ALTER TABLE sealed_payslips ADD COLUMN offered_before TEXT",
+  // Set while a payday still has to pay the run or tell the owner about it: when it took the run on. Cleared once it has,
+  // or once a person starts the run. Left over, the payday was cut off: payroll.ts, carryOnCutOffPaydays.
+  "ALTER TABLE payroll_runs ADD COLUMN due_at TEXT",
 ];
+
+/**
+ * Add a column. False if it was there already. Anything else that goes wrong stops the start, which is then tried again:
+ * without the column every query that names it would fail for as long as this server runs.
+ */
+export function addColumn(db: Pick<DB, "exec" | "prepare">, ddl: string): boolean {
+  try {
+    db.exec(ddl);
+    return true;
+  } catch (e) {
+    if (/duplicate column/i.test(e instanceof Error ? e.message : String(e))) return false;
+    // Said in other words, or added by another server just now? Then it can be asked for.
+    const [, table, column] = /^ALTER TABLE (\w+) ADD COLUMN (\w+)/.exec(ddl) ?? [];
+    if (!table) throw e;
+    try {
+      db.prepare(`SELECT ${column} FROM ${table} LIMIT 1`).get();
+    } catch {
+      throw e;
+    }
+    return false;
+  }
+}
 
 /**
  * Rows whose owner never saved that category follow today's default automatic amount (auto_default = 1, policy.ts
@@ -563,16 +595,13 @@ export function sealOldTexts(db: DB): void {
 
 function migrate(db: DB): void {
   db.exec(SCHEMA);
-  // Columns added after the first schema; ignore "duplicate column" on databases that already have them.
-  for (const ddl of MIGRATIONS) {
+  // Columns added after the first schema.
+  for (const ddl of MIGRATIONS) addColumn(db, ddl);
+  // The second statement of each runs only right after the column is added.
+  for (const [ddl, fill] of [AUTO_DEFAULT, JOINED_NAME, AUTO_MONTH, LEFT_AT, MAYBE_LISTED]) {
+    if (!addColumn(db, ddl!)) continue;
     try {
-      db.exec(ddl);
-    } catch {}
-  }
-  // The first statement of each fails once the column exists, so the second runs only right after it is added.
-  for (const once of [AUTO_DEFAULT, JOINED_NAME, AUTO_MONTH, LEFT_AT, MAYBE_LISTED]) {
-    try {
-      for (const sql of once) db.exec(sql);
+      db.exec(fill!);
     } catch {}
   }
   sealOldAmounts(db);
