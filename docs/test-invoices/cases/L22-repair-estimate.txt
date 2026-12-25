@@ -1,0 +1,20 @@
+Hobbledown Device Repair
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+21 Solder Street, Specimen City
+ESTIMATE
+Invoice ID: LL-L-22-SCREEN
+Date: 16 December 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Laptop screen, replacement part                       145.00
+Labour, 1 hour                                         60.00
+
+Subtotal                                              205.00
+Tax 8%                                                 16.40
+Estimated total                                       221.40
+
+Good for 30 days. We start work once you accept.
+
+[Code 128 barcode: LL-L-22-SCREEN]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

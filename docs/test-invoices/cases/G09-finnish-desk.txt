@@ -1,0 +1,21 @@
+Työpöytäpaja Räihälä Oy
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+33 Joiner Street, Specimen City
+INVOICE
+Invoice ID: LL-G-09-DESK
+Invoice date: 25 November 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Standing desk, electric, 160 cm                    $1,125.00
+Task chair with arms                                 $460.00
+
+Subtotal                                           $1,585.00
+Tax 8%                                               $126.80
+Total                                              $1,711.80
+Paid by card                                       $1,711.80
+
+Delivered and assembled 25 November 2026. Five-year guarantee.
+
+[Code 128 barcode: LL-G-09-DESK]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

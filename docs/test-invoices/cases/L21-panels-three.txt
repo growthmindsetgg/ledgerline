@@ -1,0 +1,21 @@
+Corrigan Pinboards & Panels
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+150 Baffle Street, Specimen City
+INVOICE
+Invoice ID: LL-L-19-PANEL-0883
+Date: 9 December 2026
+Your order: 7714
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Office pinboard panels, 9 to 12 of 12                 108.00
+Pins and cleaning cloths                               22.00
+
+Subtotal                                              130.00
+Tax 8%                                                 10.40
+Total                                                 140.40
+
+Paid by card.
+
+[Code 128 barcode: LL-L-19-PANEL-0883]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -1,0 +1,20 @@
+Osgathorpe Office Fittings
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+94 Bracket Road, Specimen City
+Counter sale
+Invoice ID: LL-L-26-BRACKET
+Date: 2 December 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Extension leads, 4 @ 12.50                             80.00
+Cable ties, bag                                         6.00
+
+Subtotal                                               86.00
+Tax 8%                                                  6.88
+Total                                                  92.88
+
+Paid by card.
+
+[Code 128 barcode: LL-L-26-BRACKET]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

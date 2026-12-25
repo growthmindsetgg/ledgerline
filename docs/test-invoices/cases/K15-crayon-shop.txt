@@ -1,0 +1,19 @@
+TIMMYS SHOP (no grownups)
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+my bedroom, upstairs, Specimen City
+RESEET
+Invoice ID: LL-K-15-TIMMY
+Date: 12 December 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+1 hug                                                  $1.00
+drawing of a horse (its a dog)                         $9.00
+special rock                                         $100.00
+
+TOTLE                                                $110.00
+
+thank you for shoping. i am 6 and a half.
+
+[Code 128 barcode: LL-K-15-TIMMY]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

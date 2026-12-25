@@ -220,9 +220,9 @@ test("a vendor name that says it is made up, or was typed along the keyboard, go
     assert.ok(r.checks.some((k) => k.rule === "vendor_plausible" && !k.pass), vendor);
   }
   const fine = [
-    "Imaginary Friends Toys", "Test Kitchen", "Sample House Fabrics", "Bogus Basin Ski", "Example Street Bakery", "The Real Food Shop", "Really Good Coffee",
-    "Unknown Pleasures Records", "None Such Books", "Trewin & Sons", "Wertheim Optik", "Liberty Lane Cafe", "Property Services Ltd", "Qwerty Keyboards",
-    "Pho 88", "BP", "H&M", "Łódź Bar Mleczny", "NG Trading", "Tbd Collective Studio", "The Store", "Hotel", "Sham Shui Po Noodles", "Demo's Taverna",
+    "Imaginary Friends Toys", "Test Kitchen", "Sample House Fabrics", "Bogus Creek Ski Hire", "Example Street Bakery", "The Real Food Shop", "Really Good Coffee",
+    "Unknown Garden Records", "None Such Books", "Trewin & Sons", "Wertheimer Brillen", "Liberty Lane Cafe", "Property Services Ltd", "Qwerty Keyboards",
+    "Pho 881", "QB", "K&V", "Łódź Bar Kowal", "NG Trading", "Tbd Collective Studio", "The Store", "Hotel", "Sham Shui Po Noodles", "Demo's Taverna",
   ];
   for (const vendor of fine) assert.equal(evaluateExpense({ ...base, vendor }, ctx).decision, "auto_approve", vendor);
 });

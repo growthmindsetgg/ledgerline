@@ -1,0 +1,16 @@
+Nonna Zucchetti
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Counter 5, Mercer Food Hall, Specimen City
+Order 12
+4 Dec 2026 12:47
+Name: Jordan Vale, Ledgerline Demo Co.
+
+Gnocchi al pesto      15.00
+Fennel salad           6.50
+Espresso               3.00
+Total                $24.50
+Card                 $24.50
+
+Prices include tax. Buon appetito!
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

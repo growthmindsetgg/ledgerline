@@ -1,0 +1,19 @@
+The Embarrassed Badger
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Free house and dining room
+1 Sett Lane, Specimen City
+Thu 3 Dec 2026 19:28     Table 2     Tab LL-G-13-BADGER
+Name: Jordan Vale, Ledgerline Demo Co.
+
+Steak pie, 2 @ 19.00          38.00
+Chips to share                 6.00
+Half of bitter, 2 @ 4.50       9.00
+Subtotal                      53.00
+Tax 8%                         4.24
+Tip                            8.00
+Total                        $65.24
+Card ending 9921             $65.24
+
+Quiz night every Tuesday. Dogs welcome, badgers by appointment.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -26,6 +26,7 @@ import { CASES, CLAIMANT, TODAY, type Case, type Doc } from "./cases.ts";
 import { selfCheck } from "./code128.ts";
 import { runSuite, type Outcome, type SpecimenFile } from "./evaluate.ts";
 import { fileFor, generate, printPdf, ROOT } from "./generate.ts";
+import { loadRun } from "./record.ts";
 import { renderTxt } from "./render.ts";
 
 // Before the API is imported: an in-memory database, a throwaway key, no AI and no network.
@@ -166,19 +167,21 @@ const held = (rs: Rows) => rs.filter((r) => r.c.clean && r.o.result?.decision !=
 const problem = (kind: XCase["kind"]) => by((c) => c.kind === kind && !c.clean);
 const clean = by((c) => !!c.clean);
 const heldoutClean = heldout.filter((r) => r.c.clean).length;
+const rules = loadRun("before");
+const was = (f: (r: (typeof rules.rows)[number]) => boolean) => rules.rows.filter((r) => r.set === "extended" && f(r)).length;
 const summary = [
   `Run: today=${TODAY}, claimant ${CLAIMANT}, no AI. ${gen.pngs ? `PNGs rendered: ${gen.pngs}.` : "PNGs kept from an earlier run."}${gen.pngSkipped ? ` ${gen.pngSkipped}.` : ""}`,
   "",
-  "Both columns use the current policy (within budget is approved automatically), so the difference is the reader's.",
+  `"Reader before" is the old reader (4648b58) with the policy of ${rules.commit}. "Rules before" is ${rules.commit}, kept in \`runs/before.json\`: the new reader, before made-up names, reused invoice numbers and split bills were looked for.`,
   "",
-  "| | Reader before | Reader now |",
-  "|---|---|---|",
-  `| Clearly fake, but paid automatically | ${BEFORE.fakePaid} of ${problem("fake").length} | ${paid(problem("fake")).length} of ${problem("fake").length} |`,
-  `| Realistic, should be stopped, but paid automatically | ${BEFORE.realisticPaid} of ${problem("realistic").length} | ${paid(problem("realistic")).length} of ${problem("realistic").length} |`,
-  `| Clean receipts wrongly held | ${BEFORE.cleanHeld} of ${clean.length} | ${held(clean).length} of ${clean.length} |`,
-  `| **Held-out set, first run: as expected** | ${BEFORE.heldoutOk} of ${heldout.length} | **${FIRST_LOOK.ok} of ${heldout.length}** |`,
-  `| Held-out set, first run: problems paid automatically | ${BEFORE.heldoutPaid} of ${heldout.length - heldoutClean} | ${FIRST_LOOK.paid} of ${heldout.length - heldoutClean} |`,
-  `| Held-out set, first run: clean receipts wrongly held | ${BEFORE.heldoutHeld} of ${heldoutClean} | ${FIRST_LOOK.held} of ${heldoutClean} |`,
+  "| | Reader before | Rules before | Now |",
+  "|---|---|---|---|",
+  `| Clearly fake, but paid automatically | ${BEFORE.fakePaid} of ${problem("fake").length} | ${was((r) => r.kind === "fake" && !r.clean && r.decision === "auto_approve")} of ${problem("fake").length} | ${paid(problem("fake")).length} of ${problem("fake").length} |`,
+  `| Realistic, should be stopped, but paid automatically | ${BEFORE.realisticPaid} of ${problem("realistic").length} | ${was((r) => r.kind === "realistic" && !r.clean && r.decision === "auto_approve")} of ${problem("realistic").length} | ${paid(problem("realistic")).length} of ${problem("realistic").length} |`,
+  `| Clean receipts wrongly held | ${BEFORE.cleanHeld} of ${clean.length} | ${was((r) => r.clean && r.decision !== "auto_approve")} of ${clean.length} | ${held(clean).length} of ${clean.length} |`,
+  `| **Held-out set, first run: as expected** | ${BEFORE.heldoutOk} of ${heldout.length} | | **${FIRST_LOOK.ok} of ${heldout.length}** |`,
+  `| Held-out set, first run: problems paid automatically | ${BEFORE.heldoutPaid} of ${heldout.length - heldoutClean} | | ${FIRST_LOOK.paid} of ${heldout.length - heldoutClean} |`,
+  `| Held-out set, first run: clean receipts wrongly held | ${BEFORE.heldoutHeld} of ${heldoutClean} | | ${FIRST_LOOK.held} of ${heldoutClean} |`,
   "",
   `The held-out rows are the measure to trust for receipts nobody has tried yet. The other rows are cases the rules were improved on. Its six misses (H05, H11, H16, H20, H24, H25) were then worked on too (now ${count(heldout)}), so it can't be used as an unseen set again, and nothing unseen has measured those last changes.`,
   "",
@@ -201,13 +204,9 @@ What the policy said:
 
 ${rows.map(({ c, o }) => `- **${c.id}**: ${cell(o.apiError ?? o.result!.summary)}`).join("\n")}
 
-### Why the rest is not caught
+### Problems still paid automatically
 
-These documents are consistent in themselves, so the reader has nothing to go on. Each needs a check elsewhere, or a person:
-
-- **X01, X02** (a joke name, a keyboard-mash name ending in "Cafe"): \`implausibleVendor\` in \`packages/core/src/policy.ts\` judges names by their letters only.
-- **S03** (one invoice number, two dates): duplicates are matched on vendor, date and total. The invoice number isn't kept.
-- **S06b** (one dinner on two receipts to stay under the per-claim limit): each half is within its limit.
+${paid(rows).length ? paid(rows).map((r) => `- **${r.c.id}**: ${cell(r.c.title)}`).join("\n") : "None in this set. Documents the rules were not written for are in [heldout-2-results.md](heldout-2-results.md)."}
 
 ## 2. The same uploads through the API's own routes
 

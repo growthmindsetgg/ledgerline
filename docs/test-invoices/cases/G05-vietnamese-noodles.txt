@@ -1,0 +1,18 @@
+Quán Phở Bờ Đê Cũ
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+156 Levee Street, Specimen City
+Hóa đơn / Check LL-G-05-PHO     Bàn 6
+Dec 12, 2026 12:32 PM
+Customer: Jordan Vale, Ledgerline Demo Co.
+
+2  Phở bò tái @ 15.50     $31.00
+1  Gỏi cuốn                $8.00
+1  Cà phê sữa đá           $5.50
+Subtotal                  $44.50
+Tax 8%                     $3.56
+Total                     $48.06
+Debit card                $48.06
+
+Cảm ơn quý khách!
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

@@ -1,0 +1,18 @@
+Þjóðleið Rútuferðir ehf.
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+Bay 2, North Coach Station, Specimen City
+Coach ticket receipt
+Invoice ID: LL-G-06-RUTA
+Date: 21 October 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Return coach ticket, adult                            $78.00
+Extra suitcase, both ways                             $12.00
+
+Total                                                 $90.00
+
+Paid by card. Góða ferð!
+
+[Code 128 barcode: LL-G-06-RUTA]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

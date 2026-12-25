@@ -1,0 +1,15 @@
+Larkspur Translation Bureau
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+6 Lexicon Mews, Specimen City
+INVOICE LL-L-23-LARKSPUR
+Invoice date: 14 December 2026
+Client: Jordan Vale, Ledgerline Demo Co.
+
+Translation, product leaflet, 1,100 words @ 0.15     $165.00
+Total                                                $165.00
+Received to date                                       $0.00
+Balance due                                          $165.00
+
+Terms: 30 days. Please pay by 13 January 2027.
+
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

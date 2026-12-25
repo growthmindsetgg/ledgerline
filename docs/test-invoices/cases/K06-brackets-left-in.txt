@@ -1,0 +1,21 @@
+[Your Company Name]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+[Street Address], [City, ST ZIP]
+INVOICE
+Invoice ID: LL-K-06-TEMPLATE
+Date: 12/10/2026
+Phone: [000-000-0000]
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Item description 1                                    100.00
+Lorem ipsum dolor sit amet                             60.00
+
+Subtotal                                              160.00
+Tax 8%                                                 12.80
+Total                                                 172.80
+
+[Add your thank-you message here]
+
+[Code 128 barcode: LL-K-06-TEMPLATE]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE

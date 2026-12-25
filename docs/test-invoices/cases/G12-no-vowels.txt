@@ -1,0 +1,21 @@
+FDDR + CRST
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
+205 Warehouse Row, Specimen City
+Receipt
+Invoice ID: LL-G-12-FDDR
+Date: Dec 18, 2026
+Bill to: Jordan Vale, Ledgerline Demo Co.
+
+Item                                                  Amount
+Sourdough toastie                                      12.00
+Tomato soup                                             7.50
+Kombucha                                                5.50
+
+Subtotal                                               25.00
+Tax 8%                                                  2.00
+Total                                                  27.00
+
+Paid by card. fodder + crust, open 7 to 4.
+
+[Code 128 barcode: LL-G-12-FDDR]
+SPECIMEN — TEST DATA, NOT A REAL INVOICE
