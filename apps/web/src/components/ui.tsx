@@ -379,7 +379,7 @@ const NEUTRAL_STRONG = "bg-veil-2 text-ink before:bg-ink";
 
 export const sentence = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
-const STATUS_LABEL: Record<string, string> = { needs_approval: "wallet to approve", not_paid: "not paid yet", flagged: "needs review" };
+const STATUS_LABEL: Record<string, string> = { needs_approval: "wallet to approve", not_paid: "not paid yet", flagged: "needs review", completed: "paid" };
 export const statusText = (status: string) => sentence(STATUS_LABEL[status] ?? status.replace(/_/g, " "));
 
 const SETTLED = new Set(["paid", "active", "completed", "cancelled", "offboarded"]);
@@ -1191,7 +1191,7 @@ export function humanError(e: unknown): string {
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return "Could not reach Ledgerline or the Stellar network. Check your connection and try again.";
   if (/^5\d\d (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)/i.test(m)) return "The Ledgerline server didn't answer. Wait a moment and try again.";
   if (/requires role/i.test(m)) {
-    const need = /requires role: ([a-z ,]+?)(?: \(|$)/i.exec(m)?.[1]?.replace(/,? or /g, " or ").replace(/, /g, ", ");
+    const need = /requires role: ([a-z ,]+?)(?: \(|$)/i.exec(m)?.[1]?.replace(/,? or /g, " or ");
     return need ? `Only the ${need} can do this.` : "Your role can't do this.";
   }
   if (/no active employees registered/i.test(m)) return "Nobody can be paid yet. Set pay on Team for someone who has set up their wallet.";

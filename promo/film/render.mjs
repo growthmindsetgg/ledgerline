@@ -14,20 +14,20 @@
  * The finished film: node render.mjs --audio ../audio/mix.wav
  *
  * Videos go to promo/out (ignored by git; FILM_VIDEO changes it). Stills, footage frames and Chrome's profile go to
- * FILM_OUT (default: ledgerline-film in the system's temp folder). Footage is read from promo/capture (FILM_CAPTURE changes it).
+ * FILM_OUT (default: promo/out/work). Footage is read from promo/capture (FILM_CAPTURE changes it).
  */
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
-import { constants, setPriority, tmpdir } from "node:os";
-import { dirname, extname, join, resolve } from "node:path";
+import { constants, setPriority } from "node:os";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { crc32, deflateSync } from "node:zlib";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PROMO = dirname(HERE);
-const OUT = process.env.FILM_OUT ?? join(tmpdir(), "ledgerline-film");
+const OUT = process.env.FILM_OUT ?? join(PROMO, "out", "work");
 const VIDEO = process.env.FILM_VIDEO ?? join(PROMO, "out");
 const CAPTURE = process.env.FILM_CAPTURE ?? join(PROMO, "capture");
 const CHROME = process.env.CHROME ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
@@ -121,8 +121,14 @@ const server = http.createServer(async (req, res) => {
     const clip = /^\/clip\/(\w+)\/(\d+)$/.exec(url.pathname);
     if (clip) return send(res, 200, TYPES[".png"], readFileSync(await clipFrame(clip[1], Number(clip[2]))));
     const file = resolve(HERE, `.${url.pathname === "/" ? "/index.html" : url.pathname}`);
-    if (!file.startsWith(HERE) || !existsSync(file) || !statSync(file).isFile()) return send(res, 404, "text/plain", "not found");
-    return send(res, 200, TYPES[extname(file)] ?? "application/octet-stream", readFileSync(file));
+    if (!file.startsWith(HERE + sep)) return send(res, 404, "text/plain", "not found");
+    let body;
+    try {
+      body = readFileSync(file);
+    } catch {
+      return send(res, 404, "text/plain", "not found");
+    }
+    return send(res, 200, TYPES[extname(file)] ?? "application/octet-stream", body);
   } catch (e) {
     return send(res, 500, "text/plain", String(e?.message ?? e));
   }
@@ -158,7 +164,8 @@ async function openChrome(url) {
   const waiting = new Map();
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data);
-    waiting.get(m.id)?.(m);
+    const done = waiting.get(m.id);
+    if (typeof done === "function") done(m);
     waiting.delete(m.id);
   };
   const call = (method, params = {}) => new Promise((ok, no) => {

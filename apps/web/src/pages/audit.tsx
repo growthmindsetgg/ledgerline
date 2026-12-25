@@ -126,6 +126,7 @@ export function Audit() {
     const v = entries.map((e) => verdictOf(e, books));
     const matched = v.filter((x) => x === "match").length;
     const attention = v.filter((x) => x === "differs" || x === "unbooked").length;
+    const compared = matched + attention; // money added or cashed out has no record to compare with
     if (books && matched > 0 && !attention && check.data && mayStamp(check.data)) setShine((n) => n + 1);
     toast(
       entries.length === 0
@@ -134,7 +135,7 @@ export function Audit() {
           ? { tone: "info", text: `Opened ${entries.length} ${entries.length === 1 ? "payment" : "payments"}. Your records didn't load, so they aren't compared yet.` }
           : {
             tone: attention ? "info" : "ok",
-            text: `Opened ${entries.length} ${entries.length === 1 ? "payment" : "payments"}: ${matched} ${matched === 1 ? "matches" : "match"} your records${attention ? `, ${attention} ${attention === 1 ? "needs" : "need"} a look` : ""}.`,
+            text: `Opened ${entries.length} ${entries.length === 1 ? "payment" : "payments"}.${compared ? ` ${matched} of ${compared} ${compared === 1 ? "matches" : "match"} your records${attention ? `, ${attention} ${attention === 1 ? "needs" : "need"} a look` : ""}.` : ""}`,
           },
     );
   });

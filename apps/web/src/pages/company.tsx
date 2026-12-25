@@ -129,7 +129,7 @@ export function Company() {
                 <Detail label="Automatic payments"><StatusPill status={workspace.operatorsStatus === "pending" ? "setting_up" : "failed"} /></Detail>
               ) : null}
               <Detail label="Contract">
-                <a className="underline decoration-ink/25 underline-offset-[3px] hover:decoration-ink" href={TESTNET.explorerContract(workspace.contracts.token)} target="_blank" rel="noreferrer">
+                <a className="relative underline decoration-ink/25 underline-offset-[3px] before:absolute before:-inset-x-2 before:-inset-y-3.5 hover:decoration-ink" href={TESTNET.explorerContract(workspace.contracts.token)} target="_blank" rel="noreferrer">
                   View
                 </a>
               </Detail>

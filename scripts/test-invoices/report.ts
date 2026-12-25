@@ -17,7 +17,7 @@ for (const r of [first, before, now]) if (r.heldout2Sha256 !== first.heldout2Sha
 const WORD: Record<string, string> = { auto_approve: "paid", needs_approval: "held", reject: "rejected" };
 /** What became of a claim. One the API wouldn't take at all (no amount, a bad date) was never paid. */
 const fate = (r: RecordedRow) => (r.decision ? WORD[r.decision]! : "not accepted");
-const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
+const cell = (s: string) => s.replace(/[\\|]/g, "\\$&").replace(/\n/g, " ");
 /** The claim a later one copies or belongs to: nothing is wrong yet when it arrives, so it should be paid. */
 const startsPair = (r: RecordedRow) => !r.clean && r.expected === "auto_approve";
 const GROUPS: [string, (r: RecordedRow) => boolean][] = [

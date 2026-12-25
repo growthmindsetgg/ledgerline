@@ -708,11 +708,11 @@ function ExpenseRow({
               {reason &&
                 (e.status === "rejected" ? (
                   // In full: this is the answer the person who claimed it is looking for.
-                  <span className="mt-0.5 block max-w-[34rem] text-[13px] leading-snug text-alert">
+                  <span className="mt-0.5 block max-w-[34rem] text-[13px] leading-snug text-alert [overflow-wrap:anywhere]">
                     Rejected{e.decided_by_name ? ` by ${e.decided_by_name}` : ""}: {reason}
                   </span>
                 ) : open ? null : (
-                  <span className="mt-0.5 block max-w-[34rem] text-xs leading-snug text-ink-soft">{reason}</span>
+                  <span className="mt-0.5 block max-w-[34rem] text-xs leading-snug text-ink-soft [overflow-wrap:anywhere]">{reason}</span>
                 ))}
               {reviewButton("mt-2 min-h-11 sm:hidden")}
             </span>

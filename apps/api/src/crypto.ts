@@ -7,7 +7,7 @@
  * Format: base64(iv[12] || tag[16] || ciphertext).
  */
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HTTPException } from "hono/http-exception";
 import { REPO_ROOT } from "@ledgerline/core/node";
@@ -20,9 +20,12 @@ function loadKey(): Buffer {
     return k;
   }
   const p = join(REPO_ROOT, ".secrets", "data-key");
-  if (!existsSync(p)) {
-    mkdirSync(join(REPO_ROOT, ".secrets"), { recursive: true });
-    writeFileSync(p, randomBytes(32).toString("base64"));
+  mkdirSync(join(REPO_ROOT, ".secrets"), { recursive: true });
+  try {
+    // Only where there is none yet: of two servers starting together, the second reads the first one's key.
+    writeFileSync(p, randomBytes(32).toString("base64"), { flag: "wx", mode: 0o600 });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
   }
   return Buffer.from(readFileSync(p, "utf8").trim(), "base64");
 }

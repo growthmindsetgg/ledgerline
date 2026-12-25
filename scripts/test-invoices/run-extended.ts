@@ -38,7 +38,7 @@ const { apiDecisions } = await import("./through-api.ts");
 
 const args = new Set(process.argv.slice(2));
 const DECISION: Record<string, string> = { auto_approve: "auto-approve", needs_approval: "needs approval", reject: "reject" };
-const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
+const cell = (s: string) => s.replace(/[\\|]/g, "\\$&").replace(/\n/g, " ");
 const MIME = { pdf: "application/pdf", png: "image/png", txt: "text/plain" } as const;
 const fileOf = (c: Case): SpecimenFile => {
   const path = fileFor(c, c.upload);

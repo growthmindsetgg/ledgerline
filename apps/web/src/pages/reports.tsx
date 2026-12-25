@@ -191,7 +191,7 @@ function MonthReport({ month, onExportAll, exporting }: { month: string; onExpor
             </Card>
             <p className="mt-3 text-xs text-ink-faint">
               Payments count on the day they were paid, here and in the ledger CSV (time zone: {s.zone.replaceAll("_", " ")}). Claims not paid yet count on their receipt date.{" "}
-              <button type="button" disabled={exporting} onClick={onExportAll} className="font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink">
+              <button type="button" disabled={exporting} onClick={onExportAll} className="relative font-medium text-ink underline decoration-ink/30 underline-offset-[3px] before:absolute before:-inset-x-1 before:-inset-y-3.5 hover:decoration-ink">
                 Export every month
               </button>
             </p>

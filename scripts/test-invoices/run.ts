@@ -24,7 +24,7 @@ import { fileFor, generate, OUT, ROOT } from "./generate.ts";
 const args = new Set(process.argv.slice(2));
 
 const DECISION: Record<string, string> = { auto_approve: "auto-approve", needs_approval: "needs approval", reject: "reject" };
-const cell = (s: string) => s.replace(/\|/g, "\\|");
+const cell = (s: string) => s.replace(/[\\|]/g, "\\$&");
 
 function table(outcomes: Outcome[]): string {
   const head = "| Case | Expected | Extracted (vendor · amount · date · category · conf · source) | Submitted | Actual decision | Failed checks | Result |\n|---|---|---|---|---|---|---|";
@@ -85,11 +85,9 @@ async function main() {
   console.log(block);
 
   const readme = join(ROOT, "docs", "test-invoices", "README.md");
-  if (existsSync(readme)) {
-    const s = readFileSync(readme, "utf8");
-    const re = /(<!-- results:start -->)[\s\S]*?(<!-- results:end -->)/;
-    if (re.test(s)) writeFileSync(readme, s.replace(re, `$1\n${block}\n$2`));
-  }
+  const s = readFileSync(readme, "utf8");
+  const re = /(<!-- results:start -->)[\s\S]*?(<!-- results:end -->)/;
+  if (re.test(s)) writeFileSync(readme, s.replace(re, `$1\n${block}\n$2`));
   console.error(`\nfiles: ${OUT}`);
 }
 
