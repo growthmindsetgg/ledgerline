@@ -349,7 +349,7 @@ test("changing pay names the prepared run that still has the old pay, and says i
   const period = now().slice(0, 7);
   const changed = await set({ salary: "140.00" }, c.manager);
   assert.deepEqual(changed.json, { ok: true, stale: { runId: run.id, period, paid: false } });
-  assert.doesNotMatch(JSON.stringify(changed.json), /130|140/);
+  assert.doesNotMatch(JSON.stringify(changed.json).replace(run.id, ""), /130|140/); // a random id may hold these digits
   assert.equal((await set({ salary: "150.00" }, c.staff[0]!)).status, 403);
 
   change(items(run)[0]!.id, "status = 'paid'");
