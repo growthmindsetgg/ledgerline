@@ -291,6 +291,11 @@ export class SealedOperator {
     return !!a && a.spendingKey.equals(this.keys.Y);
   }
 
+  /** What remains of the allowance `owner` granted to the contract, and its status. */
+  async allowance(owner: string) {
+    return new SpenderWallet({ client: this.o.client, keys: this.keys, address: this.o.contract }).allowance(owner);
+  }
+
   /** Pay an approved claim. The contract refuses any other amount or payee, and a second payment. */
   async pay(owner: string, claimId: string, payee: string, amount: bigint, blinding: string): Promise<string> {
     const { client, contract, provers, signer } = this.o;

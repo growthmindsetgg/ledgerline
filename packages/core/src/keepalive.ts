@@ -10,7 +10,7 @@ import type { Signer } from "stellar-confidential-token-sdk";
 import type { Deployments } from "./deployments.ts";
 import { TESTNET, type NetworkConfig } from "./network.ts";
 import type { SipDeployment } from "./sip.ts";
-import { MAX_INCLUSION_FEE, rpcServer, sendAndWait } from "./tx.ts";
+import { MAX_INCLUSION_FEE, rpcServer, sendAndWait, whenNotBusy } from "./tx.ts";
 
 const LEDGERS_PER_DAY = 86_400 / 5;
 /** Pay up again when less than this is left… */
@@ -83,7 +83,7 @@ async function submit(server: rpc.Server, signer: Signer, op: xdr.Operation, dat
     .setSorobanData(data.build())
     .setTimeout(180)
     .build();
-  const signed = TransactionBuilder.fromXDR(await signer.sign((await server.prepareTransaction(tx)).toXDR()), net.passphrase);
+  const signed = TransactionBuilder.fromXDR(await signer.sign((await whenNotBusy(() => server.prepareTransaction(tx))).toXDR()), net.passphrase);
   return (await sendAndWait(server, signed, what)).hash;
 }
 
