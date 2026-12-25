@@ -60,7 +60,7 @@ Date: 2026-12-11
 TOTAL DUE $400.96
 ```
 
-Submit it. It goes to review, and shows under **Claims in progress** on her Overview: lodging always needs a receipt file, and pasted text isn't one. At this amount it would go to review with one too: only claims under 100 are approved automatically by default. The expanded claim lists each check.
+Submit it. It goes to review, and shows under **Claims in progress** on her Overview: lodging always needs a receipt file, and pasted text isn't one. With the same receipt as a PDF it would be approved automatically: it is within the 800 limit. The expanded claim lists each check.
 
 To see a hard limit, submit a claim of 5,000 in "equipment". It is rejected outright.
 

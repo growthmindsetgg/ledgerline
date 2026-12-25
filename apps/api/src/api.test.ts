@@ -716,7 +716,7 @@ test("where the owner approves everything within budget, a claim doesn't wait un
   assert.equal(await autoOf("lodging"), "0");
   assert.equal((await claim({ uploadId: (await readable("Quay Hotel", "120.00")).uploadId, vendor: "Quay Hotel", amount: "120" })).status, "flagged");
   db.prepare("UPDATE expense_policies SET auto_default = 1 WHERE workspace_id = ? AND category = 'lodging'").run(ws);
-  assert.equal(await autoOf("lodging"), "1000000000", "an untouched older row follows the default: small claims only");
+  assert.equal(await autoOf("lodging"), "8000000000", "an untouched older row follows the default: anything within budget");
   await put("lodging", "0");
   assert.equal(await autoOf("lodging"), "0", "saving it turns the default off");
 });

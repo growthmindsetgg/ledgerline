@@ -578,7 +578,7 @@ function Expenses() {
         <ul className="m-0 grid list-none gap-2 p-0 @2xl:grid-cols-3">
           <li>
             <Box title="Paid automatically" tone="ok">
-              Small claims, up to a monthly total per person. auto_approve → expense operator pays from its capped allowance; a shortfall leaves it approved and unpaid, with the reason.
+              Claims within budget, when nothing looks wrong. auto_approve → expense operator pays from its capped allowance; a shortfall leaves it approved and unpaid, with the reason.
             </Box>
           </li>
           <li>
@@ -603,7 +603,7 @@ function Expenses() {
           items={[
             "there is no photo, scan or PDF above the receipt threshold (typed text doesn't count)",
             "it claims more than the receipt's total",
-            "the owner set a lower automatic limit for that category",
+            "it is over an automatic limit the owner set, for the category or for one person's month",
             "it looks like an earlier claim, or its totals don't add up",
             "the receipt contains instructions aimed at a reviewer or the AI",
             "it is in another currency (the approver enters the amount in dollars), or billed to someone else",

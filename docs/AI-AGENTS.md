@@ -46,7 +46,7 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 **Approval requirements**
 - Hard limits reject outright and cannot be approved in the app: over the per-claim maximum, over the monthly maximum, duplicate receipt, non-positive amount.
 - Soft failures need an owner or manager: no receipt file where required, a required receipt whose amount couldn't be read, a likely duplicate, an amount above the receipt's total, totals that don't add up, a vendor that isn't the one on the receipt, small claims without a receipt that add up over the month, an owner's own claim, another currency (the approver enters the amount in USD), someone else's bill, text aimed at the reviewer, date older than 90 days or in the future, no policy for the category, or at or above the automatic limit if the owner set one below the per-claim maximum.
-- Nobody can approve their own claim. By default only claims under 100 are approved automatically, up to 300 a month per person across all categories, counted by when the claim was sent. The owner sets the amount per category (never above the per-claim maximum), or "Never", and the monthly total.
+- Nobody can approve their own claim. By default every claim within the per-claim and monthly limits is approved automatically when nothing looks wrong. The owner can set a lower amount per category, or "Never", and a monthly total per person across all categories, counted by when the claim was sent.
 
 **Spending caps**
 - Each operator can spend only from a confidential allowance the owner grants with an expiry (default 30 days). Revoking returns the unspent balance at once.
@@ -54,7 +54,7 @@ Two schedulers drive the automatic paths: the payroll tick (every minute) and th
 - If an allowance is short or expired, nothing is sent: the claim stays approved and the owner can pay it from the treasury.
 
 **What can still happen without a person**
-- An employee's small claims are paid automatically: by default under 100 each, 300 a month in all. The other bound is the expense operator's remaining allowance. A receipt file is required above 25 (always, for lodging, software, equipment and other) and duplicates are refused. A receipt whose amount couldn't be read, which is every photo when there is no AI key, goes to a person where a receipt is required. A plausible fabricated receipt would be paid, up to that monthly total. This is why the owner should set amounts they are content to pay unseen, size the allowance small, and look over what was approved automatically.
+- An employee's claims within budget are paid automatically. The bounds are each category's per-claim and monthly limits, a monthly total per person if the owner sets one, and the expense operator's remaining allowance. A receipt file is required above 25 (always, for lodging, software, equipment and other) and duplicates are refused. A receipt whose amount couldn't be read, which is every photo when there is no AI key, goes to a person where a receipt is required. A plausible fabricated receipt would be paid, up to those limits. This is why the owner should set amounts they are content to pay unseen, size the allowance small, and look over what was approved automatically.
 
 **Logging**
 - Every approval, payment, policy change, invite, schedule change and offboarding goes into a hash-chained audit log; the log head is anchored on Stellar. Each payment records which actor paid and the transaction hash.
@@ -77,7 +77,7 @@ Not built yet:
 
 **Default posture: everything off until the owner turns it on.**
 - New companies start with no operator allowances, so nothing can be paid automatically until the owner grants one (the one-click test company on /demo grants a 100 tUSDC expense allowance for 30 days, as a demo). Each company starts with an automatic amount of 100 per claim and 300 a month per person (`packages/core/src/policy.ts`). A production build should seed every threshold at 0 and let the owner opt in.
-- Allowances: size each to one cycle (one month of payroll, about two weeks of expected small claims), with an expiry no longer than the cycle. Re-grant each cycle rather than granting large, long allowances.
+- Allowances: size each to one cycle (one month of payroll, about two weeks of expected claims), with an expiry no longer than the cycle. Re-grant each cycle rather than granting large, long allowances.
 - Auto-approve only low-value, high-volume categories (meals, office), with a threshold well under the per-claim maximum.
 
 **Always requires a person**

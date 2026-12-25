@@ -7,8 +7,8 @@
  * - The AI never decides or pays. It fills fields; evaluateExpense() decides.
  * - The server is the authority: at submit it re-reads its own stored extraction
  *   (never fields or flags from the client) and re-runs the policy.
- * - Only small claims are approved without a person: under 100 each and 300 a month per person to start with
- *   (DEFAULT_AUTO_UNDER, DEFAULT_AUTO_MONTH). The owner sets the first by category, the second for everyone.
+ * - A claim within budget that passes every check is approved without a person. The owner can set a lower amount
+ *   for a category, and a monthly total for each person across every category.
  * - A field the employee typed or corrected is noted on the claim and doesn't hold it. Where a receipt is
  *   required, one whose amount nothing could read never auto-approves.
  * - Near-copies (same vendor, date and total) and receipts whose totals don't add
@@ -26,7 +26,7 @@ import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { DEFAULT_AUTO_MONTH, billedToMatches, defaultAutoApprove, describeEdits, evaluateExpense, formatAmount, isCalendarDate, isHeic, isOwnVendor, newClaimId, parseAmount, vendorKey, vendorChange, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
+import { billedToMatches, defaultAutoApprove, describeEdits, evaluateExpense, formatAmount, isCalendarDate, isHeic, isOwnVendor, newClaimId, parseAmount, vendorKey, vendorChange, type CategoryPolicy, type ExpenseClaim } from "@ledgerline/core";
 import { aiMeter } from "../ai-usage.ts";
 import { appendAudit } from "../audit.ts";
 import { payeeFor, pinPayee } from "../approvals.ts";
@@ -65,10 +65,10 @@ function loadPolicy(db: DB, wsId: string, category: string): CategoryPolicy | nu
   };
 }
 
-/** How much of one person's claims may be approved without a person in a month, across every category. */
-function autoMonthMax(db: DB, wsId: string): bigint {
+/** How much of one person's claims may be approved without a person in a month, across every category. Null: the owner set no total. */
+function autoMonthMax(db: DB, wsId: string): bigint | null {
   const { auto_month_max_enc: v } = db.prepare("SELECT auto_month_max_enc FROM workspaces WHERE id = ?").get(wsId) as { auto_month_max_enc: string | null };
-  return v ? decAmount(v, of.autoMonth({ id: wsId })) : DEFAULT_AUTO_MONTH;
+  return v ? decAmount(v, of.autoMonth({ id: wsId })) : null;
 }
 
 /** By the month a claim was sent in: the date on a receipt is the employee's to choose, and three months' worth are accepted. */
@@ -82,18 +82,18 @@ function autoApprovedThisMonth(db: DB, wsId: string, userId: string): bigint {
   return rows.reduce((s, r) => s + decAmount(r.amount_enc, of.claim(r)), 0n);
 }
 
-/** The monthly total, and how much of it the caller has used: the claim form says when a manager will look. */
+/** The monthly total (null: none), and how much of it the caller has used: the claim form says when a manager will look. */
 expenseRoutes.get("/workspaces/:ws/auto-approval", requireUser, requireMember(), (c) => {
   const db = c.get("db");
-  return c.json({ monthMax: autoMonthMax(db, c.req.param("ws")).toString(), used: autoApprovedThisMonth(db, c.req.param("ws"), c.get("user").id).toString() });
+  return c.json({ monthMax: autoMonthMax(db, c.req.param("ws"))?.toString() ?? null, used: autoApprovedThisMonth(db, c.req.param("ws"), c.get("user").id).toString() });
 });
 
 expenseRoutes.put("/workspaces/:ws/auto-approval", requireUser, requireMember("owner"), async (c) => {
   const db = c.get("db");
   const id = c.req.param("ws");
-  const b = await body(c, z.object({ monthMax: amountStr }));
-  db.prepare("UPDATE workspaces SET auto_month_max_enc = ? WHERE id = ?").run(encAmount(parseAmount(b.monthMax), of.autoMonth({ id })), id);
-  appendAudit(db, id, actorOf(c), "policy.updated", "automatic approvals", { monthlyMaxPerPerson: b.monthMax });
+  const b = await body(c, z.object({ monthMax: amountStr.nullable() }));
+  db.prepare("UPDATE workspaces SET auto_month_max_enc = ? WHERE id = ?").run(b.monthMax === null ? null : encAmount(parseAmount(b.monthMax), of.autoMonth({ id })), id);
+  appendAudit(db, id, actorOf(c), "policy.updated", "automatic approvals", { monthlyMaxPerPerson: b.monthMax ?? "no total" });
   return c.json({ ok: true });
 });
 
@@ -257,6 +257,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
 
     const unreceipted = monthTotal(db, wsId, user.id, b.category, b.date, [...SPENT, "flagged"], undefined, true);
 
+    const monthMax = autoMonthMax(db, wsId);
     const result = evaluateExpense(
       {
         amount,
@@ -289,7 +290,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         readingDoubt: ex && !risk ? "this receipt was never screened" : (risk?.doubt ?? null),
         edits: read ? describeEdits(read, { vendor: b.vendor, amount: b.amount, date: b.date, category: b.category }) : undefined,
       },
-      { policy: loadPolicy(db, wsId, b.category), spentThisMonth: spent, pendingThisMonth: pending, unreceiptedThisMonth: unreceipted, auto: { approvedThisMonth: autoApprovedThisMonth(db, wsId, user.id), monthMax: autoMonthMax(db, wsId) }, today: now().slice(0, 10) },
+      { policy: loadPolicy(db, wsId, b.category), spentThisMonth: spent, pendingThisMonth: pending, unreceiptedThisMonth: unreceipted, auto: monthMax === null ? undefined : { approvedThisMonth: autoApprovedThisMonth(db, wsId, user.id), monthMax }, today: now().slice(0, 10) },
       (v) => formatAmount(v),
     );
     const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";

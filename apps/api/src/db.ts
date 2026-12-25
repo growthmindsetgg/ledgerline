@@ -463,7 +463,7 @@ const FOLLOW_DEFAULT = `UPDATE expense_policies SET auto_default = 1 WHERE NOT E
      SELECT 1 FROM audit_events a WHERE a.workspace_id = expense_policies.workspace_id
        AND json_extract(a.body_json, '$.action') = 'policy.updated' AND json_extract(a.body_json, '$.subject') = expense_policies.category)`;
 const AUTO_DEFAULT = ["ALTER TABLE expense_policies ADD COLUMN auto_default INTEGER NOT NULL DEFAULT 0", FOLLOW_DEFAULT];
-/** What one person may have approved automatically in a month. NULL: the default (policy.ts). Companies made until then stored the old default as if it were saved. */
+/** What one person may have approved automatically in a month. NULL: no total. Companies made until then stored the old default as if it were saved. */
 const AUTO_MONTH = ["ALTER TABLE workspaces ADD COLUMN auto_month_max_enc TEXT", FOLLOW_DEFAULT];
 
 /** When someone was last offboarded: only an invite made after that lets them back in. */

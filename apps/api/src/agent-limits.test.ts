@@ -1048,11 +1048,12 @@ test("out: a manager prepares this month's pay and nothing else, so they can't p
   assert.equal(c.payroll.sent.length, 4, "this month and the owner's extra run, two people each");
 });
 
-test("in: made-up receipts stop at the monthly total for one person; the rest go to a manager", async () => {
+test("in: made-up receipts stop at the monthly total the owner sets for one person; the rest go to a manager", async () => {
   const c = await company(2);
   c.allowance.left = $("100000");
   const [ana, ben] = c.staff as [Person, Person];
   for (const cat of ["meals", "travel"]) await setLimits(c, cat, { perClaimMax: "2000", monthlyMax: "9000", autoApproveUnder: "2000" }); // "Within budget"
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/auto-approval`, { monthMax: "300" }, "PUT")).status, 200);
   const total = () => (db.prepare("SELECT id, employee_user_id, amount_enc FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND policy_decision = 'auto_approve'").all(c.id, ana.id) as { id: string; employee_user_id: string; amount_enc: string }[]).reduce((s, r) => s + decAmount(r.amount_enc, of.claim(r)), 0n);
   const older = new Date(Date.now() - 45 * 86_400_000).toISOString().slice(0, 10);
   // Different shops, categories and receipt dates: one total.
@@ -1074,16 +1075,23 @@ test("in: made-up receipts stop at the monthly total for one person; the rest go
   assert.equal((await call(c.manager, `/workspaces/${c.id}/auto-approval`, { monthMax: "9000" }, "PUT")).status, 403);
   assert.equal((await call(c.owner, `/workspaces/${c.id}/auto-approval`, { monthMax: "0" }, "PUT")).status, 200);
   assert.equal((await claim(c, ben, "5.00")).json.status, "flagged");
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/auto-approval`, { monthMax: null }, "PUT")).status, 200);
+  assert.equal((await claim(c, ben, "6.00")).json.status, "approved", "no total any more");
 });
 
-test("in: a new company approves only small claims by itself", async () => {
+test("in: a new company pays every claim within budget by itself, and none over it", async () => {
   const c = await company(1);
   db.prepare("UPDATE expense_policies SET auto_default = 1 WHERE workspace_id = ?").run(c.id);
   const [ana] = c.staff as [Person];
-  assert.equal((await claim(c, ana, "99.99")).json.status, "approved");
-  await setLimits(c, "travel", { perClaimMax: "1500", monthlyMax: "4000", autoApproveUnder: "1500" });
+  assert.equal((await claim(c, ana, "100.00")).json.status, "approved", "the per-claim limit exactly");
+  assert.equal((await claim(c, ana, "100.01")).json.status, "rejected", "one cent over");
+  assert.deepEqual((await call(ana, `/workspaces/${c.id}/auto-approval`)).json, { monthMax: null, used: "1000000000" });
+  await setLimits(c, "meals", { perClaimMax: "1500", monthlyMax: "4000", autoApproveUnder: "1500", receiptRequiredOver: "0" });
   db.prepare("UPDATE expense_policies SET auto_default = 1 WHERE workspace_id = ?").run(c.id);
-  assert.equal((await claim(c, ana, "100.00", { category: "travel" })).json.status, "flagged");
+  assert.equal((await claim(c, ana, "1500.00")).json.status, "approved");
+  assert.equal((await claim(c, ana, "1400.00")).json.status, "approved", "no total per person until the owner sets one");
+  assert.equal((await claim(c, ana, "1000.01")).json.status, "rejected", "the category's month still binds");
+  assert.equal((await claim(c, ana, "1000.00")).json.status, "approved", "4,000 exactly");
 });
 
 test("out: a payslip or salary changed in the database is never paid", async () => {

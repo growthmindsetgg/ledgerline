@@ -293,8 +293,8 @@ export function Expenses() {
   );
 }
 
-/** What one person may have approved without a manager in a month, across every category, and how much of it the caller has used. */
-interface AutoMonth { monthMax: string; used: string }
+/** What one person may have approved without a manager in a month, across every category (null: no total), and how much of it the caller has used. */
+interface AutoMonth { monthMax: string | null; used: string }
 
 /** Every claim the limits allow is approved without a manager. The same test as packages/core/src/policy.ts. */
 const withinBudgetAuto = (p: Policy) => BigInt(p.autoApproveUnder) > 0n && BigInt(p.autoApproveUnder) >= BigInt(p.perClaimMax);
@@ -306,7 +306,7 @@ function whatNext(p: Policy, auto: AutoMonth | undefined, units: bigint | null, 
   if (units > BigInt(p.receiptRequiredOver) && !hasFile) return "Attach a photo or PDF of the receipt, or a manager has to check this one.";
   if (units > BigInt(p.receiptRequiredOver) && unread) return "We couldn't read the amount on this receipt, so a manager checks this one.";
   if (units >= BigInt(p.autoApproveUnder) && !withinBudgetAuto(p)) return "A manager checks this one.";
-  if (auto && BigInt(auto.used) + units > BigInt(auto.monthMax)) return "You've reached what is paid automatically each month, so a manager checks this one.";
+  if (auto && auto.monthMax !== null && BigInt(auto.used) + units > BigInt(auto.monthMax)) return "You've reached what is paid automatically each month, so a manager checks this one.";
   return "Paid automatically, unless something looks wrong.";
 }
 
@@ -973,26 +973,26 @@ function RejectSheet({ e, onClose, onDone }: { e: Expense | null; onClose: () =>
   );
 }
 
-/** Even a convincing fake receipt gets one person no further than this in a month without a manager looking. */
+/** Optional. With a total, even a convincing fake receipt gets one person no further than this in a month without a manager looking. */
 function AutoMonthRow() {
   const { workspace } = useSession();
   const toast = useToast();
   const { data, error, reload } = useLoad(() => api<AutoMonth>(`/api/workspaces/${workspace!.id}/auto-approval`), [workspace?.id]);
   const [typed, setTyped] = useState<string | null>(null);
-  const value = typed ?? (data ? toText(data.monthMax) : "");
-  const invalid = typed === null ? null : (parseAmountInput(typed).error ?? (typed.trim() === "" ? "Enter an amount, or 0." : null));
+  const value = typed ?? (data?.monthMax ? toText(data.monthMax) : "");
+  const invalid = typed === null || typed.trim() === "" ? null : parseAmountInput(typed).error;
   const save = useAction(async () => {
-    await api(`/api/workspaces/${workspace!.id}/auto-approval`, { method: "PUT", body: { monthMax: normAmount(value) || "0" } });
-    toast({ text: "Automatic approval limit saved." });
+    await api(`/api/workspaces/${workspace!.id}/auto-approval`, { method: "PUT", body: { monthMax: value.trim() === "" ? null : normAmount(value) } });
+    toast({ text: value.trim() === "" ? "No monthly total for automatic approval." : "Automatic approval limit saved." });
     await reload();
     setTyped(null);
   });
   if (error && !data) return <LoadError what="the automatic approval limit" error={error} onRetry={() => void reload()} />;
   return (
     <div className="well mb-4 rounded-xl px-3.5 py-3">
-      <Field label="Approved automatically, per person each month" hint="All categories together. A manager checks the rest." error={invalid}>
+      <Field label="Approved automatically, per person each month" hint="All categories together. Leave it empty for no total: the limits below still apply." error={invalid}>
         <div className="flex gap-2">
-          <Input className="text-right" inputMode="decimal" aria-label="Approved automatically, per person each month" value={value} disabled={!data} onChange={(e) => setTyped(e.target.value)} />
+          <Input className="text-right" inputMode="decimal" aria-label="Approved automatically, per person each month" placeholder="No total" value={value} disabled={!data} onChange={(e) => setTyped(e.target.value)} />
           <Button type="button" variant="quiet" busy={save.busy} disabled={typed === null || !!invalid} onClick={() => void save.run()}>Save</Button>
         </div>
       </Field>
