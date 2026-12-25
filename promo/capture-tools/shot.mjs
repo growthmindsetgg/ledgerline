@@ -129,6 +129,7 @@ const SHOTS = {
     await f.hold(7);
     f.state("balance");
     await f.box("myBalance", 'section[aria-labelledby="balance-title"]');
+    await f.box("heroPay", 'section[aria-labelledby="history-title"] li');
     await f.end();
     return [f];
   },
@@ -254,7 +255,11 @@ const SHOTS = {
     await page.park();
     await f.wait((rows) => !!document.querySelector(rows), { args: [`${payments} tbody tr`], label: "the opened payments" });
     await sleep(800);
-    f.cut("The payments are read from the network, opened and compared. (The request was kept back until the waiting line had been filmed.)");
+    // The notice repeats what the table says, and its top edge would stand in the film's picture.
+    await page.click("button", "Dismiss");
+    await page.park();
+    await f.wait(() => !document.querySelector(".toast-in"), { label: "the notice to be gone" });
+    f.cut("The payments are read from the network, opened and compared, and the notice about it is closed. (The request was kept back until the waiting line had been filmed.)");
     await f.mark("opened", hero);
     const opened = f.t;
     await f.settle();

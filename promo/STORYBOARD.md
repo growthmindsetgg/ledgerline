@@ -8,6 +8,7 @@ Read SCRIPT.md first for the words and times, and DIRECTION.md for colour, type,
 |---|---|---|
 | **Record** | Scenes 1 and 7 | One record, 960 wide, centred at x 960, top at y 250. Identical in both scenes, to the pixel. |
 | **Page** | A whole app screen | App plate 1536x864 at x 192, y 80 |
+| **Wide** | The Audit screen, scene 7 | App plate 1728x812 at x 96, y 104 |
 | **Detail** | Part of a screen beside a text column | Text column x 96 to 608. App plate 1184x832 at x 640, y 96 |
 | **Two views** | End of scene 7 | Record as a strip 1184x104 at x 368, y 96. App plate 1184x700 at x 368, y 232 |
 
@@ -85,9 +86,9 @@ Times marked "about" are tied to a spoken word. Move them to match the recorded 
 - **On screen and action:**
   - 0:54.5 to 1:00.0: the scene 1 record at the same size and place, same hash, capsule closed. Heading "The public chain". It arrives complete; it does not print again.
   - 1:00.0: the round lens, 520 across with a violet edge, enters from the right and slides to the Amount row. The heading changes to "The auditor's key".
-  - 1:01.0 to 1:02.4: the lens grows to fill the frame. Inside it is shot A1, the real Audit screen, layout Page, reading "decrypting…" and "Reading the payments…" above grey placeholder rows. The Tamper check card is at the top.
+  - 1:01.0 to 1:02.4: the lens grows to fill the frame. Inside it is shot A1, the real Audit screen, layout Wide, reading "decrypting…" and "Reading the payments…" above grey placeholder rows. The Tamper check card is at the top.
   - "opens" (about 1:02.8): shot A2, closer on the hero row. It opens to **250.00** with the app's own digit settle. Hold completely still.
-  - "matches" (about 1:05.8): the row's green **Matches** (column "Your records") and "Payroll" with the month stand out, because the rest of the plate dims to 45%.
+  - "matches" (about 1:05.8): Ana's January row stands out as a whole, with her name, the month, 250.00 and the green **Matches** (column "Your records"), because the rest of the plate dims to 46%.
   - 1:06.0 to 1:08.5, layout Two views: the plate moves down and the scene 1 record slides in above it as a strip, capsule still closed. Sealed above, 250.00 below, the same shortened hash beside each. **This frame is the film's poster.** Hold it at least 1.8 s.
 - **Camera:** one move through the lens and one settle into Two views. Everything else holds.
 - **Transition out:** the plate drops away. The sealed strip stays and thins to a line.

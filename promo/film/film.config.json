@@ -52,6 +52,7 @@
 
   "layouts": {
     "page":     { "x": 192, "y": 80,  "w": 1536, "h": 864 },
+    "wide":     { "x": 96,  "y": 104, "w": 1728, "h": 812 },
     "detail":   { "x": 640, "y": 96,  "w": 1184, "h": 832 },
     "twoViews": { "x": 368, "y": 232, "w": 1184, "h": 700 }
   },
@@ -72,7 +73,7 @@
     "investTop": { "x": 264, "y": 66,  "w": 600 },
     "buySheet":  { "x": 800, "y": 142, "w": 640 },
     "buyToast":  { "x": 252, "y": 484, "w": 500 },
-    "auditOpen": { "x": 264, "y": 178, "w": 976 },
+    "auditOpen": { "x": 262, "y": 163, "w": 1156 },
     "auditHero": { "x": 831, "y": 458, "w": 454 }
   },
 
@@ -95,8 +96,12 @@
     {
       "id": "ana", "from": 22.5, "to": 29, "layout": [{ "at": 0, "to": "detail" }],
       "segments": [
-        { "shot": "E1", "from": 22.5, "crop": "myBalance", "moves": [{ "at": "readPay-0.9", "dur": 1, "ease": "glide", "crop": "paidToYou" }], "in": 0.25 }
-      ]
+        { "shot": "E1", "from": 22.5, "crop": "myBalance", "moves": [{ "at": "readPay-0.6", "dur": 1, "ease": "glide", "crop": "paidToYou" }], "in": 0.25 }
+      ],
+      "spotlight": {
+        "at": "readPay-0.85", "until": "readPay-0.35", "level": 0.46, "across": true,
+        "boxes": [{ "shot": "E1", "name": "heroPay", "x": 302, "y": 462.5, "w": 1076, "h": 57 }]
+      }
     },
     {
       "id": "receipts", "from": 29, "to": 43, "layout": [{ "at": 0, "to": "detail" }],
@@ -120,7 +125,7 @@
     },
     {
       "id": "audit", "from": "lensIn", "to": 69, "throughLens": true, "drop": { "at": 68.5, "dur": 0.4 },
-      "layout": [{ "at": 0, "to": "page" }, { "at": "twoViews", "to": "twoViews", "dur": 0.7 }],
+      "layout": [{ "at": 0, "to": "wide" }, { "at": "twoViews", "to": "twoViews", "dur": 0.7 }],
       "segments": [
         { "shot": "A1", "from": "lensIn", "crop": "auditOpen", "sync": { "event": "opened", "at": "opens" }, "in": 2 },
         { "shot": "A2", "from": "opens", "crop": "auditOpen", "moves": [{ "at": "twoViews", "dur": 0.7, "crop": "auditHero" }], "sync": { "event": "opened", "at": "opens" }, "in": 0 }
@@ -153,7 +158,7 @@
   },
 
   "tag": { "text": "Stellar testnet", "from": 9, "to": 68.5 },
-  "waiting": { "text": "Waiting time cut", "hold": 2.2, "shortest": 0.5, "at": { "detail": { "x": 96, "y": 894 }, "page": { "x": 192, "y": 32 } } },
+  "waiting": { "text": "Waiting time cut", "hold": 2.2, "shortest": 0.5, "at": { "detail": { "x": 96, "y": 894 }, "page": { "x": 192, "y": 32 }, "wide": { "x": 96, "y": 32 } } },
 
   "texts": [
     { "id": "s1-label",   "from": 0, "to": 8.4, "still": true, "withRecord": true, "style": "label", "x": 480, "y": 804, "lines": ["One payment on Stellar testnet. Record redrawn from the real transaction."] },
