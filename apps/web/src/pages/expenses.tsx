@@ -23,7 +23,6 @@ import {
   fmtDate,
   humanError,
   inputCls,
-  parseAmountInput,
   plainReason,
   rowHover,
   sentence,
@@ -38,9 +37,12 @@ import {
 } from "../components/ui";
 import { editable } from "../lib/amount";
 import { api, apiFile } from "../lib/api";
+import { EMPTY_FORM, fillForm, foreignOf, leftIn, overLimit, parseCents, spentIn, takeBack, unitsOf, whatNext, withinBudgetAuto, type AutoMonth, type Extraction, type Policy } from "../lib/claim-form";
+import { monthOf } from "../lib/month";
 import { fitForUpload } from "../lib/receipt-file";
 import { approveCheckedClaim, checkClaimForApproval, signClaim, withdrawApproval, type CheckedClaim } from "../lib/sealed";
 import { can, useSession } from "../lib/session";
+import { changeUnrecorded, followUnrecorded, parseUnrecorded, type Unrecorded, type UnrecordedList } from "../lib/unrecorded";
 
 const CATEGORIES = ["meals", "travel", "lodging", "software", "office", "equipment", "other"];
 
@@ -58,27 +60,18 @@ interface Expense {
   /** 1 when the receipt file was kept and can be opened. */
   receipt_kept?: number;
 }
-interface Extraction { vendor: string | null; amount: string | null; date: string | null; category: string; description: string | null; confidence: number; source: string; textFrom?: string | null; model?: string; notes?: string }
-interface Policy { category: string; perClaimMax: string; monthlyMax: string; receiptRequiredOver: string; autoApproveUnder: string }
+type Upload = { uploadId: string; sha256: string; duplicate: boolean; extraction: Extraction };
 type SubmitResult = { id: string; status: string; summary: string; checks: Check[]; sealed?: boolean };
 type TabId = "review" | "all";
 
 /** A typed amount as a plain decimal the API accepts; "" when it is not one. */
-const normAmount = (text: string): string => parseAmountInput(text).value;
+const normAmount = (text: string): string => parseCents(text).value;
 
 /** What is wrong with a limit someone typed; 0 is fine, nothing is not. */
 const limitError = (text: string): string | null => {
-  const { value, error } = parseAmountInput(text);
+  const { value, error } = parseCents(text);
   return error ?? (value === "" ? "Enter an amount, or 0." : null);
 };
-
-/** A typed amount in base units; null when empty, not a plain number, or zero. */
-function unitsOf(text: string): bigint | null {
-  const n = normAmount(text);
-  if (!n) return null;
-  const u = parseAmount(n);
-  return u > 0n ? u : null;
-}
 
 const fmt = (units: string | bigint) => formatAmount(BigInt(units));
 
@@ -92,35 +85,54 @@ const unpaid = (e: Expense) => e.status === "failed" || (e.status === "approved"
 /** Why a payment didn't go out, as a sentence: the server's own messages start in lower case. */
 const payProblem = (m: string) => sentence(humanError(m)).replace(/[^.!?]$/, "$&.");
 
-/** An owner treasury payment not recorded yet. `confirmed`: the wallet saw it succeed; otherwise it timed out unconfirmed. */
-type Unrecorded = { tx: string; confirmed: boolean };
-
 /**
  * Owner treasury payments that were sent but are not recorded yet, per claim. Kept in localStorage so a
  * reload or a tab switch never forgets the hash and offers to pay the same claim twice.
  */
 function useUnrecorded(ws: string | undefined) {
   const key = `ll.unrecorded.${ws}`;
-  const [map, setMap] = useState<Record<string, Unrecorded>>({});
+  const [map, setMap] = useState<UnrecordedList>({});
+  const held = useRef(map);
+  const hold = useCallback((next: UnrecordedList) => {
+    held.current = next;
+    setMap(next);
+  }, []);
   useEffect(() => {
-    try {
-      setMap(ws ? (JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, Unrecorded>) : {});
-    } catch {
-      setMap({});
-    }
-  }, [ws, key]);
+    hold(ws ? parseUnrecorded(storedText(key)) : {});
+    // Another tab changed the list: show its payments here too, so nobody is offered to pay them again.
+    const follow = (ev: StorageEvent) => {
+      if (ev.key === key) hold(followUnrecorded(held.current, ev.oldValue, ev.newValue));
+    };
+    window.addEventListener("storage", follow);
+    return () => window.removeEventListener("storage", follow);
+  }, [ws, key, hold]);
+  // Written straight away, not from a state update: a payment can finish after its page was left, and must still be kept.
   const set = useCallback(
-    (id: string, tx: Unrecorded | null) =>
-      setMap((m) => {
-        const next = { ...m };
-        if (tx) next[id] = tx;
-        else delete next[id];
-        if (ws) localStorage.setItem(key, JSON.stringify(next));
-        return next;
-      }),
-    [ws, key],
+    (id: string, tx: Unrecorded | null) => {
+      const oldValue = storedText(key);
+      const next = changeUnrecorded(held.current, oldValue, id, tx);
+      hold(next);
+      if (!ws) return;
+      const newValue = JSON.stringify(next);
+      try {
+        localStorage.setItem(key, newValue);
+      } catch {
+        return; // storage full or blocked: this page still holds it
+      }
+      // Browsers only tell the other tabs. This tells the page if it was left and opened again meanwhile.
+      window.dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue }));
+    },
+    [ws, key, hold],
   );
   return [map, set] as const;
+}
+
+function storedText(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
 }
 
 export function Expenses() {
@@ -296,81 +308,114 @@ export function Expenses() {
   );
 }
 
-/** What one person may have approved without a manager in a month, across every category, and how much of it the caller has used. */
-interface AutoMonth { monthMax: string; used: string }
-
-/** Every claim the limits allow is approved without a manager. The same test as packages/core/src/policy.ts. */
-const withinBudgetAuto = (p: Policy) => BigInt(p.autoApproveUnder) > 0n && BigInt(p.autoApproveUnder) >= BigInt(p.perClaimMax);
-
-/** One line under the claim form: the limits, then, once there is an amount, what happens to it or what it still needs. */
-function whatNext(p: Policy, auto: AutoMonth | undefined, units: bigint | null, hasFile: boolean, unread: boolean) {
-  if (!units) return `${sentence(p.category)}: up to ${fmt(p.perClaimMax)} a claim, ${fmt(p.monthlyMax)} a month.`;
-  if (units > BigInt(p.perClaimMax)) return null; // the amount field already says it is over the limit
-  if (units > BigInt(p.receiptRequiredOver) && !hasFile) return "Attach a photo or PDF of the receipt, or a manager has to check this one.";
-  if (units > BigInt(p.receiptRequiredOver) && unread) return "We couldn't read the amount on this receipt, so a manager checks this one.";
-  if (units >= BigInt(p.autoApproveUnder) && !withinBudgetAuto(p)) return "A manager checks this one.";
-  if (auto && BigInt(auto.used) + units > BigInt(auto.monthMax)) return "You've reached what is paid automatically each month, so a manager checks this one.";
-  return "Paid automatically, unless something looks wrong.";
-}
-
-const EMPTY_FORM = { vendor: "", amount: "", date: "", category: "other", description: "" };
-
 export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: boolean; onClose: () => void; onSubmitted: () => void; onDone: () => Promise<void> }) {
-  const { workspace, wallet } = useSession();
+  const { workspace, wallet, user } = useSession();
   const toast = useToast();
   const [file, setFile] = useState<File | null>(null);
   const [text, setText] = useState("");
   const [pasteOpen, setPasteOpen] = useState(false);
-  const [proposal, setProposal] = useState<{ uploadId: string; duplicate: boolean; extraction: Extraction } | null>(null);
+  const [proposal, setProposal] = useState<Upload | null>(null);
+  const [reading, setReading] = useState(false);
+  const [readError, setReadError] = useState<string | null>(null);
+  /** Goes up whenever the receipt changes, so the answer about an earlier one is ignored. */
+  const turn = useRef(0);
+  /** The last reading that filled in the form. */
+  const filled = useRef<Extraction | null>(null);
+  /** The claim last sent and its key. The same claim sent again keeps the key: that is what the server needs to recognise it. */
+  const sent = useRef<{ claim: string; key: string } | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [tried, setTried] = useState(false);
   const policies = useLoad(() => api<Policy[]>(`/api/workspaces/${workspace!.id}/expense-policies`), [workspace?.id]);
   // Read again each time the form opens: every automatic claim uses some of it up.
   const auto = useLoad(() => api<AutoMonth>(`/api/workspaces/${workspace!.id}/auto-approval`), [workspace?.id, open]);
+  // For what is left of a category's monthly limit. Without it the form only names the limits.
+  const claims = useLoad(() => (open ? api<Expense[]>(`/api/workspaces/${workspace!.id}/expenses`) : Promise.resolve(undefined)), [workspace?.id, open]);
 
   const upload = async (f: File | null) => {
     const fd = new FormData();
     if (f) fd.append("file", await fitForUpload(f));
     if (text.trim()) fd.append("text", text);
-    const r = await api<{ uploadId: string; duplicate: boolean; extraction: Extraction }>(`/api/workspaces/${workspace!.id}/expenses/extract`, { body: fd });
-    setProposal(r);
-    return r;
+    return api<Upload>(`/api/workspaces/${workspace!.id}/expenses/extract`, { body: fd });
   };
-  /** Reads the receipt and fills in what it found; anything it couldn't read keeps what was typed. */
-  const extract = useAction(async (f: File | null) => {
-    const x = (await upload(f)).extraction;
-    setForm((was) => ({
-      vendor: x.vendor ?? was.vendor,
-      amount: x.amount ?? was.amount,
-      date: x.date ?? was.date,
-      category: x.source === "none" ? was.category : x.category,
-      description: x.description ?? was.description,
-    }));
-  });
+  /** The receipt is another one now, or none: drop its reading, also one that is still on its way. */
+  const dropReading = () => {
+    turn.current++;
+    setProposal(null);
+    setReading(false);
+    setReadError(null);
+  };
+  /** Takes the last reading's details out of the form, so they never go out with another receipt. */
+  const forgetReading = () => {
+    const last = filled.current;
+    filled.current = null;
+    setForm((was) => takeBack(was, last));
+  };
+  /** The receipt was changed or removed, and nothing is reading the new one. */
+  const receiptChanged = () => {
+    dropReading();
+    forgetReading();
+  };
+  /** Reads the receipt and fills in what it found. */
+  const read = async (f: File | null) => {
+    dropReading();
+    const mine = turn.current;
+    setReading(true);
+    try {
+      const r = await upload(f);
+      if (mine !== turn.current) return;
+      const last = filled.current;
+      filled.current = r.extraction;
+      setProposal(r);
+      setForm((was) => fillForm(was, r.extraction, last));
+    } catch (err) {
+      console.error(err);
+      if (mine !== turn.current) return;
+      setReadError(humanError(err));
+      forgetReading();
+    } finally {
+      if (mine === turn.current) setReading(false);
+    }
+  };
+  const x = proposal?.extraction;
   const units = unitsOf(form.amount);
   const policy = policies.data?.find((p) => p.category === form.category);
-  const amountParse = parseAmountInput(form.amount).error;
+  const month = form.date.slice(0, 7) || monthOf(new Date());
+  const monthLeft = policy && claims.data && user ? { month, left: leftIn(policy, spentIn(claims.data, user.id, policy.category, month)) } : null;
+  // A manager puts the US dollar amount on a claim in another currency, except where the claimant's signature fixes the amount.
+  const foreign = foreignOf(x, units);
+  const fixed = workspace?.sealed?.status === "ready";
+  const amountWarning = foreign
+    ? fixed ? `This receipt is in ${foreign}. Enter what it is worth in US dollars, or the claim can't be approved.` : null
+    : policy ? overLimit(policy, units, monthLeft) : null;
+  const amountParse = parseCents(form.amount).error;
   const errors = {
     vendor: form.vendor.trim() ? null : "Enter the vendor.",
     amount: amountParse ?? (units ? null : "Enter the amount, above 0."),
     date: form.date ? null : "Enter the date on the receipt.",
   };
-  const overLimit = units && policy && units > BigInt(policy.perClaimMax) ? `Over the ${policy.category} limit of ${fmt(policy.perClaimMax)} tUSDC per claim. This claim will be rejected.` : null;
   const submit = useAction(async () => {
-    // A receipt that was added but never read still goes with the claim.
+    // A receipt that was added but never read still goes with the claim, and is only uploaded once if sending fails.
+    const mine = turn.current;
     const receipt = proposal ?? (file || text.trim() ? await upload(file) : null);
-    const r = await api<SubmitResult>(`/api/workspaces/${workspace!.id}/expenses`, {
-      body: { uploadId: receipt?.uploadId, ...form, amount: normAmount(form.amount), description: form.description || undefined },
-    });
-    const what = `${form.vendor}, ${fmt(units!)} tUSDC.`;
+    if (mine === turn.current) setProposal(receipt);
+    const details = { ...form, amount: normAmount(form.amount), description: form.description || undefined };
+    // By the receipt's contents, not its upload: the same file chosen again is still the same claim.
+    const claim = JSON.stringify([workspace!.id, receipt?.sha256, details]);
+    if (sent.current?.claim !== claim) sent.current = { claim, key: crypto.randomUUID() };
+    const r = await api<SubmitResult>(`/api/workspaces/${workspace!.id}/expenses`, { body: { uploadId: receipt?.uploadId, ...details, key: sent.current.key } });
+    sent.current = null;
+    const what = `${form.vendor}, ${fmt(units!)} ${foreignOf(receipt?.extraction, units) ?? "tUSDC"}.`;
+    // Sent again after a lost answer, the claim saved the first time may be paid by now.
+    const paying = r.status === "approved" || r.status === "paying";
     if (r.sealed) await signSubmitted(r.id, units!, what, wallet);
     else toast({
-      tone: r.status === "rejected" ? "error" : r.status === "approved" ? "ok" : "info",
-      text: `${what} ${r.summary.replace(/\.?$/, ".")}${r.status === "approved" ? " Paying now." : ""}`,
+      tone: r.status === "rejected" ? "error" : paying || r.status === "paid" ? "ok" : "info",
+      text: `${what} ${r.summary.replace(/\.?$/, ".")}${paying ? " Paying now." : ""}`,
     });
     setForm(EMPTY_FORM);
     setTried(false);
-    setProposal(null);
+    dropReading();
+    filled.current = null;
     setFile(null);
     setText("");
     setPasteOpen(false);
@@ -387,14 +432,15 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
       toast({ tone: "error", text: `${what} Saved, but not sent yet: ${humanError(e)} Open it and choose Sign and send.` });
     }
   }
-  const x = proposal?.extraction;
   // What the reader noticed (a refund, another currency); how it read the file is of no use here.
   const notes = sentence((x?.notes ?? "").split("; ").filter((n) => !/text layer/i.test(n)).join("; "));
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const showPaste = pasteOpen || text.length > 0;
   const close = () => {
+    if (submit.busy) return;
     // The file input remounts empty when the drawer reopens, so drop the file it no longer shows, and its reading.
-    if (file) setProposal(null);
+    if (file || reading) dropReading();
+    setReadError(null);
     setFile(null);
     onClose();
   };
@@ -408,28 +454,28 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
       title="New claim"
       footer={
         <>
-          <Button type="button" variant="quiet" onClick={close}>Cancel</Button>
-          <Button type="submit" form="new-claim-form" busy={submit.busy}>Submit claim</Button>
+          <Button type="button" variant="quiet" disabled={submit.busy} onClick={close}>Cancel</Button>
+          <Button type="submit" form="new-claim-form" busy={submit.busy} disabled={reading}>Submit claim</Button>
         </>
       }
     >
-      <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) void extract.run(file); }} className="space-y-4">
-        <Field label="Receipt" hint="Photo, or a PDF up to 4 MB. Whoever reviews your claim, and the company auditor, can open it.">
-          <input type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); setProposal(null); if (f) void extract.run(f); }} className="block w-full text-sm text-ink-soft file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-veil file:px-3.5 file:py-1.5 file:text-sm file:font-medium file:text-ink hover:file:bg-veil-2" />
+      <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) void read(file); }} className="space-y-4">
+        <Field label="Receipt" hint="Photo, or a PDF up to 4 MB. Whoever reviews your claim, and the company auditor, can open it. When AI reading is on, the photo, PDF or text is sent to Anthropic's Claude to be read.">
+          <input type="file" accept="image/*,application/pdf,text/plain" onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); if (f) void read(f); else receiptChanged(); }} className="block w-full text-sm text-ink-soft file:mr-3 file:cursor-pointer file:rounded-full file:border-0 file:bg-veil file:px-3.5 file:py-1.5 file:text-sm file:font-medium file:text-ink hover:file:bg-veil-2" />
         </Field>
         {showPaste ? (
           <Field label="Receipt text">
-            <textarea autoFocus value={text} onChange={(e) => { setText(e.target.value); setProposal(null); }} rows={4} className={`${inputCls} font-mono text-[13px] leading-relaxed`} placeholder={"Blue Bottle Coffee\n2026-12-15\nTOTAL $18.40"} />
+            <textarea autoFocus value={text} onChange={(e) => { setText(e.target.value); receiptChanged(); }} rows={4} className={`${inputCls} font-mono text-[13px] leading-relaxed`} placeholder={"Blue Bottle Coffee\n2026-12-15\nTOTAL $18.40"} />
           </Field>
         ) : null}
         <div className="flex flex-wrap items-center gap-3">
-          {showPaste ? <Button variant="quiet" busy={extract.busy} disabled={!text.trim()}>Read receipt</Button> : null}
+          {showPaste ? <Button variant="quiet" busy={reading} disabled={!text.trim()}>Read receipt</Button> : null}
           <button
             type="button"
             onClick={() => {
               if (showPaste) {
                 setText("");
-                if (text) setProposal(null);
+                if (text) receiptChanged();
               }
               setPasteOpen(!showPaste);
             }}
@@ -438,8 +484,8 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
             {showPaste ? "Remove pasted text" : "Paste receipt text instead"}
           </button>
         </div>
-        {extract.busy && <p role="status" className="text-sm text-ink-soft">Reading the receipt…</p>}
-        {extract.error && <Notice tone="error">{extract.error}</Notice>}
+        {reading && <p role="status" className="text-sm text-ink-soft">Reading the receipt…</p>}
+        {readError && <Notice tone="error">{readError}</Notice>}
       </form>
 
       <form
@@ -447,6 +493,7 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
+          if (reading || submit.busy) return;
           setTried(true);
           if (!errors.vendor && !errors.amount && !errors.date) void submit.run();
         }}
@@ -463,12 +510,16 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
         )}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Vendor" error={show("vendor")}><Input value={form.vendor} onChange={set("vendor")} /></Field>
-          <Field label="Amount (tUSDC)" error={show("amount") ?? overLimit}><Input inputMode="decimal" value={form.amount} onChange={set("amount")} placeholder="0.00" /></Field>
+          <Field label={`Amount (${foreign && !fixed ? foreign : "tUSDC"})`} error={show("amount") ?? amountWarning}><Input inputMode="decimal" value={form.amount} onChange={set("amount")} placeholder="0.00" /></Field>
           <Field label="Date" error={show("date")}><Input type="date" value={form.date} onChange={set("date")} /></Field>
           <Field label="Category"><Select value={form.category} onChange={set("category")}>{CATEGORIES.map((c) => <option key={c} value={c}>{sentence(c)}</option>)}</Select></Field>
         </div>
         {policy ? (
-          <p className="-mt-1 text-xs text-ink-faint empty:hidden">{whatNext(policy, auto.data, units, !!file, !!x && (!x.amount || x.textFrom === "typed"))}</p>
+          <p className="-mt-1 text-xs text-ink-faint empty:hidden">
+            {foreign && fixed
+              ? null // the amount field already says what to do
+              : whatNext(policy, units, { auto: auto.data, month: monthLeft, hasFile: !!file, unread: !!x && (!x.amount || x.textFrom === "typed"), currency: x?.risk?.currency ?? null, foreign: !!foreign })}
+          </p>
         ) : policies.error ? (
           <p className="-mt-1 text-xs text-ink-faint">Couldn't load the spending limits. They still apply.</p>
         ) : null}
@@ -864,7 +915,7 @@ function ApproveSheet({ e, onClose, onApproved, onDone }: { e: Expense | null; o
   const { workspace } = useSession();
   const toast = useToast();
   const [usd, setUsd] = useState("");
-  const typed = parseAmountInput(usd);
+  const typed = parseCents(usd);
   const usdError = usd && !typed.error && !(Number(typed.value) > 0) ? "Enter an amount above zero." : typed.error;
   const foreign = e?.foreign_currency ?? null;
   const approve = useAction(async (x: Expense) => {
@@ -875,6 +926,7 @@ function ApproveSheet({ e, onClose, onApproved, onDone }: { e: Expense | null; o
     return true;
   });
   const close = () => {
+    if (approve.busy) return;
     setUsd("");
     approve.setError(null);
     onClose();
@@ -942,6 +994,7 @@ function RejectSheet({ e, onClose, onDone }: { e: Expense | null; onClose: () =>
     return true;
   });
   const close = () => {
+    if (reject.busy) return;
     setReason("");
     setTried(false);
     reject.setError(null);
@@ -961,7 +1014,7 @@ function RejectSheet({ e, onClose, onDone }: { e: Expense | null; onClose: () =>
       description={e ? `${e.vendor}, ${fmtDate(e.expense_date)}` : undefined}
       footer={
         <>
-          <Button type="button" variant="quiet" onClick={close}>Cancel</Button>
+          <Button type="button" variant="quiet" disabled={reject.busy} onClick={close}>Cancel</Button>
           <Button type="submit" form="reject-claim-form" variant="danger" busy={reject.busy}>Reject</Button>
         </>
       }
