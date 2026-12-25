@@ -43,7 +43,7 @@ pnpm judge:invest   # buy, sell, lend, borrow, repay and liquidate on testnet: d
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `pnpm typecheck`, `pnpm test`, the site build and `cargo test --workspace` on every pull request and on pushes to `main` and `overnight`. The testnet runs are not in CI: they need network time and funded accounts, so run them by hand.
 
-`pnpm test` runs offline: `packages/core/test/offline.mjs` refuses every outside connection. A new package's test script should load it too, and an API test that needs a deployment imports `made-up-deployment.ts`.
+`pnpm test` runs offline: `packages/core/test/offline.mjs` refuses every outside connection. Each package's test script picks up its test files by pattern (`src/*.test.ts` in `packages/core` and `apps/api`, `test/*.test.ts` in `apps/web`), so a new test file there runs without being added to a list. A new package's test script should load `offline.mjs` too, and an API test that needs a deployment imports `made-up-deployment.ts`.
 
 Each of our four contracts also has random attack tests (`contracts/*/src/attack.rs`). Changing a rule in a contract means changing it there too. `ATTACK_STEPS=5000 ATTACK_SEED=7 cargo test attack` runs longer and different attacks; a failure prints the seed and step that replay it.
 
@@ -57,7 +57,7 @@ None are required. None hold secrets that ship with the repo.
 | `LEDGERLINE_HOST` | `127.0.0.1` | Where the plain Node server listens. By default only this computer can reach it; `0.0.0.0` in Docker or to open it to other machines. Not used on Vercel. |
 | `LEDGERLINE_TRUST_PROXY` | unset | `1` only when one reverse proxy of your own stands in front of the plain Node server: rate limits then count the last address in `X-Forwarded-For`, the one that proxy added. Unset, the header is ignored there and the connection's own address counts. Not used on Vercel. |
 | `LEDGERLINE_DB` | `data/ledgerline.db` | SQLite file; `:memory:` for tests. |
-| `LEDGERLINE_DATA_KEY` | generated into `.secrets/data-key` | Base64 32-byte key that encrypts amounts and server keys at rest. |
+| `LEDGERLINE_DATA_KEY` | generated into `.secrets/data-key` | Base64 32-byte key that encrypts amounts, the texts that quote them, and server keys at rest. |
 | `ANCHOR_EVERY_MS` | `300000` (5 min) | How often the audit-log head is anchored on chain (only when it changed). |
 | `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) | unset | Enables Claude receipt extraction (`claude-opus-5-5`). Without it, a rule-based parser reads text receipts. |
 | `LEDGERLINE_AI` | unset | `off` forces the rule-based parser; `on` uses Claude with credentials from an `ant auth login` profile. |
@@ -82,7 +82,7 @@ vercel deploy --prebuilt --prod
 
 The Vercel project is not connected to GitHub, so pushing does not deploy: a build from source would lack the bundled prover files. If the deploy output has no "Aliased" line (production auto-assignment is off after a rollback), run `vercel promote <deployment url>` and check the site serves the new `assets/index-*.js`.
 
-`scripts/build-vercel.ts` bundles `apps/api/src/vercel.ts` with esbuild. It keeps four packages on disk next to the bundle: bb.js, the two Noir wasm packages and the Linux build of `libsql`. It also ships the circuit files and bb.js's proving parameters (`~/.bb-crs`, downloaded the first time the API makes a proof locally). Every response carries the cross-origin isolation headers the in-browser prover needs.
+`scripts/build-vercel.ts` bundles `apps/api/src/vercel.ts` with esbuild, and `apps/api/src/pdf-thread.ts` (the thread that reads PDFs) into a second file next to it. It keeps four packages on disk next to the bundle: bb.js, the two Noir wasm packages and the Linux build of `libsql`. It also ships the circuit files and bb.js's proving parameters (`~/.bb-crs`, downloaded the first time the API makes a proof locally). Every response carries the cross-origin isolation headers the in-browser prover needs.
 
 How the hosted API differs from `pnpm dev:api` (details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#8-hosting-on-vercel)):
 
@@ -90,8 +90,8 @@ How the hosted API differs from `pnpm dev:api` (details in [docs/ARCHITECTURE.md
 - The deployment comes from environment variables and is never deployed on a cold start. Create one with `pnpm deploy:testnet --hosted` (writes `.hosted/`, gitignored), then add its JSON and keys, a fresh `LEDGERLINE_DATA_KEY` and `CRON_SECRET` as sensitive variables with `vercel env add`. Keep `.hosted/`: without the data key the encrypted columns cannot be read.
 - Work for one Stellar account is serialized across instances by leases in the `locks` table, not only in process.
 - Payments and operator setup run after the response through `waitUntil` (`background()` in `apps/api/src/util.ts`).
-- Vercel crons call `/api/cron/payroll` every minute (scheduled runs, plus marking payments abandoned for 20 minutes for review) `/api/cron/anchor` every 5 minutes and `/api/cron/sip` every 2 minutes (updates the two simulated price feeds, then runs due SIP buys; does nothing until the three SIP keys are set). `/api/cron/loans` closes unsafe loans in the minutes between, with the same keys and the liquidity key.
-- `/api/cron/keepalive` runs every hour and keeps the contracts from being archived (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#8-hosting-on-vercel)). `pnpm keep:contracts` does the same by hand, for the live site's shared contracts and the copy behind `pnpm judge`. If payments fail with `txSorobanInvalid`, run it first.
+- Vercel crons call `/api/cron/payroll` every minute (scheduled runs; marking payments abandoned for 20 minutes for review; recording payments whose answer was lost, also those the SealedPay contract made; carrying on with a pay run that was cut off), `/api/cron/anchor` every 5 minutes and `/api/cron/sip` every 2 minutes (updates the two simulated price feeds, then runs due SIP buys; does nothing until the three SIP keys are set). `/api/cron/loans` closes unsafe loans in the minutes between, with the same keys and the liquidity key.
+- `/api/cron/keepalive` runs every hour and keeps the contracts from being archived: the shared ones, every company's own (token, allowlist and, with sealed claims on, its SealedPay contract), the SealedPay code and those behind Invest (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#8-hosting-on-vercel)). It also deletes company setups nobody finished. `pnpm keep:contracts` does the same by hand, for the live site's shared contracts and the copy behind `pnpm judge`. If payments fail with `txSorobanInvalid`, run it first.
 
 ## Layout
 
@@ -110,3 +110,4 @@ How the hosted API differs from `pnpm dev:api` (details in [docs/ARCHITECTURE.md
 - `deployments/testnet.json` is the canonical deployment. Only `pnpm deploy:testnet --canonical`, run by a maintainer with `.secrets/testnet.json`, may change it.
 - Spending decisions belong to `packages/core/src/policy.ts` and the on-chain allowance, never to model output. Keep that boundary.
 - Money only moves on Stellar. Do not add off-chain balance bookkeeping that could disagree with the chain.
+- Never store a readable text that quotes an amount: seal it with `encText`, or mask it with `scrubAmounts` (`apps/api/src/crypto.ts`). That mask misses bare whole numbers, so words people type are sealed, or lose every number as in `appendAudit`.

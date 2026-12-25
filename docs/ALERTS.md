@@ -15,8 +15,8 @@ never how much. Alerts keep that promise. An alert says
   labels, categories, policy rule names, dates and roles. Amounts, salaries,
   balances and policy limits are never read.
 - Free text is never copied into an alert. That covers reject reasons, approval
-  notes and raw payment errors, because an operator error can quote the
-  remaining allowance. Failures are reduced to a fixed phrase such as
+  notes and raw payment errors, because they can quote an
+  amount. Failures are reduced to a fixed phrase such as
   "not enough money is set aside for automatic payments".
 - A final scrub replaces anything shaped like a money figure (`$480.00`,
   `1,234.56`, `12 USDC`) with `[amount hidden]`, in case a vendor or workspace

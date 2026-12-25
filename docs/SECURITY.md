@@ -7,10 +7,10 @@ Ledgerline is a hackathon build on **Stellar testnet**. Nothing here is audited.
 | Data | On chain | In the Ledgerline database |
 | --- | --- | --- |
 | Confidential balances | Encrypted (commitments). Readable by the holder, the workspace auditor and the company's owner, who makes and keeps the auditor key. | Not stored |
-| Payroll and reimbursement amounts | Encrypted. Readable by the person paid, the owner and managers, the auditor and the Ledgerline server. | Encrypted at rest (AES-256-GCM, server key) |
+| Payroll and reimbursement amounts | Encrypted. Readable by the person paid, the owner and managers, the auditor and the Ledgerline server. | Encrypted at rest (AES-256-GCM, server key), and so are the texts that quote them: what was read on a receipt, and a claim's checks, description and decision reason. Payment errors, notifications and the audit log are kept without these amounts. |
 | Who paid whom, and when | **Public** | Stored |
 | Wrap (deposit) and unwrap (withdraw) amounts | **Public** | Not stored |
-| Salaries, policy limits | Not on chain | Encrypted at rest (server key). Salaries: readable by the person paid, the owner and managers, the auditor and the server. Limits: every member and the server. |
+| Salaries, policy limits | Not on chain | Encrypted at rest (server key). Salaries: readable by the person paid, the owner and managers, the auditor and the server. Limits: every member and the server. A changed limit is also kept unencrypted in the audit log, on purpose: the auditor has to see which rules applied when. |
 
 An employee who unwraps a whole salary in one go reveals it. The wallet page says that unwrapped amounts are public.
 
@@ -41,9 +41,9 @@ An employee who unwraps a whole salary in one go reveals it. The wallet page say
 - **Automatic approval** covers small claims only: by default under 100 each and 300 a month for one person, in every category together, counted by when the claim was sent. A convincing fake receipt gets no further than that without a person looking. The owner can change both.
 - **Payroll limits:** at most 10,000,000 a person a month, and one regular payslip per person per month (a bonus run is separate). A manager can prepare only this month's regular pay, because their own is in it; extra runs and other months are the owner's. When someone pays from the treasury, the server checks on chain that the payment went to that person.
 - **Browser headers:** a content security policy limits which scripts the site can run, and other sites can't frame it. It doesn't limit which hosts the page connects to.
-- **One payday, one run:** each payday is claimed by one scheduler round, must lie in the future when it is saved, and skips anyone no longer on payroll. A payment whose answer was lost is looked up on Stellar before anything is sent again.
+- **One payday, one run:** each payday is claimed by one scheduler round, must lie in the future when it is saved, and skips anyone no longer on payroll. A payment whose answer was lost is looked up on Stellar before anything is sent again. A run that was cut off is carried on with by one round only, and a job that was given up on can't send any more.
 - **Invites** work once, for 14 days, and can be cancelled. Someone who was offboarded can return only on an invite made after that, and the owner approves their wallet again. Offboarding cancels the unused invites that person made, and for a manager every unused employee invite. The audit log records a fingerprint of the code, never the code. It names people as the owner approved them when they joined, not by a name they chose at a later sign-in. Managers see only invites for employees.
-- **A leaked or edited database.** Sign-in tokens are kept only as keyed hashes, so reading them signs nobody in. Each encrypted amount opens only for its own row, person and payee: a salary copied to someone else, or a payslip pointed at another wallet, is refused instead of paid, and payslips are checked against the wallet the owner approved. Someone who can write to the database can still change roles and statuses; what they could move is bounded by the allowances on chain, and it can only go to accounts on the company allowlist.
+- **A leaked or edited database.** Sign-in tokens are kept only as keyed hashes, so reading them signs nobody in. Each encrypted amount opens only for its own row, person and payee: a salary copied to someone else, or a payslip pointed at another wallet, is refused instead of paid, and payslips are checked against the wallet the owner approved. The texts of a claim are sealed to that claim in the same way. Audit log entries from before this was added can't be changed: an amount someone typed into a note or reason then, or a payment error that quoted the remaining allowance, is still readable there. Someone who can write to the database can still change roles and statuses; what they could move is bounded by the allowances on chain, and it can only go to accounts on the company allowlist.
 - **On-chain caps:** operator payments cannot exceed the allowance. A compromised API can at most spend the remaining allowances. The company allowlist is no second limit there: the server's own key manages the list, so a hacked server could add an account to it first.
 - **Sealed claims (optional).** When the owner turns them on, a claim that needs a person's approval is paid by the SealedPay contract, from its own allowance. The contract pays a claim only after an approver's own signature on chain; once a claim is filed and signed, the server cannot change its amount or payee. The SealedPay contract is ours and is **not audited**; see below.
 
@@ -106,7 +106,7 @@ An approved payslip stays payable until it is paid or the owner cancels it, whic
 | Company token | admin, config, freeze, clawback | The company owner |
 | Company allowlist | admin: owner; manager: workspace agent | |
 | SealedPay (one per company) | owner: chooses approvers and grants the allowance. No upgrade function | The company owner |
-| AuditAnchor | writer per stream, set once at registration | The workspace agent |
+| AuditAnchor | writer per stream, set once at registration by whoever registers it first. Anybody who knows a workspace's id can; the app notices, stops stamping that log and says so on Testing tools | The workspace agent |
 | SIP | none: no admin, no upgrade; venue, feeds, tUSDC and assets fixed at deploy | Each plan's terms: only its owner, by signature |
 | SIP mock feeds | updater (sets the simulated prices) | Feed keys A and B, held by the API |
 | Test assets (`tGOLDTEST`, `tSILVERTEST`, `tSTOCKTEST`) | classic issuer | SIP setup key in `.local/` |

@@ -19,7 +19,7 @@ Built for Stellar Hacks: Full Orbit, 14 to 29 Dec 2026. This document describes 
   ├─ payroll runs, scheduler, operator payments (capped on chain)
   ├─ expenses: extraction (Claude or rules) → deterministic policy → queue → payment
   ├─ hash-chained audit log, anchored on chain
-  └─ SQLite file in data/, Turso on Vercel (amounts encrypted at rest, AES-256-GCM)
+  └─ SQLite file in data/, Turso on Vercel (amounts and the texts that quote them encrypted at rest, AES-256-GCM)
 ```
 
 Packages:
@@ -28,7 +28,7 @@ Packages:
 | --- | --- |
 | `packages/core` | Browser-safe library: network config, amounts, `ConfidentialWallet` (wraps the SDK), workspace helpers, expense policy engine, audit-chain hashing. `core/node` adds deployment and circuit loading. |
 | `apps/api` | Hono API, scheduler, operator payments, audit anchoring. |
-| `apps/web` | React app: onboarding, treasury, payroll, expenses, people, reports, audit. `/admin` (owner only) holds the testing tools: the specimen invoice checks and the browser self-test. |
+| `apps/web` | React app: onboarding, treasury, payroll, expenses, people, reports, audit. `/admin` (owner only) holds the testing tools: the specimen invoice checks, the browser self-test, and how the background jobs went, with the reason when one skipped its work, payments failed or a log can't be stamped. |
 | `contracts/audit-anchor` | Soroban contract. |
 | `contracts/sip` | Adjustable SIP contract (no admin, no upgrade). `contracts/sip-mock-feed` and `contracts/sip-mock-venue` are test-only mocks: a SEP-40 feed with simulated prices and a venue that can lie. See section 10. |
 | `contracts/lend` | Lending pool behind Lend and Borrow on Invest (no admin, no upgrade). Spec: [LEND-SPEC.md](LEND-SPEC.md). |
@@ -82,14 +82,14 @@ Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what m
 
 **D3. Accountability without leaking amounts.**
 - Every sensitive action appends an audit event: `hash = sha256(prev_hash ‖ canonical_json(event))`.
-- A job anchors the head on chain through `AuditAnchor`. The Audit page reads the last stamp from the contract in the browser, recalculates the log and compares them. This covers entries up to the stamped one.
-- Each payment row stores its tx hash. The auditor view decrypts the on-chain amounts in the browser and matches each against the app's books.
+- A job anchors the head on chain through `AuditAnchor`. The Audit page reads the last stamp from the contract in the browser, recalculates the log and compares them. This covers entries up to the stamped one. Before the job registers a log it asks the contract who holds that place, and a stamp whose answer was lost is found again on chain. If another key took the place first, the job stops trying, Testing tools says so, and the log itself keeps working.
+- Each payment row stores its tx hash. The auditor view decrypts the on-chain amounts in the browser and matches each against the app's books: every payment on record, from `GET /api/workspaces/:ws/books` (owner, managers and auditor).
 
 **D4. Offboarding takes two steps.** The token's compliance hooks check the allowlist on withdrawals as well as transfers, so a removed account can no longer cash out. `scripts/judge.ts` shows the contract refusing both.
-1. Offboard: the member leaves payroll and loses all app actions but keeps read access and stays allowlisted, so they can unwrap their balance.
+1. Offboard: the member leaves payroll and loses all app actions but keeps read access and stays allowlisted, so they can unwrap their balance. The owner is shown first which payslips and claims of theirs are still unpaid (`GET /api/workspaces/:ws/members/:userId/unpaid`, owner only).
 2. Close account: the agent removes them from the allowlist.
 
-**D5. Plaintext in the backend is stated, not hidden.** Salaries, claim amounts and policy limits are stored encrypted with a server key (`LEDGERLINE_DATA_KEY`, or a generated `.secrets/data-key`). This lets dashboards and reports work. Anyone with the database and that key can read them.
+**D5. Plaintext in the backend is stated, not hidden.** Salaries, claim amounts, policy limits, what was read on receipts, and a claim's checks, description and decision reason are stored encrypted with a server key (`LEDGERLINE_DATA_KEY`, or a generated `.secrets/data-key`). This lets dashboards and reports work. Anyone with the database and that key can read them.
 
 ## 4. What the chain shows
 
@@ -102,21 +102,21 @@ Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what m
 SQLite tables (see `apps/api/src/db.ts`):
 
 - users, user_sessions (a keyed hash of each token, never the token; deleted once they have ended, at the next sign-in), sign_in_challenges (several pending per address)
-- workspaces (encrypted agent and operator keys, schedule), memberships (role, status, on-chain status, the name they joined under), invites, workspace_drafts (the encrypted keys of a company being set up; refused and deleted after 7 days if nobody finished it)
+- workspaces (encrypted agent and operator keys, schedule and its time zone), memberships (role, status, on-chain status, the name they joined under), invites, workspace_drafts (the encrypted keys of a company being set up; refused and deleted after 7 days if nobody finished it)
 - employees (salary encrypted), payroll_runs, payroll_items (tx hash per payslip)
-- expense_policies (limits encrypted), uploads (SHA-256 per receipt), receipt_files (the receipt itself, encrypted; if never claimed, deleted at the next upload once a day old), expenses (policy checks, decision, payment error, tx hash)
-- Every encrypted amount is sealed to its own row (`of` in `apps/api/src/crypto.ts`): a salary to its person and wallet, a payslip to its payee. Copied elsewhere, it doesn't open. Databases from before this are sealed once when opened (`seal-amounts.ts`), and older code can't read them afterwards.
+- expense_policies (limits encrypted), uploads (SHA-256 per receipt, and what was read on it, encrypted), receipt_files (the receipt itself, encrypted; if never claimed, deleted at the next upload once a day old), expenses (policy checks, description and decision reason, encrypted; payment error without figures; tx hash)
+- Every encrypted amount is sealed to its own row (`of` in `apps/api/src/crypto.ts`): a salary to its person and wallet, a payslip to its payee. Copied elsewhere, it doesn't open. Databases from before this are sealed once when opened (`seal-amounts.ts`), and older code can't read them afterwards. Texts that quote amounts are sealed the same way; old ones are converted when the database is opened (`sealOldTexts` in `apps/api/src/db.ts`), and older code then shows those claims without their checks, description and reason.
 - subscriptions, audit_events (hash chain, anchor tx), notifications
 - lend_borrowers, lend_scans: who has borrowed from the lending pool (addresses only) and how far its events were read. What they owe is read from the chain every time.
-- sip_plans, sip_runs: caches for the Invest screen (plan ids the keeper has seen, the last skip reason, buy transaction hashes). The SIP contract is the record of every plan.
+- sip_plans, sip_runs: caches for the Invest screen (plan ids the keeper has seen, the last skip reason, buy transaction hashes). The SIP contract is the record of every plan. Each round the keeper looks for every plan number it has no row for, newest first, at most 50 a round.
 
 ## 6. Failure handling
 
 | Failure | Behaviour |
 | --- | --- |
-| Operator allowance missing, short or expired | Refused before anything is sent. Expense stays approved; payroll stops and notifies the owner. Message says what to do. |
-| Contract refusal (replay, revoked allowance, not allowlisted) | Simulation fails, nothing lands, the item is marked failed with the reason. |
-| API restart mid-payment | Local server: on start, items left "paying" are marked for review; a retry looks up the transaction noted before it was sent, and pays again only if that one can no longer land. Vercel: the payroll cron marks only items claimed more than 20 minutes ago, longer than any function can run. |
+| Operator allowance missing, short or expired | Refused before anything is sent. Expense stays approved; payroll stops and tells the owner, and whoever pressed Pay, once: what to do, and how many people are not paid yet. |
+| Contract refusal (replay, revoked allowance, not allowlisted) | Simulation fails, nothing lands, the item is marked failed with the reason. One notice for the run tells the owner who is not paid yet, and the person whose payment failed hears once that their pay isn't confirmed yet. |
+| API restart mid-payment | Local server: on start, items left "paying" are marked for review; a retry looks up the transaction noted before it was sent, and pays again only if that one can no longer land. Vercel: the payroll cron marks only items claimed more than 20 minutes ago, longer than any function can run. The payroll job then carries on with a run that was cut off, if the operator was paying it and it was last tried within a day; otherwise it tells the owner how many people are left. A payment the SealedPay contract made whose answer was lost is recorded by the same job. |
 | Two server instances acting for one account (Vercel) | A lease row per Stellar account in `locks`; the second waits up to 2 minutes, then reports the account busy. Audit appends retry on a sequence conflict; transactions start with `BEGIN IMMEDIATE`. |
 | Duplicate receipt | SHA-256 per workspace; hard reject. |
 | Background task failure | Logged and recorded in the database. A process-level handler keeps one failed payment from taking the server down. |
@@ -132,7 +132,7 @@ SQLite tables (see `apps/api/src/db.ts`):
 | Confidential payroll: salaries, runs, owner-signed and operator payments, monthly schedule | Built, on chain |
 | Expenses: extraction, policy, review queue, confidential reimbursement | Built, on chain |
 | Audit log with on-chain anchor; auditor decryption | Built, on chain |
-| Reports, CSV export, subscriptions tracker | Built (off chain) |
+| Reports, CSV export (`GET /api/workspaces/:ws/reports/ledger.csv`; `?month=YYYY-MM` for one month), subscriptions tracker | Built (off chain) |
 | Adjustable SIP (recurring buys) | Built, on testnet, with test assets and simulated prices. Section 10. |
 | Buy, sell, lend, borrow (Invest) | Built, on testnet, with test assets and simulated prices. Lend and Borrow need the pool from `pnpm sip:setup`, which the live site has. |
 | Partner lending or yield | **Not integrated.** `GET /api/modules` returns each interface; no partner protocol is called. |
