@@ -14,12 +14,12 @@
  * The finished film: node render.mjs --audio ../audio/mix.wav
  *
  * Videos go to promo/out (ignored by git; FILM_VIDEO changes it). Stills, footage frames and Chrome's profile go to
- * FILM_OUT (default: the session's scratchpad). Footage is read from promo/capture (FILM_CAPTURE changes it).
+ * FILM_OUT (default: ledgerline-film in the system's temp folder). Footage is read from promo/capture (FILM_CAPTURE changes it).
  */
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
-import { constants, setPriority } from "node:os";
+import { constants, setPriority, tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
@@ -27,7 +27,7 @@ import { crc32, deflateSync } from "node:zlib";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PROMO = dirname(HERE);
-const OUT = process.env.FILM_OUT ?? "C:/Users/admin/AppData/Local/Temp/claude/s/296389390737/scratchpad/film";
+const OUT = process.env.FILM_OUT ?? join(tmpdir(), "ledgerline-film");
 const VIDEO = process.env.FILM_VIDEO ?? join(PROMO, "out");
 const CAPTURE = process.env.FILM_CAPTURE ?? join(PROMO, "capture");
 const CHROME = process.env.CHROME ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
