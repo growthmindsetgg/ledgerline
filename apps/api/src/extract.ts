@@ -356,8 +356,30 @@ const ZERO_WIDTH = /[\u200b-\u200f\u2060\ufeff\u00ad]/g;
 const tidy = (l: string) => l.replace(ZERO_WIDTH, "").replace(/[\u00a0\u2007\u202f\t]+/g, " ").trim();
 /** The most text a receipt is read to (the form and the PDF reader stop here too). Past it, a person looks. */
 const MAX_TEXT = 20_000;
-/** What the rules read: a bounded text, with absurd runs of digits cut short, so no upload can keep the server busy. */
-const bounded = (text: string) => text.slice(0, MAX_TEXT).replace(/\d{40,}/g, (run) => run.slice(0, 40));
+/** Far longer than any line a receipt prints. */
+const MAX_LINE = 1_000;
+/** A longer line, broken at a blank where it has one. */
+function broken(line: string): string {
+  const parts: string[] = [];
+  for (let from = 0; from < line.length; ) {
+    const blank = line.length - from > MAX_LINE ? line.lastIndexOf(" ", from + MAX_LINE) : line.length;
+    const to = blank > from ? blank : from + MAX_LINE;
+    parts.push(line.slice(from, to));
+    from = to;
+  }
+  return parts.join("\n");
+}
+/**
+ * What the rules read: a bounded text, so no upload can keep the server busy. Absurd runs of digits and blanks are cut
+ * short and endless lines broken, because the time a pattern takes can grow with the cube of either. Characters that
+ * don't print go first: they could hide such a run.
+ */
+const bounded = (text: string) =>
+  text
+    .slice(0, MAX_TEXT)
+    .replace(ZERO_WIDTH, "")
+    .replace(/\d{40,}|[^\S\r\n]{40,}/g, (run) => run.slice(0, 40))
+    .replace(/[^\r\n]{1001,}/g, broken);
 /** Lower case, accents dropped: "Prüfung" → "prufung". */
 const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/ı/g, "i").toLowerCase();
 const any = (res: RegExp[], s: string) => res.some((re) => re.test(s));
@@ -1228,7 +1250,7 @@ async function unseenPdfText(bytes: Buffer): Promise<string[]> {
       }
       if (open) out.push(open.text);
     }
-    return out.map(tidy).filter((l) => l.replace(/\s/g, "").length >= 3);
+    return bounded(out.join("\n")).split(/\r?\n/).map(tidy).filter((l) => l.replace(/\s/g, "").length >= 3);
   } catch {
     return [];
   }
