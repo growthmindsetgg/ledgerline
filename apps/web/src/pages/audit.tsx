@@ -1,5 +1,5 @@
-import { Fragment, useState } from "react";
-import { TESTNET, auditWorkspace, formatAmount, paidTwice, type AuditedEntry, type PaidRun } from "@ledgerline/core";
+import { Fragment, useMemo, useState } from "react";
+import { TESTNET, archiveOverHttp, auditWorkspace, formatAmount, type ArchivePage, type AuditedEntry } from "@ledgerline/core";
 import {
   Amount,
   Button,
@@ -27,13 +27,14 @@ import {
   useLoad,
   useToast,
 } from "../components/ui";
-import { api, eventArchive } from "../lib/api";
+import { api } from "../lib/api";
+import { paidTwiceIn, recordsByTx, type BookRecord, type BookRow } from "../lib/audit-books";
+import { checkWithStellar, mayStamp, readStamp, type LogCheck, type LogEntry } from "../lib/audit-stamp";
 import { loadAuditorSecret } from "../lib/identity";
 import { can, useSession } from "../lib/session";
 
-interface AuditRow { seq: number; hash: string; anchoredTx: string | null; body: { actor: string; action: string; subject: string; data: Record<string, unknown>; at: string } }
-interface AuditResp { verify: { ok: boolean; brokenAt: number | null; head: string }; lastAnchored: { seq: number; tx: string; hash: string } | null; rows: AuditRow[] }
-type BookRecord = { what: string; name: string; amount: string };
+interface AuditRow extends LogEntry { anchoredTx: string | null; body: LogEntry["body"] & { data: Record<string, unknown> } }
+interface AuditResp { lastAnchored: { seq: number; tx: string; hash: string } | null; rows: AuditRow[] }
 
 const LATEST = 20;
 
@@ -68,41 +69,55 @@ export function Audit() {
   const [openSeq, setOpenSeq] = useState<number | null>(null);
   const ws = workspace?.id;
 
-  const { data, error, reload } = useLoad(async () => {
-    if (!ws || !workspace) return null;
-    const [log, members, runs, expenses] = await Promise.all([
-      api<AuditResp>(`/api/workspaces/${ws}/audit`),
-      api<{ display_name: string; stellar_address: string }[]>(`/api/workspaces/${ws}/members`),
-      api<(PaidRun & { items: { amount: string }[] })[]>(`/api/workspaces/${ws}/payroll/runs`),
-      api<{ tx_hash: string | null; amount: string; vendor: string; employee_name: string }[]>(`/api/workspaces/${ws}/expenses`),
-    ]);
-    const names: Record<string, string> = Object.fromEntries(members.map((m) => [m.stellar_address, m.display_name]));
+  // Each part loads on its own, so one that fails doesn't take the others with it.
+  const fetchLog = () => api<AuditResp>(`/api/workspaces/${ws}/audit`);
+  const fetchBooks = () => api<BookRow[]>(`/api/workspaces/${ws}/books`);
+  const { data, error, reload } = useLoad(async () => (ws ? fetchLog() : null), [ws]);
+  const log = data ?? null;
+  // Every payment and every approved wallet is written to the log, so names and books load again only when it has grown.
+  const newest = log ? (log.rows[0]?.hash ?? "") : error ? "" : null;
+  const bookLoad = useLoad(async () => (ws && newest !== null ? fetchBooks() : null), [ws, newest], { live: false });
+  const people = useLoad(
+    async () => (ws && newest !== null ? api<{ display_name: string; stellar_address: string }[]>(`/api/workspaces/${ws}/members`) : null),
+    [ws, newest],
+    { live: false },
+  );
+  const check = useLoad(
+    async () => (ws && workspace && log ? checkWithStellar(ws, log.rows, () => readStamp(workspace.deployments.auditAnchor, ws), async () => (await fetchLog()).rows) : null),
+    [ws, log],
+    { live: false },
+  );
+  const recheck = useAction(async () => void (await check.reload()));
+  const names: Record<string, string> = Object.fromEntries((people.data ?? []).map((m) => [m.stellar_address, m.display_name]));
+  if (workspace) {
     names[workspace.payrollOperator] = "Automatic payroll";
     names[workspace.expenseOperator] = "Automatic expenses";
     if (workspace.sealed) names[workspace.sealed.contract] = workspace.sealed.payroll ? "Sealed claims and pay" : "Sealed claims";
-    const appTx = new Map<string, BookRecord>();
-    for (const r of runs) for (const i of r.items) if (i.tx_hash) appTx.set(i.tx_hash, { what: `Payroll ${r.period_label}`, name: i.display_name, amount: i.amount });
-    for (const e of expenses) if (e.tx_hash) appTx.set(e.tx_hash, { what: `Expense ${e.vendor}`, name: e.employee_name, amount: e.amount });
-    return { log, names, appTx, twice: paidTwice(runs) };
-  }, [ws, workspace]);
-  const log = data?.log ?? null;
-  const names = data?.names ?? {};
-  const appTx = data?.appTx ?? null;
-  const twice = data?.twice ?? [];
+  }
+  const appTx = useMemo(() => (bookLoad.data ? recordsByTx(bookLoad.data) : null), [bookLoad.data]);
+  const twice = useMemo(() => paidTwiceIn(bookLoad.data ?? []), [bookLoad.data]);
 
   const secret = identity && ws ? loadAuditorSecret(identity.publicKey, ws) : null;
+  const [missing, setMissing] = useState<number | null>(null);
   const decrypt = useAction(async () => {
     if (!workspace || !secret) return;
-    const entries = await auditWorkspace(workspace.deployments, workspace.contracts.token, BigInt(`0x${secret}`), workspace.fromLedger, TESTNET, eventArchive);
+    // An archive for this read only: the shared one forgets what was missing when the wallet reads next.
+    const history = archiveOverHttp((path) => api<ArchivePage>(path));
+    const entries = await auditWorkspace(workspace.deployments, workspace.contracts.token, BigInt(`0x${secret}`), workspace.fromLedger, TESTNET, history);
+    // Loaded after the payments, so a payment made a moment ago has its record too.
+    const rows = await fetchBooks().catch(() => null);
+    if (rows) bookLoad.setData(rows);
+    const books = rows ? recordsByTx(rows) : appTx;
     setChain(entries);
+    setMissing(history.missingBefore);
     setRunNo((n) => n + 1);
-    const v = entries.map((e) => verdictOf(e, appTx));
+    const v = entries.map((e) => verdictOf(e, books));
     const matched = v.filter((x) => x === "match").length;
     const attention = v.filter((x) => x === "differs" || x === "unbooked").length;
     toast(
       entries.length === 0
         ? { tone: "info", text: "No payments yet." }
-        : !appTx
+        : !books
           ? { tone: "info", text: `Opened ${entries.length} ${entries.length === 1 ? "payment" : "payments"}. Your records didn't load, so they aren't compared yet.` }
           : {
             tone: attention ? "info" : "ok",
@@ -153,6 +168,8 @@ export function Audit() {
               help="Opens each private amount with the auditor key and checks it against your records."
             />
             <div className="mt-2">
+              {bookLoad.error && !bookLoad.data && <div className="mb-3"><LoadError what="your records of payments" error={bookLoad.error} onRetry={() => void bookLoad.reload()} /></div>}
+              {people.error && !people.data && <div className="mb-3"><LoadError what="the names of your team, so some show as wallet addresses" error={people.error} onRetry={() => void people.reload()} /></div>}
               {twice.map((t) => (
                 <div key={t.txs[0]} className="mb-3">
                   <Notice>
@@ -161,7 +178,7 @@ export function Audit() {
                   </Notice>
                 </div>
               ))}
-              {results !== null && eventArchive.missingBefore !== null && (
+              {results !== null && missing !== null && (
                 <div className="mb-3"><Notice>Some of this company's first payments are missing here: the network had already dropped them when Ledgerline started keeping copies.</Notice></div>
               )}
               {!secret ? (
@@ -177,7 +194,7 @@ export function Audit() {
               ) : results === null ? (
                 <p className="border-y border-rule py-4 text-sm text-ink-soft">Choose Show amounts to check recent payments against your records.</p>
               ) : results.length === 0 ? (
-                <Empty>{eventArchive.missingBefore ? "No payments found in the history Ledgerline has saved." : "No payments yet."}</Empty>
+                <Empty>{missing !== null ? "No payments found in the history Ledgerline has saved." : "No payments yet."}</Empty>
               ) : (
                 <div className={tableWrap}>
                   <table className={tableCls}>
@@ -315,10 +332,21 @@ export function Audit() {
         {/* On tablets the cards sit above the tables, side by side, so nobody scrolls past the log to find them. */}
         <div className="flex min-w-0 flex-col gap-4 sm:gap-6 sm:max-xl:order-first sm:max-xl:flex-row sm:max-xl:*:flex-1 xl:col-span-4">
           <section className="surface rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="integrity-title">
-            <PanelTitle id="integrity-title" title="Tamper check" help="The log's fingerprint is saved on Stellar every few minutes, so nobody can quietly change past entries." />
+            <PanelTitle id="integrity-title" title="Tamper check" help="A fingerprint of the log is saved on Stellar every few minutes. Your browser reads the last one there and compares it with this log. Entries newer than that aren't covered yet." />
             {log ? (
               <>
-                <div className="mt-3"><VerifyLine log={log} /></div>
+                <div className="mt-3">
+                  {check.error ? (
+                    <CheckResult tone="open" title="Couldn't check the log" detail={check.error} />
+                  ) : check.data ? (
+                    <CheckResult {...checkWords(check.data)} />
+                  ) : (
+                    <span role="status" className="text-sm text-ink-soft">Comparing the log with Stellar…</span>
+                  )}
+                </div>
+                {(check.error || check.data?.state === "unreachable") && (
+                  <div className="mt-3"><Button variant="quiet" size="sm" onClick={() => recheck.run()} busy={recheck.busy}>Check again</Button></div>
+                )}
                 <dl className="mt-2 text-sm">
                   <div className="flex min-h-11 items-center justify-between gap-4">
                     <dt className="text-ink-soft">Last stamped on Stellar</dt>
@@ -331,7 +359,7 @@ export function Audit() {
             ) : (
               <span className="skeleton mt-3 block h-5 w-48 rounded" aria-hidden />
             )}
-            {canAnchor && log && (
+            {canAnchor && log && check.data && mayStamp(check.data) && (
               <div className="mt-3"><Button variant="quiet" onClick={() => anchor.run()} busy={anchor.busy}>Stamp on Stellar now</Button></div>
             )}
           </section>
@@ -364,19 +392,43 @@ export function Audit() {
   );
 }
 
-/** The log's verification status in one line: intact, or where it broke. */
-function VerifyLine({ log }: { log: AuditResp }) {
+/** What the tamper check found, and no more than it found. "open" = nothing wrong, but nothing confirmed either. */
+type CheckWords = { tone: "ok" | "open" | "alert"; title: string; detail?: string };
+function checkWords(c: LogCheck): CheckWords {
+  const dont = "Don't rely on this log until you know why.";
+  switch (c.state) {
+    case "matches":
+      return {
+        tone: "ok",
+        title: c.seq === 1 ? "Entry 1 matches the stamp on Stellar" : `Entries 1 to ${c.seq} match the stamp on Stellar`,
+        detail: c.after === 0 ? undefined : c.after === 1 ? `Entry ${c.seq + 1} is newer and not stamped yet.` : `Entries ${c.seq + 1} to ${c.seq + c.after} are newer and not stamped yet.`,
+      };
+    case "stamp-differs":
+      return { tone: "alert", title: `Entry ${c.seq} doesn't match its stamp on Stellar`, detail: `That entry, or one before it, isn't what was stamped. ${dont}` };
+    case "stamped-missing":
+      return { tone: "alert", title: `Entry ${c.seq} was stamped on Stellar but is missing here`, detail: `This log stops before the entry that was stamped. ${dont}` };
+    case "changed":
+      return { tone: "alert", title: `Entry ${c.seq} was changed after it was written`, detail: dont };
+    case "missing":
+      return { tone: "alert", title: `Entry ${c.seq} is missing from the log`, detail: dont };
+    case "no-stamp":
+      return { tone: "open", title: "Not stamped on Stellar yet", detail: "The entries agree with each other, but nothing outside Ledgerline confirms them yet." };
+    case "stamp-gone":
+      return { tone: "open", title: "No stamp found on Stellar", detail: `This log says entry ${c.seq} was stamped, but the stamp contract has none for this company. Only the log itself was checked: its entries agree with each other.` };
+    case "unreachable":
+      return { tone: "open", title: "Couldn't read the stamp on Stellar", detail: "Only the log itself was checked: its entries agree with each other." };
+  }
+}
+
+function CheckResult({ tone, title, detail }: CheckWords) {
   return (
-    <span role="status" className="flex items-baseline gap-2 text-sm">
-      <span className={`size-2 shrink-0 translate-y-[-1px] self-center rounded-full ${log.verify.ok ? "bg-ok" : "bg-alert"}`} aria-hidden />
-      <span>
-        {log.verify.ok ? (
-          <span className="text-ink">No past entry has been changed</span>
-        ) : (
-          <span className="text-alert">Entry {log.verify.brokenAt} was changed after it was written</span>
-        )}
+    <div role="status" className="text-sm">
+      <span className="flex items-baseline gap-2">
+        <span className={`size-2 shrink-0 translate-y-[-1px] self-center rounded-full ${tone === "ok" ? "bg-ok" : tone === "alert" ? "bg-alert" : "bg-warn"}`} aria-hidden />
+        <span className={tone === "alert" ? "text-alert" : "text-ink"}>{title}</span>
       </span>
-    </span>
+      {detail && <p className="mt-1 text-ink-soft">{detail}</p>}
+    </div>
   );
 }
 
