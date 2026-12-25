@@ -4,7 +4,9 @@ import { formatAmount } from "@ledgerline/core";
 import { CategoryBar, StackedBars } from "../components/charts";
 import {
   Amount,
+  AmountInput,
   Button,
+  Card,
   Empty,
   Field,
   FigureText,
@@ -14,18 +16,25 @@ import {
   Notice,
   PageHeader,
   PanelTitle,
+  RowEnd,
   Select,
   Sheet,
+  Skeleton,
   SkeletonRows,
-  StatusPill,
+  Status,
+  cols,
   fmtDate,
+  fmtDayMonth,
+  pageGrid,
   parseAmountInput,
   rowHover,
+  sentence,
   tableCls,
   tableWrap,
   td,
   th,
   useAction,
+  useChanged,
   useConfirm,
   useLoad,
   useToast,
@@ -73,21 +82,25 @@ function monthLabel(ym: string, long = false) {
 /** The month on show, with a button either side. Not the browser's month field: Firefox and Safari on a Mac have none. */
 function MonthPicker({ month, onChange }: { month: string; onChange: (month: string) => void }) {
   return (
-    <div role="group" aria-label="Month" className="flex items-center gap-1">
-      <Button variant="ghost" className="px-2" aria-label="Previous month" onClick={() => onChange(shiftMonth(month, -1))}>
+    <div role="group" aria-label="Month" className="flex items-center gap-1 max-sm:basis-full! max-sm:justify-between">
+      <Button variant="ghost" className="px-2 max-sm:min-h-11 max-sm:min-w-11" aria-label="Previous month" onClick={() => onChange(shiftMonth(month, -1))}>
         <ChevronLeft className="size-4" aria-hidden />
       </Button>
       <span aria-live="polite" className="min-w-32 text-center text-sm font-medium">{monthLabel(month, true)}</span>
-      <Button variant="ghost" className="px-2" aria-label="Next month" disabled={month >= monthOf(new Date())} onClick={() => onChange(shiftMonth(month, 1))}>
+      <Button variant="ghost" className="px-2 max-sm:min-h-11 max-sm:min-w-11" aria-label="Next month" disabled={month >= monthOf(new Date())} onClick={() => onChange(shiftMonth(month, 1))}>
         <ChevronRight className="size-4" aria-hidden />
       </Button>
     </div>
   );
 }
 
+/** The four figures share one card. In one row they are told apart by a line, two by two by the space between them. */
+const statGrid = "grid grid-cols-2 gap-x-6 gap-y-6 xl:grid-cols-4 xl:gap-x-0";
+const statCell = "min-w-0 xl:border-l xl:border-rule xl:px-6 xl:first:border-l-0 xl:first:pl-0 xl:last:pr-0";
+
 function Stat({ label, units, meta }: { label: string; units: string; meta?: string }) {
   return (
-    <div className="surface rounded-[14px] p-4 sm:p-5 min-[1600px]:p-6">
+    <div className={statCell}>
       <dt className="text-[13px] text-ink-soft">{label}</dt>
       <dd className="mt-2 text-[1.375rem] leading-7 font-medium tracking-[-0.02em] sm:text-[1.75rem] sm:leading-8"><FigureText text={formatAmount(BigInt(units))} /></dd>
       {meta ? <dd className="mt-1 text-xs text-ink-faint">{meta}</dd> : null}
@@ -106,10 +119,10 @@ function waitingMeta(s: Summary) {
 
 function StatSkeleton() {
   return (
-    <div className="surface rounded-[14px] p-4 sm:p-5 min-[1600px]:p-6" aria-hidden>
-      <span className="skeleton block h-3.5 w-24 rounded" />
-      <span className="skeleton mt-3 block h-7 w-32 rounded" />
-      <span className="skeleton mt-2 block h-3 w-20 rounded" />
+    <div className={statCell} aria-hidden>
+      <Skeleton className="h-3.5 w-24 rounded" />
+      <Skeleton className="mt-3 h-7 w-28 rounded" />
+      <Skeleton className="mt-2 h-3 w-20 rounded" />
     </div>
   );
 }
@@ -118,10 +131,10 @@ export function Reports() {
   const { workspace } = useSession();
   const [month, setMonth] = useState(() => monthOf(new Date()));
   const download = useAction(async () => {
-    const res = await fetch(`/api/workspaces/${workspace!.id}/reports/ledger.csv?zone=${encodeURIComponent(ownZone())}`, { headers: { authorization: `Bearer ${getSessionToken()}` } });
+    const res = await fetch(`/api/workspaces/${workspace!.id}/reports/ledger.csv?zone=${encodeURIComponent(ownZone())}&month=${month}`, { headers: { authorization: `Bearer ${getSessionToken()}` } });
     if (!res.ok) throw new Error(`The server couldn't build the ledger file (${res.status}). Try again.`);
     const url = URL.createObjectURL(await res.blob());
-    const a = Object.assign(document.createElement("a"), { href: url, download: `ledgerline-${workspace!.name}.csv` });
+    const a = Object.assign(document.createElement("a"), { href: url, download: `ledgerline-${workspace!.name}-${month}.csv` });
     a.click();
     URL.revokeObjectURL(url);
   });
@@ -133,10 +146,10 @@ export function Reports() {
         actions={<MonthPicker month={month} onChange={setMonth} />}
         primary={<Button busy={download.busy} onClick={() => void download.run()}>Export ledger CSV</Button>}
       />
-      {download.error && <div className="mb-4"><Notice tone="error">{download.error}</Notice></div>}
+      {download.error && <div className="mb-4"><Notice tone="error" tx={download.tx}>{download.error}</Notice></div>}
       {/* A new month starts empty, so another month's figures or error never show under its name. */}
       <MonthReport key={`${workspace.id} ${month}`} month={month} />
-      {can(workspace, "owner", "manager") && <Subscriptions />}
+      {can(workspace, "owner", "manager", "auditor") && <Subscriptions />}
     </div>
   );
 }
@@ -148,34 +161,38 @@ function MonthReport({ month }: { month: string }) {
       {error && <div className="mb-4"><LoadError what={`the report for ${monthLabel(month, true)}`} error={error} onRetry={() => void reload()} /></div>}
       {s === undefined && !error ? (
         <div role="status" aria-label="Loading the report">
-          <div className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-4">
-            <StatSkeleton />
-            <StatSkeleton />
-            <StatSkeleton />
-            <StatSkeleton />
-          </div>
-          <div className="mt-4 grid grid-cols-1 gap-4 sm:mt-6 sm:gap-6 xl:grid-cols-12">
-            <span className="skeleton block h-[280px] rounded-[14px] xl:col-span-8" aria-hidden />
-            <span className="skeleton block h-[280px] rounded-[14px] xl:col-span-4" aria-hidden />
+          <Card raised>
+            <div className={statGrid}>
+              <StatSkeleton />
+              <StatSkeleton />
+              <StatSkeleton />
+              <StatSkeleton />
+            </div>
+          </Card>
+          <div className={`mt-4 sm:mt-6 ${pageGrid}`}>
+            <Skeleton className="h-[300px] rounded-[14px] xl:col-span-8" />
+            <Skeleton className="h-[300px] rounded-[14px] xl:col-span-4" />
           </div>
         </div>
       ) : s ? (
         <div>
           <section aria-labelledby="month-title">
             <h2 id="month-title" className="sr-only">{monthLabel(s.month, true)}</h2>
-            <dl className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-4">
-              <Stat label="Payroll paid" units={s.payrollPaid} meta={s.payrollPeople > 0 ? `${s.payrollPeople} ${s.payrollPeople === 1 ? "person" : "people"}` : undefined} />
-              <Stat label="Expenses reimbursed" units={s.expensesPaid} />
-              <Stat label="Expenses waiting" units={(BigInt(s.expensesPending) + BigInt(s.expensesToPay)).toString()} meta={waitingMeta(s)} />
-              <Stat label="Subscriptions per month" units={s.subscriptionsMonthly} meta={s.subscriptionsActive > 0 ? `${s.subscriptionsActive} active` : undefined} />
-            </dl>
+            <Card raised>
+              <dl className={statGrid}>
+                <Stat label="Payroll paid" units={s.payrollPaid} meta={s.payrollPeople > 0 ? `${s.payrollPeople} ${s.payrollPeople === 1 ? "person" : "people"}` : undefined} />
+                <Stat label="Expenses reimbursed" units={s.expensesPaid} />
+                <Stat label="Expenses waiting" units={(BigInt(s.expensesPending) + BigInt(s.expensesToPay)).toString()} meta={waitingMeta(s)} />
+                <Stat label="Subscriptions per month" units={s.subscriptionsMonthly} meta={s.subscriptionsActive > 0 ? `${s.subscriptionsActive} active` : undefined} />
+              </dl>
+            </Card>
             <p className="mt-3 text-xs text-ink-faint">
               Payments count on the day they were paid, here and in the ledger CSV (time zone: {s.zone.replaceAll("_", " ")}). Claims not paid yet count on their receipt date.
             </p>
           </section>
-          <div className="mt-4 grid grid-cols-1 gap-4 sm:mt-6 sm:gap-6 xl:grid-cols-12">
-            <section className="surface min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-8" aria-labelledby="trend-title">
-              <PanelTitle id="trend-title" title="Last six months" />
+          <div className={`mt-4 sm:mt-6 ${pageGrid}`}>
+            <Card as="section" className="xl:col-span-8" aria-labelledby="trend-title">
+              <PanelTitle id="trend-title" title="Paid out, last 6 months" />
               <div className="mt-4">
                 <StackedBars
                   months={s.trend.map((t) => t.month)}
@@ -187,13 +204,13 @@ function MonthReport({ month }: { month: string }) {
                   empty={<p className="max-w-[40ch] text-sm text-ink-soft">Your payroll and expenses appear here, month by month, after the first payment.</p>}
                 />
               </div>
-            </section>
-            <section className="surface min-w-0 rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-4" aria-labelledby="cat-title">
-              <PanelTitle id="cat-title" title="Reimbursed by category" />
+            </Card>
+            <Card as="section" className="xl:col-span-4" aria-labelledby="cat-title">
+              <PanelTitle id="cat-title" title="By category" help="Expenses reimbursed in the month shown." />
               <div className="mt-4">
                 <CategoryBar compact data={s.expensesByCategory} empty={<p className="text-sm text-ink-soft">Nothing reimbursed in {monthLabel(s.month, true)}.</p>} />
               </div>
-            </section>
+            </Card>
           </div>
         </div>
       ) : null}
@@ -203,12 +220,19 @@ function MonthReport({ month }: { month: string }) {
 
 interface Sub { id: string; vendor: string; amount: string; cycle: string; next_renewal: string; status: string; owner_name: string | null }
 
+/** "28 Dec", or "2 Jan 2027" when it isn't this year. */
+const renewalDate = (d: string) => (d.slice(0, 4) === monthOf(new Date()).slice(0, 4) ? fmtDayMonth(d) : fmtDate(d));
+
 const EMPTY_SUB = { vendor: "", amount: "", cycle: "monthly", nextRenewal: "" };
 
 function Subscriptions() {
   const { workspace } = useSession();
   const toast = useToast();
   const ws = workspace!.id;
+  // The auditor reads the list; the company's owner and managers keep it.
+  const editor = can(workspace!, "owner", "manager");
+  // Without the actions column the amount is the last one shown below 1024: it and its line stop at the edge of the text.
+  const lastCol = editor ? "" : "max-sm:pr-3! max-lg:bg-[length:calc(100%-12px)_1px]!";
   const { data: subs, error, reload } = useLoad(() => api<Sub[]>(`/api/workspaces/${ws}/subscriptions`), [ws]);
   const [open, setOpen] = useState(false);
   const [f, setF] = useState(EMPTY_SUB);
@@ -230,7 +254,7 @@ function Subscriptions() {
     await reload();
     return true;
   });
-  // The row being changed: only its button spins, and the others wait their turn.
+  // The row being changed goes quiet, and the menus of the others wait their turn.
   const [changing, setChanging] = useState<string | null>(null);
   const cancel = useAction(async (s: Sub) => {
     setChanging(s.id);
@@ -245,12 +269,14 @@ function Subscriptions() {
     toast({ text: `${s.vendor} removed.` });
     await reload();
   });
+  const working = cancel.busy || remove.busy;
+  const changed = useChanged(subs, (s) => s.id, (s) => s.status);
   const openSheet = () => {
     add.setError(null);
     setTried(false);
     setOpen(true);
   };
-  const addButton = <Button variant="quiet" onClick={openSheet}>Add subscription</Button>;
+  const addButton = editor ? <Button variant="quiet" onClick={openSheet}>Add subscription</Button> : undefined;
   return (
     <section className="mt-10" aria-labelledby="subs-title">
       <PanelTitle
@@ -270,64 +296,75 @@ function Subscriptions() {
             <table className={tableCls}>
               <thead>
                 <tr>
-                  <th className={th}>Vendor</th>
-                  <th className={`${th} hidden sm:table-cell`}>Billed</th>
-                  <th className={`${th} hidden sm:table-cell`}>Renews</th>
-                  <th className={`${th} text-right`}>Amount</th>
-                  <th className={`${th} hidden sm:table-cell`}>Status</th>
-                  <th className={`${th} hidden sm:table-cell`} aria-label="Actions" />
+                  <th scope="col" className={`${th} ${cols.name}`}>Vendor</th>
+                  <th scope="col" className={`${th} ${cols.extra}`}>Renews</th>
+                  <th scope="col" className={`${th} ${cols.amount} ${lastCol}`}>Amount</th>
+                  <th scope="col" className={`${th} ${cols.status}`}>Status</th>
+                  {editor && <th scope="col" className={`${th} ${cols.slot}`}><span className="sr-only">Actions</span></th>}
                 </tr>
               </thead>
               <tbody>
                 {subs.map((s) => {
-                  const actions = (
-                    <span className="inline-flex gap-2">
-                      {s.status === "active" && (
-                        <Button size="sm" variant="quiet" busy={cancel.busy && changing === s.id} disabled={cancel.busy || remove.busy} onClick={() => void cancel.run(s)}>
-                          Mark cancelled
-                        </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="quiet"
-                        busy={remove.busy && changing === s.id}
-                        disabled={cancel.busy || remove.busy}
-                        aria-label={`Remove ${s.vendor}`}
-                        onClick={() =>
-                          ask({
-                            title: `Remove ${s.vendor}?`,
-                            body: "It leaves this list and your reports. Use this for an entry added by mistake.",
-                            yes: "Remove",
-                            onYes: () => void remove.run(s),
-                          })
-                        }
-                      >
-                        Remove
-                      </Button>
-                    </span>
-                  );
+                  const active = s.status === "active";
+                  const saving = working && changing === s.id;
                   return (
-                    <tr key={s.id} className={`${rowHover} ${s.status === "cancelled" ? "text-ink-soft" : ""}`}>
-                      <td className={`${td} h-[60px]`}>
+                    <tr key={s.id} aria-busy={saving || undefined} className={`${rowHover} ${changed.has(s.id) ? "row-changed" : ""} ${saving ? "opacity-60" : ""}`}>
+                      <td className={`${td} ${cols.name}`}>
                         <span className="flex min-w-0 items-center gap-3">
-                          <Initials name={s.vendor} square />
+                          <span className="shrink-0 max-sm:hidden"><Initials name={s.vendor} square /></span>
                           <span className="min-w-0">
-                            <span className="block font-medium">{s.vendor}</span>
-                            <span className="block text-xs text-ink-faint sm:hidden">
-                              <span className="capitalize">{s.cycle}</span>{s.status === "active" ? <>, renews <span className="tabular-nums">{fmtDate(s.next_renewal)}</span></> : null}
+                            <span className={`font-medium max-sm:line-clamp-2 sm:block sm:truncate ${active ? "text-ink" : "text-ink-soft"}`}>{s.vendor}</span>
+                            <span className="block text-xs text-ink-faint">
+                              {sentence(s.cycle)}
+                              {active ? <span className="xl:hidden">, renews <span className="whitespace-nowrap tabular-nums">{renewalDate(s.next_renewal)}</span></span> : null}
                             </span>
                           </span>
                         </span>
-                        <div className="mt-2 pl-10 sm:hidden">{actions}</div>
                       </td>
-                      <td className={`${td} hidden capitalize text-ink-soft sm:table-cell`}>{s.cycle}</td>
-                      <td className={`${td} hidden whitespace-nowrap text-ink-soft tabular-nums sm:table-cell`}>{s.status === "active" ? fmtDate(s.next_renewal) : "—"}</td>
-                      <td className={`${td} text-right`}>
-                        <div className="font-medium tabular-nums"><Amount units={s.amount} /></div>
-                        <div className="mt-1 sm:hidden"><StatusPill status={s.status} /></div>
+                      <td className={`${td} ${cols.extra} whitespace-nowrap text-ink-soft tabular-nums`}>
+                        {active ? renewalDate(s.next_renewal) : <><span aria-hidden>–</span><span className="sr-only">Does not renew</span></>}
                       </td>
-                      <td className={`${td} hidden sm:table-cell`}><StatusPill status={s.status} /></td>
-                      <td className={`${td} hidden text-right sm:table-cell`}>{actions}</td>
+                      <td className={`${td} ${cols.amount} ${lastCol}`}>
+                        <div className={`font-medium tabular-nums ${active ? "" : "text-ink-soft"}`}><Amount units={s.amount} /></div>
+                        <div className="mt-1 lg:hidden"><Status status={s.status} /></div>
+                      </td>
+                      <td className={`${td} ${cols.status}`}><Status status={s.status} /></td>
+                      {editor && (
+                        <td className={`${td} ${cols.slot}`}>
+                          <RowEnd
+                            name={s.vendor}
+                            menu={[
+                              ...(active
+                                ? [{
+                                    label: "Mark cancelled",
+                                    disabled: working,
+                                    onSelect: () =>
+                                      ask({
+                                        title: `Mark ${s.vendor} as cancelled?`,
+                                        body: "It stays in this list, but no longer counts in your monthly total. This can't be undone. Cancel it with the vendor yourself.",
+                                        yes: "Mark cancelled",
+                                        no: "Keep subscription",
+                                        onYes: () => void cancel.run(s),
+                                      }),
+                                  }]
+                                : []),
+                              {
+                                label: "Remove",
+                                danger: true,
+                                disabled: working,
+                                onSelect: () =>
+                                  ask({
+                                    title: `Remove ${s.vendor}?`,
+                                    body: "It leaves this list and your reports. Use this for an entry added by mistake.",
+                                    yes: "Remove",
+                                    no: "Keep subscription",
+                                    onYes: () => void remove.run(s),
+                                  }),
+                              },
+                            ]}
+                          />
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -336,12 +373,14 @@ function Subscriptions() {
           </div>
         )}
       </div>
-      {(cancel.error ?? remove.error) && <div className="mt-3"><Notice tone="error">{cancel.error ?? remove.error}</Notice></div>}
+      {(cancel.error ?? remove.error) && <div className="mt-3"><Notice tone="error" tx={cancel.tx ?? remove.tx}>{cancel.error ?? remove.error}</Notice></div>}
       {dialog}
       <Sheet
         open={open}
         onClose={() => setOpen(false)}
         title="Add subscription"
+        error={add.error}
+        tx={add.tx}
         footer={
           <>
             <Button variant="quiet" type="button" onClick={() => setOpen(false)}>Cancel</Button>
@@ -361,10 +400,9 @@ function Subscriptions() {
           }}
         >
           <div className="sm:col-span-2"><Field label="Vendor" error={show("vendor")}><Input value={f.vendor} onChange={(e) => setF({ ...f, vendor: e.target.value })} placeholder="Figma" /></Field></div>
-          <Field label="Amount (tUSDC)" error={show("amount")}><Input inputMode="decimal" className="text-right" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></Field>
+          <Field label="Amount" error={show("amount")}><AmountInput value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></Field>
           <Field label="Billed"><Select value={f.cycle} onChange={(e) => setF({ ...f, cycle: e.target.value })}><option value="monthly">Monthly</option><option value="yearly">Yearly</option></Select></Field>
           <div className="sm:col-span-2"><Field label="Next renewal" error={show("nextRenewal")}><Input type="date" value={f.nextRenewal} onChange={(e) => setF({ ...f, nextRenewal: e.target.value })} /></Field></div>
-          {add.error && <div className="sm:col-span-2"><Notice tone="error">{add.error}</Notice></div>}
         </form>
       </Sheet>
     </section>
