@@ -461,6 +461,14 @@ function paydayText(iso: string, zone?: string | null): string {
   }
 }
 
+/** What happens on payday. Only the owner can read the set-aside money, so a manager isn't promised what depends on it. */
+function onPayday(workspace: WorkspaceInfo, isOwner: boolean, allowance: AllowanceRead): string {
+  if (!workspace.payrollAuto) return isOwner ? "You get a reminder" : "Paid by hand";
+  if (workspace.sealed?.payroll && allowance.state !== "live") return isOwner ? "You approve, then it's paid" : "The owner approves, then it's paid";
+  if (isOwner && (allowance.state === "none" || allowance.state === "expired")) return "Needs money set aside";
+  return "Paid automatically";
+}
+
 /** Next payday and how runs get paid. While automatic payments are off, their row links to where they are turned on. */
 function ScheduleCard({ workspace, isOwner, allowance }: { workspace: WorkspaceInfo; isOwner: boolean; allowance: AllowanceRead }) {
   let pill: ReactNode = null;
@@ -488,7 +496,7 @@ function ScheduleCard({ workspace, isOwner, allowance }: { workspace: WorkspaceI
         {workspace.nextPayrollAt ? (
           <div className="flex min-h-11 items-center justify-between gap-4 border-b border-rule py-2 last:border-b-0">
             <dt className="text-ink-soft">On payday</dt>
-            <dd className="text-right">{workspace.payrollAuto ? (isOwner && workspace.sealed?.payroll && allowance.state !== "live" ? "You approve, then it's paid" : "Paid automatically") : isOwner ? "You get a reminder" : "Paid by hand"}</dd>
+            <dd className="text-right">{onPayday(workspace, isOwner, allowance)}</dd>
           </div>
         ) : null}
         {pill ? (
@@ -540,8 +548,13 @@ function PrepareForm({
   ];
   const noTeam = !!team && team.included.length === 0;
   const allPaid = !!team && !noTeam && included.length === 0;
+  /** Sent with the run: when the answer is lost and the button is pressed again, the server gives back the same run. */
+  const sent = useRef<{ what: string; key: string } | null>(null);
   const create = useAction(async () => {
-    const run = await api<Run>(`/api/workspaces/${ws}/payroll/runs`, { body: { periodLabel: label, period: month, kind: bonus ? "bonus" : "regular" } });
+    const what = { periodLabel: label, period: month, kind: bonus ? "bonus" : "regular" };
+    if (sent.current?.what !== JSON.stringify(what)) sent.current = { what: JSON.stringify(what), key: crypto.randomUUID() };
+    const run = await api<Run>(`/api/workspaces/${ws}/payroll/runs`, { body: { ...what, key: sent.current.key } });
+    sent.current = null;
     await onDone(run);
   });
   const total = included.reduce((a, p) => a + BigInt(p.amount), 0n);
@@ -753,9 +766,17 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
     let paidCount = 0;
     let paidSum = 0n;
     let lastTx: string | null = null;
+    const refused: string[] = [];
     for (const [n, item] of todo.entries()) {
       setProgress(`Paying ${n + 1} of ${todo.length} (${item.display_name})…`);
-      await api(`${base}/items/${item.id}/start`, { method: "POST" });
+      try {
+        await api(`${base}/items/${item.id}/start`, { method: "POST" });
+      } catch (e) {
+        // Refused for this person only (they left payroll, or were approved on chain): the others are still paid.
+        if (!(e instanceof ApiError) || e.status !== 409) throw e;
+        if (!/marked paid now/.test(e.message)) refused.push(`${item.display_name}: ${sentence(humanError(e))}`);
+        continue;
+      }
       let tx: string;
       try {
         tx = await wallet.pay(item.recipient_address, BigInt(item.amount), (sent) => api(`${base}/items/${item.id}/sent`, { body: sent }).then(() => {}));
@@ -808,12 +829,17 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
     }
     setProgress(null);
     if (paidCount > 0) toast({ text: `Paid ${people(paidCount)}, ${formatAmount(paidSum)} tUSDC.`, tx: lastTx });
+    if (paidCount < todo.length) await reload();
+    if (refused.length) throw new Error(`${people(refused.length)} not paid. ${refused.join(" ")}`);
   });
 
+  /** Payments the network had no trace of when last asked. The server keeps its own note of what was signed, so clearing one here can't pay twice. */
+  const [unseen, setUnseen] = useState<string[]>([]);
   const recordAgain = useAction(async (item: Item, tx: string) => {
     try {
       await record(item.id, tx);
     } catch (e) {
+      if (e instanceof ApiError && /transaction not found on chain/i.test(e.message)) setUnseen((u) => [...u, tx]);
       if (failedOnChain(e)) {
         clearHash(run.id, item.id);
         await reportFailed(item.id, "The transaction failed on chain. Nothing was sent.");
@@ -845,6 +871,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
   useEffect(() => {
     if (!watch) return;
     let stopped = false;
+    let begun = false;
     let timer = 0;
     const finish = () => {
       setWatch(null);
@@ -854,6 +881,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
       const { reload, toast, runId } = latest.current;
       const fresh = (await reload())?.find((r) => r.id === runId);
       if (stopped) return;
+      if (fresh?.items.some((i) => watch.ids.includes(i.id) && i.paying_since !== watch.since[i.id])) begun = true;
       const elapsed = Date.now() - watch.at;
       if (fresh) {
         const t = fresh.items.filter((i) => watch.ids.includes(i.id));
@@ -877,7 +905,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
       }
       if (elapsed > 90_000) {
         finish();
-        toast({ tone: "info", text: "Still paying. This page updates when it finishes." });
+        toast({ tone: "info", text: begun ? "Still paying. This page updates when it finishes." : "Nothing has been paid yet. This page updates when it starts." });
         return;
       }
       timer = window.setTimeout(() => void tick(), 2000);
@@ -903,7 +931,17 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
     onSigning(run.id, true);
     return () => onSigning(run.id, false);
   }, [paySigned.busy, run.id, onSigning]);
-  const busy = paySigned.busy || payOperator.busy || payApproved.busy || recordAgain.busy || closeRun.busy || !!watch;
+  // Leaving the page and coming back forgets what was pressed, but the wallet or the server may still be paying.
+  const under = run.items.filter((i) => i.status === "paying" && !savedHash(run.id, i.id)).length;
+  const acting = paySigned.busy || payOperator.busy || payApproved.busy || recordAgain.busy || closeRun.busy || !!watch;
+  const signing = !acting && !!wallet?.busy;
+  const busy = acting || under > 0 || signing;
+  // The wallet doesn't announce when it is done: look again until it is.
+  useEffect(() => {
+    if (!signing) return;
+    const timer = window.setInterval(() => bump((x) => x + 1), 1000);
+    return () => clearInterval(timer);
+  }, [signing]);
   const watched = watch ? run.items.filter((i) => watch.ids.includes(i.id)) : [];
   const failed = [paySigned, payOperator, payApproved, recordAgain, closeRun].find((a) => a.error);
   /** One yellow button per screen: the run on the plate has it, or once that is paid, the next one. */
@@ -916,10 +954,15 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
           {unrecorded.map(({ item, tx }) => (
             <div key={item.id} role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn/30 bg-warn-soft px-3.5 py-2.5 text-sm text-warn">
               <span>
-                <span className="font-medium">{item.display_name} was paid, but it isn't recorded here yet.</span> Don't pay {item.display_name} again.{" "}
+                <span className="font-medium">The payment to {item.display_name} was sent, but it isn't confirmed here yet.</span> Check it before paying {item.display_name} again.{" "}
                 <TxLink hash={tx} label="View transaction" />
               </span>
-              <Button variant="quiet" size="sm" busy={recordAgain.busy} disabled={busy} onClick={() => void recordAgain.run(item, tx)}>Record again</Button>
+              <span className="flex flex-wrap gap-2">
+                <Button variant="quiet" size="sm" busy={recordAgain.busy} disabled={busy} onClick={() => void recordAgain.run(item, tx)}>Record again</Button>
+                {unseen.includes(tx) && (
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => (clearHash(run.id, item.id), bump((x) => x + 1), void reload())}>Not on the explorer? Clear it</Button>
+                )}
+              </span>
             </div>
           ))}
         </div>
@@ -951,6 +994,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
           </Button>
         </div>
       )}
+      {!acting && under > 0 && <p className="mt-4 text-sm text-ink-soft" role="status">Paying {people(under)}…</p>}
       {progress && paySigned.busy && (
         <div className="mt-4">
           <p className="text-sm text-ink-soft" role="status">
@@ -1238,8 +1282,9 @@ function ScheduleForm({ open, onDone, onCancel }: { open: boolean; onDone: () =>
     // With the time zone, so the server keeps the day and hour picked here. A browser that can't tell its zone sends none: UTC.
     const timeZone = own === "Etc/Unknown" ? undefined : own;
     await api(`/api/workspaces/${workspace!.id}/payroll/schedule`, { method: "PUT", body: { nextPayrollAt: date ? new Date(date).toISOString() : null, auto, timeZone } });
-    await refresh();
     onDone();
+    // Saved is saved: a slow or failed re-read of the company doesn't hold the dialog open.
+    void refresh().catch((e) => console.error(e));
     toast({
       text: date ? `Payday saved: ${fmtDateTime(new Date(date))}, ${auto ? "paid automatically" : "with a reminder to pay"}.` : "Payday cleared.",
     });

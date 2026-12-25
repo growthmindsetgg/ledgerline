@@ -14,6 +14,7 @@
  * - approved: the owner signs the whole run on chain once (pay-approval.ts), and the SealedPay contract
  *   pays exactly those people those amounts. A payslip approved there is never paid another way.
  */
+import { createHash } from "node:crypto";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -198,8 +199,13 @@ const hasPayslip = (db: DB, wsId: string, month: string) =>
  * A regular run holds each person once a month: only those without a payslip for it yet, so someone who joined late
  * can still be paid and nobody is paid twice by accident. Paying everyone again takes a bonus run.
  */
-const createRun = (db: DB, wsId: string, periodLabel: string, period: Period, actorUserId: string, actor: string): string =>
-  tx(db, () => insertRun(db, wsId, newPayslips(db, wsId, period), periodLabel, period, actorUserId, actor));
+const createRun = (db: DB, wsId: string, periodLabel: string, period: Period, actorUserId: string, actor: string, key?: string): string =>
+  tx(db, () => {
+    // Sent again with the same key because the answer was lost: that is the run already prepared, not a second one.
+    const id = key ? `run_${createHash("sha256").update(`${wsId}:${actorUserId}:${key}`).digest("hex").slice(0, 16)}` : newId("run");
+    if (key && db.prepare("SELECT 1 FROM payroll_runs WHERE id = ? AND workspace_id = ?").get(id, wsId)) return id;
+    return insertRun(db, wsId, newPayslips(db, wsId, period), periodLabel, period, actorUserId, actor, id);
+  });
 
 type NewPayslip = { id: string; employee_id: string; recipient_address: string; amount_enc: string };
 /** Who goes on the run, and with what. Writes nothing. Called inside the transaction that then writes it (insertRun). */
@@ -227,8 +233,7 @@ function newPayslips(db: DB, wsId: string, { month, kind }: Period): NewPayslip[
   });
 }
 
-function insertRun(db: DB, wsId: string, slips: NewPayslip[], periodLabel: string, { month, kind }: Period, actorUserId: string, actor: string): string {
-  const id = newId("run");
+function insertRun(db: DB, wsId: string, slips: NewPayslip[], periodLabel: string, { month, kind }: Period, actorUserId: string, actor: string, id = newId("run")): string {
   db.prepare("INSERT INTO payroll_runs (id, workspace_id, period_label, period, kind, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?)").run(
     id,
     wsId,
@@ -305,12 +310,14 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs", requireUser, requireMember("o
       periodLabel: z.string().trim().min(1).max(40),
       period: z.string().regex(/^20\d\d-(0[1-9]|1[0-2])$/, "a month like 2027-01").optional(),
       kind: z.enum(["regular", "bonus"]).default("regular"),
+      /** The browser's own number for this press of the button: the same press sent twice is one run. */
+      key: z.string().regex(/^[0-9a-f-]{36}$/).optional(),
     }),
   );
   const month = b.period ?? now().slice(0, 7);
   if (c.get("member").role === "manager" && (b.kind !== "regular" || month !== monthAhead(0))) throw new HTTPException(403, { message: MANAGERS_RUN });
   if (month > monthAhead(12)) throw new HTTPException(400, { message: "Choose a month within the next year." });
-  const id = createRun(c.get("db"), c.req.param("ws"), b.periodLabel, { month, kind: b.kind }, c.get("user").id, actorOf(c));
+  const id = createRun(c.get("db"), c.req.param("ws"), b.periodLabel, { month, kind: b.kind }, c.get("user").id, actorOf(c), b.key);
   return c.json(runView(c.get("db"), id));
 });
 

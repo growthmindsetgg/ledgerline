@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import "./made-up-deployment.ts";
 import { ConfidentialWallet, InsufficientBalanceError, formatAmount, parseAmount, type SentTx } from "@ledgerline/core";
@@ -485,4 +485,14 @@ test("a transaction that paid one claim or payslip is not taken for the payment 
   assert.equal(paid.status, "paid");
   assert.notEqual(paid.tx_hash, hash);
   assert.equal(allowances.get(c.payroll), $("5000") - $("4321.98"));
+});
+
+test("a pay run prepared twice with one key is one run, a bonus included", async () => {
+  const c = await company(openDb(":memory:"));
+  await step(c, "/workspaces/ws/employees", { userId: c.ana.id, title: "Designer", salary: "4321.98", payFrequency: "monthly" });
+  const bonus = { periodLabel: "Winter bonus", kind: "bonus", key: randomUUID() };
+  const first = await step(c, RUNS, bonus);
+  assert.equal((await step(c, RUNS, bonus)).id, first.id, "the answer was lost and the button pressed again");
+  assert.notEqual((await step(c, RUNS, { ...bonus, key: randomUUID() })).id, first.id, "asked for a second one");
+  assert.equal((await c.call(c.owner, RUNS)).json.length, 2);
 });
