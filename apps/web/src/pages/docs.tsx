@@ -98,8 +98,8 @@ export function Docs({ inApp = false }: { inApp?: boolean }) {
 function Simple({ inApp }: { inApp: boolean }) {
   const rows: [string, string, Tone][] = [
     ["Who was paid, and when", "Everyone", "plain"],
-    ["How much: pay and claims", "The person paid, the payer, your auditor and the Ledgerline server", "seal"],
-    ["A private balance", "Its owner and your auditor", "seal"],
+    ["How much: pay and claims", "The person paid, the owner and managers, the auditor and the Ledgerline server", "seal"],
+    ["A private balance", "The person who holds it, the company's owner and your auditor", "seal"],
     ["Money you add, withdraw or invest", "Everyone", "plain"],
   ];
   return (
@@ -387,7 +387,7 @@ function SystemMap() {
           [
             { tech: "Per company: compliant confidential token + allowlist (factory)", tone: "seal" },
             { tech: "Verifier, auditor registry (OZ suite v0.8.0)" },
-            { tech: "AuditAnchor contract (ours, Rust)" },
+            { tech: "Our own contracts (Rust): audit anchors, sealed claims, recurring buys, lending pool" },
           ],
           "chain",
         )}
@@ -420,7 +420,7 @@ function Roles() {
     {
       role: "Employee",
       does: "Gets paid privately, submits receipts, sees their own pay, withdraws to public tUSDC when they choose.",
-      cannot: "See anyone else's pay or the team's wallet addresses, or approve claims.",
+      cannot: "See anyone else's pay or a list of the team's wallet addresses, or approve claims.",
     },
     {
       role: "Auditor",
@@ -556,9 +556,10 @@ function Expenses() {
   return (
     <Section id="expenses" title="Expense claims">
       <P>
-            Reading: typed text and the text layer of digital PDFs are parsed in code (PDFs via pdf.js); photos and scanned PDFs go to Claude (
-            <code>claude-opus-5-5</code>, structured outputs) when configured, which returns the fields and a verbatim transcript. The same deterministic scan
-            then runs on whichever text exists: instruction-like lines, refunds, totals that don't add up, currency, "Bill to". <code>evaluateExpense</code>{" "}
+            Reading: with an AI key, as on the live site, every receipt goes to Claude (<code>claude-opus-5-5</code>, structured outputs): photos, PDFs and
+            pasted text. It returns the fields and a verbatim transcript. Code then scans the receipt's own text (typed, or a digital PDF's text layer via
+            pdf.js), or the transcript for photos and scans: instruction-like lines, refunds, totals that don't add up, currency, "Bill to". It also compares
+            the total. Without a key, past the daily limit or if the call fails, code alone reads typed text and digital PDFs. <code>evaluateExpense</code>{" "}
             applies hard rules (reject) and soft rules (a person reviews).
           </P>
       <Figure
@@ -569,7 +570,7 @@ function Expenses() {
         <Flow
           steps={[
             { title: "Upload", tech: "Bytes sniffed for type; SHA-256 per workspace for duplicates." },
-            { title: "Read", tech: "Typed text / PDF text layer in code; photos via Claude + transcript." },
+            { title: "Read", tech: "Claude reads it; code checks the typed text, PDF text layer or transcript. No AI: code reads text only." },
             { title: "Confirm", tech: "Edited fields are recorded on the claim as a note; they don't hold it." },
             { title: "Check", tech: "evaluateExpense: hard and soft checks with the company's policy." },
           ]}
@@ -635,10 +636,10 @@ function CheckList({ title, items }: { title: string; items: string[] }) {
 function Privacy() {
   const rows: [string, string, Tone, string][] = [
     ["Who paid whom, and when", "Public", "plain", "Anyone"],
-    ["Payroll and reimbursement amounts", "Encrypted", "seal", "The sender, the recipient and the company auditor"],
-    ["Private balances", "Encrypted", "seal", "The holder and the company auditor"],
+    ["Payroll and reimbursement amounts", "Encrypted", "seal", "The person paid, the owner and managers, the auditor and the Ledgerline server"],
+    ["Private balances", "Encrypted", "seal", "The holder, the auditor and the company's owner, who made the auditor key"],
     ["Amounts moved into or out of a private balance", "Public", "plain", "Anyone. Withdrawing a whole salary at once reveals it."],
-    ["Salaries and expense limits", "Not on chain", "plain", "The Ledgerline server, which stores them encrypted with a server key"],
+    ["Salaries and expense limits", "Not on chain", "plain", "Salaries: the person paid, the owner and managers, and the auditor. Limits: everyone in the company. The Ledgerline server keeps both encrypted with its own key, so it can read them too."],
   ];
   return (
     <Section id="privacy" title="Who sees what">
@@ -698,7 +699,7 @@ function Audit() {
       <P>
             Each event stores <code>hash = sha256(prev_hash ‖ canonical_json(event))</code>. A cron job anchors the head through the AuditAnchor contract every 5
             minutes, so anyone can check the log was not rewritten. The auditor view decrypts on-chain amounts in the browser and matches each tx hash to its
-            payroll or expense row. The public RPC keeps events for about 7 days, so the server copies them every 5 minutes and the view reaches further back.
+            payroll or expense row. The public RPC keeps events for about 7 days, so the server copies them about every half hour and the view reaches further back.
           </P>
       <Figure
         caption={
@@ -781,12 +782,12 @@ function Testing() {
 function Stack() {
   const rows: [string, ReactNode][] = [
     ["Web app", "React 19, Vite 7, Tailwind v4. Proofs need cross-origin isolation (COOP/COEP)."],
-    ["API", "Hono on Node 24: sign-in, roles, payroll, expenses, scheduler, operator payments, audit anchoring."],
+    ["API", "Hono on Node (22 on the live site, 24 locally): sign-in, roles, payroll, expenses, scheduler, operator payments, audit anchoring."],
     ["Database", "node:sqlite locally; Turso (libSQL) on Vercel. Amounts and server keys encrypted with AES-256-GCM."],
-    ["Contracts", "OpenZeppelin confidential token suite v0.8.0 (verifier, auditor registry, factory, compliant token, allowlist) and AuditAnchor (Rust, ours)."],
+    ["Contracts", "OpenZeppelin confidential token suite v0.8.0 (verifier, auditor registry, factory, compliant token, allowlist), and four of our own in Rust: AuditAnchor, SealedPay, recurring buys and the lending pool."],
     ["Proofs", <>stellar-confidential-token-sdk (MIT) with bb.js 0.87, in the browser and in Node.</>],
     ["Receipts", "Rule-based parser, pdf.js for PDF text layers, optional Claude (claude-opus-5-5, structured outputs)."],
-    ["Hosting", "Vercel: static app, one Node function, crons for payroll (every minute) and anchoring (every 5 minutes)."],
+    ["Hosting", "Vercel: static app, one Node function, five timed jobs: payroll (every minute), recurring buys and unsafe loans (every 2 minutes), audit anchoring (every 5 minutes) and contract upkeep (every hour)."],
   ];
   return (
     <Section id="stack" title="Under the hood">
@@ -822,10 +823,11 @@ function Limits() {
         </li>
         <li>Amounts moved into or out of a private balance are public. Withdrawing a whole salary at once reveals it.</li>
         <li>On the live site a Freighter wallet has joined a company and been paid a salary. Creating a company, sending payments and withdrawing were tested with demo accounts and a development wallet, not yet with a wallet extension.</li>
-        <li>The public Stellar network keeps events for about 7 days. Ledgerline copies them every 5 minutes so history lasts, but events dropped before it began copying a company's can't be recovered.</li>
+        <li>The public Stellar network keeps events for about 7 days. Ledgerline copies them about every half hour so history lasts, but events dropped before it began copying a company's can't be recovered.</li>
         <li>
-          On the live site no AI key is configured: typed receipts and digital PDFs are read automatically, and for photos the employee types the
-          details, and a manager checks the claim wherever a receipt is required.
+          On the live site every receipt (photo, PDF or pasted text) is sent to Claude, Anthropic's AI, to be read, up to a daily limit for each company.
+          Past it, typed receipts and digital PDFs are read by fixed rules on our server, for photos the employee types the details, and a manager checks
+          the claim wherever a receipt is required.
         </li>
         <li>Anyone can create a company on the live site. Treat everything on it as public test data.</li>
       </ul>
@@ -840,7 +842,7 @@ function Glossary() {
     ["Wallet", "An app or browser extension that holds your Stellar key and signs for you."],
     ["Trustline", "Permission for your account to hold a particular token, here tUSDC."],
     ["Allowlist", "The company's member list on chain. Only accounts on it can receive or withdraw the company token."],
-    ["Private balance", "A balance stored on chain in encrypted form. Only you and the company auditor can read it."],
+    ["Private balance", "A balance stored on chain in encrypted form. Only you, the auditor and the company's owner, who made the auditor key, can read it."],
     ["Proof", "Maths that shows a payment is valid without showing the amount. Your browser makes it; Stellar checks it. The version used here is not yet fully zero-knowledge; see Who sees what."],
     ["Wrap and unwrap", "Moving public tUSDC into a private balance, and back out. Both amounts are public."],
     ["Auditor key", "A read-only key that opens every amount on one company's token. It cannot spend."],

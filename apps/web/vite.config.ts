@@ -26,6 +26,11 @@ export default defineConfig({
   optimizeDeps: {
     exclude: ["@aztec/bb.js", "@noir-lang/noir_js", "@noir-lang/acvm_js", "@noir-lang/noirc_abi"],
   },
-  build: { target: "es2022" },
+  build: {
+    target: "es2022",
+    // Proving loads bb.js from /bbjs (src/lib/prover.ts). The SDK's own import of it never runs in the browser,
+    // so leave it out: bundling it would ship a second, unused copy of several megabytes.
+    rollupOptions: { external: ["@aztec/bb.js"] },
+  },
   worker: { format: "es" },
 });

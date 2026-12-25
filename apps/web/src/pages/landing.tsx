@@ -119,8 +119,8 @@ function Deciphered({ text, duration = 1100 }: { text: string; duration?: number
 }
 
 /**
- * Who was paid is public; the amounts are engraved bands until the auditor's lens passes over them. The lens goes
- * down the rows by itself and hands over to the pointer. Example figures.
+ * Wallet addresses are public; the amounts are engraved bands until the auditor's lens passes over them. The lens goes
+ * down the rows by itself and hands over to the pointer, which can also uncover the names. Example figures.
  */
 function AuditorLens() {
   const lens = usePointerLight<HTMLDivElement>(true, "--lx", "--ly");
@@ -140,7 +140,7 @@ function AuditorLens() {
   const rows = (open: boolean) =>
     ROWS.map((r) => (
       <div key={r.who} className="flex h-20 items-center justify-between gap-4 border-t border-rule px-6 sm:h-[5.5rem] sm:px-8">
-        <span className="min-w-0 truncate text-[1.0625rem]">{r.who}</span>
+        <span className="min-w-0 truncate text-[1.0625rem]">{open ? r.who : r.address}</span>
         {open ? (
           <span className="figure text-[1.75rem] sm:text-[2.125rem]">{r.amount}</span>
         ) : (
@@ -157,11 +157,14 @@ function AuditorLens() {
   );
 }
 
-/** The product in one picture: the same payments, as anyone sees them and as your auditor does. Illustrative figures. */
+/**
+ * The product in one picture: the same payments, as anyone sees them and as your auditor does. Illustrative figures.
+ * The public chain holds wallet addresses, never names or what a payment was for.
+ */
 const ROWS = [
-  { who: "Ana Ruiz", what: "Salary", amount: "1,200.00" },
-  { who: "Blue Bottle Coffee", what: "Expense, meals", amount: "18.40" },
-  { who: "Hotel, Austin", what: "Expense, lodging", amount: "400.96" },
+  { who: "Ana Ruiz", what: "Salary", amount: "1,200.00", address: "GDQ4…X7TM" },
+  { who: "Blue Bottle Coffee", what: "Expense, meals", amount: "18.40", address: "GBK2…LQ5A" },
+  { who: "Hotel, Austin", what: "Expense, lodging", amount: "400.96", address: "GCV7…3RHE" },
 ];
 
 /**
@@ -243,8 +246,8 @@ export function TwoViews({ sheen = false }: { sheen?: boolean }) {
         {ROWS.map((r) => (
           <li key={r.who} className="flex items-center justify-between gap-4 border-t border-rule px-4 py-3.5 first:border-t-0 sm:px-5">
             <span className="min-w-0">
-              <span className="block truncate text-[0.95rem] font-medium">{r.who}</span>
-              <span className="block text-[13px] text-ink-faint">{r.what}</span>
+              <span className="block truncate text-[0.95rem] font-medium">{auditor ? r.who : r.address}</span>
+              <span className="block text-[13px] text-ink-faint">{auditor ? r.what : "Payment"}</span>
             </span>
             {auditor ? (
               <span key="open" className="inline-flex min-w-32 items-center justify-end gap-1.5 py-0.5 text-[0.95rem] font-medium">
@@ -257,7 +260,7 @@ export function TwoViews({ sheen = false }: { sheen?: boolean }) {
           </li>
         ))}
       </ul>
-      <figcaption className="sr-only">Illustration: the same three payments, sealed for anyone on chain and readable by the company auditor.</figcaption>
+      <figcaption className="sr-only">Illustration: the same three payments. Anyone on chain sees wallet addresses and sealed amounts; the company auditor sees names and amounts.</figcaption>
     </figure>
   );
 }

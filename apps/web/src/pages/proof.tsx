@@ -66,10 +66,10 @@ export function Proof() {
               </thead>
               <tbody>
                 <PrivRow info="Who paid whom, and when" chain="Public" tone="public" who="Anyone" />
-                <PrivRow info="Payroll and reimbursement amounts" chain="Encrypted" tone="sealed" who="The sender, the recipient and the company auditor" />
-                <PrivRow info="Confidential balances" chain="Encrypted" tone="sealed" who="The holder and the company auditor" />
+                <PrivRow info="Payroll and reimbursement amounts" chain="Encrypted" tone="sealed" who="The person paid, the owner and managers, the auditor and the Ledgerline server" />
+                <PrivRow info="Confidential balances" chain="Encrypted" tone="sealed" who="The holder, the auditor and the company's owner, who made the auditor key" />
                 <PrivRow info="Amounts moved into or out of a private balance" chain="Public" tone="public" who="Anyone. Withdrawing a whole salary at once reveals it." />
-                <PrivRow info="Salaries and policy limits" chain="Not on chain" tone="off" who="The Ledgerline server, which stores them encrypted with a server key" />
+                <PrivRow info="Salaries and policy limits" chain="Not on chain" tone="off" who="Salaries: the person paid, the owner and managers, and the auditor. Limits: everyone in the company. The Ledgerline server keeps both encrypted with its own key, so it can read them too." />
               </tbody>
             </table>
           </div>
