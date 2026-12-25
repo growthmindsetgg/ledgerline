@@ -1,0 +1,2 @@
+# The proving parameters are checked by hash (apps/web/scripts/copy-bbjs.mjs): never touch their bytes.
+apps/web/crs/*.dat binary

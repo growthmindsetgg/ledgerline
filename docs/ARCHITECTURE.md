@@ -134,7 +134,7 @@ SQLite tables (see `apps/api/src/db.ts`):
 | Audit log with on-chain anchor; auditor decryption | Built, on chain |
 | Reports, CSV export, subscriptions tracker | Built (off chain) |
 | Adjustable SIP (recurring buys) | Built, on testnet, with test assets and simulated prices. Section 10. |
-| Buy, sell, lend, borrow (Invest) | Built, on testnet, with test assets and simulated prices. Lend and Borrow need the pool from `pnpm sip:setup`; the live site has none yet. |
+| Buy, sell, lend, borrow (Invest) | Built, on testnet, with test assets and simulated prices. Lend and Borrow need the pool from `pnpm sip:setup`, which the live site has. |
 | Partner lending or yield | **Not integrated.** `GET /api/modules` returns each interface; no partner protocol is called. |
 
 ## 8. Hosting on Vercel
@@ -148,7 +148,7 @@ The live site (https://ledgerline-stellar.vercel.app) runs the same API code as 
 | `withLock` queue per account, in process | The same queue plus a lease per account in the database |
 | Fire-and-forget payments | `waitUntil`, so the function stays alive until the payment settles (max 800 s) |
 | `setInterval` scheduler, anchor job, SIP keeper, unsafe loans and contract upkeep | Vercel crons: payroll every minute, anchor every 5 minutes, SIP keeper and unsafe loans every 2 minutes, contract upkeep every hour, guarded by `CRON_SECRET` |
-| bb.js parameters in `~/.bb-crs` | Shipped with the function and copied to `/tmp` on a cold start |
+| bb.js parameters in `~/.bb-crs` | Shipped with the function and copied to `/tmp` on a cold start. Browsers get the same two files from our own site (`/bbjs/crs`, see `apps/web/scripts/copy-bbjs.mjs`), not from Aztec's server |
 
 Measured on the live site (17 Dec 2026): a server-side register proof takes about 2.5 s cold and 1.2 s warm on one vCPU (231 MB). The browser self-test (then at `/lab`, now on `/admin`) completed in 106 s. A full company setup, an operator-paid expense, an operator-paid payroll run and cron anchoring were run in a browser against it.
 

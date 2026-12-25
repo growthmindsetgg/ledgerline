@@ -15,7 +15,6 @@
  */
 import { Asset, Keypair, Operation, StrKey } from "@stellar/stellar-sdk";
 import {
-  type ChainClient,
   MemoryStore,
   SpenderWallet,
   StateDivergedError,

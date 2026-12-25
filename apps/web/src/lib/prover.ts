@@ -1,7 +1,8 @@
 /**
- * Browser proving setup. bb.js is served intact from /bbjs (copied there by
- * scripts/copy-bbjs.mjs) and imported at runtime as native ESM, because a
- * bundled copy cannot find its own wasm worker. Requires cross-origin
+ * Browser proving setup. bb.js is served from /bbjs (copied there by
+ * scripts/copy-bbjs.mjs, with one change: its proving parameters come from our
+ * own site, not from Aztec's server) and imported at runtime as native ESM,
+ * because a bundled copy cannot find its own wasm worker. Requires cross-origin
  * isolation (COOP/COEP headers, set in vite.config.ts) for SharedArrayBuffer.
  */
 import { proverFromArtifact, setUltraHonkBackendLoader, type CircuitProver } from "@ledgerline/core";
