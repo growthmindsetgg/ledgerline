@@ -792,6 +792,7 @@ export function humanError(e: unknown): string {
     return need ? `Only the ${need} can do this.` : "Your role can't do this.";
   }
   if (/no active employees registered/i.test(m)) return "Nobody can be paid yet. Set pay on Team for someone who has set up their wallet.";
+  if (/txBadSeq/i.test(m)) return "Something else from this wallet went out at the same moment, so the network refused this one. Try again.";
   if (/txTooLate|tx_too_late/i.test(m)) return "The approval took too long, so the transaction expired. Nothing was sent. Try again.";
   if (/ expired: the network was too busy/.test(m)) return "The network was too busy to include this in time. Nothing was sent. Try again.";
   if (/confirmation timed out/.test(m) || (/NOT_FOUND/.test(m) && /\btx\b|transaction/i.test(m)))

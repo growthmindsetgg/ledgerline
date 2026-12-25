@@ -33,7 +33,7 @@ import {
 } from "../components/ui";
 import { api } from "../lib/api";
 import { onLive, sameData } from "../lib/live";
-import { WAITING_TEXT, depositMoved, inTurn, paidOn, untilPublic } from "../lib/money";
+import { WAITING_TEXT, balanceHelp, depositMoved, inTurn, paidOn, untilPublic } from "../lib/money";
 import { monthOf } from "../lib/month";
 import { applyApprovers, approverChanges, finishSealedSetup, startSealedSetup, type ApproverChange } from "../lib/sealed";
 import { useSession } from "../lib/session";
@@ -130,6 +130,7 @@ export function BalanceHero({
   parts,
   emptyText = "Nothing here yet. Choose Add funds to start.",
   unregisteredText = "Set up your private wallet to add funds.",
+  help = balanceHelp(true),
   children,
 }: {
   title: string;
@@ -139,6 +140,8 @@ export function BalanceHero({
   parts?: { label: string; units: bigint | null | undefined }[];
   emptyText?: string;
   unregisteredText?: string;
+  /** Who can read the balance; the default is for the owner's own. */
+  help?: string;
   children?: ReactNode;
 }) {
   const rows: { label: string; units: bigint | null | undefined }[] = [
@@ -159,7 +162,7 @@ export function BalanceHero({
       <PanelTitle
         id="balance-title"
         title={title}
-        help="Only you and your auditor can see this amount."
+        help={help}
       />
       <div className="mt-3 text-[2rem] leading-10 font-medium tracking-[-0.03em] sm:text-[2.5rem] sm:leading-[48px]">
         {balances && !balances.registered ? (
@@ -168,7 +171,7 @@ export function BalanceHero({
             <span aria-hidden className="tracking-[0.08em]">••••</span>
             <span className="sr-only">Sealed amount</span>
           </span>
-        ) : balances ? <Sealed units={balances.spendable + balances.receiving} /> : <Sealed label="reading…" />}
+        ) : balances ? <Sealed units={balances.spendable + balances.receiving} /> : <Sealed label="reading…" title={`Private. ${help}`} />}
       </div>
       <p className="mt-1.5 text-sm text-ink-soft empty:hidden">
         {balances && !balances.registered ? (
@@ -297,7 +300,7 @@ function AmountForm({
       {fieldError && <p id={`${id}-err`} role="alert" className="mt-1 text-xs text-alert">{fieldError}</p>}
       {hint && <p id={`${id}-hint`} className="mt-1 text-xs text-ink-faint">{hint}</p>}
       {a.busy && (waiting || busyText) ? <p role="status" className="mt-2 text-xs text-ink-soft">{waiting ? WAITING_TEXT : busyText}</p> : null}
-      {a.error && <p role="alert" className="mt-1 text-sm text-alert">{a.error}</p>}
+      {a.error && <p role="alert" className="mt-1 text-sm text-alert">{a.error}{a.tx && <> <TxLink hash={a.tx} label="See the transaction on Stellar" /></>}</p>}
     </form>
   );
 }
@@ -858,7 +861,7 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
           <ApproverChangeList changes={review.changes} />
           {review.setup && <p className="text-xs leading-relaxed text-ink-soft">Sealed claims turn on once you sign.</p>}
           {confirm.busy && waiting && <p role="status" className="text-xs text-ink-soft">{WAITING_TEXT}</p>}
-          {confirm.error && <Notice tone="error">{confirm.error}</Notice>}
+          {confirm.error && <Notice tone="error" tx={confirm.tx}>{confirm.error}</Notice>}
           <div className="flex flex-wrap gap-2">
             <Button busy={confirm.busy} onClick={() => void confirm.run()}>
               {`Sign ${review.changes.length} change${review.changes.length === 1 ? "" : "s"}`}
@@ -885,7 +888,7 @@ function SealedClaims({ available, onChanged, onLoaded }: { available: bigint | 
               : "This takes about a minute."
             : "You approve each claim and pay run once. Then only those people can be paid, and only those amounts. Not audited yet."}
         </p>
-        {setup.error && <div className="mt-3"><Notice tone="error">{setup.error}</Notice></div>}
+        {setup.error && <div className="mt-3"><Notice tone="error" tx={setup.tx}>{setup.error}</Notice></div>}
         {sheet}
       </div>
     );
@@ -1135,7 +1138,7 @@ function AllowanceRow({
           {revoke.busy && (waiting || identity?.kind === "wallet") && <p role="status" className="mt-2 text-xs text-ink-soft">{waiting ? WAITING_TEXT : "Approve this once in your wallet…"}</p>}
         </div>
       )}
-      {revoke.error && <div className="mt-3"><Notice tone="error">{revoke.error}</Notice></div>}
+      {revoke.error && <div className="mt-3"><Notice tone="error" tx={revoke.tx}>{revoke.error}</Notice></div>}
       {readError && allowance !== undefined && <p role="alert" className="mt-2 text-xs text-alert">Couldn't refresh this. {readError}</p>}
       <Sheet
         open={open}
@@ -1174,7 +1177,7 @@ function AllowanceRow({
                 : { proof: "allowance", n: 2, upTo: true, steps: "collecting money you received, then setting the money aside" })}
             </p>
           )}
-          {grant.error && <Notice tone="error">{grant.error}</Notice>}
+          {grant.error && <Notice tone="error" tx={grant.tx}>{grant.error}</Notice>}
         </form>
       </Sheet>
     </div>
@@ -1226,6 +1229,7 @@ export function Wallet() {
 
       <BalanceHero
         title="My balance"
+        help={balanceHelp(workspace.me.role === "owner")}
         balances={balances}
         error={error}
         emptyText="Nothing here yet. Your pay and reimbursements land here."

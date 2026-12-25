@@ -7,6 +7,7 @@ import { useGuided } from "../components/guide-mode";
 import { SetupProgress, usePayRuns, useSetupTasks } from "../components/setup-checklist";
 import { Amount, Button, FigureText, Info, LoadError, LockIcon, PageHeader, Scramble, buttonCls, fmtDayMonth, useAction } from "../components/ui";
 import { ApiError, api } from "../lib/api";
+import { balanceHelp } from "../lib/money";
 import { comingUp, runsToPay, waitingNeeds } from "../lib/overview";
 import { useSession, type WorkspaceInfo } from "../lib/session";
 import { useBalances } from "./money";
@@ -262,7 +263,7 @@ function BalanceCard({
         id="balance-title"
         title={owner ? "Treasury" : "My balance"}
         icon={<LockIcon className="size-3.5 text-seal" />}
-        info={<Info label="About this balance">Only you and your auditor can see this amount.</Info>}
+        info={<Info label="About this balance">{balanceHelp(owner)}</Info>}
         action={<ViewLink to={owner ? "/treasury" : "/wallet"}>{owner ? "Open treasury" : "Open my wallet"}</ViewLink>}
       />
       <div className="mt-3 min-h-11">

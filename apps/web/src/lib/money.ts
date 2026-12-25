@@ -57,3 +57,9 @@ export async function untilPublic(wallet: { publicBalance(): Promise<bigint | nu
 
 /** When a payslip was paid, or null while it isn't. An older server doesn't say: then the date its pay run was made. */
 export const paidOn = (p: { status: string; created_at: string; paid_at?: string | null }): string | null => (p.status === "paid" ? (p.paid_at ?? p.created_at) : null);
+
+/** Who can read a private balance. The owner makes and keeps the auditor key, so the owner can read everyone's. */
+export const balanceHelp = (owner: boolean): string =>
+  owner
+    ? "Only you and your auditor can see this amount."
+    : "Only you, the company's owner and the auditor can see this amount.";

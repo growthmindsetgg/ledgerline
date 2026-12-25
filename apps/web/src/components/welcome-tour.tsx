@@ -43,7 +43,7 @@ const PRIVACY: Card = {
       icon: KeyRound,
       text: (
         <>
-          <b>Who can read amounts:</b> the payer, the person paid, the auditor and the Ledgerline server.
+          <b>Who can read amounts:</b> the person paid, the owner and managers, the auditor and the Ledgerline server.
         </>
       ),
     },

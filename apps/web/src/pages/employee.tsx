@@ -9,6 +9,7 @@ import { Link } from "react-router-dom";
 import { Amount, Button, LoadError, PageHeader, PanelTitle, Sheet, SkeletonRows, StatusPill, TxIcon, buttonCls, claimStatus, fmtDate, plainReason, useLoad, useToast } from "../components/ui";
 import { formatAmount, sipReason } from "@ledgerline/core";
 import { api } from "../lib/api";
+import { balanceHelp } from "../lib/money";
 import { moneyRows, type MoneyRow } from "../lib/overview";
 import { useSession } from "../lib/session";
 import { SubmitExpense } from "./expenses";
@@ -102,6 +103,7 @@ export function EmployeeHome() {
       {hasBalance ? (
         <BalanceHero
           title="My balance"
+          help={balanceHelp(false)}
           balances={balances}
           error={error}
           emptyText="Nothing here yet. Your pay and reimbursements land here."
