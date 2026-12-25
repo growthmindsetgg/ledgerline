@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { SIP_DEFAULT_SLIPPAGE_BPS, SIP_MAX_SLIPPAGE_BPS, assetText, formatAmount, quoteSwap, swap, type SwapQuote, type SwapSide } from "@ledgerline/core";
 import { signingText } from "../../pages/money";
 import { useSession } from "../../lib/session";
-import { Button, Field, Input, Notice, Select, Tabs, humanError, useAction, useToast } from "../ui";
+import { Button, Field, Input, Notice, Select, Tabs, humanError, tabPanel, useAction, useToast } from "../ui";
 import { Advanced, AmountField, NeedPublic, Summary, readAmount } from "./parts";
 import { addToAccount, plain, shortName, type SheetProps } from "./types";
 
@@ -98,6 +98,7 @@ export function TradeForm({ wallet, cfg, positions, onBusy, onDone, onWithdraw, 
       }}
     >
       <Tabs
+        panel="trade-side"
         label="Buy or sell"
         value={side}
         onChange={(v) => {
@@ -110,51 +111,53 @@ export function TradeForm({ wallet, cfg, positions, onBusy, onDone, onWithdraw, 
           { id: "sell", label: "Sell" },
         ]}
       />
-      <Field label="Asset">
-        <Select value={assetId} onChange={(e) => setAssetId(e.target.value)} disabled={go.busy}>
-          {assets.map((x) => (
-            <option key={x.contractId} value={x.contractId}>
-              {x.name}
-            </option>
-          ))}
-        </Select>
-      </Field>
-      <AmountField
-        label={side === "buy" ? "Spend (tUSDC)" : "How much to sell"}
-        value={text}
-        onChange={setText}
-        max={available}
-        disabled={go.busy}
-        error={amount.error ?? (short && side === "sell" ? "More than you hold." : null)}
-        hint={side === "buy" ? `You have ${formatAmount(available)} public tUSDC.` : `You hold ${assetText(available)}.`}
-      />
-      {short && side === "buy" ? (
-        <Notice tone="error">
-          <NeedPublic onWithdraw={onWithdraw} />
-        </Notice>
-      ) : null}
-
-      <Summary
-        label="What you get"
-        lines={[
-          { label: "You get about", strong: true, value: q ? outText(q.estimatedOut) : ready && !quoteError ? <span className="text-ink-faint">Getting a price…</span> : "–" },
-          { label: "You get at least", value: q && !q.problem ? outText(q.minOut) : "–" },
-        ]}
-      />
-      <Advanced force={!!slipError}>
-        <Field label="Price change you accept (%)" hint={`At most 3%.${q && q.fairOut > 0n ? ` This trade gives ${Math.abs(gap).toFixed(2)}% ${gap >= 0 ? "less" : "more"} than the market price.` : ""}`} error={slipError}>
-          <Input inputMode="decimal" value={slip} onChange={(e) => setSlip(e.target.value)} disabled={go.busy} />
+      <div {...tabPanel("trade-side", side)} className="space-y-4">
+        <Field label="Asset">
+          <Select value={assetId} onChange={(e) => setAssetId(e.target.value)} disabled={go.busy}>
+            {assets.map((x) => (
+              <option key={x.contractId} value={x.contractId}>
+                {x.name}
+              </option>
+            ))}
+          </Select>
         </Field>
-      </Advanced>
+        <AmountField
+          label={side === "buy" ? "Spend (tUSDC)" : "How much to sell"}
+          value={text}
+          onChange={setText}
+          max={available}
+          disabled={go.busy}
+          error={amount.error ?? (short && side === "sell" ? "More than you hold." : null)}
+          hint={side === "buy" ? `You have ${formatAmount(available)} public tUSDC.` : `You hold ${assetText(available)}.`}
+        />
+        {short && side === "buy" ? (
+          <Notice tone="error">
+            <NeedPublic onWithdraw={onWithdraw} />
+          </Notice>
+        ) : null}
 
-      {q?.problem ? <Notice tone="error">{q.problem}</Notice> : null}
-      {quoteError && ready ? <Notice tone="error">Couldn't get a price: {quoteError}</Notice> : null}
-      {step ? <Notice>{step} {signingText(identity?.kind, { proof: false, n: needsTrust ? 2 : 1, upTo: false, steps: needsTrust ? "adding the asset, the trade" : "the trade" })}</Notice> : null}
-      {go.error ? <Notice tone="error">{go.error}</Notice> : null}
-      <div className="flex justify-end">
-        <Button type="submit" busy={go.busy} disabled={!q || !!q.problem || short}>
-          {side === "buy" ? "Buy" : "Sell"} {name}
-        </Button>
+        <Summary
+          label="What you get"
+          lines={[
+            { label: "You get about", strong: true, value: q ? outText(q.estimatedOut) : ready && !quoteError ? <span className="text-ink-faint">Getting a price…</span> : "–" },
+            { label: "You get at least", value: q && !q.problem ? outText(q.minOut) : "–" },
+          ]}
+        />
+        <Advanced force={!!slipError}>
+          <Field label="Price change you accept (%)" hint={`At most 3%.${q && q.fairOut > 0n ? ` This trade gives ${Math.abs(gap).toFixed(2)}% ${gap >= 0 ? "less" : "more"} than the market price.` : ""}`} error={slipError}>
+            <Input inputMode="decimal" value={slip} onChange={(e) => setSlip(e.target.value)} disabled={go.busy} />
+          </Field>
+        </Advanced>
+
+        {q?.problem ? <Notice tone="error">{q.problem}</Notice> : null}
+        {quoteError && ready ? <Notice tone="error">Couldn't get a price: {quoteError}</Notice> : null}
+        {step ? <Notice>{step} {signingText(identity?.kind, { proof: false, n: needsTrust ? 2 : 1, upTo: false, steps: needsTrust ? "adding the asset, the trade" : "the trade" })}</Notice> : null}
+        {go.error ? <Notice tone="error">{go.error}</Notice> : null}
+        <div className="flex justify-end">
+          <Button type="submit" busy={go.busy} disabled={!q || !!q.problem || short}>
+            {side === "buy" ? "Buy" : "Sell"} {name}
+          </Button>
+        </div>
       </div>
     </form>
   );
