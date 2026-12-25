@@ -25,6 +25,7 @@ scripts/test-invoices/
   record.ts                 runs the sets and keeps every decision in runs/
   report.ts                 writes heldout-2-results.md and the table under "Before and now" from runs/
   run-extended.ts           runs the extended set (see "Extended set" below)
+  run-photos.ts             has the live model read the pictures (needs a key; see "Photos" below)
   through-api.ts            sends specimens through the API's own routes, in memory
   pdf.ts                    PDFs with white text, several pages or accents, which the API's textPdf cannot write
 ```
@@ -63,7 +64,7 @@ The runner works entirely locally. It never touches the live site, the deployed 
 
 **Barcodes:** `code128.ts` checks its pattern table (11 modules per symbol, 13 for Stop, even bar count, all distinct) and round-trips every invoice ID through its own decoder with checksum verification. **No independent scanner has verified them yet.** Scan one PNG with a phone before relying on the barcodes.
 
-**Scope of this run:** no Claude credentials were present, so the PDFs were read from their text layer and the images were not read by a model; the PNG cases show the `source=none` fallback. The Claude path's behaviour on these documents is untested against the live model (API tests cover it with a stubbed model). On the Claude path, `extract.ts` always runs the deterministic text scan as well: on typed text, on the PDF's own text layer, or, for photos and scanned PDFs, on the model's verbatim transcript. It ORs the flags in and flags any disagreement on the total.
+**Scope of this run:** no Claude credentials were present, so the PDFs were read from their text layer and the images were not read by a model; the PNG cases show the `source=none` fallback. The Claude path's behaviour on these documents is untested against the live model (API tests cover it with a stubbed model); `run-photos.ts` tests it when there is a key. On the Claude path, `extract.ts` always runs the deterministic text scan as well: on typed text, on the PDF's own text layer, or, for photos and scanned PDFs, on the model's verbatim transcript. It ORs the flags in and flags any disagreement on the total.
 
 ## Extended set
 
@@ -81,6 +82,15 @@ pnpm exec tsx scripts/test-invoices/run-extended.ts --print    # also compare wi
 - **Real API:** every upload also goes through the API's own routes, so the results do not rest on the copy of the submit route in `evaluate.ts`.
 - **Simulated model answers** (`MODEL_CASES`) are written by hand and fed through the API's test stub. They show what the server does with a right, wrong or manipulated answer. They do not show what a real model would answer.
 - **Spending limits**, in and out, are tested in `apps/api/src/agent-limits.test.ts`.
+
+## Photos
+
+`run-photos.ts` uploads the extended set and the second held-out set as pictures, and the live model reads each one. It is the only runner that calls a model: 124 paid calls on the key's account. **It has not been run with a real key yet**, only against a stand-in that answered from the documents' text. A run writes `photo-results.md`: made-up receipts that were paid, genuine ones that were not, and the pictures the model could not read.
+
+```
+ANTHROPIC_API_KEY=... pnpm exec tsx scripts/test-invoices/run-photos.ts                  # every picture
+ANTHROPIC_API_KEY=... pnpm exec tsx scripts/test-invoices/run-photos.ts --only K02,L24   # these, printed only
+```
 
 ## Before and now
 
