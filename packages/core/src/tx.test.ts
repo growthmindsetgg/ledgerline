@@ -1,8 +1,8 @@
 /** Sending on a busy or flaky network: `sendAndWait` never gives up early, and says "nothing was sent" only when that is certain. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Account, Asset, Keypair, Networks, Operation, TransactionBuilder, xdr, type rpc } from "@stellar/stellar-sdk";
-import { MAX_INCLUSION_FEE, TxFailedError, sendAndWait } from "./tx.ts";
+import { Account, Address, Asset, Keypair, Networks, Operation, StrKey, TransactionBuilder, nativeToScVal, xdr, type rpc } from "@stellar/stellar-sdk";
+import { MAX_INCLUSION_FEE, NetworkClient, TxFailedError, otherApprovals, sendAndWait } from "./tx.ts";
 
 const kp = Keypair.random();
 const signed = (seconds: number) => {
@@ -61,4 +61,58 @@ test("a transaction that landed and failed names the reason and its hash", async
 
 test("the network is offered more than the bare minimum", () => {
   assert.ok(Number(signed(180).fee) >= 100_000);
+});
+
+// ----- what a signature would approve -----------------------------------------
+
+const contract = (n: number) => StrKey.encodeContract(Buffer.alloc(32, n));
+const [token, dollar, other] = [contract(1), contract(2), contract(3)];
+const [me, thief] = [kp.publicKey(), Keypair.random().publicKey()];
+const who = (a: string) => new Address(a).toScVal();
+const amount = (n: number) => nativeToScVal(BigInt(n), { type: "i128" });
+const invocation = (at: string, method: string, args: xdr.ScVal[], ...sub: xdr.SorobanAuthorizedInvocation[]) =>
+  new xdr.SorobanAuthorizedInvocation({
+    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+      new xdr.InvokeContractArgs({ contractAddress: new Address(at).toScAddress(), functionName: method, args }),
+    ),
+    subInvocations: sub,
+  });
+const approval = (rootInvocation: xdr.SorobanAuthorizedInvocation) =>
+  new xdr.SorobanAuthorizationEntry({ credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(), rootInvocation });
+const transfer = (from: string, to: string, n: number, at = dollar) => invocation(at, "transfer", [who(from), who(to), amount(n)]);
+
+test("a wallet approves the call it makes, and a deposit's own dollars, and nothing else", () => {
+  const ask = (method: string, args: xdr.ScVal[], ...roots: xdr.SorobanAuthorizedInvocation[]) =>
+    otherApprovals(roots.map(approval), { contract: token, method, args }, dollar).length;
+  const deposit = [who(me), who(me), amount(50)];
+  const depositing = (...sub: xdr.SorobanAuthorizedInvocation[]) => ask("deposit", deposit, invocation(token, "deposit", deposit, ...sub));
+
+  assert.equal(ask("register", [who(me)], invocation(token, "register", [who(me)])), 0);
+  assert.equal(ask("merge", []), 0, "a call that needs no signature of its own");
+  assert.equal(depositing(transfer(me, token, 50)), 0);
+
+  assert.equal(ask("register", [who(me)], invocation(token, "register", [who(me)], transfer(me, thief, 50))), 1, "joining must not cost anything");
+  assert.equal(ask("register", [who(me)], invocation(token, "register", [who(me)], transfer(me, token, 50))), 1, "not even to the company's own token");
+  assert.equal(depositing(transfer(me, thief, 50)), 1, "to somebody else");
+  assert.equal(depositing(transfer(me, token, 5_000)), 1, "more than was typed in");
+  assert.equal(depositing(transfer(me, token, 50, other)), 1, "another currency");
+  assert.equal(depositing(transfer(me, token, 50), transfer(me, token, 50)), 1, "twice");
+  assert.equal(depositing(invocation(dollar, "approve", [who(me), who(thief), amount(50)])), 1, "a standing permission");
+  assert.equal(depositing(invocation(other, "help", [], transfer(me, thief, 50))), 2, "hidden one level deeper");
+  assert.equal(ask("merge", [who(me)], invocation(token, "merge", [who(me)]), transfer(me, thief, 50)), 1, "as an approval of its own");
+});
+
+test("a contract that asks for more is never signed", async () => {
+  const signedBy: string[] = [];
+  const client = new NetworkClient({ rpcUrl: "https://rpc.invalid", networkPassphrase: Networks.TESTNET, contracts: { token, verifier: other, auditor: other } });
+  client.dollar = dollar;
+  Object.assign(client, {
+    server: {
+      getAccount: async () => new Account(me, "1"),
+      simulateTransaction: async () => ({ result: { auth: [approval(invocation(token, "register", [who(me)], transfer(me, thief, 50)))] } }),
+    },
+  });
+  const signer = { publicKey: me, sign: async (tx: string) => (signedBy.push(tx), tx) };
+  await assert.rejects(client.invoke(token, "register", [who(me)], signer), /asks for more than it should.*Nothing was signed/);
+  assert.deepEqual(signedBy, []);
 });

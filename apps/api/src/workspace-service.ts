@@ -14,9 +14,9 @@ import {
   chainClient,
   friendbotFund,
   hasRole,
-  readAdmin,
   rpcServer,
   secretSigner,
+  verifyCompanyContracts,
   type Signer,
   type WorkspaceContracts,
 } from "@ledgerline/core";
@@ -80,8 +80,14 @@ export async function operatorWallet(ws: WorkspaceRow, kind: OperatorKind, db?: 
 export async function verifyWorkspaceToken(token: string, policy: string, owner: string, agent: string): Promise<void> {
   const ctx = await chainContext();
   const client = chainClient(ctx.d, token);
-  const admin = await readAdmin(client, token).catch(() => null);
-  if (admin !== owner) throw new HTTPException(400, { message: `token admin is ${admin ?? "unknown"}, expected the owner ${owner}` });
+  for (let tries = 1; ; tries++) {
+    const failed = await verifyCompanyContracts(client, ctx.d, { token, policy, owner }).then(() => null, (e: unknown) => e ?? "unknown");
+    if (!failed) break;
+    // The node asked may be a few seconds behind the one the browser used.
+    const unknown = (failed as { code?: number }).code === 404;
+    if (unknown && tries < 4) await new Promise((res) => setTimeout(res, 1500));
+    else throw new HTTPException(400, { message: failed instanceof Error ? failed.message : "the network doesn't know these contracts yet, try again in a moment" });
+  }
   if (!(await hasRole(client, policy, agent, MANAGER_ROLE).catch(() => false))) {
     throw new HTTPException(400, { message: "the workspace agent does not hold the allowlist manager role on this policy" });
   }

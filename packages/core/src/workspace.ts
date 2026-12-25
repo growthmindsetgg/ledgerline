@@ -3,7 +3,7 @@
  * manage who may hold it, register its auditor key, fund accounts from the
  * tUSDC faucet, and decrypt the workspace's history as its auditor.
  */
-import { Address, Asset, Operation, xdr } from "@stellar/stellar-sdk";
+import { Address, Asset, Operation, type rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import {
   type ChainClient,
   H,
@@ -32,6 +32,39 @@ export function chainClient(d: Deployments, token = "", net: NetworkConfig = TES
     networkPassphrase: net.passphrase,
     contracts: { token, verifier: d.verifier, auditor: d.auditorRegistry },
   });
+}
+
+/** The code a contract runs (its sha256, null when it is not a wasm) and what it keeps in its own storage, by name. */
+async function contractFacts(client: ChainClient, contract: string): Promise<{ code: string | null; kept: (name: string) => unknown }> {
+  const entry: rpc.Api.LedgerEntryResult = await client.server.getContractData(contract, xdr.ScVal.scvLedgerKeyContractInstance());
+  const instance = entry.val.contractData().val().instance();
+  const code = instance.executable();
+  return {
+    code: code.switch().name === "contractExecutableWasm" ? Buffer.from(code.wasmHash()).toString("hex") : null,
+    // Keys are one-word enums: ["Admin"].
+    kept: (name) => {
+      const e = (instance.storage() ?? []).find((x) => String(scValToNative(x.key())) === name);
+      return e && scValToNative(e.val());
+    },
+  };
+}
+
+/**
+ * Check the contracts a browser reports for a new company: both run exactly the code Ledgerline published, for this
+ * owner and this allowlist, with our verifier, auditor registry and dollar. A look-alike could make up balances, or
+ * ask everyone who joins to approve a transfer of their own money.
+ */
+export async function verifyCompanyContracts(client: ChainClient, d: Deployments, made: { token: string; policy: string; owner: string }): Promise<void> {
+  const [token, policy] = await Promise.all([contractFacts(client, made.token), contractFacts(client, made.policy)]);
+  if (token.code !== d.wasmHashes.compliant_token || policy.code !== d.wasmHashes.allowlist_policy) {
+    throw new Error("these contracts do not run the code Ledgerline published");
+  }
+  if (token.kept("Admin") !== made.owner || policy.kept("Admin") !== made.owner) throw new Error("these contracts belong to someone else");
+  const config = token.kept("Config") as { policy?: string } | undefined;
+  if (config?.policy !== made.policy) throw new Error("this token uses another list of members");
+  if (token.kept("Verifier") !== d.verifier || token.kept("Auditor") !== d.auditorRegistry || token.kept("UnderlyingAsset") !== d.underlying.contractId) {
+    throw new Error("this token was set up with another verifier, auditor or dollar");
+  }
 }
 
 /**

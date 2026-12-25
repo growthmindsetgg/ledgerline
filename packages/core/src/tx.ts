@@ -3,7 +3,7 @@
  * browser (onboarding: trustlines) and Node (deploy script, API faucet).
  * Every helper returns the tx hash so callers can record it for verification.
  */
-import { Contract, Keypair, Memo, TransactionBuilder, rpc, type FeeBumpTransaction, type Transaction, type xdr } from "@stellar/stellar-sdk";
+import { Address, Contract, Keypair, Memo, TransactionBuilder, rpc, type FeeBumpTransaction, type Transaction, type xdr } from "@stellar/stellar-sdk";
 import { ChainClient, type InvokeResult, type Signer } from "stellar-confidential-token-sdk";
 import { TESTNET, type NetworkConfig } from "./network.ts";
 
@@ -73,8 +73,34 @@ export async function sendAndWait(server: rpc.Server, signed: Transaction | FeeB
   throw new TxFailedError(`${what} confirmation timed out (tx ${sent.hash})`, sent.hash);
 }
 
+/**
+ * What signing a prepared call would approve besides the call itself: calls on other contracts made in the signer's name.
+ * Only a deposit has one, taking the deposited dollars. A look-alike contract could ask for everything the signer owns.
+ */
+export function otherApprovals(auth: xdr.SorobanAuthorizationEntry[], call: { contract: string; method: string; args: xdr.ScVal[] }, dollar: string): string[] {
+  const read = (i: xdr.SorobanAuthorizedInvocation) => {
+    const f = i.function();
+    if (f.switch().name !== "sorobanAuthorizedFunctionTypeContractFn") return { contract: "", method: f.switch().name, args: [] };
+    const c = f.contractFn();
+    return { contract: Address.fromScAddress(c.contractAddress()).toString(), method: c.functionName().toString(), args: c.args() };
+  };
+  const same = (a?: xdr.ScVal, b?: xdr.ScVal) => !!a && !!b && a.toXDR("base64") === b.toXDR("base64");
+  const all = (i: xdr.SorobanAuthorizedInvocation): ReturnType<typeof read>[] => [read(i), ...i.subInvocations().flatMap(all)];
+  let deposited = false;
+  const expected = (i: ReturnType<typeof read>, at: number) => {
+    if (at === 0 && i.contract === call.contract && i.method === call.method) return true;
+    // `deposit(from, to, amount)` moves exactly that amount from the signer to the token, once.
+    if (deposited || call.method !== "deposit" || i.contract !== dollar || i.method !== "transfer") return false;
+    return (deposited = same(i.args[0], call.args[0]) && same(i.args[1], new Address(call.contract).toScVal()) && same(i.args[2], call.args[2]));
+  };
+  return auth.flatMap((a) => all(a.rootInvocation()).filter((i, at) => !expected(i, at)).map((i) => `${i.contract}.${i.method}`));
+}
+
 /** The token SDK's client, sending contract calls through `sendAndWait` with a fee that holds up on a busy network. */
 export class NetworkClient extends ChainClient {
+  /** Set for a person's own wallet: the dollar a deposit may take. Any call that would approve something else is not signed. */
+  dollar?: string;
+
   override async invoke(contractId: string, method: string, args: xdr.ScVal[], signer: Signer): Promise<InvokeResult> {
     const { networkPassphrase } = this.cfg;
     const tx = new TransactionBuilder(await this.server.getAccount(signer.publicKey), { fee: MAX_INCLUSION_FEE, networkPassphrase })
@@ -83,6 +109,10 @@ export class NetworkClient extends ChainClient {
       .build();
     const sim = await this.server.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(sim)) throw new Error(`simulate ${method} failed: ${sim.error}`);
+    if (this.dollar) {
+      const other = otherApprovals(sim.result?.auth ?? [], { contract: contractId, method, args }, this.dollar);
+      if (other.length) throw new Error(`This contract asks for more than it should: signing would also approve ${other.join(" and ")}. Nothing was signed.`);
+    }
     const signed = TransactionBuilder.fromXDR(await signer.sign(rpc.assembleTransaction(tx, sim).build().toXDR()), networkPassphrase);
     return sendAndWait(this.server, signed, method);
   }

@@ -10,7 +10,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "tsx --import ./test/offline.mjs --test src/policy.test.ts src/tx.test.ts src/wallet-keys.test.ts src/wallet-lag.test.ts src/archive.test.ts src/paid-twice.test.ts src/sealed.test.ts src/sip.test.ts src/invest.test.ts src/sponsor.test.ts src/keepalive.test.ts src/heic.test.ts"
+    "test": "tsx --import ./test/offline.mjs --test src/policy.test.ts src/tx.test.ts src/workspace.test.ts src/wallet-keys.test.ts src/wallet-lag.test.ts src/archive.test.ts src/paid-twice.test.ts src/sealed.test.ts src/sip.test.ts src/invest.test.ts src/sponsor.test.ts src/keepalive.test.ts src/heic.test.ts"
   },
   "dependencies": {
     "stellar-confidential-token-sdk": "github:brozorec/stellar-confidential-token-sdk#aad17069714713bcb36fa376d0f2a87743e8e2a7",

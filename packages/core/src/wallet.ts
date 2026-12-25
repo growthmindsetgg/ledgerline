@@ -157,7 +157,7 @@ export class ConfidentialWallet {
   /** The account's own signature and nothing else. */
   private readonly ownSigner: Signer;
   readonly keys: KeyPair;
-  readonly client: ChainClient;
+  readonly client: NetworkClient;
   readonly engine: StateEngine;
   readonly net: NetworkConfig;
   private readonly opts: WalletOptions;
@@ -184,6 +184,7 @@ export class ConfidentialWallet {
         auditor: opts.deployments.auditorRegistry,
       },
     });
+    this.client.dollar = opts.deployments.underlying.contractId;
     this.store = opts.store ?? new MemoryStore();
     this.engine = new StateEngine({
       client: this.client,
