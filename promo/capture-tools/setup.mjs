@@ -84,7 +84,7 @@ async function claimB(page) {
   await page.click("dialog[open] input", "What was it for?");
   await page.type("Team lunch");
   await page.click("dialog[open] button", "Submit claim");
-  const row = await page.until(() => !document.querySelector("dialog[open]") && [...document.querySelectorAll("tbody tr")].map((r) => r.innerText).find((t) => t.includes("Dunmore")));
+  const row = await page.until(() => !document.querySelector("dialog[open]") && [...document.querySelectorAll("tbody tr")].map((r) => r.innerText).find((t) => t.includes("Dunmore") && /Needs review|\bPaid\b|Rejected/.test(t)));
   console.log(row.replace(/\s+/g, " "));
   if (!/Needs review/.test(row)) throw new Error("Receipt B should wait for a person");
 }

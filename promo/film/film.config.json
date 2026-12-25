@@ -59,21 +59,21 @@
   "crops": {
     "full":      { "x": 0,   "y": 0,   "w": 1440 },
     "paySheet":  { "x": 420, "y": 53,  "w": 600 },
-    "payingRun": { "x": 264, "y": 243, "w": 590 },
-    "paidRun":   { "x": 836, "y": 378, "w": 596 },
-    "myBalance": { "x": 264, "y": 140, "w": 580 },
-    "paidToYou": { "x": 835, "y": 221, "w": 580 },
-    "newClaim":  { "x": 872, "y": 188, "w": 566 },
+    "payingRun": { "x": 264, "y": 168, "w": 590 },
+    "paidRun":   { "x": 264, "y": 145, "w": 590 },
+    "myBalance": { "x": 264, "y": 152, "w": 520 },
+    "paidToYou": { "x": 961, "y": 380, "w": 454 },
+    "newClaim":  { "x": 872, "y": 206, "w": 566 },
     "claimRow":  { "x": 936, "y": 66,  "w": 484 },
     "reviewRow": { "x": 264, "y": 78,  "w": 532 },
-    "decide":    { "x": 836, "y": 150, "w": 580 },
+    "decide":    { "x": 800, "y": 150, "w": 616 },
     "withdraw":  { "x": 430, "y": 0,   "w": 580 },
-    "investTable": { "x": 264, "y": 318, "w": 890 },
+    "investTable": { "x": 264, "y": 345, "w": 890 },
     "investTop": { "x": 264, "y": 66,  "w": 600 },
     "buySheet":  { "x": 800, "y": 142, "w": 640 },
-    "buyToast":  { "x": 888, "y": 459, "w": 540 },
-    "auditOpen": { "x": 264, "y": 76,  "w": 770 },
-    "auditHero": { "x": 580, "y": 201, "w": 454 }
+    "buyToast":  { "x": 252, "y": 484, "w": 500 },
+    "auditOpen": { "x": 264, "y": 178, "w": 976 },
+    "auditHero": { "x": 831, "y": 458, "w": 454 }
   },
 
   "clips": {
@@ -95,7 +95,7 @@
     {
       "id": "ana", "from": 22.5, "to": 29, "layout": [{ "at": 0, "to": "detail" }],
       "segments": [
-        { "shot": "E1", "from": 22.5, "crop": "myBalance", "moves": [{ "at": "readPay-0.7", "dur": 0.7, "ease": "glide", "crop": "paidToYou" }], "in": 0.25 }
+        { "shot": "E1", "from": 22.5, "crop": "myBalance", "moves": [{ "at": "readPay-0.9", "dur": 1, "ease": "glide", "crop": "paidToYou" }], "in": 0.25 }
       ]
     },
     {
@@ -139,8 +139,8 @@
   ],
 
   "spindles": {
-    "leaveRow":  { "from": "toAna", "to": 22.5, "plate": "olivia", "box": { "shot": "P3", "name": "payslipRow", "x": 269, "y": 459, "w": 1142, "h": 60 } },
-    "enterCard": { "from": 22.5, "fromX": 20, "travel": 0.8, "hold": 0.35, "plate": "ana", "box": { "shot": "E1", "name": "myBalance", "x": 281, "y": 161, "w": 1118, "h": 134 } },
+    "leaveRow":  { "from": "toAna", "to": 22.5, "plate": "olivia", "along": 0.2, "box": { "shot": "P3", "name": "payslipRow", "x": 269, "y": 459, "w": 1142, "h": 60 } },
+    "enterCard": { "from": 22.5, "fromX": 20, "travel": 0.8, "hold": 0.35, "before": 44, "plate": "ana", "box": { "shot": "E1", "name": "myBalance", "x": 281, "y": 161, "w": 1118, "h": 134 } },
     "drain":     { "at": "moneyOut", "opens": "amountPublic", "open": 0.5, "until": "public", "plate": "invest", "box": { "shot": "I1", "name": "amountField", "x": 489, "y": 188, "w": 361, "h": 36 }, "typed": "Amount", "figure": "50.00", "figureX": 96 }
   },
 

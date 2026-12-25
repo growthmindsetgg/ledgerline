@@ -4,7 +4,7 @@
  * The computer may be too busy to take 30 pictures a second, so a clip is not a screen recording. It is built from
  * full-size screenshots on the film's own clock: a still page is one picture held for as long as needed, and a moving
  * page is stepped one film frame (1/30 s) at a time. Only the page's animation clock is held back (CSS animations,
- * requestAnimationFrame, and the 7 or 12 seconds a toast stays). Its data, other timers, network, signing and proofs run
+ * requestAnimationFrame, and the 7 seconds a toast stays). Its data, other timers, network, signing and proofs run
  * in real time and are never touched, so every state in a clip is one the app really showed. Waiting time left out is
  * written down as a cut.
  */
@@ -140,11 +140,11 @@ const IN_PAGE = `(() => {
   }));
   window.requestAnimationFrame = (cb) => { const id = next++; if (held === null) ask(id, cb); else queue.set(id, cb); return id; };
   window.cancelAnimationFrame = (id) => { if (native.has(id)) realCaf(native.get(id)); native.delete(id); queue.delete(id); };
-  // The app puts a toast away after 7 s (12 for an error). Filming a second takes longer than a second, so that time
-  // counts on the same clock. No other timer of the app has these lengths.
+  // The app puts a toast away after 7 s. Filming a second takes longer than a second, so that time counts on the
+  // same clock. No other timer of the app has this length.
   const realTimeout = window.setTimeout.bind(window);
   window.setTimeout = (fn, ms, ...args) => {
-    if (ms !== 7000 && ms !== 12000) return realTimeout(fn, ms, ...args);
+    if (ms !== 7000) return realTimeout(fn, ms, ...args);
     const end = now() + ms;
     const look = () => (now() < end ? realTimeout(look, 100) : fn(...args));
     return realTimeout(look, 100);
@@ -202,11 +202,14 @@ const IN_PAGE = `(() => {
   };
 })()`;
 
-/** Signs that a page is still filling in. Nothing is filmed while one is on screen, unless the shot is about the waiting. */
+/**
+ * Signs that a page is still filling in. Nothing is filmed while one is on screen, unless the shot is about the waiting.
+ * The app ends every line about work under way with "…" ("Checking…", "Reading the payments…"), so that is what is looked for.
+ */
 const STILL_LOADING = `(() => {
   const on = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight; };
   const bits = [...document.querySelectorAll('.skeleton, [class*="animate-pulse"], [class*="animate-spin"], [aria-busy="true"]')].filter(on).map((e) => e.className || e.tagName);
-  const text = document.body.innerText.match(/(Checking…|Loading|Reading the|[Rr]eading…|decrypting…|Decrypting|Opening…|Just a moment)[^\\n]{0,40}/g) ?? [];
+  const text = document.body.innerText.split("\\n").map((l) => l.trim()).filter((l) => l.endsWith("…") || /^(Loading|Decrypting|Just a moment)\\b/.test(l)).map((l) => l.slice(0, 60));
   if (!document.querySelector("h1, h2")) bits.push("no heading yet");
   return [...bits, ...text].map(String);
 })()`;
@@ -372,10 +375,10 @@ class Page {
     }
     await this.tidy();
   }
-  /** Closes what covers a page, the way a person would: the tour's prompt and any toast. */
+  /** Closes what covers a page, the way a person would: the guided demo (folded up or open), the tour's prompt and any toast. */
   async tidy() {
     await sleep(600);
-    for (const label of ["Dismiss the tour prompt", "Dismiss"]) {
+    for (const label of ["Show the guided demo", "Close the guided demo", "Dismiss the tour prompt", "Dismiss"]) {
       for (let i = 0; i < 4 && (await this.has("button", label)); i++) {
         await this.click("button", label);
         await sleep(200);

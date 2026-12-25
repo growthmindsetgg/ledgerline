@@ -676,8 +676,8 @@ function leaveRow(t) {
   const [a, b] = [T(s.from), T(s.to)];
   if (t < a || t >= b) return;
   const bx = boxOf(s.box);
-  // It runs along the row's own bottom line, so no strand crosses the amount or its status.
-  const at = onStage(plateById(s.plate), t, { x: bx.x + bx.w * 0.62, y: bx.y + bx.h });
+  // It runs along the row's own bottom line, so no strand crosses the name. `along` says how far into the row it starts.
+  const at = onStage(plateById(s.plate), t, { x: bx.x + bx.w * s.along, y: bx.y + bx.h });
   const x = mix(at.x, W + 160, go(t, a + 0.1, b - a - 0.1, leave));
   withAlpha(main, go(t, a, 0.25), () => {
     braid(main, at.x, x, at.y, (sx) => 9 * pinch(sx - x, 0.6) * clamp((sx - at.x) / 120), { wave: 20, phase: -t, color: "rgba(255,255,255,0.4)" });
@@ -692,7 +692,7 @@ function enterCard(t) {
   if (t < a || t > stop + 0.3) return;
   const bx = boxOf(s.box);
   const at = onStage(plateById(s.plate), t, { x: bx.x, y: bx.y + bx.h / 2 });
-  const x = mix(s.fromX, at.x - 4, go(t, a, s.travel));
+  const x = mix(s.fromX, at.x - s.before, go(t, a, s.travel)); // `before` keeps its tip off the figure
   withAlpha(main, 1 - go(t, stop, 0.3, leave), () => {
     braid(main, 0, x, at.y, (sx) => 9 * pinch(sx - x, 0.6), { wave: 20, phase: -t, color: "rgba(255,255,255,0.34)" });
     spindle(main, x, at.y, { size: 0.6, phase: t * 1.6, back: COL.stage });

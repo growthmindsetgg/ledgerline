@@ -22,18 +22,22 @@ async function open(page, person, route) {
   await page.tidy();
   await page.ready();
 }
-/** Ana's Overview once the hero pay has arrived. Throws if a figure is not the one the film says. */
+/** Ana's Overview once the hero pay has arrived, on top and linked to that very payment. Throws if a figure is not the one the film says. */
 async function anasPay(page) {
   await open(page, ANA, "/");
-  const { month } = company();
-  const shown = () => page.eval(() => ({
-    balance: document.querySelector('section[aria-labelledby="balance-title"]')?.innerText ?? "",
-    top: document.querySelector('section[aria-labelledby="history-title"] li')?.innerText ?? "",
-  }));
+  const { month, hash } = company();
+  const shown = () => page.eval(() => {
+    const row = document.querySelector('section[aria-labelledby="history-title"] li');
+    return {
+      balance: document.querySelector('section[aria-labelledby="balance-title"]')?.innerText ?? "",
+      top: row?.innerText ?? "",
+      payment: row?.querySelector("a")?.href ?? "",
+    };
+  });
   let now;
   for (let i = 0; i < 40; i++, await sleep(1500)) {
     now = await shown();
-    if (/\b500\s*\.00/.test(now.balance) && now.top.includes(month) && /\b250\.00/.test(now.top) && /paid/i.test(now.top)) return;
+    if (/\b500\s*\.00/.test(now.balance) && now.top.includes(month) && /\b250\.00/.test(now.top) && now.payment.endsWith(hash)) return;
   }
   throw new Error(`Ana's page does not show the hero pay as expected: ${JSON.stringify(now)}`);
 }
@@ -112,6 +116,7 @@ const SHOTS = {
     await f.box("payslipRow", "tbody tr", "Ana (demo employee)");
     await f.box("payslipStatus", "tbody span", "Paid");
     await f.box("runCard", 'section[aria-labelledby="run-title"]');
+    await f.box("payslips", 'section[aria-labelledby="slips-title"]');
     remember({ hash: await page.eval(() => window.__film.find("tbody a", "View").href.split("/").pop()) });
     await f.end();
     return [p2, f];
@@ -173,7 +178,7 @@ const SHOTS = {
     await x1.box("vendor", "dialog[open] input", "Vendor");
     await x1.box("amount", "dialog[open] input", "Amount (tUSDC)");
     await x1.box("category", "dialog[open] select", "Category");
-    await x1.box("paidAutomatically", "dialog[open] p", "Paid automatically");
+    await x1.box("paidAutomatically", "dialog[open] :is(p, span)", "Paid automatically");
     await x1.box("submit", "dialog[open] button", "Submit claim");
     send = await page.holdBack("*/expenses");
     await x1.click("dialog[open] button", "Submit claim");
@@ -193,17 +198,17 @@ const SHOTS = {
     f.state("paying");
     console.log(`Before it is paid: ${(await row()).replace(/\s+/g, " ")}`);
     await news();
-    const now = await f.wait(() => document.querySelector("tbody tr td:last-child").innerText.match(/Paid|Not paid yet|Needs review|Rejected|Failed/)?.[0], { timeout: 400, label: "the automatic payment" });
+    const now = await f.wait(() => document.querySelector("tbody tr").innerText.match(/\b(Paid|Needs review|Rejected)\b/)?.[0], { timeout: 400, label: "the automatic payment" });
     if (now !== "Paid") throw new Error(`The claim was not paid by itself: ${await row()}`);
     await sleep(800); // whatever else the news changes on the page arrives before the clock moves again
     f.cut("The claim is approved by the rules, paid and checked on the network");
-    await f.mark("paid", "tbody span.rounded-full", "Paid");
+    await f.mark("paid", "tbody tr span", "Paid");
     await f.settle();
     await f.hold(5);
     f.state("paid");
     await f.box("claimRow", "tbody tr");
     await f.box("claimAmount", "tbody td", "37.80");
-    await f.box("claimStatus", "tbody span.rounded-full", "Paid");
+    await f.box("claimStatus", "tbody tr span", "Paid");
     await f.end();
     return [x1, f];
   },
@@ -211,14 +216,14 @@ const SHOTS = {
   /** Olivia opens the claim that waits for her, and leaves it as it is. */
   async X3(page) {
     await open(page, OLIVIA, "/expenses");
-    await page.locate("tbody button", "Dunmore Burger Bar");
+    await page.locate("tbody tr", "Dunmore Burger Bar");
     const f = await film(page, "X3", OLIVIA, "/expenses");
     await f.hold(3.5);
     f.state("waiting");
     await f.box("closedRow", "tbody tr", "Dunmore Burger Bar");
     await f.box("review", "tbody button", "Review");
-    await f.click("tbody button", "Dunmore Burger Bar");
-    await f.mark("open", "tbody button", "Dunmore Burger Bar");
+    await f.click("tbody button", "Details for Dunmore Burger Bar", { label: "Dunmore Burger Bar" });
+    await f.mark("open", "tbody button", "Details for Dunmore Burger Bar");
     await f.settle();
     await page.park();
     await f.hold(6);
@@ -243,7 +248,7 @@ const SHOTS = {
     const send = await page.holdBack(NETWORK);
     await f.click("button", "Show amounts");
     f.start();
-    await f.loop(4, { turn: 2 });
+    await f.loop(4, { turn: 4 }); // Nothing repeated: the placeholder rows shimmer in turns of 1.4 s.
     f.state("decrypting");
     await send();
     await page.park();
@@ -257,10 +262,10 @@ const SHOTS = {
     f.state("opened");
     await f.box("payments", payments);
     await f.box("heroRow", hero);
-    await f.box("heroMatch", `${hero} td:nth-child(2) span.text-ok`);
-    await f.box("heroAmount", `${hero} span[title^="Private amount"]`);
+    await f.box("heroMatch", `${hero} span`, "Matches");
+    await f.box("heroAmount", `${hero} td`, "250.00");
     const row = await page.eval((s) => document.querySelector(s).innerText.replace(/\s+/g, " "), hero);
-    if (!row.includes(ANA) || !row.includes(`Payroll ${month}`) || !/\b250\.00\b/.test(row)) throw new Error(`The hero payment does not read as it should: ${row}`);
+    if (!row.includes(ANA) || !row.includes(`Payroll ${month}`) || !/\b250\.00\b/.test(row) || !/\bMatches\b/.test(row)) throw new Error(`The hero payment does not read as it should: ${row}`);
     remember({ amount: "250.00" });
     await f.end();
     const a2 = f.part("A2", opened - 1);
@@ -283,7 +288,7 @@ const SHOTS = {
     f.state("typed");
     await f.box("sheet", "dialog[open] > div");
     await f.box("amountField", "dialog[open] input");
-    await f.box("becomesPublic", 'dialog[open] p[id$="-hint"]');
+    await f.box("becomesPublic", 'dialog[open] p', "becomes public");
     await f.box("withdraw", "dialog[open] button", "Withdraw");
     const send = await page.holdBack(NETWORK);
     await f.click("dialog[open] button", "Withdraw");
@@ -307,7 +312,7 @@ const SHOTS = {
     return [f];
   },
 
-  /** What there is to invest in. The page is little taller than the screen: it scrolls as far as it can. */
+  /** What there is to invest in. The page scrolls until the whole table of test assets is on screen. */
   async I2(page) {
     await open(page, ANA, "/invest");
     const table = 'section[aria-labelledby="by-asset-title"]';
@@ -316,7 +321,12 @@ const SHOTS = {
     await f.box("assetsAtTop", table);
     await f.hold(5);
     f.state("top");
-    await f.scroll(await page.eval(() => { const p = document.getElementById("panel"); return p.scrollHeight - p.clientHeight; }));
+    // Down until only the table is left: the cards above it name a yearly rate, which this film doesn't show.
+    await f.scroll(await page.eval((s) => {
+      const p = document.getElementById("panel");
+      const above = document.querySelector(s).getBoundingClientRect().top - p.getBoundingClientRect().top - 80;
+      return Math.min(p.scrollHeight - p.clientHeight, p.scrollTop + Math.max(0, above));
+    }, table));
     await f.mark("table", table);
     await f.hold(5);
     f.state("table");
@@ -329,6 +339,7 @@ const SHOTS = {
   async I3(page) {
     const asset = "Test stock (made-up company)";
     await open(page, ANA, "/invest");
+    const heldBefore = await page.eval((asset) => [...document.querySelectorAll("tbody tr")].find((r) => r.innerText.includes(asset)).cells[2].innerText, asset);
     await page.click("button", "Buy");
     await page.park();
     await page.until(() => !!document.activeElement?.matches("dialog[open] select"));
@@ -368,15 +379,17 @@ const SHOTS = {
     f.state("buying");
     await send();
     await page.park();
-    const said = await f.wait(() => {
+    const said = await f.wait((asset, before) => {
       const wrong = document.querySelector('dialog[open] [role="alert"]')?.innerText;
       if (wrong) return wrong;
       const toast = document.querySelector(".toast-in")?.innerText ?? "";
-      const held = [...document.querySelectorAll('section[aria-labelledby="by-asset-title"] tbody tr')].find((r) => r.innerText.includes("Test stock"))?.cells[2].innerText ?? "";
-      return !document.querySelector("dialog[open]") && toast.startsWith("Bought") && /\d/.test(held) ? toast : null;
-    }, { timeout: 400, label: "the trade" });
+      const held = [...document.querySelectorAll("tbody tr")].find((r) => r.innerText.includes(asset))?.cells[2].innerText ?? "";
+      return !document.querySelector("dialog[open]") && toast.startsWith("Bought") && /\d/.test(held) && held !== before ? toast : null;
+    }, { args: [asset, heldBefore], timeout: 400, label: "the trade" });
     if (!said.startsWith("Bought")) throw new Error(`The trade stopped: ${said}`);
     console.log(said.replace(/\s+/g, " "));
+    // To the end of the page, where the notice doesn't cover a title or a line by half.
+    await page.eval(() => { const p = document.getElementById("panel"); p.scrollTop = p.scrollHeight; });
     await sleep(800);
     f.cut("The asset is added to Ana's account, and the trade is signed, sent and checked on the network");
     await f.mark("toast", ".toast-in");
