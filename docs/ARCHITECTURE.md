@@ -1,6 +1,6 @@
 # Ledgerline architecture (as built)
 
-Built for Stellar Hacks: Full Orbit, 14 to 29 Dec 2026. This document describes what is in the repository, not plans. The planned modules that are not built are listed in [section 7](#7-integrated-vs-stubbed).
+This document describes what is in the repository, not plans. The planned modules that are not built are listed in [section 7](#7-integrated-vs-stubbed).
 
 ## 1. What runs where
 

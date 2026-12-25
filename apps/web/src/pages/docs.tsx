@@ -824,8 +824,8 @@ function Limits() {
         <li>On the live site a Freighter wallet has joined a company and been paid a salary. Creating a company, sending payments and withdrawing were tested with demo accounts and a development wallet, not yet with a wallet extension.</li>
         <li>The public Stellar network keeps events for about 7 days. Ledgerline copies them every 5 minutes so history lasts, but events dropped before it began copying a company's can't be recovered.</li>
         <li>
-          On the live site no AI key is configured: typed receipts and digital PDFs are read automatically, and for photos the employee types the
-          details, and a manager checks the claim wherever a receipt is required.
+          On the live site Claude reads receipt photos, and rules read typed receipts and digital PDFs. When a photo can't be read, the employee
+          types the details, and a manager checks the claim wherever a receipt is required.
         </li>
         <li>Anyone can create a company on the live site. Treat everything on it as public test data.</li>
       </ul>

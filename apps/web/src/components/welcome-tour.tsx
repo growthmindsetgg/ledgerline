@@ -7,7 +7,7 @@ import { loadIntent } from "../lib/identity";
 import { useSession } from "../lib/session";
 
 /**
- * The welcome tour: up to three short cards for the person's view (owner,
+ * The welcome tour: two or three short cards for the person's view (owner,
  * manager, employee or auditor), the last one always what is private and what
  * is not. It never opens by itself: the account menu and How it works open it,
  * and on a first visit to the Overview a small inline prompt offers it once. Admin's "Show welcome tour" calls resetTour, which
@@ -58,15 +58,8 @@ function cardsFor(role: string, company: string): Card[] {
         lede: "Your pay, your claims and your money, in one place.",
         points: [
           { icon: Banknote, text: <>Your pay lands in your private balance.</> },
+          { icon: ReceiptText, text: <>Choose <b>New claim</b> and add a receipt. Most are paid automatically. A manager checks the rest.</> },
           { icon: Send, text: <>Choose <b>Withdraw</b> to cash out. That amount becomes public.</> },
-        ],
-      },
-      {
-        title: "How claims work",
-        lede: "Add a receipt and submit.",
-        points: [
-          { icon: ReceiptText, text: <>Choose <b>New claim</b>, add your receipt, check the details and submit.</> },
-          { icon: FileCheck2, text: <>Most are paid automatically. A manager checks the rest.</> },
         ],
       },
       PRIVACY,
@@ -147,6 +140,7 @@ export function WelcomeTour() {
   const [open, setOpen] = useState(false);
   const [i, setI] = useState(0);
   const [, force] = useState(0);
+  const guided = useGuided();
   const k = identity && workspace ? key(identity.publicKey, workspace.id) : null;
 
   const show = useCallback(() => {
@@ -193,7 +187,6 @@ export function WelcomeTour() {
   const role = workspace?.me.role ?? (loadIntent() === "employee" ? "employee" : "owner");
   const cards = cardsFor(role, workspace?.name ?? "Ledgerline");
   const card = cards[Math.min(i, cards.length - 1)]!;
-  const guided = useGuided();
   const last = i >= cards.length - 1;
   const done = () => {
     setOpen(false);

@@ -664,20 +664,20 @@ function WaitingForApproval({ identity, workspace }: { identity: Identity; works
     <div className="max-w-xl">
       <PageHeader
         title="Your wallet is connected"
-        lede={`Now the owner of ${workspace.name} has to approve it. They have a notification, and there is nothing more to do in your wallet yet.`}
+        lede={`The owner of ${workspace.name} has been notified and needs to approve it.`}
       />
       <div className="surface rounded-[14px] p-5">
         <p className="text-[13px] font-medium text-ink-soft">Your wallet address</p>
         <div className="well mt-1.5 rounded-[10px] px-3 py-2.5 font-mono text-xs leading-relaxed break-all text-ink">{identity.publicKey}</div>
         <p role="status" className="mt-4 flex items-center gap-2.5 text-sm text-ink-soft">
           <span className="size-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />
-          Waiting for the owner. This page moves on by itself once they approve.
+          Waiting for the owner. This page moves on by itself.
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           {owner && <Button busy={goOwner.busy} onClick={() => void goOwner.run(owner.publicKey)}>Switch to {owner.name}</Button>}
           <Button variant="quiet" onClick={() => void copy.run()}>{copied ? "Copied" : "Copy approval link"}</Button>
         </div>
-        <p className="mt-2 text-[13px] text-ink-soft">Send the link to the owner. It opens your approval on their Team page.</p>
+        <p className="mt-2 text-[13px] text-ink-soft">The link opens your approval on the owner's Team page.</p>
         {(goOwner.error || copy.error) && <div className="mt-3"><Notice tone="error">{goOwner.error ?? copy.error}</Notice></div>}
       </div>
     </div>
@@ -701,7 +701,7 @@ function SetupDone({ identity, workspace, fresh }: { identity: Identity; workspa
     <div ref={top} tabIndex={-1} className="max-w-xl outline-none!">
       <PageHeader
         title={owner ? `${workspace.name} is ready` : "Your wallet is ready"}
-        lede={owner ? "Your private balance is set up." : `Pay from ${workspace.name} arrives in your private balance.`}
+        lede={owner ? undefined : `Pay from ${workspace.name} arrives in your private balance.`}
       />
       <GetTestDollars
         address={identity.publicKey}
@@ -878,7 +878,7 @@ export function Join() {
         </div>
       )}
       {invite.role !== "auditor" && !invite.accepted_by && (
-        <p className="mt-4 text-[13px] text-ink-soft">Next, the owner approves your wallet. Then setup takes about a minute.</p>
+        <p className="mt-4 text-[13px] text-ink-soft">Next, the owner approves your wallet.</p>
       )}
     </AuthFrame>
   );

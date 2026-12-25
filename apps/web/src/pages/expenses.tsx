@@ -263,6 +263,10 @@ export function Expenses() {
       <ApproveSheet
         e={confirming}
         onClose={() => setConfirming(null)}
+        onReject={(x) => {
+          setConfirming(null);
+          setRejecting(x);
+        }}
         onApproved={(x) => {
           keep(x.id);
           setOpenId(x.id);
@@ -272,6 +276,10 @@ export function Expenses() {
       <ApproveSealedSheet
         e={approving}
         onClose={() => setApproving(null)}
+        onReject={(x) => {
+          setApproving(null);
+          setRejecting(x);
+        }}
         onApproved={(x) => {
           keep(x.id);
           setOpenId(x.id);
@@ -793,7 +801,7 @@ function ReceiptButton({ e }: { e: Expense }) {
   );
 }
 
-function ApproveSealedSheet({ e, onClose, onApproved, onDone }: { e: Expense | null; onClose: () => void; onApproved: (e: Expense) => void; onDone: () => Promise<void> }) {
+function ApproveSealedSheet({ e, onClose, onReject, onApproved, onDone }: { e: Expense | null; onClose: () => void; onReject: (e: Expense) => void; onApproved: (e: Expense) => void; onDone: () => Promise<void> }) {
   const { workspace, wallet } = useSession();
   const toast = useToast();
   const [checked, setChecked] = useState<CheckedClaim | null>(null);
@@ -825,7 +833,7 @@ function ApproveSealedSheet({ e, onClose, onApproved, onDone }: { e: Expense | n
     onClose();
   };
   return (
-    <Sheet open={e !== null} onClose={close} title="Approve sealed claim" description={e ? `${e.vendor}, ${fmtDate(e.expense_date)}` : undefined}>
+    <Sheet open={e !== null} onClose={close} title="Review sealed claim" description={e ? `${e.vendor}, ${fmtDate(e.expense_date)}` : undefined}>
       {e && (
         <div className="space-y-4">
           <ReceiptButton e={e} />
@@ -845,7 +853,7 @@ function ApproveSealedSheet({ e, onClose, onApproved, onDone }: { e: Expense | n
           {sign.error && <Notice tone="error">{sign.error}</Notice>}
           <div className="flex flex-wrap gap-2">
             <Button busy={sign.busy} disabled={!checked} onClick={async () => { if (checked && (await sign.run(e, checked))) close(); }}>Sign approval</Button>
-            <Button variant="quiet" disabled={sign.busy} onClick={close}>Cancel</Button>
+            <Button variant="danger" disabled={sign.busy} onClick={() => { close(); onReject(e); }}>Reject</Button>
           </div>
         </div>
       )}
@@ -857,7 +865,7 @@ function ApproveSealedSheet({ e, onClose, onApproved, onDone }: { e: Expense | n
  * The last look before a claim is paid: who gets how much, and every warning in full. A receipt in another
  * currency is paid at the USD amount entered here, since the number on it is not dollars.
  */
-function ApproveSheet({ e, onClose, onApproved, onDone }: { e: Expense | null; onClose: () => void; onApproved: (e: Expense) => void; onDone: () => Promise<void> }) {
+function ApproveSheet({ e, onClose, onReject, onApproved, onDone }: { e: Expense | null; onClose: () => void; onReject: (e: Expense) => void; onApproved: (e: Expense) => void; onDone: () => Promise<void> }) {
   const { workspace } = useSession();
   const toast = useToast();
   const [usd, setUsd] = useState("");
@@ -884,11 +892,11 @@ function ApproveSheet({ e, onClose, onApproved, onDone }: { e: Expense | null; o
     <Sheet
       open={e !== null}
       onClose={close}
-      title="Approve and pay"
+      title="Review claim"
       description={e ? `${e.vendor}, ${fmtDate(e.expense_date)}` : undefined}
       footer={
         <>
-          <Button type="button" variant="quiet" disabled={approve.busy} onClick={close}>Cancel</Button>
+          <Button type="button" variant="danger" disabled={approve.busy} onClick={() => { close(); if (e) onReject(e); }}>Reject</Button>
           <Button type="submit" form="approve-claim-form" busy={approve.busy} disabled={!!foreign && (!typed.value || !!usdError)}>Approve and pay</Button>
         </>
       }

@@ -67,7 +67,6 @@ export function EmployeeHome() {
   const registered = workspace.me.onchain_status === "registered";
   const offboarding = workspace.me.status === "offboarding";
   const canClaim = registered && !offboarding;
-  const first = identity.name.trim().split(/\s+/)[0] ?? identity.name;
   const slips = pay.data;
   const pending = (claims.data ?? []).filter((c) => PENDING.includes(c.status));
   const history: { key: string; kind: string; title: string; date: string; amount: string; status: string; tx?: string | null; reason?: string | null }[] = [
@@ -88,7 +87,6 @@ export function EmployeeHome() {
     <div className="space-y-6">
       <PageHeader
         title="Overview"
-        lede={`Hi ${first}.`}
         primary={canClaim ? newClaim : !registered ? <Link to="/setup" className={buttonCls("primary")}>Set up your private wallet</Link> : undefined}
         actions={
           <>
@@ -103,7 +101,7 @@ export function EmployeeHome() {
         balances={balances}
         error={error}
         emptyText="Nothing here yet. Your pay and reimbursements land here."
-        unregisteredText="Set up your private wallet to get paid here."
+        unregisteredText="" // the button above and the link in the card already say it
       />
 
       <div className="grid grid-cols-1 gap-3 sm:gap-6 lg:grid-cols-12">

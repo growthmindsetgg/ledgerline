@@ -4,11 +4,19 @@
 
 Salaries and reimbursements move as confidential transfers on Stellar: the chain records who was paid and when, never how much. An AI assistant reads receipts, but only a deterministic policy engine decides, and automatic payments come from an on-chain allowance that the contract caps. The company's auditor can decrypt every amount and match it against the books, without trusting the server.
 
-Built for Stellar Hacks: Full Orbit (Dec 2026). Runs on **Stellar testnet** with a test dollar, tUSDC.
+Runs on **Stellar testnet** with a test dollar, tUSDC.
 
 ## Try it live
 
-**https://ledgerline-stellar.vercel.app**: the landing page explains the product. **Try the demo** ([ledgerline-stellar.vercel.app/demo](https://ledgerline-stellar.vercel.app/demo)) needs no wallet: create a demo account (a fresh testnet key kept in your browser, no install), keep "Show the guided demo" ticked to have the steps beside you, and see [docs/DEMO.md](docs/DEMO.md). In a hurry, **Set up a test company for me** on the same page builds a funded test company with a demo owner, employee and auditor pays the employee once privately and sets a 100 tUSDC expense allowance, in about two minutes of real testnet transactions. **Sign in with a wallet** (header: **Sign in**) opens wallet sign-in (`/start`) for a Stellar wallet set to Testnet; creating a company that way takes up to six wallet approvals. Proofs are made in your tab; a registration proof takes about 10 seconds and a payment about 15. Anyone can run the live test at `/proof` without signing in: it runs the whole money flow on testnet in about two minutes, with a link to each transaction. Company owners also get an **Admin** page (`/admin`) with the 28 specimen invoice checks (a dry run) and the same live test. **How it works** (`/docs`) explains every part of the app with diagrams, in plain words or technically.
+**https://ledgerline-stellar.vercel.app**
+
+- **Try the demo** ([/demo](https://ledgerline-stellar.vercel.app/demo)) needs no wallet: create a demo account (a fresh testnet key kept in your browser) and a guide shows the steps beside you. They are also in [docs/DEMO.md](docs/DEMO.md).
+- **Set up a test company for me**, on the same page, builds a funded test company with a demo owner, employee and auditor, pays the employee once privately and sets a 100 tUSDC expense allowance. It takes about two minutes of real testnet transactions.
+- **Sign in** ([/start](https://ledgerline-stellar.vercel.app/start)) is for a Stellar wallet set to Testnet. Creating a company that way takes up to six wallet approvals, counting the sign-in.
+- **Live test** ([/proof](https://ledgerline-stellar.vercel.app/proof)) needs no sign-in: it runs the whole money flow on testnet in about two minutes, with a link to each transaction. Company owners also get it on **Admin** (`/admin`), with the 28 specimen invoice checks (a dry run).
+- **How it works** ([/docs](https://ledgerline-stellar.vercel.app/docs)) explains every part of the app with diagrams, in plain words or technically.
+
+Proofs are made in your tab: about 10 seconds for a registration, about 15 for a payment.
 
 The live site is the same code as this repository, deployed on Vercel (web app plus one Node function, with Turso as its database and Vercel crons for scheduled payroll and audit anchoring). It runs its **own copy** of the shared contracts, listed under [Deployed contracts](#deployed-contracts-stellar-testnet); the evidence run below used the canonical copy. Claude reads photo receipts there; without a key, the rule-based parser is used. Anyone with the link can create companies on it; treat everything on it as public test data.
 
