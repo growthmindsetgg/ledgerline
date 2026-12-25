@@ -455,6 +455,19 @@ CREATE TABLE IF NOT EXISTS job_runs (
 CREATE INDEX IF NOT EXISTS notifications_workspace_user ON notifications (workspace_id, user_id, created_at);
 CREATE INDEX IF NOT EXISTS invites_workspace ON invites (workspace_id);
 CREATE INDEX IF NOT EXISTS payroll_runs_workspace ON payroll_runs (workspace_id);
+-- What the owner takes off one person's pay, once. No item: it waits for their next payslip. It is not money kept anywhere:
+-- the payslip's amount is what is paid, and this says why it is lower.
+CREATE TABLE IF NOT EXISTS pay_deductions (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  employee_id TEXT NOT NULL REFERENCES employees(id),
+  item_id TEXT REFERENCES payroll_items(id),
+  amount_enc TEXT NOT NULL,
+  reason_enc TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pay_deductions_employee ON pay_deductions (employee_id);
+CREATE INDEX IF NOT EXISTS pay_deductions_item ON pay_deductions (item_id);
 CREATE INDEX IF NOT EXISTS expenses_workspace_created ON expenses (workspace_id, created_at);
 `;
 
@@ -509,6 +522,8 @@ const MIGRATIONS = [
   "ALTER TABLE expenses ADD COLUMN decision_reason_enc TEXT",
   // Who claimed the payslip to pay it, 'owner' (their browser) or 'operator' (this server). NULL on ones last tried before this.
   "ALTER TABLE payroll_items ADD COLUMN paying_by TEXT",
+  // Why somebody was paid extra, in the owner's words. Sealed.
+  "ALTER TABLE payroll_items ADD COLUMN reason_enc TEXT",
   // Which offer the owner last opened to sign, and until when the ones before it still count (as offered_at): pay-approval.ts.
   "ALTER TABLE sealed_payslips ADD COLUMN offer_id TEXT",
   "ALTER TABLE sealed_payslips ADD COLUMN offered_before TEXT",

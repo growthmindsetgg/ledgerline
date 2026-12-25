@@ -537,6 +537,8 @@ const ACTIONS: Record<string, string> = {
   "payroll.item_failed": "Payslip payment failed",
   "payroll.run_created": "Pay run prepared",
   "payroll.run_closed": "Pay run closed",
+  "payroll.deduction_added": "Deduction from pay added",
+  "payroll.deduction_removed": "Deduction from pay removed",
   "payroll.approved": "Pay run approved on chain",
   "workspace.operators_retried": "Automatic payments set up again",
   "expense.submitted": "Claim submitted",

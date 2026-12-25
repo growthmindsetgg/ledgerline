@@ -18,13 +18,13 @@ import { createHash } from "node:crypto";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { parseAmount, type SentTx } from "@ledgerline/core";
+import { formatAmount, parseAmount, type SentTx } from "@ledgerline/core";
 import { appendAudit } from "../audit.ts";
 import { actorOf, memberName, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { withLock } from "../chain.ts";
 import { checkApprovedWallet } from "../approvals.ts";
 import { oneLine, personIn, signed } from "../confirm.ts";
-import { decAmount, encAmount, of, scrubAmounts } from "../crypto.ts";
+import { decAmount, decText, encAmount, encText, of, scrubAmounts } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
 import { recordJob } from "../jobs.ts";
 import { dateIn, knownZone, nextPayday, zoneOf } from "../payday.ts";
@@ -51,6 +51,7 @@ payrollRoutes.use("/workspaces/:ws/payroll/runs/:run/*", runBelongsToWorkspace);
 const MAX_PAY = 10_000_000;
 const amount = z
   .string()
+  .max(20) // all of it fits in the text the owner signs
   .regex(/^\d+(\.\d{1,7})?$/, "amount like 1234.56")
   .refine((v) => Number(v) <= MAX_PAY, "pay can be at most 10,000,000 a month");
 const title = z.string().trim().min(1).max(60);
@@ -221,7 +222,7 @@ function oldPay(db: DB, e: { id: string; workspace_id: string }, salary: bigint)
        WHERE r.workspace_id = ? AND i.employee_id = ? AND COALESCE(r.kind, 'regular') = 'regular' ORDER BY i.status = 'paid', period DESC`,
     )
     .all(e.workspace_id, e.id) as unknown as (ItemRow & { period: string })[];
-  const old = slips.find((i) => (i.status !== "paid" || i.period === now().slice(0, 7)) && decAmount(i.amount_enc, of.payslip(i)) !== salary);
+  const old = slips.find((i) => (i.status !== "paid" || i.period === now().slice(0, 7)) && decAmount(i.amount_enc, of.payslip(i)) + sumOf(deductionsOn(db, i.id)) !== salary);
   return old ? { runId: old.run_id, period: old.period, paid: old.status === "paid" } : null;
 }
 
@@ -280,7 +281,8 @@ const createRun = (db: DB, wsId: string, periodLabel: string, period: Period, ac
     return insertRun(db, wsId, newPayslips(db, wsId, period), periodLabel, period, actorUserId, actor, id);
   });
 
-type NewPayslip = { id: string; employee_id: string; recipient_address: string; amount_enc: string };
+/** `takes`: the deductions its amount is already lower by. */
+type NewPayslip = { id: string; employee_id: string; recipient_address: string; amount_enc: string; reason_enc?: string; takes?: string[] };
 /** Who goes on the run, and with what. Writes nothing. Called inside the transaction that then writes it (insertRun). */
 function newPayslips(db: DB, wsId: string, { month, kind }: Period): NewPayslip[] {
   const everyone = db
@@ -302,9 +304,36 @@ function newPayslips(db: DB, wsId: string, { month, kind }: Period): NewPayslip[
       throw new HTTPException(409, { message: `${e.name}'s wallet isn't the one the owner approved, so nobody was put on a pay run. Check it on Team.` });
     }
     const slip = { id: newId("pi"), employee_id: e.id, recipient_address: e.stellar_address };
-    return { ...slip, amount_enc: encAmount(decAmount(e.salary_enc, of.salary(e)), of.payslip(slip)) };
+    let pay = decAmount(e.salary_enc, of.salary(e));
+    const takes: string[] = [];
+    // Extra pay is on top, so nothing comes off it. What doesn't fit, because the pay was lowered since, goes on waiting.
+    for (const d of kind === "regular" ? waitingDeductions(db, e.id) : []) {
+      if (d.amount >= pay) continue;
+      pay -= d.amount;
+      takes.push(d.id);
+    }
+    return { ...slip, amount_enc: encAmount(pay, of.payslip(slip)), takes };
   });
 }
+
+interface Deduction { id: string; employee_id: string; item_id: string | null; amount: bigint; reason: string }
+type DeductionRow = { id: string; employee_id: string; item_id: string | null; amount_enc: string; reason_enc: string };
+const deduction = (d: DeductionRow): Deduction => ({
+  id: d.id,
+  employee_id: d.employee_id,
+  item_id: d.item_id,
+  amount: decAmount(d.amount_enc, of.deduction(d, "amount")),
+  reason: decText(d.reason_enc, of.deduction(d, "reason")),
+});
+const waitingDeductions = (db: DB, employeeId: string) =>
+  (db.prepare("SELECT * FROM pay_deductions WHERE employee_id = ? AND item_id IS NULL ORDER BY rowid").all(employeeId) as unknown as DeductionRow[]).map(deduction);
+const deductionsOn = (db: DB, itemId: string) => (db.prepare("SELECT * FROM pay_deductions WHERE item_id = ? ORDER BY rowid").all(itemId) as unknown as DeductionRow[]).map(deduction);
+const sumOf = (ds: Deduction[]) => ds.reduce((s, d) => s + d.amount, 0n);
+/** What a payslip says besides its amount: why it is extra, and what was taken off it. */
+const wordsOn = (db: DB, i: { id: string; reason_enc: string | null }) => ({
+  reason: i.reason_enc ? decText(i.reason_enc, of.payReason(i)) : null,
+  deductions: deductionsOn(db, i.id).map((d) => ({ id: d.id, amount: d.amount.toString(), reason: d.reason })),
+});
 
 function insertRun(db: DB, wsId: string, slips: NewPayslip[], periodLabel: string, { month, kind }: Period, actorUserId: string, actor: string, id = newId("run")): string {
   db.prepare("INSERT INTO payroll_runs (id, workspace_id, period_label, period, kind, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?)").run(
@@ -316,8 +345,12 @@ function insertRun(db: DB, wsId: string, slips: NewPayslip[], periodLabel: strin
     actorUserId,
     now(),
   );
-  const stmt = db.prepare("INSERT INTO payroll_items (id, run_id, employee_id, recipient_address, amount_enc, status) VALUES (?, ?, ?, ?, ?, 'pending')");
-  for (const s of slips) stmt.run(s.id, id, s.employee_id, s.recipient_address, s.amount_enc);
+  const stmt = db.prepare("INSERT INTO payroll_items (id, run_id, employee_id, recipient_address, amount_enc, reason_enc, status) VALUES (?, ?, ?, ?, ?, ?, 'pending')");
+  const take = db.prepare("UPDATE pay_deductions SET item_id = ? WHERE id = ? AND item_id IS NULL");
+  for (const s of slips) {
+    stmt.run(s.id, id, s.employee_id, s.recipient_address, s.amount_enc, s.reason_enc ?? null);
+    for (const d of s.takes ?? []) take.run(s.id, d);
+  }
   appendAudit(db, wsId, actor, "payroll.run_created", id, { periodLabel, period: month, kind, items: slips.length });
   return id;
 }
@@ -346,8 +379,8 @@ function runView(db: DB, runId: string) {
        JOIN users u ON u.id = e.user_id LEFT JOIN sealed_payslips s ON s.item_id = pi.id
        WHERE pi.run_id = ? ORDER BY display_name`,
     )
-    .all(runId) as unknown as ItemRow[];
-  const view = items.map(({ amount_enc, ...i }) => ({ ...i, amount: decAmount(amount_enc, of.payslip(i)).toString() }));
+    .all(runId) as unknown as (ItemRow & { reason_enc: string | null })[];
+  const view = items.map(({ amount_enc, reason_enc, ...i }) => ({ ...i, ...wordsOn(db, { id: i.id, reason_enc }), amount: decAmount(amount_enc, of.payslip(i)).toString() }));
   return { ...run, items: view, total: view.reduce((s, i) => s + BigInt(i.amount), 0n).toString() };
 }
 
@@ -424,6 +457,8 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/close", requireUser, requi
     if (db.prepare("SELECT 1 FROM payroll_items WHERE run_id = ? AND status = 'paying'").get(runId)) throw new HTTPException(409, { message: "a payment in this run is under way; wait for it to finish" });
     if (db.prepare(`SELECT 1 FROM payroll_items WHERE run_id = ? AND status != 'paid' AND ${BEING_SIGNED}`).get(runId, offeredSince())) throw new HTTPException(409, { message: "A signature for this pay run was asked for a few minutes ago. If nobody signed it, you can close the run in up to 10 minutes." });
     db.prepare("DELETE FROM sealed_payslips WHERE item_id IN (SELECT id FROM payroll_items WHERE run_id = ? AND status IN ('pending','failed') AND sent_json IS NULL)").run(runId);
+    // What was to come off these payslips comes off the next ones instead.
+    db.prepare("UPDATE pay_deductions SET item_id = NULL WHERE item_id IN (SELECT id FROM payroll_items WHERE run_id = ? AND status IN ('pending','failed') AND sent_json IS NULL)").run(runId);
     const dropped = Number(db.prepare("DELETE FROM payroll_items WHERE run_id = ? AND status IN ('pending','failed') AND sent_json IS NULL").run(runId).changes);
     if (dropped === 0) throw new HTTPException(409, { message: "everyone in this run has been paid" });
     const { n } = db.prepare("SELECT COUNT(*) AS n FROM payroll_items WHERE run_id = ?").get(runId) as { n: number };
@@ -494,6 +529,8 @@ async function chainApproval(db: DB, wsId: string, item: ItemRow): Promise<{ sli
 /** Owner-signed path, step 1: claim an item before proving, so two tabs cannot pay it twice. */
 payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/items/:item/start", requireUser, requireMember("owner"), async (c) => {
   const db = c.get("db");
+  // What this browser is about to pay. One that doesn't say is a page opened before pay could change after it was prepared.
+  const { amount: shown } = z.object({ amount: z.string().optional() }).catch({}).parse(await c.req.json().catch(() => ({})));
   // An earlier attempt may have paid it already, with the answer lost: then this is the record, not a second payment.
   const own = db
     .prepare("SELECT i.* FROM payroll_items i JOIN payroll_runs r ON r.id = i.run_id WHERE i.id = ? AND i.run_id = ? AND r.workspace_id = ? AND i.status IN ('pending','failed')")
@@ -502,16 +539,17 @@ payrollRoutes.post("/workspaces/:ws/payroll/runs/:run/items/:item/start", requir
     throw new HTTPException(409, { message: "an earlier payment to this person did go through; it is marked paid now" });
   }
   if (own && !payableByHand(db, own.employee_id)) throw new HTTPException(409, { message: LEFT_PAYROLL });
-  if (own) checkPayslip(db, c.req.param("ws"), own);
   if (own) {
+    const due = checkPayslip(db, c.req.param("ws"), own);
+    if (shown === undefined ? deductionsOn(db, own.id).length : shown !== due.toString()) throw new HTTPException(409, { message: "this payslip changed after this page was opened; reload the page and pay again" });
     const approval = await chainApproval(db, c.req.param("ws"), own).catch((e: unknown) => {
       throw new HTTPException(409, { message: errMsg(e) });
     });
     if (approval) throw new HTTPException(409, { message: "this payslip is approved on chain and paid from there; paying it from the treasury too would pay it twice" });
   }
   const r = db
-    .prepare(`UPDATE payroll_items SET status = 'paying', paying_since = ?, paying_by = 'owner', error = NULL WHERE id = ? AND run_id = ? AND status IN ('pending','failed') AND NOT ${BEING_SIGNED}`)
-    .run(now(), own?.id ?? "", c.req.param("run"), offeredSince());
+    .prepare(`UPDATE payroll_items SET status = 'paying', paying_since = ?, paying_by = 'owner', error = NULL WHERE id = ? AND run_id = ? AND amount_enc = ? AND status IN ('pending','failed') AND NOT ${BEING_SIGNED}`)
+    .run(now(), own?.id ?? "", c.req.param("run"), own?.amount_enc ?? "", offeredSince());
   if (r.changes === 0) throw new HTTPException(409, { message: "item is already paid or being paid" });
   db.prepare("UPDATE payroll_runs SET method = 'owner_signed', due_at = NULL WHERE id = ?").run(c.req.param("run"));
   refreshRunStatus(db, c.req.param("run"));
@@ -617,6 +655,8 @@ export async function executeRunWithOperator(db: DB, wsId: string, runId: string
         const before = (db.prepare("SELECT paying_since FROM payroll_items WHERE id = ?").get(item.id) as { paying_since: string | null } | undefined)?.paying_since ?? null;
         const claimed = db.prepare("UPDATE payroll_items SET status = 'paying', paying_since = ?, paying_by = 'operator', error = NULL WHERE id = ? AND status IN ('pending','failed')").run(since, item.id);
         if (claimed.changes === 0) continue;
+        // Its amount may have changed since the list was read, which can be minutes ago. From here on it can't.
+        item.amount_enc = (db.prepare("SELECT amount_enc FROM payroll_items WHERE id = ?").get(item.id) as { amount_enc: string }).amount_enc;
         refreshRunStatus(db, runId);
         if (!tried) paydayIsDone(db, runId); // from here on carryOnCutOffRuns finds it
         tried = true;
@@ -797,13 +837,197 @@ payrollRoutes.get("/workspaces/:ws/payroll/mine", requireUser, requireMember(), 
   const rows = c
     .get("db")
     .prepare(
-      `SELECT pi.id, pi.employee_id, pi.recipient_address, pi.amount_enc, pi.status, pi.tx_hash, r.period_label, r.created_at,
+      `SELECT pi.id, pi.employee_id, pi.recipient_address, pi.amount_enc, pi.reason_enc, pi.status, pi.tx_hash, r.period_label, r.created_at,
          CASE pi.status WHEN 'paid' THEN COALESCE(pi.paying_since, r.completed_at, r.created_at) END AS paid_at FROM payroll_items pi
        JOIN payroll_runs r ON r.id = pi.run_id JOIN employees e ON e.id = pi.employee_id
        WHERE r.workspace_id = ? AND e.user_id = ? AND r.status != 'draft' ORDER BY r.created_at DESC`,
     )
-    .all(c.req.param("ws"), c.get("user").id) as ({ amount_enc: string; id: string; employee_id: string; recipient_address: string } & Record<string, unknown>)[];
-  return c.json(rows.map(({ amount_enc, employee_id, recipient_address, ...r }) => ({ ...r, amount: decAmount(amount_enc, of.payslip({ ...r, employee_id, recipient_address })).toString() })));
+    .all(c.req.param("ws"), c.get("user").id) as ({ amount_enc: string; reason_enc: string | null; id: string; employee_id: string; recipient_address: string } & Record<string, unknown>)[];
+  return c.json(rows.map(({ amount_enc, reason_enc, employee_id, recipient_address, ...r }) => ({ ...r, ...wordsOn(c.get("db"), { id: r.id, reason_enc }), amount: decAmount(amount_enc, of.payslip({ ...r, employee_id, recipient_address })).toString() })));
+});
+
+// ----- one person's pay ----------------------------------------------------------
+
+/*
+ * Extra pay for one person is a run with one payslip, on top of the month's pay, so it is paid, approved and shown like
+ * any other. Taking something off lowers their next payslip: the one prepared already, or else the next one prepared.
+ * Only the owner does either, with their wallet. The reason is for the person paid and whoever sees the amounts.
+ */
+const oneReason = z.string().trim().min(1, "say why").max(80);
+const onePerson = (c: Context<AppEnv>, employeeId: unknown) =>
+  c
+    .get("db")
+    .prepare(
+      `SELECT e.id, e.workspace_id, e.user_id, e.salary_enc, u.stellar_address, m.onchain_status, ${approvedName("e.workspace_id")} AS name FROM employees e JOIN users u ON u.id = e.user_id
+       JOIN memberships m ON m.workspace_id = e.workspace_id AND m.user_id = e.user_id WHERE e.id = ? AND e.workspace_id = ?`,
+    )
+    .get(typeof employeeId === "string" ? employeeId : "", c.req.param("ws")!) as
+    | { id: string; workspace_id: string; user_id: string; salary_enc: string; stellar_address: string; onchain_status: string; name: string }
+    | undefined;
+
+const signedOnePerson = signed((c, b) => {
+  const name = oneLine(onePerson(c, b.employeeId)?.name ?? "a member", 60);
+  const [sum, why] = [`${oneLine(b.amount, 20)} tUSDC`, oneLine(b.reason)];
+  return b.change === "deduct" ? `Take ${sum} off ${name}'s next payslip: ${why}` : `Prepare ${sum} extra pay for ${name}: ${why}`;
+});
+
+payrollRoutes.post("/workspaces/:ws/payroll/one-person", requireUser, requireMember("owner"), signedOnePerson, async (c) => {
+  const db = c.get("db");
+  const b = await body(
+    c,
+    z.object({
+      employeeId: z.string(),
+      change: z.enum(["extra", "deduct"]),
+      amount,
+      reason: oneReason,
+      /** The browser's own number for this press of the button, as for a run: the same press sent twice counts once. */
+      key: z.string().regex(/^[0-9a-f-]{36}$/),
+    }),
+  );
+  const e = onePerson(c, b.employeeId);
+  if (!e) throw new HTTPException(404, { message: "employee not found" });
+  const sum = parseAmount(b.amount);
+  if (sum <= 0n) throw new HTTPException(400, { message: "enter an amount above zero" });
+  const [wsId, userId] = [e.workspace_id, c.get("user").id];
+  const press = createHash("sha256").update(`${wsId}:${userId}:${b.key}`).digest("hex").slice(0, 16);
+
+  if (b.change === "extra") {
+    const runId = `run_${press}`;
+    tx(db, () => {
+      if (db.prepare("SELECT 1 FROM payroll_runs WHERE id = ? AND workspace_id = ?").get(runId, wsId)) return;
+      if (!payableByHand(db, e.id)) throw new HTTPException(409, { message: `${e.name} is not on payroll` });
+      if (e.onchain_status !== "registered") throw new HTTPException(409, { message: `${e.name}'s wallet isn't set up yet` });
+      try {
+        checkApprovedWallet(db, wsId, e.user_id, e.stellar_address);
+      } catch {
+        throw new HTTPException(409, { message: `${e.name}'s wallet isn't the one the owner approved. Check it on Team.` });
+      }
+      const slip = { id: newId("pi"), employee_id: e.id, recipient_address: e.stellar_address };
+      const month = now().slice(0, 7);
+      insertRun(
+        db,
+        wsId,
+        [{ ...slip, amount_enc: encAmount(sum, of.payslip(slip)), reason_enc: encText(b.reason, of.payReason(slip)) }],
+        `${monthName(month)} extra pay`,
+        { month, kind: "bonus" },
+        userId,
+        actorOf(c),
+        runId,
+      );
+    });
+    return c.json({ run: runView(db, runId) });
+  }
+
+  const id = `ded_${press}`;
+  const slip = await nextPayslip(db, wsId, e.id, actorOf(c));
+  const itemId = tx(db, () => {
+    const had = db.prepare("SELECT item_id FROM pay_deductions WHERE id = ?").get(id) as { item_id: string | null } | undefined;
+    if (had) return had.item_id;
+    // Prepared, paid or closed while the network was asked about it.
+    if (firstUnpaid(db, e.id)?.id !== slip?.id) throw new HTTPException(409, { message: JUST_CHANGED });
+    if (!(slip ? payableByHand : onPayroll)(db, e.id)) throw new HTTPException(409, { message: `${e.name} has no next payslip to take this off` });
+    const pay = slip ? decAmount(slip.amount_enc, of.payslip(slip)) : decAmount(e.salary_enc, of.salary(e)) - sumOf(waitingDeductions(db, e.id));
+    if (sum >= pay) throw new HTTPException(400, { message: `That is all of ${e.name}'s next pay or more. Take off less.` });
+    if (slip) changePayslip(db, slip, pay - sum);
+    const row = { id, employee_id: e.id };
+    db.prepare("INSERT INTO pay_deductions (id, workspace_id, employee_id, item_id, amount_enc, reason_enc, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+      id,
+      wsId,
+      e.id,
+      slip?.id ?? null,
+      encAmount(sum, of.deduction(row, "amount")),
+      encText(b.reason, of.deduction(row, "reason")),
+      now(),
+    );
+    appendAudit(db, wsId, actorOf(c), "payroll.deduction_added", id, { userId: e.user_id });
+    return slip?.id ?? null;
+  });
+  return c.json({ deduction: id, period: periodOf(db, itemId) });
+});
+
+const JUST_CHANGED = "this payslip changed just now; try again";
+const periodOf = (db: DB, itemId: string | null) =>
+  itemId ? ((db.prepare("SELECT r.period_label AS label FROM payroll_items i JOIN payroll_runs r ON r.id = i.run_id WHERE i.id = ?").get(itemId) as { label: string } | undefined)?.label ?? null) : null;
+
+type OpenSlip = ItemRow & { sent_json: string | null };
+/** The payslip this person is paid next: of their regular ones not paid yet, the one for the earliest month. */
+const firstUnpaid = (db: DB, employeeId: string) =>
+  db
+    .prepare(
+      `SELECT i.* FROM payroll_items i JOIN payroll_runs r ON r.id = i.run_id WHERE i.employee_id = ? AND i.status != 'paid' AND COALESCE(r.kind, 'regular') = 'regular'
+       ORDER BY COALESCE(r.period, substr(r.created_at, 1, 7)), r.created_at, i.rowid LIMIT 1`,
+    )
+    .get(employeeId) as OpenSlip | undefined;
+
+/** The same, once it is sure that nobody has paid it, is paying it or has approved it on chain. None: undefined. */
+async function nextPayslip(db: DB, wsId: string, employeeId: string, actor: string): Promise<OpenSlip | undefined> {
+  const slip = firstUnpaid(db, employeeId);
+  if (!slip || (await stillOpen(db, wsId, slip, actor))) return slip;
+  return firstUnpaid(db, employeeId); // it had been paid, with the answer lost; if the next one isn't free, changePayslip refuses
+}
+
+/** May this payslip's amount still change? False: it turns out to be paid. */
+async function stillOpen(db: DB, wsId: string, slip: OpenSlip, actor: string): Promise<boolean> {
+  if (slip.status === "paying") throw new HTTPException(409, { message: "their payslip is being paid right now; try again once that is done" });
+  try {
+    if (await settleItem(db, wsId, slip, actor)) return false;
+    const approval = await chainApproval(db, wsId, slip);
+    if (!approval) return true;
+    if (approval.paid) {
+      itemPaid(db, wsId, slip, approval.tx, actor, { method: "approved", found: "after a lost answer" });
+      refreshFound(db, slip.run_id);
+      return false;
+    }
+  } catch (e) {
+    throw new HTTPException(409, { message: errMsg(e) });
+  }
+  throw new HTTPException(409, { message: "you approved their payslip on chain already; pay it, or discard that pay run first" });
+}
+
+/** Only while nobody pays it or signs for it. An offer nobody signed was for the old amount, so it goes. */
+function changePayslip(db: DB, slip: OpenSlip, pay: bigint): void {
+  const changed = db
+    .prepare(
+      `UPDATE payroll_items SET amount_enc = ? WHERE id = ? AND amount_enc = ? AND status IN ('pending','failed') AND sent_json IS NULL
+       AND NOT EXISTS (SELECT 1 FROM sealed_payslips s WHERE s.item_id = payroll_items.id AND (s.status = 'approved' OR s.offered_at > ?))`,
+    )
+    .run(encAmount(pay, of.payslip(slip)), slip.id, slip.amount_enc, offeredSince());
+  if (!changed.changes) throw new HTTPException(409, { message: JUST_CHANGED });
+  db.prepare("DELETE FROM sealed_payslips WHERE item_id = ?").run(slip.id);
+}
+
+/** What still has to come off somebody's pay: `period` once it is on a payslip, null while it waits for one. */
+payrollRoutes.get("/workspaces/:ws/payroll/deductions", requireUser, requireMember("owner", "manager", "auditor"), (c) => {
+  const rows = c
+    .get("db")
+    .prepare(
+      `SELECT d.*, r.period_label, ${approvedName("d.workspace_id")} AS name FROM pay_deductions d JOIN employees e ON e.id = d.employee_id JOIN users u ON u.id = e.user_id
+       LEFT JOIN payroll_items i ON i.id = d.item_id LEFT JOIN payroll_runs r ON r.id = i.run_id
+       WHERE d.workspace_id = ? AND (i.id IS NULL OR i.status != 'paid') ORDER BY d.rowid`,
+    )
+    .all(c.req.param("ws")) as unknown as (DeductionRow & { period_label: string | null; name: string })[];
+  return c.json(rows.map((r) => ({ ...deduction(r), amount: deduction(r).amount.toString(), name: r.name, period: r.period_label })));
+});
+
+const deductionIn = (c: Context<AppEnv>) =>
+  c.get("db").prepare("SELECT * FROM pay_deductions WHERE id = ? AND workspace_id = ?").get(c.req.param("id") ?? "", c.req.param("ws")!) as DeductionRow | undefined;
+const signedKeep = signed((c) => {
+  const d = deductionIn(c);
+  return `Pay ${d ? `${formatAmount(deduction(d).amount)} tUSDC` : "an amount"} after all that was to come off ${oneLine(onePerson(c, d?.employee_id)?.name ?? "a member", 60)}'s pay`;
+});
+payrollRoutes.post("/workspaces/:ws/payroll/deductions/:id/remove", requireUser, requireMember("owner"), signedKeep, async (c) => {
+  const db = c.get("db");
+  const row = deductionIn(c);
+  if (!row) return c.json({ ok: true }); // removed already
+  const slip = row.item_id ? (db.prepare("SELECT * FROM payroll_items WHERE id = ?").get(row.item_id) as unknown as OpenSlip) : null;
+  if (slip && (slip.status === "paid" || !(await stillOpen(db, c.req.param("ws"), slip, actorOf(c))))) throw new HTTPException(409, { message: "that payslip was already paid without it; give them extra pay instead" });
+  tx(db, () => {
+    // Put on a payslip, or taken off one, since it was looked at above.
+    if (!db.prepare("DELETE FROM pay_deductions WHERE id = ? AND item_id IS ?").run(row.id, row.item_id).changes) throw new HTTPException(409, { message: JUST_CHANGED });
+    if (slip) changePayslip(db, slip, decAmount(slip.amount_enc, of.payslip(slip)) + deduction(row).amount);
+    appendAudit(db, c.req.param("ws"), actorOf(c), "payroll.deduction_removed", row.id, { userId: onePerson(c, row.employee_id)?.user_id });
+  });
+  return c.json({ ok: true });
 });
 
 // ----- schedule ----------------------------------------------------------------

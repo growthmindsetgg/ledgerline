@@ -72,6 +72,8 @@ export const of = {
   payRequest: (e: { workspace_id: string; user_id: string; stellar_address: string }) => `pay-request|${e.workspace_id}|${e.user_id}|${e.stellar_address}`,
   companyPolicy: (p: { workspace_id: string; version: number }) => `company-policy|${p.workspace_id}|${p.version}`,
   payslip: (i: { id: string; employee_id: string; recipient_address: string }) => `payslip|${i.id}|${i.employee_id}|${i.recipient_address}`,
+  payReason: (i: { id: string }) => `pay-reason|${i.id}`,
+  deduction: (d: { id: string; employee_id: string }, which: "amount" | "reason") => `deduction-${which}|${d.id}|${d.employee_id}`,
   claim: (e: { id: string; employee_user_id: string }) => `claim|${e.id}|${e.employee_user_id}`,
   /** What the server read on the claim's receipt. */
   reading: (e: { id: string }) => `reading|${e.id}`,

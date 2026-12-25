@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { formatAmount } from "@ledgerline/core";
+import { formatAmount, parseAmount } from "@ledgerline/core";
 import {
   Address,
   Amount,
@@ -14,6 +14,7 @@ import {
   Notice,
   PageHeader,
   PanelTitle,
+  PayNotes,
   Person,
   RowEnd,
   Select,
@@ -22,6 +23,7 @@ import {
   SkeletonRows,
   Status,
   StatusPill,
+  Tabs,
   TxLink,
   buttonCls,
   colMain,
@@ -64,7 +66,13 @@ interface Item {
   /** 'approved': the owner signed for it on chain, so only the SealedPay contract pays it. */
   approval?: string | null;
   claim_id?: string | null;
+  /** Why it is extra pay, in the owner's words. */
+  reason?: string | null;
+  /** What the amount is already lower by. */
+  deductions?: { id: string; amount: string; reason: string }[];
 }
+/** Something to come off one person's pay: `period` names the payslip it is on, null while it waits for one. */
+interface Deduction { id: string; employee_id: string; name: string; amount: string; reason: string; period: string | null }
 interface Run { id: string; period_label: string; period?: string | null; kind?: string | null; status: string; method: string | null; created_at: string; completed_at?: string | null; items: Item[]; total: string }
 interface Member { user_id: string; display_name: string; role: string; status: string; onchain_status: string }
 interface Employee { id: string; user_id: string; salary: string; active: number }
@@ -117,14 +125,25 @@ const failedOnChain = (e: unknown) => e instanceof ApiError && /transaction fail
 
 /** Who a new run would pay, mirroring the server: on payroll, an active member, wallet registered. */
 type Exclusion = "Wallet not set up" | "No pay set" | "Off payroll" | "Already has a payslip";
-interface Team { included: { id: string; employeeId: string; name: string; amount: string }[]; excluded: { id: string; name: string; reason: Exclusion }[] }
-function teamFor(members: Member[], employees: Employee[]): Team {
-  const team: Team = { included: [], excluded: [] };
+interface Team {
+  /** `amount`: their monthly pay, less what waits to come off their next payslip. */
+  included: { id: string; employeeId: string; name: string; amount: string }[];
+  excluded: { id: string; name: string; reason: Exclusion }[];
+  /** Whose pay can be adjusted, people who are leaving included. `next`: what their next payslip would be, null if they get none. */
+  adjustable: { employeeId: string; name: string; walletReady: boolean; next: bigint | null }[];
+  deductions: Deduction[];
+}
+function teamFor(members: Member[], employees: Employee[], deductions: Deduction[]): Team {
+  const team: Team = { included: [], excluded: [], adjustable: [], deductions };
   for (const m of members) {
-    if (m.status !== "active") continue;
     const e = employees.find((x) => x.user_id === m.user_id);
-    if (e?.active && m.onchain_status === "registered") {
-      team.included.push({ id: m.user_id, employeeId: e.id, name: m.display_name, amount: e.salary });
+    const walletReady = m.onchain_status === "registered";
+    // As the server does it: oldest first, and what doesn't fit goes on waiting.
+    const next = deductions.filter((d) => d.employee_id === e?.id && !d.period).reduce((pay, d) => (BigInt(d.amount) < pay ? pay - BigInt(d.amount) : pay), BigInt(e?.salary ?? 0));
+    if (e && ((m.status === "active" && e.active) || (m.status === "offboarding" && walletReady))) team.adjustable.push({ employeeId: e.id, name: m.display_name, walletReady, next: m.status === "active" ? next : null });
+    if (m.status !== "active") continue;
+    if (e?.active && walletReady) {
+      team.included.push({ id: m.user_id, employeeId: e.id, name: m.display_name, amount: next.toString() });
       continue;
     }
     if (!e && (m.role === "owner" || m.role === "auditor")) continue; // not expected on payroll, so not missing from it
@@ -172,10 +191,10 @@ type OnSigning = (run: string, on: boolean) => void;
 export function Payroll() {
   const { workspace, wallet } = useSession();
   const toast = useToast();
-  const [sheet, setSheet] = useState<"prepare" | "schedule" | null>(null);
+  const [sheet, setSheet] = useState<"prepare" | "adjust" | "schedule" | null>(null);
   /** Goes up with each opening, so a dialog always starts afresh. */
   const [opening, setOpening] = useState(0);
-  const openSheet = useCallback((which: "prepare" | "schedule") => {
+  const openSheet = useCallback((which: "prepare" | "adjust" | "schedule") => {
     setOpening((n) => n + 1);
     setSheet(which);
   }, []);
@@ -184,8 +203,12 @@ export function Payroll() {
   const teamQ = useLoad(
     async () => {
       if (!ws) return new Promise<Team>(() => {});
-      const [members, employees] = await Promise.all([api<Member[]>(`/api/workspaces/${ws}/members`), api<Employee[]>(`/api/workspaces/${ws}/employees`)]);
-      return teamFor(members, employees);
+      const [members, employees, deductions] = await Promise.all([
+        api<Member[]>(`/api/workspaces/${ws}/members`),
+        api<Employee[]>(`/api/workspaces/${ws}/employees`),
+        api<Deduction[]>(`/api/workspaces/${ws}/payroll/deductions`),
+      ]);
+      return teamFor(members, employees, deductions);
     },
     [ws],
   );
@@ -262,6 +285,7 @@ export function Payroll() {
         actions={
           <>
             {isOwner && <Button variant="quiet" onClick={() => openSheet("schedule")}>Set payday</Button>}
+            {isOwner && !!team?.adjustable.length && <Button variant="quiet" onClick={() => openSheet("adjust")}>Adjust pay</Button>}
             {runs !== undefined && !moving && !prepareIsPrimary ? prepare : null}
           </>
         }
@@ -310,6 +334,8 @@ export function Payroll() {
         </section>
       )}
 
+      {!!team?.deductions.length && <Deductions ws={workspace.id} list={team.deductions} isOwner={isOwner} reload={async () => void (await Promise.all([teamQ.reload(), reloadRuns()]))} />}
+
       {others.map((r, i) => (
         <RunBlock key={r.id} run={r} main={i === 0 && current?.status === "completed"} isOwner={isOwner} reload={reloadRuns} allowance={allowance} onSigning={onSigning} />
       ))}
@@ -346,13 +372,29 @@ export function Payroll() {
         teamError={teamQ.error}
         onRetryTeam={() => void teamQ.reload()}
         onDone={async (run) => {
-          await reloadRuns();
+          await Promise.all([reloadRuns(), teamQ.reload()]);
           setPlate(run.id);
           closeSheet();
           toast({ text: `Prepared ${run.period_label}: ${run.items.length} ${run.items.length === 1 ? "payslip" : "payslips"}, ${formatAmount(BigInt(run.total))} tUSDC.`, tone: "info" });
         }}
         onCancel={closeSheet}
       />
+      {isOwner && team && (
+        <AdjustForm
+          key={`adjust-${opening}`}
+          open={sheet === "adjust"}
+          ws={workspace.id}
+          team={team}
+          runs={list}
+          onDone={async (done) => {
+            await Promise.all([teamQ.reload(), reloadRuns()]);
+            if (done.run) setPlate(done.run);
+            closeSheet();
+            toast({ text: done.text, tone: "info" });
+          }}
+          onCancel={closeSheet}
+        />
+      )}
       {isOwner && <ScheduleForm key={`schedule-${opening}`} open={sheet === "schedule"} onDone={closeSheet} onCancel={closeSheet} />}
     </div>
   );
@@ -618,7 +660,7 @@ function PrepareForm({
             <Field label="Name on the payslip" optional>
               <Input value={bonusName} onChange={(e) => setBonusName(e.target.value)} placeholder={`${monthLabel(month)} bonus`} maxLength={40} />
             </Field>
-            <Notice tone="warn">Everyone listed gets a full month's pay again, even if {monthLabel(month)} is already paid.</Notice>
+            <Notice tone="warn">Everyone listed gets a full month's pay again, even if {monthLabel(month)} is already paid. To pay one person extra, use Adjust pay.</Notice>
           </>
         )}
         {allPaid && <Notice tone="info">Everyone who can be paid already has a payslip for {monthLabel(month)}.{isOwner ? " Choose another month, or make this an extra run." : ""}</Notice>}
@@ -665,6 +707,125 @@ function PrepareForm({
   );
 }
 
+const ADJUST = [
+  { id: "extra", label: "Pay extra" },
+  { id: "deduct", label: "Take off pay" },
+] as const;
+
+/** One person's pay, this once: extra now, or less on their next payslip. Their monthly pay stays as it is. */
+function AdjustForm({ open, ws, team, runs, onDone, onCancel }: { open: boolean; ws: string; team: Team; runs: Run[]; onDone: (done: { run: string | null; text: string }) => Promise<void>; onCancel: () => void }) {
+  const id = useId();
+  const [who, setWho] = useState("");
+  const [change, setChange] = useState<"extra" | "deduct">("extra");
+  const [amount, setAmount] = useState("");
+  const [reason, setReason] = useState("");
+  const person = team.adjustable.find((p) => p.employeeId === who);
+  const valid = /^\d+(\.\d{1,7})?$/.test(amount.trim());
+  const sum = valid ? parseAmount(amount.trim()) : 0n;
+  // The payslip it comes off: the one prepared for the earliest month and not paid yet, or else the next one prepared.
+  const slip = runs
+    .filter(isRegular)
+    .sort((a, b) => monthOf(a).localeCompare(monthOf(b)) || a.created_at.localeCompare(b.created_at))
+    .flatMap((r) => r.items.filter((i) => i.employee_id === who && i.status !== "paid").map((i) => ({ label: r.period_label, pay: BigInt(i.amount) })))[0];
+  const pay = slip?.pay ?? person?.next ?? null;
+  const deduct = change === "deduct";
+  const problem = !person
+    ? null
+    : !deduct && !person.walletReady
+      ? `${person.name}'s wallet isn't set up yet, so they can't be paid.`
+      : deduct && pay === null
+        ? `${person.name} is leaving and has no payslip to take this off.`
+        : deduct && pay !== null && sum >= pay
+          ? `That is all of their next pay or more. It has to be less than ${formatAmount(pay)} tUSDC.`
+          : null;
+  const ready = !!person && sum > 0n && !!reason.trim() && !problem;
+  /** Sent with it: when the answer is lost and the button is pressed again, it still counts once. */
+  const sent = useRef<{ what: string; key: string } | null>(null);
+  const save = useAction(async () => {
+    const what = { employeeId: who, change, amount: amount.trim(), reason: reason.trim() };
+    if (sent.current?.what !== JSON.stringify(what)) sent.current = { what: JSON.stringify(what), key: crypto.randomUUID() };
+    const r = await api<{ run?: Run; period?: string | null }>(`/api/workspaces/${ws}/payroll/one-person`, { body: { ...what, key: sent.current.key } });
+    sent.current = null;
+    const text = r.run ? `Extra pay for ${person!.name} is ready to pay.` : `${formatAmount(sum)} tUSDC comes off ${person!.name}'s ${r.period ? `${r.period} payslip` : "next payslip"}.`;
+    await onDone({ run: r.run?.id ?? null, text });
+  });
+  return (
+    <Sheet
+      open={open}
+      onClose={() => !save.busy && onCancel()}
+      title="Adjust pay"
+      description="For one person, this once. Their monthly pay stays the same."
+      error={save.error}
+      footer={
+        <>
+          <Button type="button" variant="quiet" onClick={onCancel} disabled={save.busy}>Cancel</Button>
+          <Button type="submit" form={id} busy={save.busy} disabled={!ready}>{deduct ? "Take off pay" : "Prepare extra pay"}</Button>
+        </>
+      }
+    >
+      <form id={id} className="space-y-5" onSubmit={(e) => { e.preventDefault(); if (ready) void save.run(); }}>
+        <Field label="Person">
+          <Select value={who} onChange={(e) => setWho(e.target.value)} data-autofocus>
+            <option value="" disabled>Choose a person</option>
+            {team.adjustable.map((p) => <option key={p.employeeId} value={p.employeeId}>{p.name}</option>)}
+          </Select>
+        </Field>
+        <Tabs value={change} onChange={setChange} label="What to do" items={[...ADJUST]} />
+        <Field label="Amount (tUSDC)"><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" maxLength={20} /></Field>
+        <Field label="Reason"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={deduct ? "Overpaid in November" : "Closed the Acme deal"} maxLength={80} /></Field>
+        {problem ? (
+          <Notice tone="warn">{problem}</Notice>
+        ) : person && deduct && pay !== null && sum > 0n ? (
+          <p className="text-sm text-ink-soft" role="status">
+            Their {slip ? `${slip.label} payslip` : "next payslip"} goes from <span className="font-medium text-ink tabular-nums">{formatAmount(pay)}</span> to <span className="font-medium text-ink tabular-nums">{formatAmount(pay - sum)}</span> tUSDC.
+          </p>
+        ) : null}
+        <p className="text-xs text-ink-faint">They see the reason on their payslip.</p>
+      </form>
+    </Sheet>
+  );
+}
+
+/** What still has to come off somebody's pay, until that payslip is paid. */
+function Deductions({ ws, list, isOwner, reload }: { ws: string; list: Deduction[]; isOwner: boolean; reload: () => Promise<void> }) {
+  const [ask, dialog] = useConfirm();
+  const remove = useAction(async (d: Deduction) => {
+    await api(`/api/workspaces/${ws}/payroll/deductions/${d.id}/remove`, { method: "POST" });
+    await reload();
+  });
+  return (
+    <Card as="section" className="mt-4 sm:mt-6" aria-labelledby="deductions-title">
+      <PanelTitle id="deductions-title" title="Coming off pay" />
+      <ul className="m-0 mt-2 list-none divide-y divide-rule p-0 text-sm">
+        {list.map((d) => (
+          <li key={d.id} className="flex min-h-12 items-center justify-between gap-4 py-2">
+            <span className="min-w-0">
+              <span className="block truncate font-medium">{d.name}</span>
+              <span className="block text-xs break-words text-ink-faint">{d.period ?? "Next payslip"}: {d.reason}</span>
+            </span>
+            <span className="flex shrink-0 items-center gap-3">
+              <span className="font-medium tabular-nums"><Amount units={d.amount} /></span>
+              {isOwner && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={remove.busy}
+                  aria-label={`Remove what comes off ${d.name}'s pay`}
+                  onClick={() => ask({ title: `Pay ${d.name} in full?`, body: `${formatAmount(BigInt(d.amount))} tUSDC no longer comes off their pay.`, yes: "Remove", onYes: () => void remove.run(d) })}
+                >
+                  Remove
+                </Button>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {remove.error ? <div className="mt-3"><Notice tone="error">{remove.error}</Notice></div> : null}
+      {dialog}
+    </Card>
+  );
+}
+
 /** The payslips of a run, in the columns of the earlier runs they can open under. */
 function PayslipTable({ items }: { items: Item[] }) {
   const changed = useChanged(items, (i) => i.id, (i) => i.status);
@@ -684,6 +845,7 @@ function PayslipTable({ items }: { items: Item[] }) {
             <tr key={i.id} className={`${rowHover} ${changed.has(i.id) ? "row-changed" : ""}`}>
               <td className={`${td} ${cols.name}`}>
                 <Person name={i.display_name}>
+                  <PayNotes slip={i} />
                   {i.error && i.status !== "paying" && i.status !== "paid" ? <div className="mt-0.5 text-xs text-alert">{humanError(i.error)}</div> : null}
                 </Person>
               </td>
@@ -771,13 +933,14 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
   }, [run]);
 
   /** Report a tx hash. If the server had set the item aside (an interrupted payment), claim it again first. */
+  const amountOf = (itemId: string) => ({ body: { amount: run.items.find((i) => i.id === itemId)?.amount } });
   const record = async (itemId: string, tx: string) => {
     try {
       await api(`${base}/items/${itemId}/result`, { body: { tx } });
     } catch (e) {
       if (!(e instanceof ApiError) || e.status !== 409) throw e;
       if (/item is paid/i.test(e.message)) return;
-      await api(`${base}/items/${itemId}/start`, { method: "POST" });
+      await api(`${base}/items/${itemId}/start`, amountOf(itemId));
       await api(`${base}/items/${itemId}/result`, { body: { tx } });
     }
   };
@@ -796,7 +959,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
     for (const [n, item] of todo.entries()) {
       setProgress(`Paying ${n + 1} of ${todo.length} (${item.display_name})…`);
       try {
-        await api(`${base}/items/${item.id}/start`, { method: "POST" });
+        await api(`${base}/items/${item.id}/start`, amountOf(item.id)); // refused if it isn't what is owed any more
       } catch (e) {
         // Refused for this person only (they left payroll, or were approved on chain): the others are still paid.
         if (!(e instanceof ApiError) || e.status !== 409) throw e;
