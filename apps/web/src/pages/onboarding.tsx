@@ -637,14 +637,14 @@ function MemberSetup({ identity, workspace }: { identity: Identity; workspace: W
 
 /** An invited person whose wallet the owner hasn't approved yet. The address is what the owner checks. */
 function WaitingForApproval({ identity, workspace }: { identity: Identity; workspace: WorkspaceInfo }) {
-  const { switchIdentity, openWorkspace } = useSession();
+  const { switchIdentity } = useSession();
   const nav = useNavigate();
   // Playing both sides in one browser: the owner is saved here too, so offer the way to their Team page.
   const owner = listIdentities().find((i) => i.publicKey === workspace.ownerAddress);
   const goOwner = useAction(async (pk: string) => {
-    await switchIdentity(pk);
-    await openWorkspace(workspace.id);
+    const opened = switchIdentity(pk, workspace.id);
     nav("/people");
+    await opened;
   });
   // Opens this person's approval on the owner's Team page. It only opens it: the owner still checks and approves there.
   const link = `${location.origin}/people?company=${encodeURIComponent(workspace.id)}&approve=${encodeURIComponent(workspace.me.user_id)}`;

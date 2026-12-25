@@ -10,7 +10,7 @@
     "build": "tsc -p tsconfig.json && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "tsx --import ../../packages/core/test/offline.mjs --test test/pay-run.test.ts"
+    "test": "tsx --import ../../packages/core/test/offline.mjs --test test/pay-run.test.ts test/messages.test.ts"
   },
   "dependencies": {
     "@aztec/bb.js": "0.87.0",

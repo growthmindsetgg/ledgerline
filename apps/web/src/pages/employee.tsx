@@ -9,7 +9,8 @@ import { Link } from "react-router-dom";
 import { Amount, Button, LoadError, PageHeader, PanelTitle, Sheet, SkeletonRows, StatusPill, TxIcon, buttonCls, claimStatus, fmtDate, plainReason, useLoad, useToast } from "../components/ui";
 import { formatAmount, sipReason } from "@ledgerline/core";
 import { api } from "../lib/api";
-import { useSession } from "../lib/session";
+import { useSession, type Role } from "../lib/session";
+import { claimPayProblem } from "../lib/pay-problem";
 import { SubmitExpense } from "./expenses";
 import { BalanceHero, TransferForm, WithdrawForm, useBalances, type Payslip } from "./money";
 
@@ -34,8 +35,8 @@ const cardCls = "surface rounded-[14px] p-5 min-[1600px]:p-6";
 const linkCls = "text-sm font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink";
 
 /** What happens next with a claim, only where its status pill doesn't already say it. */
-function claimNote(c: Claim): string {
-  if (c.status === "approved") return c.payment_error ? "The owner will pay it." : "Payment on its way.";
+function claimNote(c: Claim, role: Role): string {
+  if (c.status === "approved") return c.payment_error ? (claimPayProblem(c.payment_error, { role, mine: true }) ?? "The owner will pay it.") : "Payment on its way.";
   if (c.status === "failed") return "Payment didn't go through. The owner can try again.";
   return "";
 }
@@ -126,7 +127,7 @@ export function EmployeeHome() {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium text-ink">{c.vendor}</span>
                     <span className="block text-xs text-ink-soft">
-                      <span className="capitalize">{c.category}</span>, {fmtDate(c.expense_date)}. {claimNote(c)}
+                      <span className="capitalize">{c.category}</span>, {fmtDate(c.expense_date)}. {claimNote(c, workspace.me.role)}
                     </span>
                   </span>
                   <span className="flex shrink-0 flex-col items-end gap-1">
@@ -183,7 +184,7 @@ export function EmployeeHome() {
         />
       )}
 
-      <Sheet open={sheet === "send"} onClose={closeOnly("send")} title="Transfer" description={busy && sheet === "send" ? "Working… keep this open until it finishes." : undefined}>
+      <Sheet open={sheet === "send"} onClose={closeOnly("send")} title="Transfer">
         <TransferForm
           balances={balances}
           onBusy={setBusy}
@@ -195,7 +196,7 @@ export function EmployeeHome() {
         />
       </Sheet>
 
-      <Sheet open={sheet === "withdraw"} onClose={closeOnly("withdraw")} title="Withdraw" description={busy && sheet === "withdraw" ? "Working… keep this open until it finishes." : undefined}>
+      <Sheet open={sheet === "withdraw"} onClose={closeOnly("withdraw")} title="Withdraw">
         <WithdrawForm
           balances={balances}
           hint="The amount you withdraw becomes public."

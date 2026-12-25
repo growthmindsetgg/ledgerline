@@ -55,7 +55,7 @@ function unitsOf(text: string): bigint | null {
  * What the person waits through while a money action runs. Counts are the wallet prompts in
  * packages/core/src/wallet.ts (one per transaction), with what each one is for; demo keys sign without
  * asking. An action that makes a zero-knowledge proof says why it takes longer (`proof` set to its kind).
- * The sheet around it says to keep it open.
+ * Shown under the button, so nothing the person just pressed moves.
  */
 export function signingText(kind: string | undefined, { proof, n, upTo, steps }: { proof: boolean | ProofKind; n: number; upTo: boolean; steps: string }) {
   const count = `${upTo ? "up to " : ""}${n}`;
@@ -64,7 +64,7 @@ export function signingText(kind: string | undefined, { proof, n, upTo, steps }:
       ? `Approve in your wallet when it asks (${count} ${n === 1 ? "time" : "times"}: ${steps}).`
       : "This can take up to a minute.";
   const why = typeof proof === "string" ? ` ${PROOF_WHY[proof]}` : proof ? ` ${PROOF_WHY.payment}` : "";
-  return `${body}${why}`;
+  return `${body}${why} Keep this open until it finishes.`;
 }
 
 /** Balances decrypted in this browser. */
@@ -642,7 +642,6 @@ export function Treasury() {
           setFundOpen(false);
         }}
         title="Add funds"
-        description={fundBusy ? "Working… keep this open until it finishes." : undefined}
       >
         <div className="space-y-6">
           <AmountForm
@@ -703,7 +702,6 @@ export function Treasury() {
         open={withdrawOpen}
         onClose={() => !withdrawBusy && setWithdrawOpen(false)}
         title="Withdraw"
-        description={withdrawBusy ? "Working… keep this open until it finishes." : undefined}
       >
         <WithdrawForm
           balances={balances}
@@ -860,7 +858,7 @@ function AllowanceRow({
   onChanged: () => Promise<void>;
   onLoaded?: (a: Allowance | null | undefined, failed: boolean) => void;
 }) {
-  const { wallet, identity } = useSession();
+  const { wallet, identity, workspace } = useSession();
   const toast = useToast();
   const [allowance, setAllowance] = useState<Allowance | null | undefined>(undefined);
   const [readError, setReadError] = useState<string | null>(null);
@@ -927,10 +925,13 @@ function AllowanceRow({
     if (!wallet) return;
     let granted = false;
     let revoked = false;
+    let replaced: bigint | null = null;
     changing.current = true;
     try {
       // One allowance per operator, so the old one is revoked first. Read it fresh: the page may be behind.
-      if (await wallet.delegation(spender)) {
+      const old = await wallet.delegation(spender);
+      if (old) {
+        replaced = old.v;
         await wallet.revokeSpender(spender);
         revoked = true;
       }
@@ -951,14 +952,19 @@ function AllowanceRow({
       else
         for (let i = 0; i < 8; i++) {
           const a = await read();
-          // A node that is behind still reports the allowance just replaced: wait for the new amount.
-          if (a?.v === u || i === 7) {
+          // A node that is behind still reports the allowance just replaced: wait for the new one, which may
+          // already be smaller than what was set aside.
+          if ((a && (a.v === u || a.v !== replaced)) || i === 7) {
             if (a !== undefined) setAllowance(a);
             break;
           }
           await sleep(1500);
         }
       changing.current = false;
+      // Claims that were waiting for this money. Only now, as the server reads the chain itself; it also
+      // tries every minute, so nothing waits for this call and a failure needs no message.
+      if (granted && workspace && spender !== workspace.payrollOperator)
+        void api(`/api/workspaces/${workspace.id}/expenses/pay-waiting`, { method: "POST" }).catch(() => {});
     }
   });
   const revoke = useAction(async () => {
@@ -1012,6 +1018,7 @@ function AllowanceRow({
           ) : (
             <Button
               variant="quiet"
+              className={allowance === undefined ? "invisible" : ""} // Its label isn't known yet; its place is kept.
               aria-label={`${cta}: ${label}`}
               disabled={ready !== "ready" || allowance === undefined || revoke.busy}
               onClick={() => {
@@ -1042,7 +1049,7 @@ function AllowanceRow({
         open={open}
         onClose={() => !grant.busy && setOpen(false)}
         title={`Automatic payments: ${label.toLowerCase()}`}
-        description={grant.busy ? "Working… keep this open until it finishes." : allowance ? "Replaces what's set aside now." : "How much may be paid out for you, and for how long."}
+        description={allowance ? "Replaces what's set aside now." : "How much may be paid out for you, and for how long."}
         footer={
           <>
             <Button type="button" variant="quiet" disabled={grant.busy} onClick={() => setOpen(false)}>Cancel</Button>
@@ -1180,7 +1187,6 @@ export function Wallet() {
         open={withdrawOpen}
         onClose={() => !withdrawBusy && setWithdrawOpen(false)}
         title="Withdraw"
-        description={withdrawBusy ? "Working… keep this open until it finishes." : undefined}
       >
         <WithdrawForm
           balances={balances}
@@ -1197,7 +1203,6 @@ export function Wallet() {
         open={sendOpen}
         onClose={() => !sendBusy && setSendOpen(false)}
         title="Transfer"
-        description={sendBusy ? "Working… keep this open until it finishes." : undefined}
       >
         <TransferForm
           balances={balances}

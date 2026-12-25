@@ -259,7 +259,7 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
             onClose={() => !busy && setSheet(null)}
             title={sheet?.kind === "edit" ? "Edit plan" : "New plan"}
             help="Each buy is skipped if the price moved more than you accept, so you never pay far above the market price."
-            description={busy ? "Working… keep this open until it finishes." : "Test assets at simulated prices. Others can see these buys."}
+            description="Test assets at simulated prices. Others can see these buys."
           >
             {sheet?.kind === "new" || sheet?.kind === "edit" ? (
               <PlanForm
@@ -642,11 +642,11 @@ function PlanForm({
           <button type="button" className="underline" onClick={() => onAddMoney(missing)}>Add {formatAmount(missing)} tUSDC</button>
         </Notice>
       ) : null}
-      {step ? <Notice>{step} {signingText(identity?.kind, { proof: false, n: plan ? 2 : 3, upTo: true, steps: plan ? "the spending limit if it changed, the plan" : "adding the asset if needed, the spending limit, the plan" })}</Notice> : null}
       {error ? <Notice tone="error">{error}</Notice> : null}
       <div className="flex justify-end gap-2">
         <Button type="submit" busy={busy} disabled={missing > 0n}>{plan ? "Save changes" : "Create plan"}</Button>
       </div>
+      {step ? <Notice>{step} {signingText(identity?.kind, { proof: false, n: plan ? 2 : 3, upTo: true, steps: plan ? "the spending limit if it changed, the plan" : "adding the asset if needed, the spending limit, the plan" })}</Notice> : null}
     </form>
   );
 }

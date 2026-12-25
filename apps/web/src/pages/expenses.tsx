@@ -27,7 +27,7 @@ import {
   plainReason,
   rowHover,
   sentence,
-  tableCls,
+  tableStill,
   tableWrap,
   td,
   th,
@@ -38,8 +38,10 @@ import {
 } from "../components/ui";
 import { api, apiFile } from "../lib/api";
 import { fitForUpload } from "../lib/receipt-file";
+import { useMedia } from "../lib/media";
+import { claimPayProblem } from "../lib/pay-problem";
 import { approveCheckedClaim, checkClaimForApproval, signClaim, withdrawApproval, type CheckedClaim } from "../lib/sealed";
-import { can, useSession } from "../lib/session";
+import { can, useSession, type Role } from "../lib/session";
 
 const CATEGORIES = ["meals", "travel", "lodging", "software", "office", "equipment", "other"];
 
@@ -87,7 +89,8 @@ const inFlight = (e: Expense) => e.status === "paying" || (e.status === "approve
 const unpaid = (e: Expense) => e.status === "failed" || (e.status === "approved" && !!e.payment_error);
 
 /** Why a payment didn't go out, as a sentence: the server's own messages start in lower case. */
-const payProblem = (m: string) => sentence(humanError(m)).replace(/[^.!?]$/, "$&.");
+const payProblem = (m: string, role: Role, mine: boolean) =>
+  claimPayProblem(m, { role, mine }) ?? sentence(humanError(m, role)).replace(/[^.!?]$/, "$&.");
 
 /** An owner treasury payment not recorded yet. `confirmed`: the wallet saw it succeed; otherwise it timed out unconfirmed. */
 type Unrecorded = { tx: string; confirmed: boolean };
@@ -157,9 +160,16 @@ export function Expenses() {
           text: mine ? `You were reimbursed ${fmt(e.amount)} tUSDC for ${e.vendor}.` : `Paid ${fmt(e.amount)} tUSDC to ${e.employee_name} for ${e.vendor}.`,
           tx: e.tx_hash,
         });
-      else if (e.status !== "rejected") toast({ tone: "error", text: `${e.vendor} (${fmt(e.amount)} tUSDC) was not paid. ${payProblem(e.payment_error ?? "The payment failed.")}` });
+      else if (e.status !== "rejected") {
+        // Approved, but waiting for money or for the next try, is no alarm.
+        const waits = e.status === "approved";
+        toast({
+          tone: waits ? "info" : "error",
+          text: `${e.vendor} (${fmt(e.amount)} tUSDC) ${waits ? "is approved but not paid yet" : "was not paid"}. ${payProblem(e.payment_error ?? "The payment failed.", workspace!.me.role, mine)}`,
+        });
+      }
     }
-  }, [items, user, toast]);
+  }, [items, user, toast, workspace?.me.role]);
 
   // Recorded (perhaps from another tab) with this very hash: nothing left to do. A claim paid by a different
   // transaction keeps the entry, because the treasury payment is then a second payment the owner must see.
@@ -170,12 +180,19 @@ export function Expenses() {
     }
   }, [items, unrecorded, setUnrecorded]);
 
+  // The breakpoints the table's columns appear at (Tailwind's sm and xl).
+  const sm = useMedia("(min-width: 40rem)");
+  const xl = useMedia("(min-width: 80rem)");
+
   if (!workspace || !user) return null;
   const all = items ?? [];
   const reviewer = can(workspace, "owner", "manager");
   const queue = all.filter((e) => (e.status === "flagged" || unpaid(e)) && e.employee_user_id !== user.id);
   const canClaim = workspace.me.role !== "auditor" && workspace.me.onchain_status === "registered";
   const isOwner = workspace.me.role === "owner";
+  // An employee sees only their own claims, with the category under the vendor instead of in a column.
+  const categories = workspace.me.role !== "employee";
+  const columns = !sm ? 2 : xl && categories ? 5 : 4;
   const tab: TabId = picked ?? (queue.length ? "review" : "all");
   // A claim leaves the queue once it's approved or being paid; one opened here stays on the review tab, so its progress and outcome stay in view.
   const rows = reviewer && tab === "review" ? all.filter((e) => queue.includes(e) || keptIds.includes(e.id)) : all;
@@ -224,14 +241,14 @@ export function Expenses() {
         )
       ) : (
         <div className={tableWrap}>
-          <table className={tableCls}>
+          <table className={tableStill}>
             <thead>
               <tr>
                 <th className={th}>Vendor</th>
-                <th className={`${th} hidden sm:table-cell`}>Date</th>
-                <th className={`${th} hidden md:table-cell`}>Category</th>
-                <th className={`${th} text-right`}>Amount</th>
-                <th className={`${th} hidden sm:table-cell`}>Status</th>
+                <th className={`${th} hidden w-28 sm:table-cell`}>Date</th>
+                {categories && <th className={`${th} hidden w-28 xl:table-cell`}>Category</th>}
+                <th className={`${th} w-38 text-right sm:w-32`}>Amount</th>
+                <th className={`${th} hidden sm:table-cell ${reviewer ? "w-52" : "w-40"}`}>Status</th>
               </tr>
             </thead>
             <tbody>
@@ -241,6 +258,8 @@ export function Expenses() {
                   e={e}
                   showEmployee={e.employee_user_id !== user.id}
                   reviewer={reviewer && e.employee_user_id !== user.id}
+                  categories={categories}
+                  columns={columns}
                   open={openId === e.id}
                   onToggle={() => {
                     keep(e.id);
@@ -496,6 +515,8 @@ function ExpenseRow({
   e,
   reviewer,
   showEmployee,
+  categories,
+  columns,
   open,
   onToggle,
   onReject,
@@ -507,6 +528,10 @@ function ExpenseRow({
   e: Expense;
   reviewer: boolean;
   showEmployee: boolean;
+  /** Whether the table has a Category column. */
+  categories: boolean;
+  /** How many columns are on screen, so the opened part spans them and no more. */
+  columns: number;
   open: boolean;
   onToggle: () => void;
   onReject: () => void;
@@ -577,7 +602,7 @@ function ExpenseRow({
     try {
       tx = await wallet!.pay(to, BigInt(e.amount), (sent) => api(`${base}/direct/sent`, { body: sent }).then(() => {}));
     } catch (err) {
-      await api(`${base}/direct/failed`, { body: { error: humanError(err).slice(0, 300) } }).catch((x) => console.error(x));
+      await api(`${base}/direct/failed`, { body: {} }).catch((x) => console.error(x));
       void onDone();
       // A confirmation timeout carries the hash of a transfer that may still land: keep it, so nobody pays twice.
       // "failed on-chain" means nothing moved.
@@ -616,7 +641,7 @@ function ExpenseRow({
         <td className={`${td} h-[60px]`}>
           <span className="flex min-w-0 items-center gap-3">
             <Initials name={e.vendor} size={28} square />
-            <span className="min-w-0">
+            <span className="min-w-0 wrap-anywhere">
               <button
                 type="button"
                 aria-expanded={open}
@@ -628,6 +653,7 @@ function ExpenseRow({
               </button>
               <span className="block text-xs text-ink-faint">
                 {showEmployee ? e.employee_name : <span className="capitalize">{e.category}</span>}
+                {showEmployee && categories && <span className="hidden capitalize sm:inline xl:hidden">, {e.category}</span>}
                 <span className="tabular-nums sm:hidden">, {fmtDate(e.expense_date)}</span>
               </span>
               {reason &&
@@ -643,7 +669,7 @@ function ExpenseRow({
           </span>
         </td>
         <td className={`${td} hidden whitespace-nowrap text-ink-soft tabular-nums sm:table-cell`}>{fmtDate(e.expense_date)}</td>
-        <td className={`${td} hidden text-ink-soft capitalize md:table-cell`}>{e.category}</td>
+        {categories && <td className={`${td} hidden text-ink-soft capitalize xl:table-cell`}>{e.category}</td>}
         <td className={`${td} text-right`}>
           <div className="font-medium tabular-nums"><Amount units={e.amount} />{e.foreign_currency && ` ${e.foreign_currency}`}</div>
           <div className="mt-1 sm:hidden">{status}</div>
@@ -659,14 +685,14 @@ function ExpenseRow({
       </tr>
       {open && (
         <tr id={detailsId} className="bg-lift">
-          <td colSpan={5} className="border-b border-rule px-3 pt-1 pb-5">
+          <td colSpan={columns} className="border-b border-rule px-3 pt-1 pb-5">
             <div className="grid gap-5 md:grid-cols-2">
               <div>
                 {/* A rejection is in the row above, a held claim's reasons are the checks listed below, and the server's default note says nothing new. */}
                 {e.decision_reason && !/^approved by supervisor$/i.test(e.decision_reason) && e.status !== "rejected" && !(e.status === "flagged" && e.checks.some((c) => !c.pass && c.severity !== "note")) && (
                   <p className="text-ink">{plainReason(e.decision_reason)}</p>
                 )}
-                {e.payment_error && e.status !== "paid" && e.status !== "paying" && !kept && <p className="mt-1 text-alert">{payProblem(e.payment_error)}</p>}
+                {e.payment_error && unpaid(e) && !kept && <p className={`mt-1 ${e.status === "failed" ? "text-alert" : "text-warn"}`}>{payProblem(e.payment_error, workspace!.me.role, mine)}</p>}
                 {e.checks.some((c) => !c.pass) && (
                   <ul className="mt-3 space-y-1.5">
                     {e.checks.filter((c) => !c.pass).map((c) => (

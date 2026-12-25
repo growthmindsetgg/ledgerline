@@ -569,7 +569,7 @@ export function Sheet({
             </button>
           </div>
           <div className={`min-h-0 flex-1 overflow-y-auto px-6 pb-6 ${side ? "pt-5" : ""}`}>{children}</div>
-          {footer ? <div className="flex flex-wrap justify-end gap-2 border-t border-rule bg-sheet px-6 py-4">{footer}</div> : null}
+          {footer ? <div className="flex flex-wrap justify-end gap-2 border-t border-rule px-6 py-4">{footer}</div> : null}
         </div>
       ) : null}
     </dialog>
@@ -611,6 +611,8 @@ export function Card({ children, className = "", flush = false }: { children: Re
  */
 export const tableWrap = "-mx-3";
 export const tableCls = "w-full border-collapse text-sm";
+/** For a table whose cells change while you look at it (a status, a new amount): give every column but one a width on its `th`, and nothing moves sideways. */
+export const tableStill = `${tableCls} table-fixed`;
 export const th = "h-9 border-b border-rule px-3 text-left align-middle text-xs font-medium whitespace-nowrap text-ink-soft";
 export const td = "h-[52px] border-b border-rule px-3 py-2.5 align-middle";
 export const rowHover = "transition-colors duration-[120ms] hover:bg-lift";
@@ -669,24 +671,29 @@ function errorText(e: unknown): string {
 
 const NO_REASON = "Something went wrong and no reason was given. Try again.";
 
-export function humanError(e: unknown): string {
+/** `role`: who is reading. Only the owner is told how much is set aside. */
+export function humanError(e: unknown, role?: string): string {
   const m = errorText(e);
   if (/StateDiverged|StateUnverified/.test(e instanceof Error ? e.name : "")) return "Your balance here doesn't match the network yet. Wait a minute and refresh; your money is safe on chain.";
-  if (/Error\(Contract, #3504\)|DelegationNotFound/.test(m)) return "No money is set aside for automatic payments. The owner can set some aside on Treasury.";
-  if (/Error\(Contract, #3505\)|DelegationExpired/.test(m)) return "The money set aside for automatic payments has run past its end date. The owner can set it aside again on Treasury.";
-  if (/operator has no allowance/i.test(m)) return "No money is set aside for automatic payments. Set some aside on Treasury.";
-  if (/operator's allowance has expired/i.test(m)) return "The money set aside for automatic payments has run past its end date. Set it aside again on Treasury.";
-  if (/operator's allowance doesn't cover/i.test(m)) return "The money set aside for automatic payments doesn't cover this one. Set more aside on Treasury.";
+  // Only the owner has a Treasury page.
+  const aside = (what: string) => `${role === "owner" ? "Set" : "The owner can set"} ${what} on Treasury.`;
+  if (/Error\(Contract, #3504\)|DelegationNotFound|operator has no allowance/i.test(m)) return `No money is set aside for automatic payments. ${aside("some aside")}`;
+  if (/Error\(Contract, #3505\)|DelegationExpired|operator's allowance has expired/i.test(m))
+    return `The money set aside for automatic payments has run past its end date. ${aside("it aside again")}`;
   // As it was stored before the amount was left out.
   const left = /operator's allowance has ([\d,.]+) left/i.exec(m)?.[1];
-  if (left) return `Only ${left} tUSDC is set aside for automatic payments. Set more aside on Treasury.`;
+  if (left && role === "owner") return `Only ${left} tUSDC is set aside for automatic payments. ${aside("more aside")}`;
+  if (left || /operator's allowance doesn't cover/i.test(m)) return `The money set aside for automatic payments doesn't cover this one. ${aside("more aside")}`;
   if (/operators? (are )?(still being set up|not ready)/i.test(m)) return "Automatic payments are still being set up. Try again in a minute.";
+  // As a payslip keeps it, without the balance: payroll.ts knows the sentence below by its "private balance".
+  if (/private balance doesn't cover/i.test(m)) return `The company's private balance doesn't cover this payment. ${role === "owner" ? "Add" : "The owner can add"} funds on Treasury.`;
   if (e instanceof InsufficientBalanceError)
     return `Not enough in the private balance: this needs ${formatAmount(e.needed)} tUSDC and ${formatAmount(e.available)} is available. Add funds on Treasury first.`;
   const sealed = /Error\(Contract, #(400\d)\)/.exec(m)?.[1];
   if (sealed && SEALED_ERRORS[sealed]) return SEALED_ERRORS[sealed];
   if (/op_underfunded|underfunded/i.test(m)) return "Not enough public tUSDC in this account. Request test funds first.";
   if (/op_no_trust|NoTrust|trustline/i.test(m)) return "This account isn't set up to hold tUSDC yet. Set up the wallet first.";
+  if (/queue full|retry later|status code (429|503)/i.test(m)) return "The Stellar test network is busy. Try again in a moment.";
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return "Could not reach Ledgerline or the Stellar network. Check your connection and try again.";
   if (/^5\d\d (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)/i.test(m)) return "The Ledgerline server didn't answer. Wait a moment and try again.";
   if (/requires role/i.test(m)) {

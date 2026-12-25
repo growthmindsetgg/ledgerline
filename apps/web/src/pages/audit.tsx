@@ -401,6 +401,7 @@ function WarnIcon() {
 /** Who did it: the name without the address, and the app's own helpers by a name people know. */
 function actorName(actor: string): string {
   if (actor === "workspace-agent" || actor === "payment-check") return "Ledgerline";
+  if (actor === "expense-agent (money set aside)") return "Automatic payment";
   if (actor.startsWith("expense-agent")) return "Automatic approval";
   return actor.replace(/ <G[A-Z0-9]+>$/, "");
 }

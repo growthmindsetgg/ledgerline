@@ -12,7 +12,7 @@ import { Button, Notice } from "./ui";
  * made. Shown only while nobody is signed in (the /demo screen); it switches person at the very end.
  */
 export function QuickDemo() {
-  const { switchIdentity, openWorkspace } = useSession();
+  const { switchIdentity } = useSession();
   const nav = useNavigate();
   const saved = useRef(loadQuickState());
   const initial = saved.current;
@@ -82,8 +82,7 @@ export function QuickDemo() {
       saveIntent("company");
       // The guided demo walks through building a company by hand; this one is built already.
       localStorage.removeItem("ledgerline.guided");
-      await switchIdentity(result.ownerPk);
-      await openWorkspace(result.wsId);
+      await switchIdentity(result.ownerPk, result.wsId);
       nav("/");
     } catch (e) {
       setOpenError(explainStepError(e));

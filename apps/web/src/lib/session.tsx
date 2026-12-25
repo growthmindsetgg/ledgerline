@@ -5,7 +5,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ConfidentialWallet, LocalStorageStore, confidentialKeysFromRoot, signerRootMessage, type Deployments, type KeyPair, type WorkspaceContracts } from "@ledgerline/core";
-import { api, ApiError, eventArchive, setSessionToken } from "./api";
+import { api, ApiError, eventArchive, serverAway, setSessionToken } from "./api";
 import { forgetKeys, recallKeys, rememberKeys } from "./key-vault";
 import { sameData, useLivePulse } from "./live";
 import { activeKey, identitySigner, listIdentities, loadToken, saveToken, setActiveKey, signMessage, signMessageRaw, type Identity } from "./identity";
@@ -50,11 +50,19 @@ interface SessionValue {
   walletLocked: boolean;
   unlockWallet: () => Promise<void>;
   ready: boolean;
-  /** Set when the API could not be reached while loading the person's session. */
+  /**
+   * A person is being opened, so "no company" isn't known yet; "wallet" while their wallet waits for a
+   * signature. Pages show a placeholder, never the one for people without a company.
+   */
+  opening: false | "loading" | "wallet";
   /** Set when the start-up load failed; `unreachable` means no answer or a server error (not a refusal). */
   loadError: { message: string; unreachable: boolean } | null;
-  /** Switch the active person; resolves with their memberships (empty when signing out). */
-  switchIdentity: (pk: string | null) => Promise<Membership[]>;
+  /**
+   * Switch the active person; resolves with their memberships (empty when signing out). Opens `company` if
+   * they are in it, else the one they last had open. To land on a page of theirs, go to it right after
+   * calling this, not once it's done: the page that's open may be closed to them.
+   */
+  switchIdentity: (pk: string | null, company?: string) => Promise<Membership[]>;
   openWorkspace: (id: string | null) => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -68,7 +76,8 @@ async function sturdy<T>(load: () => Promise<T>): Promise<T> {
     try {
       return await load();
     } catch (e) {
-      if (e instanceof ApiError && e.status < 500) throw e;
+      // Anything else, such as a declined wallet signature, must not be asked for again by itself.
+      if (!serverAway(e)) throw e;
       await new Promise((r) => setTimeout(r, wait));
     }
   }
@@ -88,11 +97,24 @@ function signIn(id: Identity): Promise<string> {
 
 async function signInOnce(id: Identity): Promise<string> {
   const ch = await api<{ message: string; nonce: string }>("/api/auth/challenge", { body: { address: id.publicKey } });
-  const { token } = await api<{ token: string }>("/api/auth/verify", {
-    body: { address: id.publicKey, signature: await signMessage(id, ch.message), displayName: id.name, nonce: ch.nonce },
-  });
-  saveToken(id.publicKey, token);
-  return token;
+  const signature = await signMessage(id, ch.message);
+  let lost = false;
+  const verify = () =>
+    api<{ token: string }>("/api/auth/verify", { body: { address: id.publicKey, signature, displayName: id.name, nonce: ch.nonce } }).catch((e) => {
+      lost ||= serverAway(e);
+      throw e;
+    });
+  try {
+    const { token } = await sturdy(verify); // the same signature again: a wallet shows a prompt for each one
+    saveToken(id.publicKey, token);
+    return token;
+  } catch (e) {
+    if (!lost) throw e;
+    // The signature may be used up. Signing in from the start is silent for a demo person; a wallet's owner has to ask for it.
+    throw id.kind === "wallet"
+      ? new Error("You signed in, but Ledgerline didn't answer. Try again.")
+      : new ApiError("Couldn't reach Ledgerline. Check your connection and try again.", 0);
+  }
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
@@ -101,6 +123,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [memberships, setMemberships] = useState<Membership[]>([]);
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
   const [ready, setReady] = useState(false);
+  const [opening, setOpening] = useState<SessionValue["opening"]>(false);
   const [loadError, setLoadError] = useState<SessionValue["loadError"]>(null);
   // Read the active person through a ref so callbacks captured before a switch never act as the previous person.
   const identityRef = useRef<Identity | null>(null);
@@ -136,12 +159,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setMemberships(me.memberships);
       return me.memberships;
     };
+    const saved = loadToken(id.publicKey);
     try {
-      return await load(loadToken(id.publicKey) ?? (await signIn(id)));
+      if (saved) return await load(saved);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) return load(await signIn(id));
-      throw e;
+      if (!(e instanceof ApiError && e.status === 401)) throw e;
     }
+    // No session yet, or it has ended. Signed in once: a wallet asks for every signature.
+    if (id.kind === "wallet") setOpening((now) => now && "wallet");
+    const token = await signIn(id);
+    if (!left()) setOpening((now) => now && "loading");
+    return load(token);
   }, []);
 
   const openWorkspace = useCallback(
@@ -160,7 +188,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const switchIdentity = useCallback(
-    async (pk: string | null): Promise<Membership[]> => {
+    async (pk: string | null, company?: string): Promise<Membership[]> => {
       setLoadError(null);
       setActiveKey(pk);
       workspaceRef.current = null;
@@ -171,6 +199,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const id = pk ? (listIdentities().find((i) => i.publicKey === pk) ?? null) : null;
       identityRef.current = id;
       setIdentity(id);
+      setOpening(id ? "loading" : false);
       if (!id) {
         // Signed out: nothing of theirs stays unlocked in this tab.
         walletKeys.current.clear();
@@ -180,14 +209,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       let ms: Membership[];
       try {
         ms = await sturdy(() => loadMe(id));
-        const saved = localStorage.getItem(WS_KEY(id.publicKey));
-        const target = ms.find((m) => m.workspace_id === saved)?.workspace_id ?? ms[0]?.workspace_id;
+        const theirs = (ws?: string | null) => ms.find((m) => m.workspace_id === ws)?.workspace_id;
+        const target = theirs(company) ?? theirs(localStorage.getItem(WS_KEY(id.publicKey))) ?? ms[0]?.workspace_id;
         // Inside the try: a company that couldn't be loaded is an error to retry, not "you have no company yet".
         if (target) await showWorkspace(id, await sturdy(() => api<WorkspaceInfo>(`/api/workspaces/${target}`)));
       } catch (e) {
         if (identityRef.current?.publicKey !== id.publicKey) return []; // switched person meanwhile
-        setLoadError({ message: e instanceof Error ? e.message : String(e), unreachable: !(e instanceof ApiError) || e.status >= 500 });
+        setLoadError({ message: e instanceof Error ? e.message : String(e), unreachable: serverAway(e) });
         throw e;
+      } finally {
+        // Another switch may have begun meanwhile, even to the same person: that one ends it.
+        if (identityRef.current === id) setOpening(false);
       }
       return ms;
     },
@@ -294,7 +326,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <Ctx.Provider value={{ identity, user, memberships, workspace, wallet, walletLocked, unlockWallet, ready, loadError, switchIdentity, openWorkspace, refresh }}>
+    <Ctx.Provider value={{ identity, user, memberships, workspace, wallet, walletLocked, unlockWallet, ready, opening, loadError, switchIdentity, openWorkspace, refresh }}>
       {children}
     </Ctx.Provider>
   );

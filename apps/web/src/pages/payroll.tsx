@@ -25,7 +25,7 @@ import {
   humanError,
   rowHover,
   sentence,
-  tableCls,
+  tableStill,
   tableWrap,
   td,
   th,
@@ -553,15 +553,16 @@ function PrepareForm({
 
 /** The payslips of a run: calm table, initials avatars, two-line rows; stacked on a phone. */
 function PayslipTable({ items }: { items: Item[] }) {
+  const role = useSession().workspace?.me.role;
   return (
     <div className={tableWrap}>
-      <table className={tableCls}>
+      <table className={tableStill}>
         <thead>
           <tr>
             <th className={th}>Employee</th>
-            <th className={`${th} text-right`}>Amount</th>
-            <th className={`${th} hidden sm:table-cell`}>Status</th>
-            <th className={`${th} hidden md:table-cell`}><span className="sr-only">Transaction</span></th>
+            <th className={`${th} w-38 text-right`}>Amount</th>
+            <th className={`${th} hidden w-44 sm:table-cell`}>Status</th>
+            <th className={`${th} hidden w-24 md:table-cell`}><span className="sr-only">Transaction</span></th>
           </tr>
         </thead>
         <tbody>
@@ -569,7 +570,7 @@ function PayslipTable({ items }: { items: Item[] }) {
             <tr key={i.id} className={rowHover}>
               <td className={`${td} h-[60px]`}>
                 <Person name={i.display_name} />
-                {i.error && <div className="mt-1 max-w-72 pl-10 text-xs text-alert">{humanError(i.error)}</div>}
+                {i.error && <div className="mt-1 max-w-72 pl-10 text-xs text-alert">{humanError(i.error, role)}</div>}
                 {i.tx_hash && <div className="mt-1 pl-10 text-xs text-ink-soft md:hidden"><TxLink hash={i.tx_hash} label="View" /></div>}
               </td>
               <td className={`${td} text-right`}>
@@ -775,7 +776,7 @@ function useRunPayment(run: Run, isOwner: boolean, reload: () => Promise<Run[] |
           else
             toast({
               tone: "error",
-              text: `Payment stopped. ${sentence(humanError(failed[0]?.error ?? "A payment failed."))}${paid.length > 0 ? ` Paid ${paid.length} of ${t.length}, ${formatAmount(sum)} tUSDC.` : ""}`,
+              text: `Payment stopped. ${sentence(humanError(failed[0]?.error ?? "A payment failed.", workspace?.me.role))}${paid.length > 0 ? ` Paid ${paid.length} of ${t.length}, ${formatAmount(sum)} tUSDC.` : ""}`,
             });
           return;
         }

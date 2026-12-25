@@ -199,7 +199,7 @@ export function Invest() {
         onClose={close}
         title={sheet ? TITLES[sheet.kind] : ""}
         help={sheet ? helpFor(sheet.kind, pos) : undefined}
-        description={busy ? "Working… keep this open until it finishes." : sheet ? ABOUT[sheet.kind] : undefined}
+        description={sheet ? ABOUT[sheet.kind] : undefined}
       >
         {!sheet ? null : sheet.kind === "withdraw" ? (
           <WithdrawForm

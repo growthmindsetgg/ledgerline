@@ -127,9 +127,9 @@ export function People() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkApprove, linkCompany, ws, isOwnerHere, memberships, team.data]);
   const goSetUp = useAction(async (pk: string) => {
-    await switchIdentity(pk);
-    if (ws) await openWorkspace(ws);
+    const opened = switchIdentity(pk, ws);
     nav("/setup");
+    await opened;
   });
   if (!workspace || !identity) return null;
   const { members = [], employees = [], invites = [] } = team.data ?? {};

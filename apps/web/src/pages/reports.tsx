@@ -34,6 +34,10 @@ import { can, useSession } from "../lib/session";
 
 export interface Summary {
   month: string; payrollPaid: string; payrollPeople: number; expensesPaid: string; expensesPending: string; expensesPendingCount: number;
+  /** Of any month: claims the viewer can decide on now (never their own), and approved ones whose payment didn't happen. */
+  claimsToReview: number; claimsUnpaid: number;
+  /** This month's waiting claims still in another currency, so not in `expensesPending`. */
+  expensesPendingForeign: number;
   expensesByCategory: Record<string, string>; subscriptionsMonthly: string; subscriptionsActive: number;
   upcomingRenewals: { vendor: string; date: string; amount: string }[]; trend: { month: string; payroll: string; expenses: string }[];
 }
@@ -130,7 +134,7 @@ export function Reports() {
             <dl className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-4">
               <Stat label="Payroll paid" units={s.payrollPaid} meta={s.payrollPeople > 0 ? `${s.payrollPeople} ${s.payrollPeople === 1 ? "person" : "people"}` : undefined} />
               <Stat label="Expenses reimbursed" units={s.expensesPaid} />
-              <Stat label="Expenses waiting" units={s.expensesPending} meta={s.expensesPendingCount > 0 ? `${s.expensesPendingCount} to review` : undefined} />
+              <Stat label="Expenses waiting" units={s.expensesPending} meta={[s.expensesPendingCount > 0 && `${s.expensesPendingCount} to review`, s.expensesPendingForeign > 0 && `${s.expensesPendingForeign} in another currency, not in the total`].filter(Boolean).join(", ") || undefined} />
               <Stat label="Subscriptions per month" units={s.subscriptionsMonthly} meta={s.subscriptionsActive > 0 ? `${s.subscriptionsActive} active` : undefined} />
             </dl>
           </section>

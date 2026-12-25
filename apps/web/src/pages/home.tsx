@@ -57,17 +57,20 @@ export function Home() {
           },
     );
   }
+  const reviews = role === "owner" || role === "manager";
+  const unpaid = reviews ? (summary?.claimsUnpaid ?? 0) : 0;
   // Offered once setup is done: claims work without it, but someone has to pay each one.
-  if (role === "owner" && setup && !setup.incomplete && setup.autoPay === false && workspace.operatorsStatus === "ready")
-    needs.push({ key: "autopay", tone: "neutral", text: "Turn on automatic expense payments", to: "/treasury" });
+  const offerAutopay = role === "owner" && !!setup && !setup.incomplete && setup.autoPay === false && workspace.operatorsStatus === "ready";
+  if (offerAutopay) needs.push({ key: "autopay", tone: "neutral", text: "Turn on automatic expense payments", to: "/treasury" });
   if (needsSetup && role !== "owner") needs.push({ key: "setup", tone: "warn", text: "Set up your private wallet", to: "/setup" });
-  if ((role === "owner" || role === "manager") && summary && summary.expensesPendingCount > 0)
+  if (reviews && summary && summary.claimsToReview > 0)
     needs.push({
       key: "claims",
       tone: "warn",
-      text: `Review ${summary.expensesPendingCount} expense ${summary.expensesPendingCount === 1 ? "claim" : "claims"}`,
+      text: `Review ${summary.claimsToReview} expense ${summary.claimsToReview === 1 ? "claim" : "claims"}`,
       to: "/expenses",
     });
+  if (unpaid > 0) needs.push({ key: "unpaid", tone: "warn", text: `${unpaid} approved ${unpaid === 1 ? "claim" : "claims"} not paid yet`, to: "/expenses" });
   if ((role === "owner" || role === "manager") && workspace.nextPayrollAt && !workspace.payrollAuto) {
     const days = (new Date(workspace.nextPayrollAt).getTime() - Date.now()) / 86_400_000;
     if (days <= 7) needs.push({ key: "payday", tone: "neutral", text: `Pay run due ${fmtDayMonth(workspace.nextPayrollAt)}`, to: "/payroll" });

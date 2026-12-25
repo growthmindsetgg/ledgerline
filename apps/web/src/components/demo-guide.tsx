@@ -230,7 +230,7 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
   const s = STEPS[step]!;
 
   // Who you're acting as, and who this step needs: the open company's members, matched to the people saved on this device.
-  const { identity, workspace, wallet, switchIdentity, openWorkspace } = useSession();
+  const { identity, workspace, wallet, switchIdentity } = useSession();
   const nav = useNavigate();
   const { pathname } = useLocation();
   const [switching, setSwitching] = useState(false);
@@ -294,11 +294,10 @@ export function DemoGuide({ onClose }: { onClose: () => void }) {
     setSwitching(true);
     setSwitchError(null);
     try {
-      const company = wsId;
-      await switchIdentity(pk);
       // Stay in this company even if that person last had another one open.
-      if (company) await openWorkspace(company);
+      const opened = switchIdentity(pk, wsId);
       nav(to);
+      await opened;
     } catch (e) {
       setSwitchError(humanError(e));
     } finally {

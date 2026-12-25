@@ -125,16 +125,16 @@ export function AssetsCard({
               <thead>
                 <tr>
                   <th className={th}>Asset</th>
-                  <th className={`${th} text-right`}>Price (tUSDC)</th>
-                  <th className={`${th} text-right`}>You hold</th>
+                  <th className={`${th} w-28 text-right`}>Price (tUSDC)</th>
+                  <th className={`${th} w-24 text-right`}>You hold</th>
                   {loans ? (
                     <>
-                      <th className={`${th} text-right`}>Locked</th>
-                      <th className={`${th} text-right`}>Borrowed (tUSDC)</th>
-                      <th className={th}>Loan</th>
+                      <th className={`${th} w-24 text-right`}>Locked</th>
+                      <th className={`${th} w-34 text-right`}>Borrowed (tUSDC)</th>
+                      <th className={`${th} w-38`}>Loan</th>
                     </>
                   ) : null}
-                  <th className={th}>
+                  <th className={`${th} w-52`}>
                     <span className="sr-only">Actions</span>
                   </th>
                 </tr>

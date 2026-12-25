@@ -11,6 +11,7 @@ import { WelcomeTour, openTour } from "./components/welcome-tour";
 import { Button, Info, Notice, PageHeader, Skeleton, buttonCls, fmtDateTime, humanError, sentence, useAction, useToast } from "./components/ui";
 import { api } from "./lib/api";
 import { onLive, sameData } from "./lib/live";
+import { useMedia } from "./lib/media";
 import { endSession, listIdentities, loadIntent, saveIntent, type Identity } from "./lib/identity";
 import { deviceMemberships, useSession, type Membership, type Role } from "./lib/session";
 import "./shell.css";
@@ -63,34 +64,19 @@ const NAV: { to: string; label: string; roles: Role[] }[] = [
 ];
 
 export function App() {
-  const { ready, identity, workspace, loadError } = useSession();
+  const { ready, opening, identity, workspace, loadError } = useSession();
+  // A load that worked starts the count of automatic reloads afresh.
+  useEffect(() => {
+    if (ready && !loadError) sessionStorage.removeItem(RELOADS_KEY);
+  }, [ready, loadError]);
   if (!ready)
     return (
       <div className="flex min-h-screen items-center justify-center gap-3 text-ink-soft">
         <span className="size-3 animate-spin rounded-full border-2 border-ink-soft border-t-transparent" aria-hidden />
-        Loading…
+        {opening === "wallet" ? CONFIRM_IN_WALLET : "Loading…"}
       </div>
     );
-  if (loadError)
-    return (
-      <div className="mx-auto max-w-xl px-6 py-16">
-        <div className="mb-10"><Wordmark /></div>
-        {loadError.unreachable ? (
-          <>
-            <h1>Can't reach the Ledgerline server</h1>
-            <p className="mt-2 text-ink-soft">
-              {loadError.message}. Check your connection and reload the page.
-            </p>
-          </>
-        ) : (
-          <>
-            <h1>Couldn't sign in</h1>
-            <p className="mt-2 text-ink-soft">{loadError.message}.</p>
-          </>
-        )}
-        <Button className="mt-6" onClick={() => location.reload()}>Try again</Button>
-      </div>
-    );
+  if (loadError) return <LoadFailed error={loadError} />;
   return (
     <Suspense fallback={<div className="mx-auto max-w-5xl px-6 py-10"><PageFallback /></div>}>
     <Routes>
@@ -113,11 +99,59 @@ export function App() {
         <>
           <Route path="/start" element={<Navigate to="/" replace />} />
           <Route path="/demo" element={<Navigate to="/" replace />} />
-          <Route path="*" element={<Shell>{workspace ? <WorkspaceRoutes /> : <NoWorkspace />}</Shell>} />
+          <Route path="*" element={<Shell>{workspace ? <WorkspaceRoutes /> : opening ? <Opening /> : <NoWorkspace />}</Shell>} />
         </>
       )}
     </Routes>
     </Suspense>
+  );
+}
+
+const RELOADS_KEY = "ledgerline:auto-reloads";
+const MAX_RELOADS = 5;
+
+/** The person's session or company didn't load. There is always a way out to the signed-out pages. */
+function LoadFailed({ error }: { error: { message: string; unreachable: boolean } }) {
+  const { switchIdentity } = useSession();
+  const [reloads] = useState(() => Number(sessionStorage.getItem(RELOADS_KEY)) || 0);
+  const watching = error.unreachable && reloads < MAX_RELOADS;
+  // Ask the server, which needs no sign-in, until it answers; then load the page again. A server that answers this
+  // and still fails the load must not reload for ever, so each reload waits twice as long and the fifth is the last.
+  useEffect(() => {
+    if (!watching) return;
+    let stopped = false;
+    let timer: number | undefined;
+    const later = () => {
+      window.clearTimeout(timer);
+      if (!stopped && !document.hidden) timer = window.setTimeout(ask, 3000 * 2 ** reloads);
+    };
+    const ask = async () => {
+      const back = await api<{ ok?: boolean } | null>("/api/health").then((h) => h?.ok === true, () => false);
+      if (stopped) return;
+      if (!back || document.hidden) return later();
+      sessionStorage.setItem(RELOADS_KEY, String(reloads + 1));
+      location.reload();
+    };
+    document.addEventListener("visibilitychange", later);
+    later();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", later);
+    };
+  }, [watching, reloads]);
+  const text = error.message.trim();
+  return (
+    <div className="mx-auto max-w-xl px-6 py-16">
+      <div className="mb-10"><Wordmark /></div>
+      <h1>{error.unreachable ? "Can't reach the Ledgerline server" : "Couldn't open your account"}</h1>
+      <p className="mt-2 text-ink-soft">{/[.!?…]$/.test(text) ? text : `${text}.`}</p>
+      {watching && <p className="mt-2 text-ink-soft">This page opens by itself as soon as the server answers.</p>}
+      <div className="mt-6 flex flex-wrap gap-2">
+        <Button onClick={() => location.reload()}>Try again</Button>
+        <Button variant="quiet" onClick={() => void switchIdentity(null)}>Use another account</Button>
+      </div>
+    </div>
   );
 }
 
@@ -184,6 +218,19 @@ function RoleRoute({ path, children }: { path: string; children: React.ReactNode
   );
 }
 
+const CONFIRM_IN_WALLET = "Confirm the sign-in in your wallet.";
+
+/** Someone else is being opened. Not known yet whether they have a company, so nothing asks them to create one. */
+function Opening() {
+  const { opening } = useSession();
+  return (
+    <>
+      {opening === "wallet" && <p role="status" className="mb-6 text-ink-soft">{CONFIRM_IN_WALLET}</p>}
+      <PageFallback />
+    </>
+  );
+}
+
 /** Signed in but in no company yet: someone who came in as an employee joins with an invite; anyone else creates a company. */
 function NoWorkspace() {
   return (
@@ -203,19 +250,6 @@ const GROUPS: string[][] = [
   ["/company", "/docs"],
 ];
 const EXTRA_TITLES: Record<string, string> = { "/setup": "Wallet setup", "/new": "New company", "/join": "Join a company" };
-
-/** True while the media query matches; read synchronously so the first render is right. */
-function useMedia(query: string) {
-  const [match, setMatch] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const m = window.matchMedia(query);
-    const on = () => setMatch(m.matches);
-    on();
-    m.addEventListener("change", on);
-    return () => m.removeEventListener("change", on);
-  }, [query]);
-  return match;
-}
 
 /** Close a popover on outside press and Escape; Escape hands focus back to its trigger. */
 function useDismiss(open: boolean, close: () => void, ref: React.RefObject<HTMLElement | null>, trigger?: React.RefObject<HTMLElement | null>) {
@@ -263,8 +297,9 @@ function Shell({ children }: { children: React.ReactNode }) {
   const [navOpen, setNavOpen] = useState(false);
   const accountProps = {
     onSwitch: async (pk: string) => {
-      await switchIdentity(pk);
+      const opened = switchIdentity(pk);
       nav("/");
+      await opened;
     },
     onAdd: async () => {
       const demo = identity?.kind === "demo";
@@ -454,7 +489,7 @@ function NavSheet({ onClose, children }: { onClose: () => void; children: React.
 
 /** The company switcher: a button with the company's initials and name, opening a menu of companies plus "New company". */
 function WorkspaceSwitcher({ compact }: { compact: boolean }) {
-  const { workspace, memberships, openWorkspace } = useSession();
+  const { workspace, memberships, opening, openWorkspace } = useSession();
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -471,7 +506,8 @@ function WorkspaceSwitcher({ compact }: { compact: boolean }) {
       (current ?? items?.[0])?.focus();
     });
   }, [open]);
-  if (memberships.length === 0) return compact ? <div className="grid h-10 place-items-center"><Mark size={28} /></div> : <div className="flex h-10 items-center px-1"><Wordmark /></div>;
+  // While someone is being opened there is nothing to choose yet.
+  if (memberships.length === 0 || (opening && !workspace)) return compact ? <div className="grid h-10 place-items-center"><Mark size={28} /></div> : <div className="flex h-10 items-center px-1"><Wordmark /></div>;
   const name = workspace?.name ?? "Choose a company";
   const role = workspace?.me.role;
   const pick = async (id: string) => {
@@ -569,10 +605,12 @@ interface Notification { id: string; kind: string; message: string; link: string
 
 /** The top bar: where you are, the network, updates, and (on phones, where the sidebar is a sheet) the theme switch and person menu. */
 function TopBar({ onMenu, menuOpen, account }: { onMenu: () => void; menuOpen: boolean; account: React.ReactNode }) {
-  const { workspace } = useSession();
+  const { workspace, opening } = useSession();
   const { pathname } = useLocation();
   const page = !workspace
-    ? pathname === "/docs"
+    ? opening
+      ? ""
+      : pathname === "/docs"
       ? "How it works"
       : pathname === "/join" || (pathname !== "/new" && loadIntent() === "employee")
       ? "Join a company"
@@ -891,9 +929,14 @@ function AccountMenu({
     btn.current?.focus();
     if (isOn(r)) return;
     try {
-      if (r.pk !== identity.publicKey) await switchIdentity(r.pk);
-      await openWorkspace(r.wsId);
+      if (r.pk === identity.publicKey) {
+        await openWorkspace(r.wsId);
+        return nav("/");
+      }
+      const opened = switchIdentity(r.pk, r.wsId);
       nav("/");
+      // Not in that company any more: opening it says so.
+      if (!(await opened).some((m) => m.workspace_id === r.wsId)) await openWorkspace(r.wsId);
     } catch (e) {
       toast({ tone: "error", text: `Couldn't open ${r.company} as ${r.person}. ${humanError(e)}` });
     }

@@ -32,6 +32,8 @@ export function useLivePulse(workspaceId: string | null, onChange: () => void): 
     let toldAt = Date.now();
     let wait = EVERY_MS;
     let running = false;
+    // The server didn't answer last time, so whatever was loading then may have failed too.
+    let missed = false;
     const fire = () => {
       toldAt = Date.now();
       change.current();
@@ -47,11 +49,13 @@ export function useLivePulse(workspaceId: string | null, onChange: () => void): 
         const changed = last !== null && v !== last;
         last = v;
         wait = EVERY_MS;
-        if (changed || Date.now() - toldAt > ANYWAY_MS) fire();
+        if (changed || missed || Date.now() - toldAt > ANYWAY_MS) fire();
+        missed = false;
       } catch (e) {
         if (stopped) return;
         // No longer a member, or signed out elsewhere: let the session find out, then ask less often.
         if (e instanceof ApiError && e.status === 403) change.current();
+        missed = true;
         wait = Math.min(wait * 2, MAX_WAIT_MS);
       } finally {
         running = false;
