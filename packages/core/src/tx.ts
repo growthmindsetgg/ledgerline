@@ -51,26 +51,28 @@ function whyFailed(r: rpc.Api.GetFailedTransactionResponse): string {
 /**
  * Send a signed transaction and wait for its outcome. Waits until it lands, or until a ledger has closed past
  * its time limit without it, when it can no longer land: that error carries no hash, because nothing happened.
+ * A send nobody answered may have arrived all the same, so it is waited for like any other.
  * Only when the network can't be asked does this end in "confirmation timed out", with the hash to look up.
  */
 export async function sendAndWait(server: rpc.Server, signed: Transaction | FeeBumpTransaction, what = "transaction"): Promise<InvokeResult> {
-  const sent = await server.sendTransaction(signed);
-  if (sent.status === "ERROR") {
+  const hash = signed.hash().toString("hex");
+  const sent = await server.sendTransaction(signed).catch(() => null);
+  if (sent?.status === "ERROR") {
     throw new TxFailedError(`send ${what} rejected: ${JSON.stringify(sent.errorResult ? innerResult(sent.errorResult).switch().name : undefined)}`);
   }
-  let queued = sent.status !== "TRY_AGAIN_LATER";
+  let queued = !!sent && sent.status !== "TRY_AGAIN_LATER";
   const until = timeLimit(signed) || Math.floor(Date.now() / 1000) + 180;
   while (Date.now() < (until + 45) * 1000) {
     await sleep(POLL_MS);
-    // Not taken into the node's queue yet: offer the same transaction again.
+    // Not taken into the node's queue yet, as far as we know: offer the same transaction again. It can land only once.
     if (!queued) queued = await server.sendTransaction(signed).then((s) => s.status !== "TRY_AGAIN_LATER", () => false);
-    const r = await server.getTransaction(sent.hash).catch(() => null);
+    const r = await server.getTransaction(hash).catch(() => null);
     if (!r) continue;
-    if (r.status === rpc.Api.GetTransactionStatus.SUCCESS) return { hash: sent.hash, status: r.status, returnValue: r.returnValue };
-    if (r.status === rpc.Api.GetTransactionStatus.FAILED) throw new TxFailedError(`${what} failed on-chain${whyFailed(r)} (tx ${sent.hash})`, sent.hash);
+    if (r.status === rpc.Api.GetTransactionStatus.SUCCESS) return { hash, status: r.status, returnValue: r.returnValue };
+    if (r.status === rpc.Api.GetTransactionStatus.FAILED) throw new TxFailedError(`${what} failed on-chain${whyFailed(r)} (tx ${hash})`, hash);
     if (Number(r.latestLedgerCloseTime) > until) throw new TxFailedError(`${what} expired: the network was too busy to include it in time. Nothing was sent. Try again.`);
   }
-  throw new TxFailedError(`${what} confirmation timed out (tx ${sent.hash})`, sent.hash);
+  throw new TxFailedError(`${what} confirmation timed out (tx ${hash})`, hash);
 }
 
 /**

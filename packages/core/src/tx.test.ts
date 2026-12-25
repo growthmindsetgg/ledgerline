@@ -14,13 +14,18 @@ const signed = (seconds: number) => {
   return tx;
 };
 const now = () => Math.floor(Date.now() / 1000);
-/** Answers `send` and `get` calls from two scripts; the last entry repeats. */
+/** Answers `send` and `get` calls from two scripts; the last entry repeats. A "lost" send gets no answer. */
 function network(send: string[], get: (() => unknown)[]) {
-  const calls = { send: 0, get: 0 };
+  const calls = { send: 0, get: 0, hashes: new Set<string>() };
   const pick = <T>(xs: T[], i: number) => xs[Math.min(i, xs.length - 1)]!;
   const server = {
-    sendTransaction: async (tx: { hash(): Buffer }) => ({ status: pick(send, calls.send++), hash: tx.hash().toString("hex") }),
-    getTransaction: async () => pick(get, calls.get++)(),
+    sendTransaction: async (tx: { hash(): Buffer }) => {
+      const [status, hash] = [pick(send, calls.send++), tx.hash().toString("hex")];
+      calls.hashes.add(hash);
+      if (status === "lost") throw new TypeError("Failed to fetch");
+      return { status, hash };
+    },
+    getTransaction: async (hash: string) => (calls.hashes.add(hash), pick(get, calls.get++)()),
   } as unknown as rpc.Server;
   return { server, calls };
 }
@@ -40,6 +45,26 @@ test("an unanswered question is asked again, not taken for a failure", async () 
   const n = network(["PENDING"], [offline, offline, () => ({ status: "SUCCESS" })]);
   await sendAndWait(n.server, signed(180));
   assert.equal(n.calls.get, 3);
+});
+
+test("a send whose answer was lost is looked up, not reported as something to try again", async () => {
+  const landed = network(["lost"], [offline, () => missing(), () => ({ status: "SUCCESS" })]);
+  const tx = signed(180);
+  assert.equal((await sendAndWait(landed.server, tx)).hash, tx.hash().toString("hex"));
+  assert.deepEqual([...landed.calls.hashes], [tx.hash().toString("hex")], "only ever this one transaction");
+
+  // Offered again after it landed, the node refuses its used-up number. That is no failure either.
+  await sendAndWait(network(["lost", "ERROR"], [() => missing(), () => ({ status: "SUCCESS" })]).server, signed(180));
+
+  const never = network(["lost"], [() => missing(), () => missing(now() + 1_000)]);
+  await assert.rejects(sendAndWait(never.server, signed(180)), (e: TxFailedError) => /Nothing was sent/.test(e.message) && e.hash === undefined);
+});
+
+test("when the network can't be asked at all, it says so with the hash to look up", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const tx = signed(180);
+  const n = network(["lost"], [() => (t.mock.timers.setTime(Date.now() + 300_000), offline())]);
+  await assert.rejects(sendAndWait(n.server, tx), (e: TxFailedError) => /confirmation timed out/.test(e.message) && e.hash === tx.hash().toString("hex"));
 });
 
 test("once a ledger has closed past the time limit, it says nothing was sent, with no hash to chase", async () => {

@@ -81,15 +81,23 @@ export async function verifyWorkspaceToken(token: string, policy: string, owner:
   const ctx = await chainContext();
   const client = chainClient(ctx.d, token);
   for (let tries = 1; ; tries++) {
-    const failed = await verifyCompanyContracts(client, ctx.d, { token, policy, owner }).then(() => null, (e: unknown) => e ?? "unknown");
-    if (!failed) break;
+    try {
+      await verifyCompanyContracts(client, ctx.d, { token, policy, owner });
+      if (await hasRole(client, policy, agent, MANAGER_ROLE)) return;
+      throw new Error("the workspace agent does not hold the allowlist manager role on this policy");
+    } catch (e) {
+      // A plain Error is what the check found. Anything else means the network couldn't be read.
+      if (e instanceof Error && e.constructor === Error) throw new HTTPException(400, { message: e.message });
+    }
     // The node asked may be a few seconds behind the one the browser used.
-    const unknown = (failed as { code?: number }).code === 404;
-    if (unknown && tries < 4) await new Promise((res) => setTimeout(res, 1500));
-    else throw new HTTPException(400, { message: !unknown && failed instanceof Error ? failed.message : "the network doesn't know these contracts yet, try again in a moment" });
-  }
-  if (!(await hasRole(client, policy, agent, MANAGER_ROLE).catch(() => false))) {
-    throw new HTTPException(400, { message: "the workspace agent does not hold the allowlist manager role on this policy" });
+    if (tries < 4) {
+      await new Promise((res) => setTimeout(res, 1500));
+      continue;
+    }
+    // The SDK calls a contract missing when the network gave no answer too, so ask whether it answers at all.
+    const answers = await client.latestLedger().then(() => true, () => false);
+    if (answers) throw new HTTPException(400, { message: "the network doesn't know these contracts yet, try again in a moment" });
+    throw new HTTPException(503, { message: "couldn't reach the Stellar network; try again in a minute" });
   }
 }
 
