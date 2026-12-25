@@ -7,7 +7,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { parseAmount, formatAmount, isCalendarDate } from "@ledgerline/core";
 import { anchorWorkspace, appendAudit, listAudit, verifyAudit } from "../audit.ts";
-import { actorOf, requireMember, requireUser, type AppEnv } from "../auth.ts";
+import { actorOf, requireMember, requireUser, type AppEnv, type Membership } from "../auth.ts";
 import { decAmount, encAmount, of } from "../crypto.ts";
 import { now, type DB } from "../db.ts";
 import { approvedName, body, newId } from "../util.ts";
@@ -16,14 +16,43 @@ export const miscRoutes = new Hono<AppEnv>();
 
 // ----- subscriptions ------------------------------------------------------------
 
+/**
+ * The day a subscription renews next. Only the first date is stored; once it has passed, the next one is that date
+ * moved on by whole months or years. Counting from the first date each time keeps a 31st from sliding to the 28th.
+ */
+export function renewsOn(first: string, cycle: string, today: string): string {
+  if (first >= today) return first;
+  const [year, month, day] = first.split("-").map(Number) as [number, number, number];
+  const [thisYear, thisMonth] = today.split("-").map(Number) as [number, number];
+  const step = cycle === "yearly" ? 12 : 1;
+  const at = (times: number) => {
+    const months = year * 12 + (month - 1) + times * step;
+    const [y, m] = [Math.floor(months / 12), months % 12];
+    const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    return [String(y).padStart(4, "0"), String(m + 1).padStart(2, "0"), String(Math.min(day, last)).padStart(2, "0")].join("-");
+  };
+  let times = Math.max(1, Math.floor(((thisYear - year) * 12 + (thisMonth - month)) / step));
+  while (at(times) < today) times++;
+  return at(times);
+}
+
+/** The date to show for a stored subscription: a cancelled one keeps the date it was cancelled with. */
+const renewal = (s: { status: string; cycle: string; next_renewal: string }) =>
+  s.status === "active" ? renewsOn(s.next_renewal, s.cycle, now().slice(0, 10)) : s.next_renewal;
+
 miscRoutes.get("/workspaces/:ws/subscriptions", requireUser, requireMember("owner", "manager", "auditor"), (c) => {
   const rows = c
     .get("db")
     .prepare(
-      `SELECT s.*, ${approvedName("s.workspace_id")} AS owner_name FROM subscriptions s LEFT JOIN users u ON u.id = s.owner_user_id WHERE s.workspace_id = ? ORDER BY s.status, s.next_renewal`,
+      `SELECT s.*, ${approvedName("s.workspace_id")} AS owner_name FROM subscriptions s LEFT JOIN users u ON u.id = s.owner_user_id WHERE s.workspace_id = ?`,
     )
-    .all(c.req.param("ws")) as ({ id: string; amount_enc: string } & Record<string, unknown>)[];
-  return c.json(rows.map(({ amount_enc, ...r }) => ({ ...r, amount: decAmount(amount_enc, of.subscription(r)).toString() })));
+    .all(c.req.param("ws")) as ({ id: string; amount_enc: string; status: string; cycle: string; next_renewal: string } & Record<string, unknown>)[];
+  return c.json(
+    rows
+      .map(({ amount_enc, ...r }) => ({ ...r, next_renewal: renewal(r), amount: decAmount(amount_enc, of.subscription(r)).toString() }))
+      // active ones first, the next to renew on top
+      .sort((a, b) => a.status.localeCompare(b.status) || a.next_renewal.localeCompare(b.next_renewal)),
+  );
 });
 
 const subSchema = z.object({
@@ -100,13 +129,41 @@ function ledger(db: DB, wsId: string): LedgerLine[] {
   return [
     ...pay.map((p) => ({ date: p.date.slice(0, 10), kind: "payroll" as const, party: p.party, category: p.period_label, amount: decAmount(p.amount_enc, of.payslip(p)), status: p.status, tx: p.tx_hash })),
     ...exp.map((e) => ({ date: e.date, kind: "expense" as const, party: e.party, category: e.category, amount: decAmount(e.amount_enc, of.claim(e)), status: e.status, tx: e.tx_hash })),
-    ...subs.map((s) => ({ date: s.next_renewal, kind: "subscription" as const, party: s.vendor, category: s.cycle, amount: decAmount(s.amount_enc, of.subscription(s)), status: s.status, tx: null })),
+    ...subs.map((s) => ({ date: renewal(s), kind: "subscription" as const, party: s.vendor, category: s.cycle, amount: decAmount(s.amount_enc, of.subscription(s)), status: s.status, tx: null })),
   ].sort((a, b) => b.date.localeCompare(a.date));
+}
+
+/**
+ * What waits for the person asking, whatever month the report shows: the claims in their queue on Expenses (never
+ * their own), and, for the owner, the people whose wallet is not approved yet.
+ */
+function waitingFor(db: DB, wsId: string, me: Membership) {
+  if (me.role !== "owner" && me.role !== "manager") return { claimsToReview: 0, claimsToPay: 0, walletsToApprove: [] };
+  const claims = db
+    .prepare(
+      `SELECT COALESCE(SUM(status = 'flagged'), 0) AS review,
+         COALESCE(SUM(status = 'failed' OR (status = 'approved' AND COALESCE(payment_error, '') != '')), 0) AS pay
+       FROM expenses WHERE workspace_id = ? AND employee_user_id != ?`,
+    )
+    .get(wsId, me.user_id) as { review: number; pay: number };
+  const wallets =
+    me.role === "owner"
+      ? (db
+          .prepare(
+            `SELECT u.id AS userId, COALESCE(m.joined_name, u.display_name) AS name FROM memberships m JOIN users u ON u.id = m.user_id
+             LEFT JOIN member_approvals a ON a.workspace_id = m.workspace_id AND a.user_id = m.user_id
+             WHERE m.workspace_id = ? AND m.status = 'active' AND m.role IN ('manager', 'employee') AND m.onchain_status = 'pending'
+               AND (a.address IS NULL OR a.address != u.stellar_address) ORDER BY m.created_at`,
+          )
+          .all(wsId) as { userId: string; name: string }[])
+      : [];
+  return { claimsToReview: Number(claims.review), claimsToPay: Number(claims.pay), walletsToApprove: wallets };
 }
 
 miscRoutes.get("/workspaces/:ws/reports/summary", requireUser, requireMember("owner", "manager", "auditor"), (c) => {
   const db = c.get("db");
   const month = c.req.query("month") ?? now().slice(0, 7);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new HTTPException(400, { message: "choose a month, for example 2027-01" });
   const lines = ledger(db, c.req.param("ws"));
   const inMonth = lines.filter((l) => l.date.startsWith(month));
   const sum = (ls: LedgerLine[]) => ls.reduce((s, l) => s + l.amount, 0n).toString();
@@ -134,8 +191,10 @@ miscRoutes.get("/workspaces/:ws/reports/summary", requireUser, requireMember("ow
     expensesByCategory: byCategory,
     subscriptionsMonthly: monthlyBurn.toString(),
     subscriptionsActive: activeSubs.length,
-    upcomingRenewals: activeSubs.filter((s) => s.date >= now().slice(0, 10)).slice(-5).map((s) => ({ vendor: s.party, date: s.date, amount: s.amount.toString() })),
+    // the ledger runs newest first; the next one to renew belongs on top here
+    upcomingRenewals: activeSubs.slice(-5).reverse().map((s) => ({ vendor: s.party, date: s.date, amount: s.amount.toString() })),
     trend,
+    waiting: waitingFor(db, c.req.param("ws"), c.get("member")),
   });
 });
 

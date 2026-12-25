@@ -20,10 +20,10 @@ const { extractWithRules, extractReceipt, setExtractionClient } = await import("
 const { textPdf } = await import("./pdf.ts");
 /** A receipt as a digital PDF (text layer = the given text): typed .txt uploads no longer count as receipt files. */
 const pdfFile = (text: string, name = "receipt.pdf") => new File([new Uint8Array(textPdf(text.split("\n")))], name.replace(/\.txt$/, ".pdf"), { type: "application/pdf" });
-const { encrypt } = await import("./crypto.ts");
+const { encAmount, encrypt, of } = await import("./crypto.ts");
 const { useLeases, withLock } = await import("./chain.ts");
 const { recoverInterruptedPayments } = await import("./routes/payroll.ts");
-const { csvCell } = await import("./routes/misc.ts");
+const { csvCell, renewsOn } = await import("./routes/misc.ts");
 
 const db = openDb(":memory:");
 const app = buildApp(db);
@@ -737,6 +737,110 @@ test("a subscription added by mistake can be removed, by its own company only, a
   const log = JSON.stringify(await (await call(`/api/workspaces/${ws}/audit`, { token: owner.token })).json());
   assert.match(log, /subscription\.removed/);
   assert.match(log, /Typo Cloud/);
+});
+
+test("a renewal date that has passed moves on by whole months or years", () => {
+  const today = "2026-12-25";
+  assert.equal(renewsOn("2027-01-05", "monthly", today), "2027-01-05", "not due yet");
+  assert.equal(renewsOn(today, "monthly", today), today, "due today");
+  assert.equal(renewsOn("2026-12-24", "monthly", today), "2027-01-24");
+  assert.equal(renewsOn("2025-03-28", "monthly", today), "2026-12-28");
+  assert.equal(renewsOn("2026-12-24", "yearly", today), "2027-12-24");
+  assert.equal(renewsOn("2020-06-01", "yearly", today), "2027-06-01");
+  // A day the month doesn't have: its last day, and the real day again as soon as there is one.
+  assert.equal(renewsOn("2024-02-29", "yearly", today), "2027-02-28");
+  assert.equal(renewsOn("2024-02-29", "yearly", "2027-03-01"), "2028-02-29");
+  assert.equal(renewsOn("2027-01-31", "monthly", "2027-02-01"), "2027-02-28");
+  assert.equal(renewsOn("2027-01-31", "monthly", "2027-03-01"), "2027-03-31");
+  // Day by day for three years: never in the past, never further away than one period, so none is skipped.
+  for (const [cycle, longest] of [["monthly", 31], ["yearly", 366]] as const) {
+    for (const first of ["2023-12-31", "2024-01-30", "2024-02-29", "2024-08-15"]) {
+      for (let i = 0; i < 1100; i++) {
+        const day = new Date(Date.parse(first) + i * 86_400_000).toISOString().slice(0, 10);
+        const next = renewsOn(first, cycle, day);
+        const days = (Date.parse(next) - Date.parse(day)) / 86_400_000;
+        assert.ok(days >= 0 && days < longest, `${cycle} from ${first}, on ${day}: ${next}`);
+      }
+    }
+  }
+});
+
+test("subscriptions: the next to renew comes first in the list, the report and the export, however old the first date is", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_renewals");
+  const at = (path: string) => `/api/workspaces/${ws}/${path}`;
+  const get = async (path: string) => (await call(at(path), { token: owner.token })).json();
+  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  const add = async (vendor: string, nextRenewal: string, cycle = "yearly") =>
+    ((await (await call(at("subscriptions"), { token: owner.token, body: { vendor, amount: "20", cycle, nextRenewal } })).json()) as { id: string }).id;
+  for (const days of [140, 103, 190, 112, 300, 125, 160]) await add(`In ${days} days`, day(days));
+  await add("Old one", "2020-01-15", "monthly");
+  const gone = await add("Stopped", "2020-02-15", "monthly");
+  assert.equal((await call(at(`subscriptions/${gone}/cancel`), { token: owner.token, method: "POST" })).status, 200);
+
+  const oldOne = renewsOn("2020-01-15", "monthly", day(0));
+  const soonest = ["Old one", "In 103 days", "In 112 days", "In 125 days", "In 140 days"];
+  const list = (await get("subscriptions")) as { vendor: string; next_renewal: string }[];
+  assert.deepEqual(list.map((s) => s.vendor), [...soonest, "In 160 days", "In 190 days", "In 300 days", "Stopped"]);
+  assert.equal(list[0]!.next_renewal, oldOne);
+  assert.equal(list.at(-1)!.next_renewal, "2020-02-15", "a cancelled one keeps its date");
+
+  const report = (await get("reports/summary")) as { upcomingRenewals: { vendor: string; date: string }[]; subscriptionsActive: number };
+  assert.deepEqual(report.upcomingRenewals.map((s) => s.vendor), soonest);
+  assert.equal(report.upcomingRenewals[0]!.date, oldOne);
+  assert.equal(report.subscriptionsActive, 8);
+  const csv = await (await call(at("reports/ledger.csv"), { token: owner.token })).text();
+  assert.ok(csv.includes(`${oldOne},subscription,Old one,`), csv);
+
+  for (const month of ["2026-13", "2026-1", "soon", ""]) assert.equal((await call(at(`reports/summary?month=${month}`), { token: owner.token })).status, 400, month);
+  assert.equal((await call(at("reports/summary?month=2026-02"), { token: owner.token })).status, 200);
+});
+
+test("what waits for a person: claims of any month but never their own, and wallets only the owner can approve", async () => {
+  const owner = await signIn(Keypair.random(), "Owner");
+  const ws = fakeWorkspace(owner.userId, "ws_waiting");
+  const join = async (name: string, role: string, onchain = "registered", status = "active") => {
+    const u = await signIn(Keypair.random(), name);
+    db.prepare("INSERT INTO memberships (workspace_id, user_id, role, joined_name, onchain_status, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(ws, u.userId, role, name, onchain, status, now());
+    return u;
+  };
+  const mia = await join("Mia", "manager");
+  const ana = await join("Ana", "employee");
+  const ada = await join("Ada", "auditor", "pending");
+  const bo = await join("Bo", "employee", "pending");
+  await join("Former", "employee", "pending", "offboarded");
+  let n = 0;
+  const claim = (userId: string, date: string, status: string, paymentError: string | null = null) => {
+    const id = `exp_waiting_${++n}`;
+    db.prepare(
+      `INSERT INTO expenses (id, workspace_id, employee_user_id, vendor, expense_date, amount_enc, category, ai_source, edited, policy_decision, ai_confidence, policy_json, status, payment_error, created_at)
+       VALUES (?, ?, ?, 'Cafe', ?, ?, 'meals', 'manual', 0, 'review', 1, '[]', ?, ?, ?)`,
+    ).run(id, ws, userId, date, encAmount(80_000_000n, of.claim({ id, employee_user_id: userId })), status, paymentError, now());
+  };
+  const thisMonth = now().slice(0, 7);
+  claim(ana.userId, "2025-03-02", "flagged");
+  claim(ana.userId, `${thisMonth}-01`, "flagged");
+  claim(mia.userId, `${thisMonth}-01`, "flagged");
+  claim(ana.userId, "2025-03-03", "failed");
+  claim(ana.userId, `${thisMonth}-01`, "approved", "the company balance is too low");
+  for (const settled of ["approved", "paid", "rejected"]) claim(ana.userId, `${thisMonth}-01`, settled);
+
+  type Waiting = { claimsToReview: number; claimsToPay: number; walletsToApprove: { userId: string; name: string }[] };
+  const waiting = async (token: string) => ((await (await call(`/api/workspaces/${ws}/reports/summary`, { token })).json()) as { waiting: Waiting }).waiting;
+  const boWaits = [{ userId: bo.userId, name: "Bo" }];
+  assert.deepEqual(await waiting(owner.token), { claimsToReview: 3, claimsToPay: 2, walletsToApprove: boWaits });
+  assert.deepEqual(await waiting(mia.token), { claimsToReview: 2, claimsToPay: 2, walletsToApprove: [] });
+  assert.deepEqual(await waiting(ada.token), { claimsToReview: 0, claimsToPay: 0, walletsToApprove: [] });
+
+  // Approved for the wallet they have now: nothing left to do. For another wallet: still waiting.
+  const approve = (address: string) => {
+    db.prepare("DELETE FROM member_approvals WHERE workspace_id = ? AND user_id = ?").run(ws, bo.userId);
+    db.prepare("INSERT INTO member_approvals (workspace_id, user_id, address, approved_by, approved_at) VALUES (?, ?, ?, ?, ?)").run(ws, bo.userId, address, owner.userId, now());
+  };
+  approve("G_ANOTHER");
+  assert.deepEqual((await waiting(owner.token)).walletsToApprove, boWaits);
+  approve((db.prepare("SELECT stellar_address FROM users WHERE id = ?").get(bo.userId) as { stellar_address: string }).stellar_address);
+  assert.deepEqual((await waiting(owner.token)).walletsToApprove, []);
 });
 
 test("a renewal date that doesn't exist is refused, and so is a file too large for the host or in a format nobody can open", async () => {
