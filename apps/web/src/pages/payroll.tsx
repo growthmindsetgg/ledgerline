@@ -389,18 +389,19 @@ function CurrentRun({
   );
 }
 
-/** Next payday and how runs get paid. While automatic payments are off, their row links to where they are turned on. */
+/** Next payday and how runs get paid. The owner's row for automatic payments links to where they are turned on and changed. */
 function ScheduleCard({ workspace, isOwner, allowance }: { workspace: WorkspaceInfo; isOwner: boolean; allowance: AllowanceRead }) {
   let pill: ReactNode = null;
   if (workspace.operatorsStatus !== "ready") pill = <StatusPill status={workspace.operatorsStatus.startsWith("failed") ? "failed" : workspace.operatorsStatus} />;
   else if (!isOwner) pill = null; // only the owner can see the allowance
-  else if (workspace.sealed?.payroll && allowance.state !== "live") pill = null; // the owner approves each run instead
-  else if (allowance.state === "live") pill = <Pill tone={allowance.left > 0n ? "ok" : "warn"}>{formatAmount(allowance.left)} left</Pill>;
-  else if (allowance.state === "none" || allowance.state === "expired") {
+  else if (allowance.state === "live" || allowance.state === "none" || allowance.state === "expired") {
+    // The amount is set on Treasury, so say so here too: this is where people look for it.
     pill = (
       <span className="flex items-center gap-3">
-        <span className="text-ink-faint">{allowance.state === "none" ? "Off" : "Ended"}</span>
-        <Link to="/treasury" className="text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink">Turn on</Link>
+        {allowance.state === "live" ? <Pill tone={allowance.left > 0n ? "ok" : "warn"}>{formatAmount(allowance.left)} left</Pill> : <span className="text-ink-faint">{allowance.state === "none" ? "Off" : "Ended"}</span>}
+        <Link to="/treasury" className="text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink">
+          {allowance.state === "live" ? "Change" : "Turn on"}<span className="sr-only"> automatic payroll payments</span>
+        </Link>
       </span>
     );
   } else if (allowance.state === "reading") pill = <span className="text-xs text-ink-faint">Checking…</span>;

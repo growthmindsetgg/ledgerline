@@ -1061,7 +1061,7 @@ function AllowanceRow({
           }}
         >
           <div className="grid grid-cols-[1fr_7rem] gap-3">
-            <Field label="Amount" error={amountError} hint={<>Available: <Amount units={available} /></>}>
+            <Field label="Amount" error={amountError} hint={<>Available: <Amount units={room} />{replacing ? ", counting what's set aside now" : ""}</>}>
               <Input inputMode="decimal" className="text-right" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" autoFocus disabled={grant.busy} />
             </Field>
             <Field label="Days" error={daysError}>
