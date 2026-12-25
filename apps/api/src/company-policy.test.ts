@@ -111,7 +111,14 @@ test("a rejected claim sent again goes to a manager, however it is worded", asyn
   says = PUB;
   const first = { vendor: "The Crown Tavern", amount: "12", category: "meals", description: "Friday drinks" };
   assert.equal((await claim(first)).decision, "reject");
-  assert.equal((await claim(first)).decision, "reject", "the same again is rejected again");
+  // The check still says no, but a person has the last word, sees why, and is told.
+  const same = await claim(first);
+  assert.deepEqual([same.decision, same.status], ["needs_approval", "flagged"]);
+  assert.equal(check(same).detail, "This looks like personal spending, not a work expense. Two beers at a pub on a Friday night.");
+  const told = db.prepare("SELECT count(*) AS n FROM notifications WHERE workspace_id = ? AND user_id = ? AND kind = 'expense'").get(c.id, c.mina.id) as { n: number };
+  assert.equal(told.n, 1, "the manager is told");
+  const paid = await call(c.mina, `${c.w}/expenses/${same.id}/approve`, {});
+  assert.notEqual(paid.status, 409, "and can approve it");
   says = { verdict: "allowed", rule: null, reason: "A client lunch." };
   for (const [how, again] of [
     ["another reason", { description: "Lunch with a client" }],

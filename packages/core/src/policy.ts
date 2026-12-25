@@ -81,7 +81,7 @@ export interface ExpenseClaim {
   totalsIssue?: string | null;
   /** Is it a work expense, and one the company's own written policy allows? "ask" goes to a person. Left out when nothing checked it. */
   companyPolicy?: { verdict: "allowed" | "ask" | "reject"; detail: string };
-  /** The day a claim like this one was rejected by the check above. Rewording a claim must not be a way to get it paid. */
+  /** The day a claim like this one was rejected by the check above. A person decides then: rewording a claim can't get it paid, and a wrong rejection can't stand unseen. */
   rejectedBefore?: string | null;
   /** The receipt text contains instruction-like lines aimed at the reviewer or the AI. */
   receiptInstructions?: boolean;
@@ -365,7 +365,11 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
     );
   }
 
-  if (claim.companyPolicy) add("company_policy", claim.companyPolicy.verdict === "allowed", claim.companyPolicy.verdict === "reject" ? "hard" : "soft", claim.companyPolicy.detail);
+  if (claim.companyPolicy) {
+    const { verdict, detail } = claim.companyPolicy;
+    const final = verdict === "reject" && !claim.rejectedBefore;
+    add("company_policy", verdict === "allowed", final ? "hard" : "soft", final ? `${detail} If it was for work, claim it again and say what for.` : detail);
+  }
   if (claim.rejectedBefore) add("rejected_before", false, "soft", `A claim like this was rejected on ${claim.rejectedBefore}, so a manager must check this one`);
   // Nobody has said what belongs here, so somebody has to look.
   if (claim.category === "other") add("miscellaneous", false, "soft", "Miscellaneous claims go to a manager");

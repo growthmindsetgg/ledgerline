@@ -342,8 +342,12 @@ test("the check for work and policy can hold or reject a claim, never let one th
   const allowed = { verdict: "allowed" as const, detail: "Allowed" };
   assert.equal(evaluateExpense({ ...base, companyPolicy: allowed }, ctx).decision, "auto_approve");
   assert.equal(evaluateExpense({ ...base, companyPolicy: { verdict: "ask", detail: "Not sure" } }, ctx).decision, "needs_approval");
-  const pub = evaluateExpense({ ...base, amount: A("10"), companyPolicy: { verdict: "reject", detail: "A night at a pub" } }, ctx);
-  assert.deepEqual([pub.decision, pub.summary], ["reject", "Rejected: A night at a pub"]);
+  const pub = evaluateExpense({ ...base, amount: A("10"), companyPolicy: { verdict: "reject", detail: "A night at a pub." } }, ctx);
+  assert.deepEqual([pub.decision, pub.summary], ["reject", "Rejected: A night at a pub. If it was for work, claim it again and say what for."]);
+  // Sent again, a person decides, whatever the check says this time. Other hard rules still reject it.
+  const again = { ...base, companyPolicy: { verdict: "reject" as const, detail: "A night at a pub" }, rejectedBefore: "2026-12-20" };
+  assert.equal(evaluateExpense(again, ctx).decision, "needs_approval");
+  assert.equal(evaluateExpense({ ...again, duplicate: true }, ctx).decision, "reject");
   assert.equal(evaluateExpense({ ...base, companyPolicy: allowed, duplicate: true }, ctx).decision, "reject");
   for (const worse of [{ amount: A("150.01") }, { amount: A("80") }, { hasReceipt: false }, { rejectedBefore: "2026-12-20" }]) assert.equal(evaluateExpense({ ...base, companyPolicy: allowed, ...worse }, ctx).decision, "needs_approval");
 });

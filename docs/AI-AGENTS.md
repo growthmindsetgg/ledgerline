@@ -1,6 +1,6 @@
 # Automated agents: what they can do and how they are limited
 
-Ledgerline has one AI component and the automated actors below. None of them can move the company's money beyond a limit the owner set, or an employee's beyond what that employee signed, and the AI cannot decide anything. This page lists exactly what each one can do, every limit that applies today, and the operating model we recommend before real money is involved.
+Ledgerline uses AI for two jobs, reading receipts and checking claims, beside the automated actors below. None of them can move the company's money beyond a limit the owner set, or an employee's beyond what that employee signed, and the AI can reject a claim or send it to a manager, but never approve or pay one. This page lists exactly what each one can do, every limit that applies today, and the operating model we recommend before real money is involved.
 
 ## The actors
 
@@ -26,7 +26,7 @@ Five schedules drive the automatic paths: payroll (every minute; it then pays cl
 - A non-USD currency, a total the reader couldn't confirm, a refund hint, or a claim above the printed total goes to a person. A field the employee typed or corrected is noted on the claim and doesn't hold it.
 - Every claim is checked for being a work expense. Personal spending, and what the policy forbids, is rejected when the claim names no specific work reason; with one, such as a client or a team event, a manager decides. With a written policy, a claim no rule clearly allows goes to a manager.
 - A claim the AI couldn't check (no answer, or over its daily budget) goes to a manager. With the AI turned off, that holds only for a company with a written policy; without one, only the numbers decide.
-- A claim like one the AI rejected goes to a manager, even if the AI now allows it, so rewording it can't get it paid. Claims under "miscellaneous" are never paid without a manager.
+- A claim like one the AI rejected goes to a manager, whatever the AI says this time: rewording it can't get it paid, and a wrong rejection isn't final. Claims under "miscellaneous" are never paid without a manager.
 - Turn the AI off entirely with `LEDGERLINE_AI=off`; the rule parser takes over. The live site has used Claude since 24 December 2026, so receipts there, photos and text, are sent to Anthropic.
 - Uploads are capped at 4 MB, because Vercel refuses requests over 4.5 MB. The web app shrinks larger photos before sending them.
 - One receipt can't keep the server busy: the text is read to 20,000 characters and 2,000 a line, the adding-up has a fixed limit, and a PDF is read in a thread of its own with about 20 seconds and 512 MB. A receipt over a limit goes to a person. PDFs are read one at a time, and the account that has had the least reading time goes first; one that waited over a minute is not opened, says so, and also goes to a person.

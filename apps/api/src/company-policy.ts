@@ -95,7 +95,7 @@ const sentence = (s: string) => (s && !/[.!?…]$/.test(s) ? `${s}.` : s);
 
 type Verdict = NonNullable<ExpenseClaim["companyPolicy"]>;
 const ask = (detail: string): Verdict => ({ verdict: "ask", detail });
-const reject = (detail: string): Verdict => ({ verdict: "reject", detail: `${detail} If it was for work, claim it again and say what for.` });
+const reject = (detail: string): Verdict => ({ verdict: "reject", detail });
 const UNCHECKED = ask("This couldn't be checked automatically, so a manager must check it");
 
 /** Whether a claim is for work and within the policy (null: the company has none). Never throws: whatever goes wrong, a manager looks. Undefined only where there is neither a policy nor AI to check with. */

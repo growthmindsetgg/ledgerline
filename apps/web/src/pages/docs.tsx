@@ -603,7 +603,7 @@ function Expenses() {
           </li>
           <li>
             <Box title="Turned down" tone="alert">
-              reject: a hard check failed; nothing is queued or paid. Sent again in other words, it goes to a person.
+              reject: a hard check failed; nothing is queued or paid. If AI rejected it, sending it again takes it to a manager.
             </Box>
           </li>
         </ul>
