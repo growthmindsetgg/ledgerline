@@ -57,7 +57,7 @@ interface Expense {
   /** 1 when the receipt file was kept and can be opened. */
   receipt_kept?: number;
 }
-interface Extraction { vendor: string | null; amount: string | null; date: string | null; category: string; description: string | null; confidence: number; source: string; textFrom?: string | null; model?: string; notes?: string }
+interface Extraction { vendor: string | null; amount: string | null; date: string | null; category: string; description: string | null; confidence: number; source: string; textFrom?: string | null; model?: string; notes?: string; risk?: { currency?: string | null } }
 interface Policy { category: string; perClaimMax: string; monthlyMax: string; receiptRequiredOver: string; autoApproveUnder: string }
 type SubmitResult = { id: string; status: string; summary: string; checks: Check[]; sealed?: boolean };
 type TabId = "review" | "all";
@@ -259,7 +259,6 @@ export function Expenses() {
       )}
 
       {canClaim && <SubmitExpense open={claimOpen} onClose={() => setClaimOpen(false)} onSubmitted={() => setClaimOpen(false)} onDone={load} />}
-      <RejectSheet e={rejecting} onClose={() => setRejecting(null)} onDone={load} />
       <ApproveSheet
         e={confirming}
         onClose={() => setConfirming(null)}
@@ -286,6 +285,8 @@ export function Expenses() {
         }}
         onDone={load}
       />
+      {/* After the two review windows: it takes over from them, and closing it has to put the focus back on the row. */}
+      <RejectSheet e={rejecting} onClose={() => setRejecting(null)} onDone={load} />
       {isOwner && (
         <Sheet
           side
@@ -308,9 +309,11 @@ interface AutoMonth { monthMax: string | null; used: string }
 const withinBudgetAuto = (p: Policy) => BigInt(p.autoApproveUnder) > 0n && BigInt(p.autoApproveUnder) >= BigInt(p.perClaimMax);
 
 /** One line under the claim form: the limits, then, once there is an amount, what happens to it or what it still needs. */
-function whatNext(p: Policy, auto: AutoMonth | undefined, units: bigint | null, hasFile: boolean, unread: boolean) {
+function whatNext(p: Policy, auto: AutoMonth | undefined, units: bigint | null, hasFile: boolean, unread: boolean, isOwner: boolean, currency: string | null) {
   if (!units) return `${sentence(p.category)}: up to ${fmt(p.perClaimMax)} a claim, ${fmt(p.monthlyMax)} a month.`;
   if (units > BigInt(p.perClaimMax)) return null; // the amount field already says it is over the limit
+  if (isOwner) return "A manager or another owner has to approve your own claims.";
+  if (currency) return `This receipt is in ${currency}, so a manager checks the amount in dollars.`;
   if (units > BigInt(p.receiptRequiredOver) && !hasFile) return "Attach a photo or PDF of the receipt, or a manager has to check this one.";
   if (units > BigInt(p.receiptRequiredOver) && unread) return "We couldn't read the amount on this receipt, so a manager checks this one.";
   if (units >= BigInt(p.autoApproveUnder) && !withinBudgetAuto(p)) return "A manager checks this one.";
@@ -360,7 +363,10 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
     amount: amountParse ?? (units ? null : "Enter the amount, above 0."),
     date: form.date ? null : "Enter the date on the receipt.",
   };
-  const overLimit = units && policy && units > BigInt(policy.perClaimMax) ? `Over the ${policy.category} limit of ${fmt(policy.perClaimMax)} tUSDC per claim. This claim will be rejected.` : null;
+  // The amount as printed, in another currency: the limits are in dollars, so they wait until somebody enters it in dollars.
+  const currency = proposal?.extraction.risk?.currency ?? null;
+  const foreign = currency && units && proposal?.extraction.amount && units === unitsOf(proposal.extraction.amount) ? currency : null;
+  const overLimit = units && policy && !foreign && units > BigInt(policy.perClaimMax) ? `Over the ${policy.category} limit of ${fmt(policy.perClaimMax)} tUSDC per claim. This claim will be rejected.` : null;
   const submit = useAction(async () => {
     // A receipt that was added but never read still goes with the claim.
     const receipt = proposal ?? (file || text.trim() ? await upload(file) : null);
@@ -472,8 +478,10 @@ export function SubmitExpense({ open, onClose, onSubmitted, onDone }: { open: bo
           <Field label="Date" error={show("date")}><Input type="date" value={form.date} onChange={set("date")} /></Field>
           <Field label="Category"><Select value={form.category} onChange={set("category")}>{CATEGORIES.map((c) => <option key={c} value={c}>{sentence(c)}</option>)}</Select></Field>
         </div>
-        {policy ? (
-          <p className="-mt-1 text-xs text-ink-faint empty:hidden">{whatNext(policy, auto.data, units, !!file, !!x && (!x.amount || x.textFrom === "typed"))}</p>
+        {foreign ? (
+          <p className="-mt-1 text-xs text-ink-soft">This receipt is in {foreign}. Whoever approves it enters the amount in dollars.</p>
+        ) : policy ? (
+          <p className="-mt-1 text-xs text-ink-faint empty:hidden">{whatNext(policy, auto.data, units, !!file, !!x && (!x.amount || x.textFrom === "typed"), workspace?.me.role === "owner", currency)}</p>
         ) : policies.error ? (
           <p className="-mt-1 text-xs text-ink-faint">Couldn't load the spending limits. They still apply.</p>
         ) : null}

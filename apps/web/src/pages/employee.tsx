@@ -25,6 +25,8 @@ interface Claim {
   decision_reason: string | null;
   payment_error: string | null;
   tx_hash: string | null;
+  /** Set while the amount is still the receipt's, in this currency and not in dollars. */
+  foreign_currency: string | null;
 }
 
 const PENDING = ["flagged", "approved", "paying", "failed"];
@@ -69,11 +71,11 @@ export function EmployeeHome() {
   const canClaim = registered && !offboarding;
   const slips = pay.data;
   const pending = (claims.data ?? []).filter((c) => PENDING.includes(c.status));
-  const history: { key: string; kind: string; title: string; date: string; amount: string; status: string; tx?: string | null; reason?: string | null }[] = [
+  const history: { key: string; kind: string; title: string; date: string; amount: string; currency?: string | null; status: string; tx?: string | null; reason?: string | null }[] = [
     ...(slips ?? []).map((p) => ({ key: `p-${p.id}`, kind: "Pay", title: p.period_label, date: p.created_at, amount: p.amount, status: p.status, tx: p.tx_hash })),
     ...(claims.data ?? [])
       .filter((c) => c.status === "paid" || c.status === "rejected")
-      .map((c) => ({ key: `c-${c.id}`, kind: "Reimbursement", title: c.vendor, date: c.created_at ?? c.expense_date, amount: c.amount, status: c.status, tx: c.tx_hash, reason: c.status === "rejected" ? c.decision_reason : null })),
+      .map((c) => ({ key: `c-${c.id}`, kind: "Reimbursement", title: c.vendor, date: c.created_at ?? c.expense_date, amount: c.amount, currency: c.foreign_currency, status: c.status, tx: c.tx_hash, reason: c.status === "rejected" ? c.decision_reason : null })),
   ]
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
     .slice(0, 8);
@@ -128,7 +130,7 @@ export function EmployeeHome() {
                     </span>
                   </span>
                   <span className="flex shrink-0 flex-col items-end gap-1">
-                    <span className="font-medium tabular-nums"><Amount units={c.amount} /></span>
+                    <span className="font-medium tabular-nums"><Amount units={c.amount} />{c.foreign_currency && ` ${c.foreign_currency}`}</span>
                     <StatusPill status={claimStatus(c)} />
                   </span>
                 </li>
@@ -157,7 +159,7 @@ export function EmployeeHome() {
                   </span>
                   <span className="flex shrink-0 flex-col items-end gap-1">
                     <span className={`font-medium tabular-nums ${h.status === "rejected" ? "text-ink-soft line-through decoration-ink-faint" : ""}`}>
-                      <Amount units={h.amount} />
+                      <Amount units={h.amount} />{h.currency && ` ${h.currency}`}
                     </span>
                     <StatusPill status={h.status} />
                   </span>

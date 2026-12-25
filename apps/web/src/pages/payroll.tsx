@@ -406,6 +406,13 @@ function ScheduleCard({ workspace, isOwner, allowance }: { workspace: WorkspaceI
     );
   } else if (allowance.state === "reading") pill = <span className="text-xs text-ink-faint">Checking…</span>;
   else pill = <StatusPill status="registered" />;
+  // Automatic is what was asked for; without money set aside nobody is paid until the owner acts.
+  const onPayday = !workspace.payrollAuto
+    ? isOwner ? "You get a reminder" : "Paid by hand"
+    : !isOwner ? "Set to pay automatically"
+    : allowance.state === "live" ? "Paid automatically"
+    : workspace.sealed?.payroll ? "You approve, then it's paid"
+    : "Only if automatic payments are on";
   return (
     <section className="surface min-w-0 self-start rounded-[14px] p-5 min-[1600px]:p-6 xl:col-span-4" aria-labelledby="sched-title">
       <PanelTitle id="sched-title" title="Payday" />
@@ -417,7 +424,7 @@ function ScheduleCard({ workspace, isOwner, allowance }: { workspace: WorkspaceI
         {workspace.nextPayrollAt ? (
           <div className="flex min-h-12 items-center justify-between gap-4 border-b border-rule last:border-b-0">
             <dt className="text-ink-soft">On payday</dt>
-            <dd className="text-right">{workspace.payrollAuto ? (isOwner && workspace.sealed?.payroll && allowance.state !== "live" ? "You approve, then it's paid" : "Paid automatically") : isOwner ? "You get a reminder" : "Paid by hand"}</dd>
+            <dd className="text-right">{onPayday}</dd>
           </div>
         ) : null}
         {pill ? (

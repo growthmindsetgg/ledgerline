@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { TESTNET } from "@ledgerline/core";
-import { Amount, LoadError, PageHeader, PanelTitle, SkeletonRows, StatusPill, fmtDate, tableCls, tableWrap, td, th, useLoad } from "../components/ui";
+import { Amount, LoadError, PageHeader, PanelTitle, SkeletonRows, StatusPill, claimStatus, fmtDate, tableCls, tableWrap, td, th, useLoad } from "../components/ui";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 import { NetworkFees } from "./money";
 
 interface Member { user_id: string; display_name: string; role: string; status: string }
-interface Claim { id: string; employee_name: string; vendor: string; expense_date: string; amount: string; status: string }
+interface Claim { id: string; employee_name: string; vendor: string; expense_date: string; amount: string; status: string; payment_error: string | null; foreign_currency: string | null }
 interface Policy { category: string; perClaimMax: string; monthlyMax: string; receiptRequiredOver: string; autoApproveUnder: string }
 
 const cardCls = "surface min-w-0 rounded-[14px] p-5 min-[1600px]:p-6";
@@ -43,7 +43,7 @@ export function Company() {
             <Detail label="Owner">{members ? named("owner") : unread}</Detail>
             <Detail label="Auditor">{members ? named("auditor") || <span className="text-ink-soft">Not added</span> : unread}</Detail>
             <Detail label="Next payday">
-              {workspace.nextPayrollAt ? `${fmtDate(workspace.nextPayrollAt)}${workspace.payrollAuto ? ", paid automatically" : ""}` : <span className="text-ink-soft">Not scheduled</span>}
+              {workspace.nextPayrollAt ? fmtDate(workspace.nextPayrollAt) : <span className="text-ink-soft">Not scheduled</span>}
             </Detail>
             {workspace.operatorsStatus !== "ready" ? (
               <Detail label="Automatic payments"><StatusPill status={workspace.operatorsStatus === "pending" ? "setting_up" : "failed"} /></Detail>
@@ -140,11 +140,11 @@ export function Company() {
                 <tbody>
                   {claims.data.slice(0, LATEST).map((c) => (
                     <tr key={c.id}>
-                      <td className={`${td} font-medium`}>{c.vendor}</td>
+                      <td className={`${td} font-medium [overflow-wrap:anywhere]`}>{c.vendor}</td>
                       <td className={`${td} hidden sm:table-cell`}>{c.employee_name}</td>
                       <td className={`${td} hidden whitespace-nowrap text-ink-soft sm:table-cell`}>{fmtDate(c.expense_date)}</td>
-                      <td className={`${td} text-right tabular-nums`}><Amount units={c.amount} /></td>
-                      <td className={`${td} text-right`}><StatusPill status={c.status} /></td>
+                      <td className={`${td} text-right tabular-nums`}><Amount units={c.amount} />{c.foreign_currency && ` ${c.foreign_currency}`}</td>
+                      <td className={`${td} text-right`}><StatusPill status={claimStatus(c)} /></td>
                     </tr>
                   ))}
                 </tbody>
