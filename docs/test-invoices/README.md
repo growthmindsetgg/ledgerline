@@ -87,7 +87,7 @@ pnpm exec tsx scripts/test-invoices/run-extended.ts --print    # also compare wi
 "Before" is the code before it looked for vendor names that say they are made up or were typed along the keyboard, for an invoice number claimed earlier, for one bill claimed in parts, and for bills that contradict themselves (more than quantity times price, more nights than the stay, a day that doesn't exist, an estimate or an unpaid invoice). This block is written by `report.ts` from `runs/`.
 
 <!-- runs:start -->
-Before is commit 13ed3da, now is 83ca2ff+. "Now" for the second held-out set includes changes made after its first run; the untouched first result is in [heldout-2-results.md](heldout-2-results.md).
+Before is commit 13ed3da, now is ba8d095. "Now" for the second held-out set includes changes made after its first run; the untouched first result is in [heldout-2-results.md](heldout-2-results.md).
 
 | Set | Documents | Number | Before: paid / held / rejected | Now: paid / held / rejected |
 |---|---|---|---|---|
