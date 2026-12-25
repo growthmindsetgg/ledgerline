@@ -46,6 +46,8 @@ export function allowlistGate(
   actor: string,
 ): { ok: true } | { ok: false; reason: string } {
   if (member.onchain_status !== "pending") return { ok: true };
+  // The owner confirming an auditor lets them read the books, not hold the money.
+  if (member.role === "auditor") return { ok: false, reason: "auditors don't hold funds, so there is no wallet to set up" };
   const approved = approvedAddress(db, wsId, member.user_id);
   if (member.role === "owner") {
     if (approved !== address) recordApproval(db, wsId, member.user_id, address, member.user_id, actor);

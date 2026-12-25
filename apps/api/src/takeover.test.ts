@@ -107,6 +107,8 @@ test("a stranger who opens a leaked auditor link sees nothing until the owner co
   assert.equal((await c.approve(aud, { pay: "5" })).status, 400, "an auditor is never on payroll");
   assert.equal((await c.approve(aud)).status, 200);
   for (const page of closed) assert.equal((await call(aud, `${c.w}/${page}`)).status, 200, page);
+  const wallet = await call(aud, `${c.w}/members/me/allowlist`, {});
+  assert.equal(wallet.status, 403, "being confirmed lets them read the books, not hold the money");
   // Sent away and asked back as a manager: they start again without powers.
   await call(c.owner, `${c.w}/members/${aud.id}/offboard`, {});
   await new Promise((r) => setTimeout(r, 2));
