@@ -21,14 +21,13 @@ import { api } from "../lib/api";
 import { useSession } from "../lib/session";
 import { WithdrawForm, useBalances } from "./money";
 
-type Open = { kind: "trade"; side: SwapSide; asset?: string } | { kind: "lend"; side: LendSide } | { kind: "borrow"; side: BorrowSide; asset?: string } | { kind: "withdraw"; back?: Open; amount?: bigint };
+type Open = { kind: "trade"; side: SwapSide; asset?: string } | { kind: "lend"; side: LendSide } | { kind: "borrow"; side: BorrowSide; asset?: string };
 
-const TITLES = { trade: "Buy or sell", lend: "Lend tUSDC", borrow: "Borrow or repay", withdraw: "Withdraw to public tUSDC" } as const;
+const TITLES = { trade: "Buy or sell", lend: "Lend tUSDC", borrow: "Borrow or repay" } as const;
 const ABOUT = {
   trade: "Simulated price. Others can see this trade.",
   lend: "Earn interest from borrowers. If a loan can't be covered, lenders share the loss.",
   borrow: "Lock a test asset and take tUSDC. You get it back when you repay.",
-  withdraw: undefined,
 } as const;
 
 /** Positions and prices are read again this often, without any sign of it on screen. */
@@ -68,6 +67,8 @@ export function Invest() {
   }, [cfg?.enabled, address, lendId]);
 
   const [sheet, setSheet] = useState<Open | null>(null);
+  // Withdraw opens on top of the trade, loan or plan it was needed for. That form stays open underneath with everything typed in it.
+  const [withdraw, setWithdraw] = useState<{ amount?: bigint } | null>(null);
   const [busy, setBusy] = useState(false);
   const refresh = async () => {
     await Promise.all([config.reload(), positions.reload(), reloadBalances()]);
@@ -125,12 +126,12 @@ export function Invest() {
           cfg,
           positions: pos,
           onBusy: setBusy,
+          // Not waited for: until it ended, a sheet opened next couldn't be closed.
           onDone: async () => {
             setSheet(null);
-            await refresh();
+            void refresh();
           },
-          // Back to the trade or loan it was needed for.
-          onWithdraw: () => setSheet((s) => ({ kind: "withdraw", back: s ?? undefined })),
+          onWithdraw: () => setWithdraw({}),
         }
       : null;
 
@@ -189,36 +190,38 @@ export function Invest() {
             </div>
           </div>
 
-          <RecurringBuys cfg={cfg} balances={balances} onChanged={refresh} onWithdraw={(amount) => setSheet({ kind: "withdraw", amount })} />
+          <RecurringBuys cfg={cfg} balances={balances} onChanged={refresh} onWithdraw={(amount) => setWithdraw({ amount })} />
         </>
       )}
 
       <Sheet
         open={!!sheet}
-        side={sheet?.kind !== "withdraw"}
+        side
         onClose={close}
         title={sheet ? TITLES[sheet.kind] : ""}
         help={sheet ? helpFor(sheet.kind, pos) : undefined}
         description={busy ? "Working… keep this open until it finishes." : sheet ? ABOUT[sheet.kind] : undefined}
       >
-        {!sheet ? null : sheet.kind === "withdraw" ? (
-          <WithdrawForm
-            balances={balances}
-            start={sheet.amount}
-            hint="Invest uses public tUSDC. Others can see the amount you move."
-            onBusy={setBusy}
-            onDone={async () => {
-              await refresh();
-              setSheet(sheet.back ?? null);
-            }}
-          />
-        ) : !shared ? null : sheet.kind === "trade" ? (
+        {!sheet || !shared ? null : sheet.kind === "trade" ? (
           <TradeForm {...shared} start={{ side: sheet.side, asset: sheet.asset }} />
         ) : sheet.kind === "lend" ? (
           <LendForm {...shared} start={sheet.side} />
         ) : (
           <BorrowForm {...shared} start={{ side: sheet.side, asset: sheet.asset }} />
         )}
+      </Sheet>
+      <Sheet open={!!withdraw} onClose={() => !busy && setWithdraw(null)} title="Withdraw to public tUSDC" description={busy ? "Working… keep this open until it finishes." : undefined}>
+        <WithdrawForm
+          balances={balances}
+          start={withdraw?.amount}
+          hint="Invest uses public tUSDC. Others can see the amount you move."
+          onBusy={setBusy}
+          // The new balance is read first, so the form underneath already counts it.
+          onDone={async () => {
+            await refresh();
+            setWithdraw(null);
+          }}
+        />
       </Sheet>
     </div>
   );

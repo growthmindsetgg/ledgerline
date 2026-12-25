@@ -42,7 +42,7 @@ export function Summary({ lines, label }: { lines: Line[]; label: string }) {
   );
 }
 
-/** Settings most people never touch, folded away. `force` opens it when something inside needs fixing, and it then stays open. */
+/** Settings most people never touch, folded away. `force` opens it when something inside needs fixing. It can't be folded over that, and stays open afterwards. */
 export function Advanced({ force = false, children }: { force?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(force);
   const id = useId();
@@ -51,7 +51,7 @@ export function Advanced({ force = false, children }: { force?: boolean; childre
   }, [force]);
   return (
     <div>
-      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)} className="-ml-1 inline-flex min-h-9 items-center gap-1 rounded px-1 text-[13px] font-medium text-ink-soft hover:text-ink">
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => force || !o)} className="-ml-1 inline-flex min-h-9 items-center gap-1 rounded px-1 text-[13px] font-medium text-ink-soft hover:text-ink">
         Advanced
         <svg viewBox="0 0 16 16" aria-hidden className={`size-3.5 transition-transform duration-[120ms] ${open ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
           <path d="m4 6 4 4 4-4" />

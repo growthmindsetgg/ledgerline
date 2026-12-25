@@ -50,7 +50,7 @@ export interface SheetProps {
   onBusy: (busy: boolean) => void;
   /** Close the sheet and read the positions again. */
   onDone: () => Promise<void>;
-  /** Swap this sheet for the one that moves private tUSDC to the public balance. */
+  /** Open the sheet that moves private tUSDC to the public balance, on top of this one. */
   onWithdraw: () => void;
 }
 

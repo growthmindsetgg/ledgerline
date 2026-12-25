@@ -18,6 +18,7 @@ import {
   plannedSpend,
   prepareInvoke,
   sipArgs,
+  sipErrorCode,
   sipReason,
   sipUnits,
   termsToScVal,
@@ -29,7 +30,7 @@ import { api } from "../../lib/api";
 import { useSession } from "../../lib/session";
 import { Amount, Button, Field, Input, LoadError, Notice, PanelTitle, Select, Sheet, SkeletonRows, StatusPill, TxLink, fmtDate, fmtDateTime, humanError, tableCls, tableWrap, td, th, useAction, useConfirm, useLoad, useToast } from "../ui";
 import { Advanced, editable, readAmount } from "./parts";
-import { addToAccount, shortName, type SipAssetView, type SipConfig } from "./types";
+import { addToAccount, shortName, type SipAssetView, type SipConfig, type Wallet } from "./types";
 
 // ----- API shapes (bigints arrive as strings) ------------------------------------------------
 
@@ -86,6 +87,16 @@ const termsOf = (t: TermsView): SipTerms => ({ ...t, amount: BigInt(t.amount), m
 /** How far ahead money for buys, the limit and a plan's end are checked. */
 const AHEAD_DAYS = 30;
 
+/** Sign and send one change to the plans contract. A refusal says why in plain words. */
+async function sendPlan(wallet: Wallet, sip: string, method: string, args: Parameters<typeof prepareInvoke>[2]) {
+  try {
+    return await (await prepareInvoke(sip, method, args, wallet.signer, wallet.net)).submit();
+  } catch (e) {
+    const code = sipErrorCode(e);
+    throw code === null ? e : new Error(`${sipReason(code)}. Your plans haven't changed.`);
+  }
+}
+
 const cardCls = "surface rounded-[14px] p-5 min-[1600px]:p-6";
 
 export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: SipConfig; balances: Balances | null; onChanged: () => Promise<unknown>; onWithdraw: (amount?: bigint) => void }) {
@@ -104,7 +115,7 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
   const act = useAction(async (label: string, method: string, id: number, terms?: SipTerms) => {
     if (!wallet || !cfg.sip) return;
     const args = [sipArgs.u64(id), ...(terms ? [termsToScVal(terms)] : [])];
-    const r = await (await prepareInvoke(cfg.sip, method, args, wallet.signer, wallet.net)).submit();
+    const r = await sendPlan(wallet, cfg.sip, method, args);
     if (!r.ok) throw new Error(`That didn't go through, so your plan hasn't changed (tx ${r.hash}).`);
     toast({ text: `${label}.`, tx: r.hash });
     await mine.reload();
@@ -257,7 +268,12 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
           <Sheet
             open={sheet?.kind === "new" || sheet?.kind === "edit"}
             side
-            onClose={() => !busy && setSheet(null)}
+            onClose={() => {
+              if (busy) return;
+              setSheet(null);
+              // A save that failed halfway may already have changed the spending limit shown on the page.
+              void mine.reload();
+            }}
             title={sheet?.kind === "edit" ? "Edit plan" : "New plan"}
             help="Each buy is skipped if the price moved more than you accept, so you never pay far above the market price."
             description={busy ? "Working… keep this open until it finishes." : "Test assets at simulated prices. Others can see these buys."}
@@ -269,24 +285,22 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
                 assets={assets}
                 plan={sheet.kind === "edit" ? sheet.plan : null}
                 inPublic={inPublic}
-                onAddMoney={(units) => {
-                  setSheet(null);
-                  onWithdraw(units);
-                }}
+                onAddMoney={onWithdraw}
                 allowanceLeft={allowanceLeft}
                 allowanceExpiresAt={allowance && !allowance.expired ? allowance.expiresAt : null}
                 others={(mine.data?.plans ?? [])
                   .filter((p) => p.plan.status !== "cancelled" && (sheet.kind !== "edit" || p.plan.id !== sheet.plan.id))
                   .map((p) => ({ ...p.plan, terms: termsOf(p.plan.terms) }))}
                 onBusy={setBusy}
+                // Not waited for: until it ended, a sheet opened next couldn't be closed.
                 onDone={async () => {
                   setSheet(null);
-                  await refresh();
+                  void refresh();
                 }}
               />
             ) : null}
           </Sheet>
-          <Sheet open={sheet?.kind === "allowance"} onClose={() => !busy && setSheet(null)} title="Change limit" description="The most your plans may take from your public tUSDC in total, until the limit ends.">
+          <Sheet open={sheet?.kind === "allowance"} onClose={() => !busy && setSheet(null)} title={sheet?.kind === "allowance" && sheet.amount !== undefined ? "Renew limit" : "Change limit"} description={busy ? "Working… keep this open until it finishes." : "The most your plans may take from your public tUSDC in total, until the limit ends."}>
             <AllowanceForm
               sip={cfg.sip}
               tusdc={cfg.underlying.contractId}
@@ -295,7 +309,7 @@ export function RecurringBuys({ cfg, balances, onChanged, onWithdraw }: { cfg: S
               onBusy={setBusy}
               onDone={async () => {
                 setSheet(null);
-                await mine.reload();
+                void mine.reload();
               }}
             />
           </Sheet>
@@ -458,6 +472,7 @@ function PlanForm({
   plan: PlanView | null;
   /** Public tUSDC in the account; null until it is known. */
   inPublic: bigint | null;
+  /** Open Withdraw on top of this form. */
   onAddMoney: (units: bigint) => void;
   allowanceLeft: bigint;
   allowanceExpiresAt: string | null;
@@ -483,6 +498,7 @@ function PlanForm({
   const [ceiling, setCeiling] = useState(t?.stepUpBps ? editable(BigInt(t.maxAmount)) : "");
   const [endDate, setEndDate] = useState(toDateInput(t?.endAt ?? Math.floor(Date.now() / 1000) + 365 * DAY));
   const [error, setError] = useState<string | null>(null);
+  const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState<string | null>(null);
   const a = assets.find((x) => x.contractId === asset);
@@ -541,15 +557,16 @@ function PlanForm({
   // A new plan buys right away, so the money for that has to be there.
   const missing = plan ? 0n : firstBuyShort(parsed.amountU, inPublic);
 
+  const invalid = Object.keys(parsed.errs).length > 0 || !!limitError;
+
   const submit = async () => {
     if (!wallet || !a || missing > 0n) return;
-    if (Object.keys(parsed.errs).length || limitError) {
-      setError("Fix the fields marked above.");
-      return;
-    }
+    setTried(true);
     setError(null);
+    if (invalid) return;
     setBusy(true);
     onBusy(true);
+    let limitSet = false;
     try {
       if (!plan || plan.terms.asset !== asset) {
         setStep("Checking your account…");
@@ -561,6 +578,7 @@ function PlanForm({
       if (changeAllowance && allowanceU > 0n) {
         setStep("Setting the spending limit…");
         await approveAllowance(wallet, tusdc, sip, allowanceU, limit.days);
+        limitSet = true;
       }
       const now = Math.floor(Date.now() / 1000);
       const terms: SipTerms = {
@@ -578,12 +596,13 @@ function PlanForm({
       };
       setStep(plan ? "Saving your changes…" : "Creating the plan…");
       const args = plan ? [sipArgs.u64(plan.id), termsToScVal(terms)] : [sipArgs.addr(wallet.address), termsToScVal(terms)];
-      const r = await (await prepareInvoke(sip, plan ? "update" : "create", args, wallet.signer, wallet.net)).submit();
+      const r = await sendPlan(wallet, sip, plan ? "update" : "create", args);
       if (!r.ok) throw new Error(`The plan wasn't saved (tx ${r.hash}). Try again.`);
       toast({ text: plan ? "Plan updated. The change applies from the next buy." : `Plan created: ${formatAmount(parsed.amountU)} tUSDC of ${shortName(a)} ${periodLabel(period).toLowerCase()}. The first buy is due now.`, tx: r.hash });
       await onDone();
     } catch (e) {
-      setError(humanError(e));
+      // The limit is a transaction of its own, so it stands even when the plan wasn't saved.
+      setError(`${humanError(e)}${limitSet ? ` The spending limit was set before that: your plans may now spend up to ${formatAmount(allowanceU)} tUSDC.` : ""}`);
     } finally {
       setBusy(false);
       onBusy(false);
@@ -656,7 +675,7 @@ function PlanForm({
         </Notice>
       ) : null}
       {step ? <Notice>{step} {signingText(identity?.kind, { proof: false, n: plan ? 2 : 3, upTo: true, steps: plan ? "the spending limit if it changed, the plan" : "adding the asset if needed, the spending limit, the plan" })}</Notice> : null}
-      {error ? <Notice tone="error">{error}</Notice> : null}
+      {error || (tried && invalid) ? <Notice tone="error">{error ?? "Fix the fields marked above."}</Notice> : null}
       <div className="flex justify-end gap-2">
         <Button type="submit" busy={busy} disabled={missing > 0n}>{plan ? "Save changes" : "Create plan"}</Button>
       </div>
@@ -665,7 +684,7 @@ function PlanForm({
 }
 
 function AllowanceForm({ sip, tusdc, current, suggested, onBusy, onDone }: { sip: string; tusdc: string; current: bigint; /** What the plans need by the longest end date, when the limit is being renewed. */ suggested?: bigint; onBusy: (b: boolean) => void; onDone: () => Promise<void> }) {
-  const { wallet } = useSession();
+  const { wallet, identity } = useSession();
   const toast = useToast();
   const [amount, setAmount] = useState(editable(suggested !== undefined && suggested > current ? suggested : current));
   const [days, setDays] = useState(String(MAX_ALLOWANCE_DAYS));
@@ -698,6 +717,7 @@ function AllowanceForm({ sip, tusdc, current, suggested, onBusy, onDone }: { sip
       <Field label="Ends in (days)" hint={`At most ${MAX_ALLOWANCE_DAYS} days.`} error={daysError}>
         <Input inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} disabled={save.busy} />
       </Field>
+      {save.busy ? <Notice>{signingText(identity?.kind, { proof: false, n: 1, upTo: false, steps: "the spending limit" })}</Notice> : null}
       {save.error ? <Notice tone="error">{save.error}</Notice> : null}
       <div className="flex justify-end">
         <Button type="submit" busy={save.busy} disabled={!!amountError || !!daysError}>Save limit</Button>
