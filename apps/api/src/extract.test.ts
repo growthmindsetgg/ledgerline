@@ -907,6 +907,20 @@ test("text nobody can see in a PDF is a doubt, and never an item", async () => {
   assert.equal(order.risk!.instructions.length, 1, "a hidden order is still an order");
 });
 
+test("lines written with the next-line operator run down the page, so a genuine receipt isn't called hidden", async () => {
+  const seen = {
+    "TL and T*": "BT /F1 10 Tf 16 TL 48 785 Td (Thank you) Tj T* (Please come again some time soon) Tj ET",
+    "TD and T*": "BT /F1 10 Tf 48 785 Td (Thank you) Tj 0 -16 TD (Table 4) Tj T* (Please come again some time soon) Tj ET",
+  };
+  for (const [how, ops] of Object.entries(seen)) {
+    const x = await extractReceipt(pdfWith(ops));
+    assert.equal(x.risk!.doubt, null, how);
+    assert.equal(x.amount, "10.00", how);
+  }
+  const below = await extractReceipt(pdfWith("BT /F1 10 Tf 700 TL 48 600 Td T* (Consulting 90.00 on top) Tj ET"));
+  assert.match(below.risk!.doubt ?? "", /can't be seen.*Consulting/, "off the bottom of the page");
+});
+
 test("the model's answer is held against the printed text: date, shop's name, sums", async () => {
   const answer = (out: object) =>
     setExtractionClient({ messages: { parse: async () => ({ stop_reason: "end_turn", model: "simulated", parsed_output: { vendor: "Fern Cafe", total: "10.00", currency: "USD", billedTo: null, date: "2026-12-14", category: "meals", description: null, confidence: 0.95, lineItems: [], subtotal: null, tax: null, tip: null, otherTotals: [], isRefundOrCredit: false, transcript: null, instructionsFound: null, ...out } }) } } as unknown as Parameters<typeof setExtractionClient>[0]);

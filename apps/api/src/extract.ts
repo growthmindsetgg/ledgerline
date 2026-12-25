@@ -1193,8 +1193,11 @@ async function unseenPdfText(bytes: Buffer): Promise<string[]> {
         else if (fn === OPS.setLeading) s.leading = a[0];
         else if (fn === OPS.beginText) line = matrix(undefined);
         else if (fn === OPS.setTextMatrix) line = matrix(a.length === 1 ? a[0] : a);
-        else if (fn === OPS.moveText || fn === OPS.setLeadingMoveText) line = times(line, [1, 0, 0, 1, a[0], a[1]]);
-        else if (fn === OPS.nextLine) line = times(line, [1, 0, 0, 1, 0, s.leading]);
+        else if (fn === OPS.moveText || fn === OPS.setLeadingMoveText) {
+          line = times(line, [1, 0, 0, 1, a[0], a[1]]);
+          if (fn === OPS.setLeadingMoveText) s.leading = -a[1];
+        }
+        else if (fn === OPS.nextLine) line = times(line, [1, 0, 0, 1, 0, -s.leading]); // down the page
         else if (fn === OPS.clip || fn === OPS.eoClip) clipping = true;
         else if (fn === OPS.constructPath) {
           if (FILLS.has(a[0]) && a[1]?.[0] && s.alpha > 0.9 && s.blend === "source-over") painted.push({ shape: shapeOf(a[1][0], s.ctm), clips: s.clips, rgb: s.fill, picture: false });
