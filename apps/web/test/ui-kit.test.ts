@@ -3,7 +3,12 @@ import { test } from "node:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { InsufficientBalanceError } from "@ledgerline/core";
-import { Notice, Sealed, Tabs, humanError, tabForKey, tabPanel, txHashIn } from "../src/components/ui";
+import { MemoryRouter } from "react-router-dom";
+import {
+  Address, AmountInput, BalanceFigure, Button, Card, CardLink, Field, Input, Notice, PageHeader, RowEnd, Sealed, Status, Tabs,
+  changedKeys, humanError, tabForKey, tabPanel, txHashIn, useAction, withToast,
+} from "../src/components/ui";
+import { needsApproval } from "../src/lib/members";
 
 const HASH = "ab".repeat(32);
 const unconfirmed = new Error(`Withdraw: confirmation timed out (tx ${HASH})`);
@@ -64,4 +69,118 @@ test("a sealed balance can say that fewer people can read it", () => {
   const html = renderToStaticMarkup(h(Sealed, { label: "reading…", title: "Private. Only you and your auditor can see this amount." }));
   assert.match(html, /title="Private\. Only you and your auditor can see this amount\."/);
   assert.doesNotMatch(html, /managers|server/);
+});
+
+test("a busy button keeps the focus and says it is busy; a disabled one is really disabled", () => {
+  const busy = renderToStaticMarkup(h(Button, { busy: true }, "Withdraw"));
+  assert.match(busy, /aria-disabled="true"/);
+  assert.doesNotMatch(busy, / disabled=/);
+  assert.match(renderToStaticMarkup(h(Button, { disabled: true }, "Withdraw")), / disabled=""/);
+});
+
+test("a second press while the first is running sends nothing", async () => {
+  let calls = 0;
+  let finish = () => {};
+  let run!: () => Promise<string | undefined>;
+  const Probe = () => {
+    run = useAction(() => {
+      calls++;
+      return new Promise<string>((ok) => (finish = () => ok("sent")));
+    }).run;
+    return null;
+  };
+  renderToStaticMarkup(h(Probe));
+  const first = run();
+  assert.equal(await run(), undefined);
+  assert.equal(calls, 1);
+  finish();
+  assert.equal(await first, "sent");
+  const again = run();
+  finish();
+  assert.equal(await again, "sent");
+  assert.equal(calls, 2);
+});
+
+test("a field's label, hint and error belong to its input", () => {
+  const html = renderToStaticMarkup(h(Field, { label: "Amount", hint: "In tUSDC", error: "Enter an amount", children: h(AmountInput, {}) }));
+  const id = /<label[^>]* for="([^"]+)"/.exec(html)?.[1];
+  assert.ok(id);
+  const input = /<input[^>]*>/.exec(html)![0];
+  assert.ok(input.includes(`id="${id}"`));
+  assert.match(input, /aria-invalid="true"/);
+  for (const d of /aria-describedby="([^"]+)"/.exec(input)![1]!.split(" ")) assert.ok(html.includes(`id="${d}"`), d);
+});
+
+test("a field with several inputs is a named group", () => {
+  const html = renderToStaticMarkup(h(Field, { label: "Dates", children: h("div", null, h(Input, { "aria-label": "From" }), h(Input, { "aria-label": "To" })) }));
+  const by = /role="group"[^>]*aria-labelledby="([^"]+)"|aria-labelledby="([^"]+)"[^>]*role="group"/.exec(html);
+  assert.ok(by);
+  assert.ok(html.includes(`id="${by[1] ?? by[2]}"`));
+});
+
+test("a card is flat unless it is the raised one, and the light starts again each time", () => {
+  assert.match(renderToStaticMarkup(h(Card, null, "x")), /class="pane /);
+  const raised = (shine: number) => renderToStaticMarkup(h(Card, { raised: true, shine }, "x"));
+  assert.match(raised(0), /class="surface /);
+  assert.doesNotMatch(raised(0), /data-shine/);
+  assert.match(raised(1), /data-shine="a"/);
+  assert.match(raised(2), /data-shine="b"/);
+  assert.match(raised(3), /data-shine="a"/);
+});
+
+test("a settled status is plain words, one that needs something is a pill", () => {
+  assert.doesNotMatch(renderToStaticMarkup(h(Status, { status: "paid" })), /pill-dot/);
+  assert.match(renderToStaticMarkup(h(Status, { status: "failed" })), /pill-dot/);
+});
+
+test("an address is read out whole and shown in groups of four", () => {
+  const a = "GABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVW";
+  const html = renderToStaticMarkup(h(Address, { value: a }));
+  assert.ok(html.includes(`<span class="sr-only">${a}</span>`));
+  assert.ok(html.includes("<span>GABC</span><span>DEFG</span>"));
+});
+
+test("a balance is read out as one figure, and a sealed one says why", () => {
+  assert.match(renderToStaticMarkup(h(BalanceFigure, { units: 12_345_600_000n })), /<span class="sr-only">1,234\.56 tUSDC<\/span>/);
+  const sealed = renderToStaticMarkup(h(BalanceFigure, { units: null, state: "Sealed: decrypting" }));
+  assert.match(sealed, /<span class="sr-only">Sealed: decrypting<\/span>/);
+  assert.match(sealed, /text-seal/);
+});
+
+test("the main button of a page comes last", () => {
+  const html = renderToStaticMarkup(h(PageHeader, { title: "Treasury", actions: h("button", null, "Withdraw"), primary: h("button", null, "Add funds") }));
+  assert.ok(html.indexOf("Withdraw") < html.indexOf("Add funds"));
+});
+
+test("a row ends in one slot, and its buttons carry the row's name", () => {
+  const more = renderToStaticMarkup(h(RowEnd, { name: "Maya", menu: [{ label: "Offboard", onSelect: () => {} }], onToggle: () => {} }));
+  assert.equal(more.match(/<button/g)!.length, 1);
+  assert.match(more, /aria-label="[^"]*Maya[^"]*"/);
+  assert.match(renderToStaticMarkup(h(RowEnd, { name: "Maya", open: true, controls: "row-1", onToggle: () => {} })), /aria-label="Details for Maya" aria-expanded="true" aria-controls="row-1"/);
+  assert.doesNotMatch(renderToStaticMarkup(h(RowEnd, { name: "Maya" })), /<button/);
+});
+
+test("a card link is a real link", () => {
+  assert.match(renderToStaticMarkup(h(MemoryRouter, null, h(CardLink, { to: "/treasury", children: "Open treasury" }))), /<a [^>]*href="\/treasury"/);
+});
+
+test("only new and changed rows are marked", () => {
+  const before = new Map([["1", "pending"], ["2", "paid"], ["3", "paid"]]);
+  assert.deepEqual([...changedKeys(before, new Map([["1", "approved"], ["2", "paid"], ["4", "pending"]]))], ["1", "4"]);
+});
+
+test("three messages at most, and an error is the last to go", () => {
+  const t = (id: number, tone: string) => ({ id, tone });
+  const ids = (xs: { id: number }[]) => xs.map((x) => x.id);
+  assert.deepEqual(ids(withToast([t(1, "error"), t(2, "ok")], t(3, "ok"))), [1, 2, 3]);
+  assert.deepEqual(ids(withToast([t(1, "error"), t(2, "ok"), t(3, "ok")], t(4, "ok"))), [1, 3, 4]);
+  assert.deepEqual(ids(withToast([t(1, "error"), t(2, "error"), t(3, "error")], t(4, "ok"))), [2, 3, 4]);
+});
+
+test("a wallet waits for approval only when it is not the one that was approved", () => {
+  const m = { status: "active", role: "employee", onchain_status: "pending", approved_address: null, stellar_address: "GA" };
+  assert.equal(needsApproval(m), true);
+  assert.equal(needsApproval({ ...m, approved_address: "GA" }), false);
+  assert.equal(needsApproval({ ...m, role: "auditor" }), false);
+  assert.equal(needsApproval({ ...m, onchain_status: "active" }), false);
 });

@@ -5,7 +5,9 @@ import { InsufficientBalanceError, formatAmount, horizonUrl, parseAmount, submit
 import { StackedBars } from "../components/charts";
 import {
   Amount,
+  BalanceFigure,
   Button,
+  Card,
   Field,
   Input,
   LoadError,
@@ -28,6 +30,7 @@ import {
   td,
   th,
   useAction,
+  useRise,
   useLoad,
   useToast,
 } from "../components/ui";
@@ -56,7 +59,7 @@ function unitsOf(text: string): bigint | null {
 /**
  * What the person waits through while a money action runs. Counts are the wallet prompts in
  * packages/core/src/wallet.ts (one per transaction), with what each one is for; demo keys sign without
- * asking. An action that makes a zero-knowledge proof says why it takes longer (`proof` set to its kind).
+ * asking. An action that makes a proof says why it takes longer (`proof` set to its kind).
  * The sheet around it says to keep it open.
  */
 export function signingText(kind: string | undefined, { proof, n, upTo, steps }: { proof: boolean | ProofKind; n: number; upTo: boolean; steps: string }) {
@@ -80,6 +83,8 @@ export function useBalances() {
     try {
       const b = await wallet.balances();
       setBalances(b);
+      // The private balance is known, the public one isn't.
+      setError(b.publicProblem ?? null);
       return b;
     } catch (e) {
       setError(humanError(e));
@@ -102,7 +107,7 @@ export function useBalances() {
         const b = await wallet.balances();
         if (stopped) return;
         setBalances((old) => (sameData(old, b) ? old : b));
-        setError(null);
+        setError(b.publicProblem ?? null);
       } catch {
         /* the next one tries again */
       } finally {
@@ -144,9 +149,11 @@ export function BalanceHero({
   help?: string;
   children?: ReactNode;
 }) {
+  const spendable = balances?.registered ? balances.spendable + balances.receiving : null;
+  const rises = useRise(spendable);
   const rows: { label: string; units: bigint | null | undefined }[] = [
     // Before the private wallet is set up the balance cannot be read: show a dash, not a zero.
-    { label: "Private balance", units: balances ? (balances.registered ? balances.spendable + balances.receiving : null) : undefined },
+    { label: "Private balance", units: balances ? spendable : undefined },
     ...(parts ?? []),
     { label: "Public balance", units: balances ? balances.publicBalance : undefined },
   ];
@@ -158,21 +165,13 @@ export function BalanceHero({
   const hint = known && total === 0n ? (balances && !balances.registered ? unregisteredText : emptyText) : null;
   const share = (v: bigint) => (total > 0n ? Number((v * 10_000n) / total) / 100 : 0);
   return (
-    <section className="surface h-full rounded-[14px] p-5 min-[1600px]:p-6" aria-labelledby="balance-title">
-      <PanelTitle
-        id="balance-title"
-        title={title}
-        help={help}
+    <Card as="section" raised shine={rises} className="h-full" aria-labelledby="balance-title">
+      <PanelTitle id="balance-title" title={title} icon={<LockIcon className="size-3.5 text-seal" />} help={help} />
+      <BalanceFigure
+        className="mt-3"
+        units={spendable}
+        state={balances ? "Sealed: wallet not set up" : error ? "Sealed: couldn't be read" : "Sealed: decrypting"}
       />
-      <div className="mt-3 text-[2rem] leading-10 font-medium tracking-[-0.03em] sm:text-[2.5rem] sm:leading-[48px]">
-        {balances && !balances.registered ? (
-          <span className="inline-flex items-center gap-2.5 text-seal">
-            <LockIcon className="size-7" />
-            <span aria-hidden className="tracking-[0.08em]">••••</span>
-            <span className="sr-only">Sealed amount</span>
-          </span>
-        ) : balances ? <Sealed units={balances.spendable + balances.receiving} /> : <Sealed label="reading…" title={`Private. ${help}`} />}
-      </div>
       <p className="mt-1.5 text-sm text-ink-soft empty:hidden">
         {balances && !balances.registered ? (
           <>
@@ -180,6 +179,8 @@ export function BalanceHero({
           </>
         ) : !balances && error ? (
           "Couldn't read the balance."
+        ) : !balances ? (
+          "Reading the balance…"
         ) : null}
       </p>
       {hint ? <p className="mt-1.5 text-sm text-ink-soft">{hint}</p> : null}
@@ -207,7 +208,7 @@ export function BalanceHero({
         </div>
       ) : null}
       {error && <div className="mt-5"><Notice tone="error">{error}</Notice></div>}
-    </section>
+    </Card>
   );
 }
 
@@ -664,7 +665,7 @@ export function Treasury() {
   // One line for all allowances (the card beside lists each): unknown while any is still being read, a dash if one can't be.
   const asides = ["Payroll", "Expenses", ...(workspace.sealed?.status === "ready" ? ["Sealed claims"] : [])].map((l) => allow[l]);
   const setAside = asides.some((s) => s?.failed && s.a === undefined) ? null : asides.some((s) => !s || s.a === undefined) ? undefined : asides.reduce((sum, s) => sum + (s?.a?.v ?? 0n), 0n);
-  const pub = balances ? (balances.publicBalance ?? 0n) : null;
+  const pub = !balances || (balances.publicProblem && balances.publicBalance === null) ? null : (balances.publicBalance ?? 0n);
   return (
     <div>
       <PageHeader

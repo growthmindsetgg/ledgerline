@@ -1,10 +1,10 @@
 /**
  * Hand-built SVG charts, themed through the colour tokens (no chart library): a six-month
- * stacked bar chart with its legend on the left, and a single stacked bar for
+ * stacked bar chart with its legend on the left (none for a single series: the chart's title names it), and a single stacked bar for
  * a category breakdown. Both draw a designed empty state when every value is
  * zero: faint gridlines, one line of guidance and one action.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { formatAmount } from "@ledgerline/core";
 import { sentence } from "./ui";
 
@@ -83,6 +83,8 @@ export function StackedBars({
   const totals = series.map((_, s) => values[s]!.reduce((a, b) => a + b, 0n));
   const grand = totals.reduce((a, b) => a + b, 0n);
   const isEmpty = grand === 0n;
+  // With nothing paid yet the legend would be a column of zeros; with one series, the chart's own title again.
+  const legend = !isEmpty && series.length > 1;
   const colTotals = months.map((_, m) => series.reduce((a, _s, s) => a + Number(values[s]![m]!) / UNIT, 0));
   const max = Math.max(...colTotals, 0);
   const step = isEmpty ? 1 : niceStep(max);
@@ -101,26 +103,24 @@ export function StackedBars({
   return (
     <div className="@container">
       <div className="flex flex-col gap-6 @lg:flex-row @lg:gap-8">
-        {/* With nothing paid yet the legend would be a column of zeros, so the empty chart takes the full width. */}
-        <div className={isEmpty ? "hidden" : "@lg:w-56 @lg:shrink-0"}>
-          <ul className="m-0 list-none space-y-2.5 p-0">
-            {series.map((s, i) => (
-              <li key={s.key} className="flex items-center gap-2.5 text-sm">
-                <span className={`size-2 shrink-0 rounded-[2px] ${BG[s.color]}`} aria-hidden />
-                <span className="flex-1 text-ink-soft">{s.label}</span>
-                <span className="font-medium text-ink tabular-nums">{formatAmount(totals[i]!)}</span>
-              </li>
-            ))}
-            {/* With one series the total is the same number again. */}
-            {series.length > 1 && (
+        {legend ? (
+          <div className="@lg:w-56 @lg:shrink-0">
+            <ul className="m-0 list-none space-y-2.5 p-0">
+              {series.map((s, i) => (
+                <li key={s.key} className="flex items-center gap-2.5 text-sm">
+                  <span className={`ink-mark size-2 shrink-0 rounded-[2px] ${BG[s.color]}`} aria-hidden />
+                  <span className="flex-1 text-ink-soft">{s.label}</span>
+                  <span className="font-medium text-ink tabular-nums">{formatAmount(totals[i]!)}</span>
+                </li>
+              ))}
               <li className="flex items-center gap-2.5 border-t border-rule pt-2.5 text-sm">
                 <span className="size-2 shrink-0" aria-hidden />
                 <span className="flex-1 text-ink-soft">Total</span>
                 <span className="font-medium text-ink tabular-nums">{formatAmount(grand)}</span>
               </li>
-            )}
-          </ul>
-        </div>
+            </ul>
+          </div>
+        ) : null}
         <div ref={box} className="relative min-w-0 flex-1" onMouseLeave={() => setHover(null)}>
           {width > 0 && (
             <svg
@@ -202,15 +202,17 @@ export function StackedBars({
               <div className="mb-1.5 font-medium text-ink">{monthShort(months[hover]!, true)}</div>
               {series.map((s, si) => (
                 <div key={s.key} className="flex items-center gap-2 py-0.5">
-                  <span className={`size-2 rounded-[2px] ${BG[s.color]}`} aria-hidden />
+                  <span className={`ink-mark size-2 rounded-[2px] ${BG[s.color]}`} aria-hidden />
                   <span className="flex-1 text-ink-soft">{s.label}</span>
                   <span className="text-ink tabular-nums">{formatAmount(values[si]![hover]!)}</span>
                 </div>
               ))}
-              <div className="mt-1 flex items-center gap-2 border-t border-rule pt-1.5">
-                <span className="flex-1 text-ink-soft">Total</span>
-                <span className="font-medium text-ink tabular-nums">{formatAmount(series.reduce((a, _s, si) => a + values[si]![hover]!, 0n))}</span>
-              </div>
+              {legend ? (
+                <div className="mt-1 flex items-center gap-2 border-t border-rule pt-1.5">
+                  <span className="flex-1 text-ink-soft">Total</span>
+                  <span className="font-medium text-ink tabular-nums">{formatAmount(series.reduce((a, _s, si) => a + values[si]![hover]!, 0n))}</span>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -248,7 +250,7 @@ export function CategoryBar({ data, empty, compact = false }: { data: Record<str
       <ul className={`m-0 mt-5 grid list-none grid-cols-1 gap-x-10 gap-y-0 p-0 ${compact ? "" : "sm:grid-cols-2 xl:grid-cols-3"}`}>
         {rows.map((r, i) => (
           <li key={r.k} className="flex min-h-10 items-center gap-2.5 border-t border-rule text-sm">
-            <span className={`size-2 shrink-0 rounded-[2px] ${CATEGORY_BG[i % CATEGORY_BG.length]}`} aria-hidden />
+            <span className={`ink-mark size-2 shrink-0 rounded-[2px] ${CATEGORY_BG[i % CATEGORY_BG.length]}`} aria-hidden />
             <span className="min-w-0 flex-1 truncate text-ink">{sentence(r.k)}</span>
             <span className="text-right text-xs text-ink-faint tabular-nums">{share(r.v).toFixed(0)}%</span>
             <span className="min-w-20 text-right font-medium text-ink tabular-nums">{formatAmount(r.v)}</span>
@@ -257,37 +259,4 @@ export function CategoryBar({ data, empty, compact = false }: { data: Record<str
       </ul>
     </div>
   );
-}
-
-/** Counts a figure up from zero over 300ms when it first appears (skipped under reduced motion). */
-export function useCountUp(target: bigint | null, duration = 300): bigint | null {
-  const [v, setV] = useState<bigint | null>(target);
-  const ran = useRef(false);
-  useEffect(() => {
-    if (target === null) return;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (ran.current || reduce || target === 0n) {
-      setV(target);
-      return;
-    }
-    ran.current = true;
-    let finished = false;
-    let raf = 0;
-    const start = performance.now();
-    const t = Number(target);
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - start) / duration);
-      const eased = 1 - (1 - p) ** 3;
-      setV(p >= 1 ? target : BigInt(Math.floor(t * eased)));
-      if (p < 1) raf = requestAnimationFrame(tick);
-      else finished = true;
-    };
-    raf = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(raf);
-      // Interrupted (React's dev double-run or a quick change): let the next run animate.
-      if (!finished) ran.current = false;
-    };
-  }, [target, duration]);
-  return v;
 }

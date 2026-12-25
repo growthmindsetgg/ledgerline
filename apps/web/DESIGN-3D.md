@@ -1,7 +1,7 @@
 # Ledgerline 3D finish: "Machined ledger"
 
 ## Concept
-Milled graphite and brass on a night desk: bevelled plates and keys that press down. Light sits on edges, never over text. The landing's "December payments" slab catches a specular highlight that follows the pointer along its rim. Behind it sits the memorable idea: the line engraving of a banknote (see "Line engraving").
+Milled graphite and brass on a night desk: one bevelled plate per screen, flat panes around it, and keys that press down. Light sits on edges, never over text. The landing's "December payments" slab catches a specular highlight that follows the pointer along its rim. Behind it sits the memorable idea: the line engraving of a banknote (see "Line engraving").
 
 ## Light model
 - **Key light:** one source, top-left, in every recipe.
@@ -9,39 +9,46 @@ Milled graphite and brass on a night desk: bevelled plates and keys that press d
 - **Bottom edge:** shaded; drop shadows fall straight down.
 - **Rim light:** a 1px 160deg edge gradient.
 - **Specular sheen:** a radial highlight in the hero slab's border box. The fill inside rises at most 2% white, so text contrast holds.
-- **Pressed:** the key sinks 2px. Its drop shadow collapses, an inner top shadow appears, and the gradient inverts (concave).
+- **Pressed:** the key sinks 1px. Its drop shadow collapses, an inner top shadow appears, and the gradient inverts (concave).
 
 ## Tokens
 - paper `#0b0c0f`, sheet `#121318`, card `#16181d`
 - card gradient `#1b1d24 → #14161b`, with a white 4%→0 top sheen
 - input well `#0f1015`
-- primary `#ffe14d → #f5cd17`, with a white 30%→0 top sheen; pressed `#e3c210 → #f2d02a`
+- primary `#ffe14d → #f5cd17`; pressed `#e3c210 → #f2d02a`
 - quiet `#2b2e37 → #1f2128`
 - danger `#3d2124 → #2b1719`, with text `#f2726b`
 - seal capsule: seal at 12% plus a black 20% bottom shade
 
 Elevation tokens (`:root` in `index.css`):
-- `--surface-shadow` for cards: `inset 0 1px 0 #ffffff0d, 0 1px 2px #00000066, 0 18px 36px -18px #000000c0`
+- `--surface-shadow` for the raised plate: `inset 0 1px 0 #ffffff0d, 0 1px 2px #00000066, 0 18px 36px -18px #000000c0`
 - `--lift-key` for icon tiles and the theme switch (buttons have their own `--btn-*-shadow`): `0 1px 1px #00000080, 0 6px 14px -6px #000000b3`
 - `--lift-slab` for the hero: a deep drop plus a faint warm yellow bounce
 
 ## Buttons
 Recipes are `.btn` plus `.btn-{primary,quiet,danger,ghost}`. sm/md sizes are unchanged.
-- **Rest:** gradient fill, 1px bevel border, a skirt and a drop shadow (`--btn-*-shadow`), and a gloss on the upper half of the cap. Ghost has none of these.
-- **Hover:** brighter fill, deeper shadow, a 1px lift, and one reflection that sweeps across in 700ms. Ghost doesn't lift or sweep.
-- **Pressed (`:active`):** `translateY(2px)`, an inner `inset 0 2px 3px` shadow, an inverted gradient. 90ms in, 140ms out.
+- **Rest:** gradient fill, 1px bevel border, a skirt and a drop shadow (`--btn-*-shadow`). Ghost has none of these. The primary's rim is lit along its top edge; there is no gloss on any cap.
+- **Hover:** a brighter fill; nothing rises. Only the yellow primary has the reflection that sweeps across once in 700ms.
+- **Pressed (`:active`):** `translateY(1px)`, an inner `inset 0 2px 3px` shadow, an inverted gradient. 90ms in, 140ms out.
 - **Focus-visible:** the existing 2px yellow outline, not a shadow.
+- **Busy:** `aria-disabled` with a spinner, not `disabled`, so the keyboard focus stays on the button.
 - **Disabled:** flat; gradient, shadow and transform reset. Primary becomes `veil-2` with `ink-faint` text.
 - **Primary:** brass yellow with dark `#0b0c0f` text, at least 11:1 on fill stops (7.3:1 pressed), and a faint warm glow beneath.
 - **Secondary** (`btnSecondary`) is quiet. **Ghost** stays transparent until hover.
 
 ## Surfaces
-`.surface` is a plate:
+Raised means important, so a screen has **one** raised plate and everything else is flat.
+
+`.pane` is flat: the card fill and a 1px rule, no shadow. It is what `Card` draws by default.
+
+`.surface` (`<Card raised>`) is the plate:
 - the card gradient
 - border `#ffffff2b` on top, `#ffffff12` on the sides, `#00000066` at the bottom
 - `--surface-shadow`
+- a fixed light in the top-left corner (`--glint`) and along the rim (`--glint-rim`). It does not follow the pointer.
+- a brass band (`--shine`) that crosses the plate once when `data-shine` flips between `a` and `b`
 
-Segmented controls are a recessed `.seg-track` holding one raised `.seg-key`. The active nav item is the same key. The hero headline (`.text-lit`) is lit white to steel `#b4b8c3` (9.9:1).
+Tables have no card: `table.ledger` draws the lines, level with the text. Segmented controls are a recessed `.seg-track` holding one raised `.seg-key`. The active nav item is the same key. The hero headline (`.text-lit`) is lit white to steel `#b4b8c3` (9.9:1).
 
 ## Sealed amount pill
 A violet glass capsule:
@@ -56,7 +63,21 @@ Recessed wells: `#0f1015` fill, inner top shadow; the `field` border is at least
 
 ## Motion
 - **Hero sheen:** one `pointermove` listener on the slab writes `--sx`/`--sy` once per rAF, with no React state. Fine hover pointers only; off under reduced motion, where the light rests top-left. `@property` eases it back on leave.
-- **Buttons:** lift on hover with one sweep, and press down. Under reduced motion they only press.
+Inside the app there are six movements, each saying one thing:
+1. A row or section opens (`.fold`, 160ms). Closing is instant.
+2. A row that is new or changed is tinted for 900ms (`.row-changed`), never on the first load.
+3. The pay-run bar fills as payments go through (`.run-fill`, 200ms).
+4. A balance rolls to its new value (`useRoll`, 400ms).
+5. A key sinks 1px: 90ms in, 140ms out.
+6. Dialogs, the drawer, menus, messages, pages and chart bars arrive as they always did.
+
+And the light moves in these places only:
+1. The yellow button's sweep, on hover.
+2. The band crosses the pay-run plate once when the run completes while the page is open.
+3. The band crosses the Tamper check plate once when every record checks out, never when something differs.
+4. The band crosses the balance plate once when the balance goes up while the page is open.
+
+Under reduced motion every one of these is at its end state at once, with no band and no sweep. Forced colours have no band either.
 
 ## Line engraving
 The landing and the sign-in frame borrow from banknote printing: fine repeated lines that are hard to forge and pleasant to look at. The print never stops moving. `components/landing/engraving.tsx` draws it, and there are no image files, video or WebGL.
@@ -77,7 +98,7 @@ Buttons get a `ButtonText` border (disabled: `GrayText`); the selected segment a
 - No embossed text, neon glows, pointer tilt or parallax, and no WebGL.
 - No backdrop blur on large areas. The hero's old `.glass` blur is gone; the exceptions are the light-mode slab (a single element, `--slab-blur`), the two sticky top bars (app and landing) and the backdrop behind dialogs.
 - No new text tokens. Contrast was checked at the lightest and darkest stop of every gradient.
-- No pseudo-elements in shared recipes, because pages already use `::before`. The exception is the button's gloss and sweep (`.btn::before`, `.btn::after`).
+- No pseudo-elements in shared recipes, because pages already use `::before`. The exceptions are the yellow button's sweep (`.btn-primary::after`) and the status pill's dot.
 - No changes to routes. The engraving pass did change the landing's layout and added one statement under the hero; the 3D pass changed neither copy nor layout.
 
 ## Light mode: "Porcelain and aluminium"

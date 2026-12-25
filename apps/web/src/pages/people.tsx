@@ -29,7 +29,9 @@ import {
   useToast,
 } from "../components/ui";
 import { api } from "../lib/api";
-import { listIdentities, loadAuditorSecret } from "../lib/identity";
+import { findAuditorKey } from "../lib/auditor-key";
+import { listIdentities } from "../lib/identity";
+import { needsApproval } from "../lib/members";
 import { mayHoldMoney, offboardWords } from "../lib/offboard";
 import { isOnChainApprover } from "../lib/sealed";
 import { can, useSession } from "../lib/session";
@@ -46,10 +48,6 @@ type Dialog =
   | { kind: "close"; member: Member }
   | { kind: "reopen"; member: Member }
   | { kind: "approve"; member: Member; unpaid: boolean };
-
-/** A manager's or employee's wallet waits for the owner's approval before it can go on the token allowlist. */
-const needsApproval = (m: Member) =>
-  m.status === "active" && (m.role === "manager" || m.role === "employee") && m.onchain_status === "pending" && m.approved_address !== m.stellar_address;
 
 /**
  * With sealed claims on, an approver signs only a claim that pays the claimant's owner-approved wallet, and only
@@ -139,7 +137,7 @@ export function People() {
   const { members = [], employees = [] } = team.data ?? {};
   const isOwner = workspace.me.role === "owner";
   const canManage = can(workspace, "owner", "manager");
-  const auditorSecret = loadAuditorSecret(identity.publicKey, workspace.id);
+  const auditorSecret = findAuditorKey(identity.publicKey, workspace);
   const inviteLink = (i: { code: string; role: string }) => `${location.origin}/join/${i.code}${i.role === "auditor" && auditorSecret ? `#k=${auditorSecret}` : ""}`;
   const pending = (invited.data ?? []).filter((i) => !i.accepted_by);
   const mayHold = (m: Member) => mayHoldMoney(m, employees, invited.data);
@@ -279,7 +277,7 @@ export function People() {
                       className="min-h-10 text-[13px] text-ink-soft hover:text-alert"
                       aria-label={`Cancel ${i.label ? `${i.label}'s` : "this"} invite`}
                       onClick={() => {
-                        ask({ title: `Cancel ${i.label ? `${i.label}'s` : "this"} invite?`, body: "The link stops working.", yes: "Cancel invite", onYes: () => void cancelInvite.run(i.code) });
+                        ask({ title: `Cancel ${i.label ? `${i.label}'s` : "this"} invite?`, body: "The link stops working.", yes: "Cancel invite", no: "Keep invite", onYes: () => void cancelInvite.run(i.code) });
                       }}
                     >
                       Cancel

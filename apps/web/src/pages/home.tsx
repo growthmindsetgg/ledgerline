@@ -5,7 +5,7 @@ import { formatAmount, type Balances } from "@ledgerline/core";
 import { StackedBars } from "../components/charts";
 import { useGuided } from "../components/guide-mode";
 import { SetupProgress, usePayRuns, useSetupTasks } from "../components/setup-checklist";
-import { Amount, Button, FigureText, Info, LoadError, LockIcon, PageHeader, Scramble, buttonCls, fmtDayMonth, useAction } from "../components/ui";
+import { Amount, BalanceFigure, Button, Card, CardLink, Info, LoadError, LockIcon, PageHeader, buttonCls, cardCls, fmtDayMonth, useAction, useRise } from "../components/ui";
 import { ApiError, api } from "../lib/api";
 import { balanceHelp } from "../lib/money";
 import { comingUp, runsToPay, waitingNeeds } from "../lib/overview";
@@ -15,8 +15,6 @@ import { useSummaryLoad, type Summary } from "./reports";
 
 type Tone = "warn" | "alert" | "neutral";
 interface Need { key: string; text: string; meta?: string; to?: string; tone: Tone; action?: ReactNode; error?: string | null }
-
-const cardCls = "surface rounded-[14px] p-5 min-[1600px]:p-6";
 
 export function Home() {
   const { workspace, user } = useSession();
@@ -204,15 +202,6 @@ function Skeleton({ className = "" }: { className?: string }) {
   return <span className={`skeleton block ${className}`} aria-hidden />;
 }
 
-function ViewLink({ to, children }: { to: string; children: ReactNode }) {
-  return (
-    <Link to={to} className="-mr-2 inline-flex min-h-8 items-center gap-0.5 rounded-full px-2 text-[13px] text-ink-soft transition-colors duration-[120ms] hover:bg-veil hover:text-ink">
-      {children}
-      <ChevronRight className="size-3.5" aria-hidden />
-    </Link>
-  );
-}
-
 /** The balance, hero figure first, then six months of payroll and expenses. */
 function BalanceCard({
   role,
@@ -256,31 +245,18 @@ function BalanceCard({
       /* ignore */
     }
   }, [total, reveal, revealKey]);
-  const heroCls = "block text-[32px] leading-[40px] sm:text-[40px] sm:leading-[44px]";
+  const rises = useRise(total);
   return (
-    <section className={`${cardCls} h-full`} aria-labelledby="balance-title">
+    <Card as="section" raised shine={rises} className="h-full" aria-labelledby="balance-title">
       <CardHead
         id="balance-title"
         title={owner ? "Treasury" : "My balance"}
         icon={<LockIcon className="size-3.5 text-seal" />}
         info={<Info label="About this balance">{balanceHelp(owner)}</Info>}
-        action={<ViewLink to={owner ? "/treasury" : "/wallet"}>{owner ? "Open treasury" : "Open my wallet"}</ViewLink>}
+        action={<CardLink to={owner ? "/treasury" : "/wallet"}>{owner ? "Open treasury" : "Open my wallet"}</CardLink>}
       />
       <div className="mt-3 min-h-11">
-        {total !== null && reveal ? (
-          <Scramble text={formatAmount(total)} className={heroCls} render={(t) => <FigureText text={t} suffix="tUSDC" />} />
-        ) : total !== null ? (
-          <span className={`${heroCls} tabular-nums`}>
-            <FigureText text={formatAmount(total)} suffix="tUSDC" />
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-2.5 text-[32px] leading-[40px] font-medium text-seal sm:text-[40px] sm:leading-[44px]">
-            <LockIcon className="size-6 sm:size-7" />
-            <span aria-hidden className="tracking-[0.08em]">••••</span>
-            <span className="text-[0.4em] tracking-normal">tUSDC</span>
-            <span className="sr-only">{noWallet ? "Sealed: wallet not set up" : error ? "Sealed: couldn't be read" : "Sealed: decrypting"}</span>
-          </span>
-        )}
+        <BalanceFigure units={total} reveal={reveal} state={noWallet ? "Sealed: wallet not set up" : error ? "Sealed: couldn't be read" : "Sealed: decrypting"} />
       </div>
       {total === null && !noWallet && error ? (
         <div className="mt-2"><LoadError what="your balance" error={error} onRetry={onRetry} /></div>
@@ -305,7 +281,7 @@ function BalanceCard({
           <TrendBlock summary={summary} failed={summaryFailed} />
         </div>
       ) : null}
-    </section>
+    </Card>
   );
 }
 

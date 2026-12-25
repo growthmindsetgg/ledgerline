@@ -86,10 +86,16 @@
   border-radius: 10px;
 }
 
-/* ---------- Raised keys: current nav item, initials tile, avatar disc, hovered switcher ---------- */
+/* ---------- Flat marks: initials tile, avatar disc ---------- */
 
 .shell .shell-tile,
-.shell .shell-disc,
+.shell .shell-disc {
+  background-color: var(--shell-key-bg);
+  border: 1px solid var(--shell-rim);
+}
+
+/* ---------- Raised keys: current nav item, hovered switcher ---------- */
+
 .shell .nav-link[aria-current="page"],
 .shell .shell-row:is(:hover, [aria-expanded="true"]) {
   background-color: var(--shell-key-bg);
@@ -108,20 +114,6 @@
     0 1px 0 var(--shell-bevel-soft);
 }
 
-/* The avatar disc: the key light caught as a soft highlight on the upper left. */
-.shell .shell-disc {
-  background-image:
-    radial-gradient(circle at 32% 24%, var(--shell-sheen), transparent 62%),
-    linear-gradient(180deg, var(--shell-sheen), transparent 80%);
-}
-.shell .shell-tile,
-.shell .shell-disc {
-  box-shadow:
-    inset 0 1px 0 var(--shell-bevel),
-    0 1px 1px var(--shell-contact),
-    0 3px 6px -3px var(--shell-drop);
-}
-
 /* Current nav item: a small brass marker on the key's left edge, replacing index.css's tall bar. */
 .shell .nav-link[aria-current="page"]::before {
   content: "";
@@ -136,21 +128,14 @@
   background: var(--color-intaglio);
 }
 
-/* ---------- Plates: the account card at the foot of the sidebar ---------- */
+/* ---------- The account card at the foot of the sidebar: flat ---------- */
 
 .shell .shell-card {
   background-color: var(--shell-plate-bg);
-  background-image: linear-gradient(180deg, var(--shell-sheen), transparent 45%);
   border: 1px solid var(--shell-rim);
-  border-top-color: var(--shell-rim-top);
-  border-bottom-color: var(--shell-rim-bottom);
-  box-shadow:
-    inset 0 1px 0 var(--shell-bevel-soft),
-    0 1px 2px var(--shell-contact),
-    0 10px 24px -14px var(--shell-drop);
 }
 
-/* Menus and tooltips float above the plates. */
+/* Menus and tooltips float above the page. */
 .shell .shell-menu,
 .shell .shell-tip {
   box-shadow:
@@ -166,16 +151,10 @@
     inset 0 1px 0 var(--shell-header-hi),
     0 1px 0 var(--shell-header-lo);
 }
-/* The network pill: a small lit capsule. */
+/* The network pill: flat. */
 .shell .shell-pill {
   background-color: var(--shell-plate-bg);
-  background-image: linear-gradient(180deg, var(--shell-sheen), transparent 70%);
   border: 1px solid var(--shell-rim);
-  border-top-color: var(--shell-rim-top);
-  border-bottom-color: var(--shell-rim-bottom);
-  box-shadow:
-    inset 0 1px 0 var(--shell-bevel-soft),
-    0 1px 1px var(--shell-contact);
 }
 .shell .shell-pill-dot {
   background: var(--color-warn);
