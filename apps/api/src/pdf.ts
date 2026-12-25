@@ -86,8 +86,3 @@ export function sniffMime(b: Buffer): ReceiptMime | null {
   return null;
 }
 
-/**
- * A receipt FILE is a photo, scan or PDF of the original. Typed text (pasted, or uploaded as a .txt) is
- * as easy to forge as anything else typed, so it never counts as a receipt file. Decided from the bytes.
- */
-export const isReceiptFile = (mime: string | null | undefined) => mime === "application/pdf" || !!mime?.startsWith("image/");

@@ -2,7 +2,8 @@
  * Build Ledgerline for Vercel using the Build Output API (.vercel/output):
  *  - static/            the web app (apps/web/dist)
  *  - functions/api.func the Hono API (apps/api/src/vercel.ts) bundled into one ESM
- *                       file, plus the packages that must stay on disk: bb.js and
+ *                       file, pdf-thread.mjs next to it (the thread that reads PDFs),
+ *                       plus the packages that must stay on disk: bb.js and
  *                       the Noir wasm (they load .wasm/worker files by path) and
  *                       libsql (a native driver; its Linux build is installed here)
  *  - config.json        routes (cross-origin isolation headers, /api, SPA fallback) and crons
@@ -72,10 +73,14 @@ if (!process.argv.includes("--skip-web")) {
   writeFileSync(join(OUT, "static", "index.html"), "<!doctype html><title>Ledgerline</title><p>API only build.</p>");
 }
 
-// 2. API bundle.
-await build({
-  entryPoints: [entry],
-  outfile: join(FUNC, "index.mjs"),
+// 2. API bundle. PDFs are read in a thread of their own, which needs its code in a file next to the bundle.
+const BUNDLES: [string, string][] = [
+  [entry, "index.mjs"],
+  [join(ROOT, "apps", "api", "src", "pdf-thread.ts"), "pdf-thread.mjs"],
+];
+for (const [from, to] of BUNDLES) await build({
+  entryPoints: [from],
+  outfile: join(FUNC, to),
   bundle: true,
   platform: "node",
   format: "esm",
