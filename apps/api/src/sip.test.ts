@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { Keypair } from "@stellar/stellar-sdk";
 process.env.LEDGERLINE_DB = ":memory:";
 process.env.LEDGERLINE_DATA_KEY = Buffer.alloc(32, 7).toString("base64");
-const { basePriceUnits, cacheRun, eachDuePlan, keeperKeys, newsFor, nextSimulatedPrice, rescheduleFromQuote, sipDeploymentFor, tellPlanOwner } = await import("./sip.ts");
+const { basePriceUnits, cacheRun, eachDuePlan, keeperKeys, newsFor, nextSimulatedPrice, nextLedger, refusalOf, rescheduleFromQuote, sipDeploymentFor, tellPlanOwner } = await import("./sip.ts");
 const { openDb } = await import("./db.ts");
 const { errMsg } = await import("./util.ts");
 const { buildApp } = await import("./app.ts");
@@ -147,4 +147,44 @@ test("plans that can't be checked never keep other plans from their buys", async
   await round("simulate quote failed: HostError");
   await round("simulate quote failed: HostError");
   assert.equal((await round("simulate quote failed: HostError")).checked, 0);
+});
+
+test("a plan that starts in a billion years doesn't stop the keeper's rounds", async () => {
+  const db = openDb(":memory:");
+  rescheduleFromQuote(db, "C", 1, "G", "active", { ok: false, reason: 4, period: 0, amount: 0n, minOut: 0n, priceLow: 0n, priceHigh: 0n, nextRunAt: 2 ** 60 });
+  db.prepare("INSERT INTO sip_plans (sip, plan_id, owner) VALUES ('C', 2, 'G')").run();
+  const seen: number[] = [];
+  await eachDuePlan(db, "C", async (p) => void seen.push(p.plan_id));
+  assert.ok(seen.includes(2));
+  const { n } = db.prepare("SELECT next_run_at AS n FROM sip_plans WHERE plan_id = 1").get() as { n: number };
+  assert.equal(n, 4_102_444_800);
+});
+
+test("a round starts no plan after its time is up, and leaves it due", async () => {
+  const db = openDb(":memory:");
+  db.prepare("INSERT INTO sip_plans (sip, plan_id, owner) VALUES ('C', 1, 'G')").run();
+  assert.equal((await eachDuePlan(db, "C", async () => assert.fail("too late"), Date.now() - 1)).checked, 0);
+  assert.equal((await eachDuePlan(db, "C", async () => {})).checked, 1);
+});
+
+test("plans that aren't due never take the turn of plans that are", async () => {
+  const db = openDb(":memory:");
+  const add = db.prepare("INSERT INTO sip_plans (sip, plan_id, owner, next_run_at, checked_at) VALUES ('C', ?, 'G', ?, ?)");
+  for (let id = 1; id <= 60; id++) add.run(id, 99_999_999_999, "2026-01-01T00:00:00.000Z");
+  add.run(100, 1, "2026-01-02T00:00:00.000Z");
+  const seen: number[] = [];
+  await eachDuePlan(db, "C", async (p) => void seen.push(p.plan_id));
+  assert.equal(seen[0], 100);
+  assert.equal(seen.length, 11);
+});
+
+test("a buy that failed on the way is a problem of the round; the contract's own refusal is a reason", () => {
+  assert.equal(refusalOf(new Error("simulate execute failed: HostError: Error(Contract, #13)")), 13);
+  assert.throws(() => refusalOf(new Error("fetch failed")), /fetch failed/);
+});
+
+test("reading buys from events continues in the ledger a full page stopped in", () => {
+  assert.equal(nextLedger(100, 199, [120, 150], 200), 200);
+  assert.equal(nextLedger(100, 199, [120, 150], 2), 150);
+  assert.equal(nextLedger(100, 199, [100, 100], 2), 101, "never stuck");
 });

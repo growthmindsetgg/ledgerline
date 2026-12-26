@@ -9,3 +9,7 @@ overrides:
   "es-toolkit@<1.53.1": ^1.53.1
   "axios@>=1 <1.22.0": ^1.22.0
   "semver@>=7 <7.8.6": ^7.8.6
+  "@stellar/stellar-sdk>toml": ^5.0.1
+  # The wallets kit brings in SDKs for wallets Ledgerline doesn't offer; "-" leaves them out.
+  "@creit.tech/stellar-wallets-kit>@hot-wallet/sdk": "-"
+  "@creit.tech/stellar-wallets-kit>@reown/appkit": "-"

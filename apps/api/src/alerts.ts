@@ -104,6 +104,13 @@ export function maskChat(id: string): string {
 // ----- message building --------------------------------------------------------------
 
 const clip = (s: unknown, n = 60) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?";
+/** What may stay readable in a typed name: dates, weeks and quarters, and a small number that is part of a word ("7-Eleven"). */
+const KEPT = [`20\\d\\d-\\d\\d(?:-\\d\\d)?`, `${MONTH} \\d{1,2}(?:,? 20[2-3]\\d)?(?!\\d)`, `\\d{1,2} ${MONTH}`, `week \\d{1,2}(?!\\d)`, `Q[1-4]`, `20[2-3]\\d`, `\\d{1,2}-[a-z]+`].join("|");
+const NUMBERS = new RegExp(`\\b(${KEPT})\\b|\\d[\\d.,' ]*(?:k|m)?\\b`, "gi");
+/** Words somebody typed (a pay run's name, a job title, a shop): any number in them that isn't a date may be an amount. */
+export const typed = (s: unknown, n = 60) => clip(s, 200).replace(NUMBERS, (all, kept?: string) => (kept ? all : `[number hidden]${/ $/.test(all) ? " " : ""}`)).slice(0, n);
+
 /** "Olivia <GABC...>" -> "Olivia". Automated actors keep their label. */
 const actorName = (actor: string) => clip(actor.split(" <")[0] || actor, 40);
 const shortAddr = (a: string) => (/^G[A-Z2-7]{55}$/.test(a) ? `${a.slice(0, 4)}…${a.slice(-4)}` : clip(a, 40));
@@ -164,7 +171,7 @@ function expenseInfo(db: DB, id: string): { who: string; category: string; vendo
   const r = db
     .prepare(`SELECT e.category, e.vendor, ${approvedName("e.workspace_id")} AS display_name FROM expenses e JOIN users u ON u.id = e.employee_user_id WHERE e.id = ?`)
     .get(id) as { category: string; vendor: string | null; display_name: string } | undefined;
-  return { who: clip(r?.display_name ?? "A team member", 40), category: clip(r?.category ?? "expense", 30), vendor: clip(r?.vendor ?? "", 40) };
+  return { who: clip(r?.display_name ?? "A team member", 40), category: typed(r?.category ?? "expense", 30), vendor: typed(r?.vendor ?? "", 40) };
 }
 
 function runInfo(db: DB, runId: unknown): { period: string; total: number; paid: number; unpaid: number } | null {
@@ -174,7 +181,7 @@ function runInfo(db: DB, runId: unknown): { period: string; total: number; paid:
   const rows = db.prepare("SELECT status, COUNT(*) AS n FROM payroll_items WHERE run_id = ? GROUP BY status").all(runId) as { status: string; n: number }[];
   const by = Object.fromEntries(rows.map((r) => [r.status, Number(r.n)])) as Record<string, number>;
   const total = rows.reduce((s, r) => s + Number(r.n), 0);
-  return { period: clip(run.period_label, 40), total, paid: by.paid ?? 0, unpaid: total - (by.paid ?? 0) };
+  return { period: typed(run.period_label, 40), total, paid: by.paid ?? 0, unpaid: total - (by.paid ?? 0) };
 }
 
 /** Why a payment failed, in words that cannot leak an amount (the raw error may quote the allowance). */
@@ -205,7 +212,7 @@ export function messageFor(
 
     case "payroll.run_created": {
       const n = Number(d.items) || 0;
-      return { subject: `Payroll prepared: ${clip(d.periodLabel, 40)}`, body: `${who} prepared payroll for ${clip(d.periodLabel, 40)} for ${plural(n, "person", "people")}.`, path: "/payroll" };
+      return { subject: `Payroll prepared: ${typed(d.periodLabel, 40)}`, body: `${who} prepared payroll for ${typed(d.periodLabel, 40)} for ${plural(n, "person", "people")}.`, path: "/payroll" };
     }
     case "payroll.item_paid": {
       const run = runInfo(db, d.run);
@@ -240,7 +247,7 @@ export function messageFor(
     }
     case "employee.created": {
       const name = userNameById(db, ev.workspaceId, d.userId) ?? "a team member";
-      return { subject: "Added to payroll", body: `${who} added ${name} to payroll (${clip(d.title, 40)}, paid ${clip(d.payFrequency, 12)}).`, path: "/people" };
+      return { subject: "Added to payroll", body: `${who} added ${name} to payroll (${typed(d.title, 40)}, paid ${clip(d.payFrequency, 12)}).`, path: "/people" };
     }
     case "employee.updated": {
       const emp = db.prepare("SELECT user_id FROM employees WHERE id = ?").get(ev.subject) as { user_id: string } | undefined;
@@ -257,7 +264,7 @@ export function messageFor(
     case "ownership.changed":
       return { subject: "Security: control of this company changed on Stellar", body: "The company's contracts are no longer controlled by the owner's wallet alone. If you did not do this, stop payroll and check Settings.", path: "/company" };
     case "policy.updated":
-      return { subject: "Expense policy changed", body: `${who} changed the expense policy for ${clip(ev.subject, 30)}. Limits are not included in alerts.`, path: "/expenses" };
+      return { subject: "Expense policy changed", body: `${who} changed the expense policy for ${typed(ev.subject, 30)}. Limits are not included in alerts.`, path: "/expenses" };
 
     case "caps.updated":
       return { subject: "Spending caps changed", body: `${who} changed the company's spending caps. The amounts are not included in alerts.`, path: "/expenses" };
@@ -366,7 +373,7 @@ export function enqueueAlert(
     const msg = messageFor(db, ev);
     if (!msg) return 0;
     const ws = db.prepare("SELECT name FROM workspaces WHERE id = ?").get(ev.workspaceId) as { name: string } | undefined;
-    const wsName = clip(ws?.name ?? ev.workspaceId, 60);
+    const wsName = ws ? typed(ws.name, 60) : clip(ev.workspaceId, 60);
     const subject = scrubAmounts(`${wsName}: ${msg.subject}`);
     const body = scrubAmounts(msg.body);
     const link = `${cfg.appUrl}${msg.path}`;
@@ -461,10 +468,13 @@ async function deliver(row: OutboxRow, env: Env): Promise<string | null> {
   }
 }
 
+/** A provider's error can name whom the message was for, and every owner on this server can read it. */
+export const withoutPeople = (s: string) => s.replace(/[^\s<>"'(),;:]+@[^\s<>"'(),;:]+/g, "[address hidden]").replace(/-?\b\d{6,}\b/g, "[number hidden]");
+
 function redact(s: string, env: Env): string {
   let out = s.slice(0, 200);
   for (const secret of [env.TELEGRAM_BOT_TOKEN, env.RESEND_API_KEY]) if (secret) out = out.split(secret).join("[redacted]");
-  return out;
+  return withoutPeople(out);
 }
 
 /** Retry later rows a little later each time: 1, 2, 4, 8 minutes. */
@@ -589,7 +599,7 @@ export function alertStatus(db: DB, workspaceId: string, env: Env = process.env)
       status: r.sent_at ? "sent" : Number(r.attempts) >= MAX_ATTEMPTS ? "gave_up" : Number(r.attempts) > 0 ? "retrying" : "queued",
       sentAt: r.sent_at,
       attempts: Number(r.attempts),
-      lastError: r.last_error,
+      lastError: r.last_error && withoutPeople(r.last_error),
     })),
   };
 }

@@ -35,12 +35,10 @@ const app = buildApp(db, (app) => {
     if (!fromCron(c.req.header("authorization"))) return c.json({ error: "cron only" }, 401);
     await recordJob(db, "payroll", async () => {
       recoverInterruptedPayments(db, STALE_PAYMENT_MS);
-      try {
-        await settleLostPayments(db);
-        await payrollTick(db);
-      } finally {
-        await payWaitingClaims(db); // last, so claims never hold up a payday, and whatever went wrong before
-      }
+      // Each on its own: one payment that can't be settled must not stop everybody's payday, nor either of them the claims.
+      const failed: unknown[] = [];
+      for (const step of [settleLostPayments, payrollTick, payWaitingClaims]) await step(db).catch((e: unknown) => failed.push(e));
+      if (failed.length) throw failed[0];
     });
     return c.json({ ok: true });
   });

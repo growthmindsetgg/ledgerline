@@ -101,6 +101,12 @@ const notYet = () => nativeToScVal({ ok: false, reason: 4, period: 0, amount: 1,
 const answer = (retval: xdr.ScVal) => ({ result: { auth: [], retval } });
 const refused = (code: number) => ({ error: `HostError: Error(Contract, #${code})` });
 rpc.Server.prototype.getLatestLedger = (async () => ({ sequence: net.ledger, closeTime: String(nowSecs()) })) as never;
+/** The recurring buys' events the RPC still has, and the ledgers it was asked from. */
+const buys = { events: [] as { ledger: number; txHash: string; topic: xdr.ScVal[]; value: xdr.ScVal }[], from: [] as number[] };
+rpc.Server.prototype.getEvents = (async (q: { startLedger: number; endLedger: number }) => {
+  buys.from.push(q.startLedger);
+  return { events: buys.events.filter((e) => e.ledger >= q.startLedger && e.ledger < q.endLedger).map((e) => ({ ...e, ledgerClosedAt: "2026-12-20T09:00:00Z" })) };
+}) as never;
 rpc.Server.prototype.simulateTransaction = (async (tx: Transaction) => {
   const call = (tx.operations[0] as Operation.InvokeHostFunction).func.invokeContract();
   const method = call.functionName().toString();
@@ -318,6 +324,29 @@ test("recurring buys: an old plan that can't be read now holds up no new one, an
   plans.unreadable.clear();
   await sipRound(db);
   assert.deepEqual(known(db), upTo(6));
+});
+
+test("recurring buys: a buy made by another runner is in the history, and later rounds go on from there", async () => {
+  setUp(sip, true);
+  Object.assign(plans, { count: 1, read: [], quoted: [] });
+  const db = openDb(":memory:");
+  opensInvest(db, 1, nowSecs() + 50_000);
+  const owner = Keypair.random().publicKey();
+  const value = nativeToScVal({ id: 1n, period: 3n, amount_in: 20_000_000n, amount_out: 5n }, { type: { id: ["symbol", "u64"], period: ["symbol", "u64"], amount_in: ["symbol", "i128"], amount_out: ["symbol", "i128"] } } as never);
+  buys.events = [{ ledger: Math.max(1, net.ledger - 10), txHash: "a".repeat(64), topic: [xdr.ScVal.scvSymbol("sip_bought"), Address.fromString(owner).toScVal()], value }];
+  buys.from = [];
+  try {
+    assert.deepEqual((await sipRound(db)).errors, []);
+    const rows = db.prepare("SELECT owner, plan_id, period, amount_in FROM sip_runs").all() as { owner: string; plan_id: number }[];
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]!.owner, owner);
+    const first = buys.from[0]!;
+    await sipRound(db);
+    assert.ok(buys.from.at(-1)! >= Math.max(first, net.ledger - 5), "not from the start again");
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM sip_runs").get() as { n: number }).n, 1);
+  } finally {
+    buys.events = [];
+  }
 });
 
 // ----- what Testing tools says --------------------------------------------------------------

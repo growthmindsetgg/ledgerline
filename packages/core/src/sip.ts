@@ -195,6 +195,11 @@ export interface SipQuote {
   nextRunAt: number;
 }
 
+/** The smallest buy the keeper makes: it pays the network fee of every buy, so thousands of tiny plans must not empty it. */
+export const SIP_MIN_BUY = 10_000_000n; // 1 tUSDC
+/** Not a contract code: the keeper's own reason for leaving a plan alone. */
+export const SIP_TOO_SMALL = 100;
+
 /** Contract error codes (contracts/sip/src/lib.rs `Error`), in plain words. */
 export const SIP_REASONS: Record<number, string> = {
   0: "Ready to buy",
@@ -226,6 +231,7 @@ export const SIP_REASONS: Record<number, string> = {
   26: "The SIP contract was set up wrongly",
   27: "The plan isn't paused",
   28: "The plan isn't active",
+  [SIP_TOO_SMALL]: "Buys under 1 tUSDC aren't made automatically. Raise the amount",
 };
 
 export const sipReason = (code: number): string => SIP_REASONS[code] ?? `Refused by the contract (code ${code})`;

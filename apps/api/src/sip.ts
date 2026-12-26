@@ -21,6 +21,8 @@ import { Keypair, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import {
   SIP_FEED_DECIMALS,
   SIP_MAX_SLIPPAGE_BPS,
+  SIP_MIN_BUY,
+  SIP_TOO_SMALL,
   TESTNET,
   feedAssetScVal,
   ledgerTime,
@@ -182,12 +184,16 @@ async function rebalancePools(dep: SipDeployment, secret: string): Promise<{ don
   for (const a of dep.assets) {
     const pair = dep.pools.find((p) => p.asset === a.code)?.pair;
     if (!pair) continue;
-    try {
+    const drift = async () => {
       const [reserves, feeds] = await Promise.all([readReserves(pair, dep.underlying.contractId, net), readFeeds(dep.feeds, a.contractId, net)]);
-      if (feeds.problem) continue;
-      const trade = rebalanceTrade(reserves.tusdc, reserves.asset, (feeds.low + feeds.high) / 2n);
-      if (!trade) continue;
+      return feeds.problem ? null : rebalanceTrade(reserves.tusdc, reserves.asset, (feeds.low + feeds.high) / 2n);
+    };
+    try {
+      if (!(await drift())) continue;
       const tx = await withLock(signer.publicKey, async () => {
+        // Sized again inside the lock: another round may have traded this pool back while this one waited.
+        const trade = await drift();
+        if (!trade) return null;
         const stock = BigInt(scValToNative(await sipRead(trade.side === "buy" ? dep.underlying.contractId : a.contractId, "balance", [sipArgs.addr(signer.publicKey)], net)) as bigint);
         const amountIn = trade.amountIn < stock ? trade.amountIn : stock;
         if (amountIn <= 0n) throw new Error(`off the simulated price, and the liquidity account has nothing left to ${trade.side} with`);
@@ -195,7 +201,7 @@ async function rebalancePools(dep: SipDeployment, secret: string): Promise<{ don
         if (q.problem) throw new Error(q.problem);
         return (await swap(venue, a.contractId, q, signer, net)).hash;
       });
-      done.push({ asset: a.code, tx });
+      if (tx) done.push({ asset: a.code, tx });
     } catch (e) {
       errors.push(`pool ${a.code}: ${errMsg(e)}`);
     }
@@ -231,6 +237,9 @@ async function syncPlans(db: DB, dep: SipDeployment): Promise<void> {
   }
 }
 
+/** The latest date the cache keeps. Anyone can make a plan that starts in a billion years, and SQLite can't hand such a number back. */
+const cacheable = (next: number | null): number | null => (next === null ? null : Math.min(next, 4_102_444_800) /* 2100 */);
+
 /**
  * When the keeper should next look at a plan, from a fresh quote. The owner can change a plan at any time (edit,
  * skip, pause, resume), so the Invest screen calls this with what it just read; otherwise a resumed or rescheduled
@@ -241,7 +250,7 @@ export function rescheduleFromQuote(db: DB, sip: string, planId: number, owner: 
   const status = planStatus === "cancelled" || q.reason === 3 ? "cancelled" : q.reason === 2 ? "paused" : q.reason === 5 ? "ended" : "active";
   const next = q.ok ? nowSecs : q.reason === 4 || q.reason === 6 || q.reason === 7 ? q.nextRunAt : status === "paused" || status === "ended" ? nowSecs + 3_600 : nowSecs;
   db.prepare("INSERT OR IGNORE INTO sip_plans (sip, plan_id, owner, status, checked_at) VALUES (?, ?, ?, ?, ?)").run(sip, planId, owner, status, now());
-  db.prepare("UPDATE sip_plans SET status = ?, next_run_at = ? WHERE sip = ? AND plan_id = ?").run(status, next, sip, planId);
+  db.prepare("UPDATE sip_plans SET status = ?, next_run_at = ? WHERE sip = ? AND plan_id = ?").run(status, cacheable(next), sip, planId);
 }
 
 /** Cache a buy (from the keeper, or found in the contract's events) for the screens. */
@@ -292,6 +301,12 @@ export interface TickResult {
 }
 
 const MAX_PLANS_PER_TICK = 40;
+/** Of plans that aren't due, but weren't looked at for an hour. */
+const MAX_RECHECKS_PER_TICK = 10;
+/** No new plan is started after this long, so a round ends on its own before Vercel stops it (800 s). */
+const ROUND_MS = 8 * 60_000;
+/** Only the owner can mend these (limit, balance, asset). Opening the Invest screen after mending one makes the plan due at once. */
+const OWNER_WAIT_SECS = 15 * 60;
 /** Counted as a problem, so Testing tools and the alerts show it: without the key, pools drift until buys are refused. */
 export const NO_LIQUIDITY_KEY = "pools: no usable liquidity key, so drifted pools are not traded back";
 
@@ -300,16 +315,19 @@ export const NO_LIQUIDITY_KEY = "pools: no usable liquidity key, so drifted pool
  * anyone can create plans, so a few broken ones must never keep the others from their buys. When it is the contract
  * that can't work the plan out, rather than the network, trying again soon won't help: look again in an hour.
  */
-export async function eachDuePlan(db: DB, sip: string, look: (p: CachedPlan) => Promise<void>): Promise<{ checked: number; errors: string[] }> {
+export async function eachDuePlan(db: DB, sip: string, look: (p: CachedPlan) => Promise<void>, stopAt = Infinity): Promise<{ checked: number; errors: string[] }> {
   const nowSecs = Math.floor(Date.now() / 1000);
-  const due = db
-    // Also any plan not looked at for an hour, in case its owner changed it outside the Invest screen.
-    .prepare(
-      "SELECT plan_id, owner, status, next_run_at FROM sip_plans WHERE sip = ? AND status != 'cancelled' AND (next_run_at IS NULL OR next_run_at <= ? OR checked_at IS NULL OR checked_at < ?) ORDER BY checked_at LIMIT ?",
-    )
-    .all(sip, nowSecs, new Date(Date.now() - 3_600_000).toISOString(), MAX_PLANS_PER_TICK) as unknown as CachedPlan[];
+  const columns = "SELECT plan_id, owner, status, MIN(next_run_at, 4102444800) AS next_run_at FROM sip_plans WHERE sip = ? AND status != 'cancelled'";
+  const due = db.prepare(`${columns} AND (next_run_at IS NULL OR next_run_at <= ?) ORDER BY checked_at LIMIT ?`).all(sip, nowSecs, MAX_PLANS_PER_TICK) as unknown as CachedPlan[];
+  // Also a few plans not looked at for an hour, in case their owner changed them outside the Invest screen.
+  const old = db
+    .prepare(`${columns} AND next_run_at > ? AND (checked_at IS NULL OR checked_at < ?) ORDER BY checked_at LIMIT ?`)
+    .all(sip, nowSecs, new Date(Date.now() - 3_600_000).toISOString(), MAX_RECHECKS_PER_TICK) as unknown as CachedPlan[];
   const errors: string[] = [];
-  for (const p of due) {
+  let checked = 0;
+  for (const p of [...due, ...old]) {
+    if (Date.now() >= stopAt) break;
+    checked++;
     try {
       await look(p);
     } catch (e) {
@@ -318,10 +336,18 @@ export async function eachDuePlan(db: DB, sip: string, look: (p: CachedPlan) => 
       db.prepare("UPDATE sip_plans SET next_run_at = ?, checked_at = ? WHERE sip = ? AND plan_id = ?").run(next, now(), sip, p.plan_id);
     }
   }
-  return { checked: due.length, errors };
+  return { checked, errors };
+}
+
+/** What to note when a buy threw. The contract's own refusal is a reason; anything else (network, fees, a timeout) is a problem of this round. */
+export function refusalOf(e: unknown): number {
+  const code = sipErrorCode(e);
+  if (code === null) throw e;
+  return code;
 }
 
 export async function sipTick(db: DB, tusdc: string): Promise<TickResult> {
+  const stopAt = Date.now() + ROUND_MS;
   const out: TickResult = { checked: 0, bought: [], errors: [] };
   const dep = sipDeploymentFor(tusdc);
   if (!dep) return { ...out, skipped: "no SIP deployment for this tUSDC" };
@@ -362,13 +388,15 @@ export async function sipTick(db: DB, tusdc: string): Promise<TickResult> {
     const q = await readQuote(dep.sip, p.plan_id, net);
     let reason = q.reason;
     const status = q.reason === 3 ? "cancelled" : q.reason === 2 ? "paused" : q.reason === 5 ? "ended" : "active";
-    if (q.ok) {
+    const tooSmall = q.ok && q.amount < SIP_MIN_BUY;
+    if (tooSmall) reason = SIP_TOO_SMALL;
+    if (q.ok && !tooSmall) {
       const r = await withLock(keeper.publicKey, async () => {
         try {
           const prepared = await prepareInvoke(dep.sip, "execute", [sipArgs.u64(p.plan_id)], keeper, net);
           return await prepared.submit();
         } catch (e) {
-          reason = sipErrorCode(e) ?? reason;
+          reason = refusalOf(e);
           return null;
         }
       });
@@ -393,18 +421,26 @@ export async function sipTick(db: DB, tusdc: string): Promise<TickResult> {
     }
     else if (status === "paused" || status === "ended") after = nowSecs + 3_600;
     else if (q.reason === 4 || q.reason === 6 || q.reason === 7) after = q.nextRunAt;
+    else if (tooSmall) after = nowSecs + 3_600;
+    else if (newsFor(reason)) after = nowSecs + OWNER_WAIT_SECS;
     db.prepare("UPDATE sip_plans SET status = ?, last_reason = ?, next_run_at = ?, checked_at = ? WHERE sip = ? AND plan_id = ?").run(
       status,
       reason,
-      after,
+      cacheable(after),
       now(),
       dep.sip,
       p.plan_id,
     );
     if (news) tellPlanOwner(db, p.owner, news);
-  });
+  }, stopAt);
   out.checked = plans.checked;
   out.errors.push(...plans.errors);
+  // 4. Buys nobody noted: made by another runner, or by a round that was stopped before it could.
+  try {
+    await scanRuns(db, dep);
+  } catch (e) {
+    out.errors.push(`history: ${errMsg(e)}`);
+  }
   if (out.errors.length) console.warn("[sip] tick:", out.errors.join("; "));
   return out;
 }
@@ -434,6 +470,44 @@ const scannedTo = new Map<string, number>();
 /** The public RPC reads at most 10,000 ledgers (about 14 hours) per getEvents call. */
 const EVENT_CHUNK = 10_000;
 
+function cacheEvent(db: DB, sip: string, owner: string, ev: rpc.Api.EventResponse): void {
+  const v = scValToNative(ev.value) as { id: bigint; period: bigint; amount_in: bigint; amount_out: bigint };
+  cacheRun(db, sip, {
+    planId: Number(v.id),
+    owner,
+    period: Number(v.period),
+    tx: ev.txHash,
+    amountIn: BigInt(v.amount_in),
+    amountOut: BigInt(v.amount_out),
+    at: ev.ledgerClosedAt,
+  });
+}
+
+/** The public RPC keeps about a week of events (120,960 ledgers). */
+const KEPT_LEDGERS = 110_000;
+const EVENT_PAGE = 200;
+
+/** Where to read next after a page: past the range, or, when the page was full, the ledger it stopped in. */
+export const nextLedger = (from: number, to: number, ledgers: number[], page: number): number =>
+  ledgers.length < page ? to + 1 : Math.max(from + 1, ledgers[ledgers.length - 1]!);
+
+/** Everybody's buys since the last look, from the contract's events. How far it got is kept in the database, so no restart loses one. */
+async function scanRuns(db: DB, dep: SipDeployment): Promise<void> {
+  const server = new rpc.Server(net.rpcUrl);
+  const latest = (await server.getLatestLedger()).sequence;
+  const saved = (db.prepare("SELECT next_ledger FROM sip_scans WHERE sip = ?").get(dep.sip) as { next_ledger: number } | undefined)?.next_ledger;
+  const bought = xdr.ScVal.scvSymbol("sip_bought").toXDR("base64");
+  let from = Math.max(1, latest - KEPT_LEDGERS, saved ?? 0);
+  for (let calls = 0; from <= latest && calls < 4; calls++) {
+    const to = Math.min(latest, from + EVENT_CHUNK - 1);
+    const res = await server.getEvents({ startLedger: from, endLedger: to + 1, filters: [{ type: "contract", contractIds: [dep.sip], topics: [[bought, "*"]] }], limit: EVENT_PAGE });
+    for (const ev of res.events) cacheEvent(db, dep.sip, String(scValToNative(ev.topic[1]!)), ev);
+    from = nextLedger(from, to, res.events.map((ev) => ev.ledger), EVENT_PAGE);
+  }
+  // The last few again next time, in case the newest was still closing. Never backwards: another instance may have got further.
+  db.prepare("INSERT INTO sip_scans (sip, next_ledger) VALUES (?, ?) ON CONFLICT (sip) DO UPDATE SET next_ledger = MAX(next_ledger, excluded.next_ledger)").run(dep.sip, from > latest ? Math.max(1, latest - 5) : from);
+}
+
 /**
  * Buys of `owner` found in the contract's events, cached into sip_runs. The keeper caches its own buys as it makes
  * them; this fills in buys made by any other runner. The first view on an instance reads back about 42 hours
@@ -444,22 +518,12 @@ export async function refreshRunsFromEvents(db: DB, dep: SipDeployment, owner: s
   const latest = (await server.getLatestLedger()).sequence;
   const key = `${dep.sip}:${owner}`;
   const topic = [xdr.ScVal.scvSymbol("sip_bought").toXDR("base64"), sipArgs.addr(owner).toXDR("base64")];
-  let from = Math.max(1, scannedTo.get(key) ?? latest - 3 * EVENT_CHUNK);
+  // Never further back than that: the RPC refuses ledgers it no longer has. scanRuns covers the gap.
+  let from = Math.max(1, latest - 3 * EVENT_CHUNK, scannedTo.get(key) ?? 0);
   for (let calls = 0; from <= latest && calls < 4; calls++) {
     const to = Math.min(latest, from + EVENT_CHUNK - 1);
     const res = await server.getEvents({ startLedger: from, endLedger: to + 1, filters: [{ type: "contract", contractIds: [dep.sip], topics: [topic] }], limit: 200 });
-    for (const ev of res.events) {
-      const v = scValToNative(ev.value) as { id: bigint; period: bigint; amount_in: bigint; amount_out: bigint };
-      cacheRun(db, dep.sip, {
-        planId: Number(v.id),
-        owner,
-        period: Number(v.period),
-        tx: ev.txHash,
-        amountIn: BigInt(v.amount_in),
-        amountOut: BigInt(v.amount_out),
-        at: ev.ledgerClosedAt,
-      });
-    }
+    for (const ev of res.events) cacheEvent(db, dep.sip, owner, ev);
     from = to + 1;
   }
   // Re-read the last few ledgers next time, in case the newest one was still closing.

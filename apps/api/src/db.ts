@@ -430,6 +430,11 @@ CREATE TABLE IF NOT EXISTS sip_runs (
   PRIMARY KEY (sip, tx_hash)
 );
 CREATE INDEX IF NOT EXISTS sip_runs_owner ON sip_runs (sip, owner);
+-- The ledger to look for buys from next, whoever made them (sip.ts).
+CREATE TABLE IF NOT EXISTS sip_scans (
+  sip TEXT PRIMARY KEY,
+  next_ledger INTEGER NOT NULL
+);
 -- Who has borrowed from the lending pool, found in its events, and the ledger to look from next. Addresses only:
 -- what they owe is read from the chain every time (loans.ts).
 CREATE TABLE IF NOT EXISTS lend_borrowers (

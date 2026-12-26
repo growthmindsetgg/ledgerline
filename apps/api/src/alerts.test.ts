@@ -272,3 +272,24 @@ test("production path: alerts flush on their own after the event, and the middle
     alerts.setAlertTransport({ autoFlush: false });
   }
 });
+
+test("a number somebody typed into a name never leaves in an alert, but dates do", () => {
+  for (const [from, to] of [
+    ["December 2026", "December 2026"],
+    ["Dec 16, 2026", "Dec 16, 2026"],
+    ["2026-12-16 to 2026-12-31", "2026-12-16 to 2026-12-31"],
+    ["Week 52", "Week 52"],
+    ["7-Eleven", "7-Eleven"],
+    ["Q4 bonus", "Q4 bonus"],
+    ["bonus 5000", "bonus [number hidden]"],
+    ["USD 480", "USD [number hidden]"],
+    ["Engineer 5k a month", "Engineer [number hidden] a month"],
+    ["raise to 5 000,50", "raise to [number hidden]"],
+    ["December 5000", "December [number hidden]"],
+  ] as const)
+    assert.equal(alerts.typed(from), to);
+});
+
+test("a provider's error is kept without the address or chat it was for", () => {
+  assert.equal(alerts.withoutPeople('HTTP 403: only send to your own address (ops@example.com) or chat -1001234567'), "HTTP 403: only send to your own address ([address hidden]) or chat [number hidden]");
+});

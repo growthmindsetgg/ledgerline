@@ -8,6 +8,7 @@ import { rpc } from "@stellar/stellar-sdk";
 import {
   SIP_DEFAULT_SLIPPAGE_BPS,
   SIP_MAX_ALLOWANCE_LEDGERS,
+  SIP_MIN_BUY,
   SIP_MAX_SLIPPAGE_BPS,
   SIP_PERIODS,
   firstBuyShort,
@@ -507,7 +508,7 @@ function PlanForm({
     const amountU = amt.units ?? 0n;
     if (amt.error) errs.amount = amt.error;
     else if (amt.units === null) errs.amount = "Enter an amount.";
-    else if (amountU === 0n) errs.amount = "Enter more than zero.";
+    else if (amountU < SIP_MIN_BUY) errs.amount = `Enter at least ${formatAmount(SIP_MIN_BUY)} tUSDC.`;
     const slip = slippage.trim() ? Number(slippage) : NaN;
     if (!Number.isFinite(slip) || slip < 0 || slip > SIP_MAX_SLIPPAGE_BPS / 100) errs.slippage = "Between 0% and 3%.";
     let maxPriceU: bigint | null = null;
