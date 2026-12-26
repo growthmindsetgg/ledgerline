@@ -2,9 +2,23 @@
 
 **Confidential payroll and expense reimbursements for companies that pay in stablecoins, on Stellar.**
 
-Salaries and reimbursements move as confidential transfers on Stellar: the chain records who was paid and when, never how much. An AI assistant reads receipts, but only a deterministic policy engine decides, and automatic payments come from an on-chain allowance that the contract caps. The company's auditor can decrypt every amount and match it against the books, without trusting the server.
+Salaries and reimbursements move as confidential transfers on Stellar: the chain records who was paid and when, with the amount encrypted (see the proof caveat under [Privacy](#privacy-what-is-hidden-and-what-is-not)). An AI assistant reads receipts and checks claims against the company's policy; it can make a decision stricter but never approves or pays one. A deterministic policy engine decides, and automatic payments come from an on-chain allowance that the contract caps. The company's auditor can decrypt every amount and match it against the books, without trusting the server.
 
 Runs on **Stellar testnet** with a test dollar, tUSDC.
+
+[![CI](https://github.com/growthmindsetgg/ledgerline/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/growthmindsetgg/ledgerline/actions/workflows/ci.yml)
+
+## Check it in five minutes
+
+| To see | Do this |
+| --- | --- |
+| The product, without a wallet | Open [the demo](https://ledgerline-stellar.vercel.app/demo) and press **Set up a test company for me** (about 100 seconds) |
+| A salary with its amount hidden | [Payment from the owner to Ana](https://stellar.expert/explorer/testnet/tx/d9259e2ea084c442c20f292615cc788cf63e6bfc96398d5c24e219eac12685cf) on a public explorer: sender and receiver show, the amount doesn't |
+| A payment the owner didn't have to sign | [The operator pays Ana](https://stellar.expert/explorer/testnet/tx/8ccfea69c415cd92718048833bfb39924c711bcbec9dfd17f2a104bec15c784a) from a capped allowance |
+| One payment proved to an outsider | As Ana, **My wallet**, then **Prove a payment**. Check the saved file at [/verify-payment](https://ledgerline-stellar.vercel.app/verify-payment), signed out |
+| Every step, run by yourself | `pnpm install && pnpm judge` (4 to 6 minutes, new transactions each time) |
+
+What is ours, what is a library and what is simulated: [Integrated vs stubbed](#integrated-vs-stubbed). What isn't done or audited: [Known limitations](#known-limitations).
 
 ## Try it live
 
@@ -42,14 +56,15 @@ pnpm dev:web     # terminal 2, open http://localhost:5173
 | Treasury | Get test dollars, wrap them into the confidential balance, unwrap. Turn on **Automatic payments** for pay and claims: money set aside up to a cap and an end date, held on chain as an allowance the owner can change or take back. | Yes |
 | Payroll | Salaries (encrypted at rest), pay runs, extra pay or a one-time deduction for one person with a reason, monthly schedule (on the day and hour where the owner lives). Pay from the treasury (one proof per payslip in the owner's browser), from the money set aside for automatic payments (the payroll operator's allowance), or, with sealed claims and pay on, approve the whole run with one signature and the SealedPay contract pays exactly those people those amounts. | Yes |
 | Expenses | Upload a receipt. Claude (or the built-in parser) proposes the fields. The policy engine rejects, sends to review, or auto-approves, and approved claims are paid from the money set aside for them (the expense operator's allowance). Reviewers approve or reject with a reason. | Yes |
-| Audit | Hash-chained activity log anchored on chain. The auditor decrypts every amount on the company token in their browser and sees each matched to a payroll or expense record. | Yes |
+| Audit | Hash-chained activity log anchored on chain. The auditor decrypts every amount on the company token in their browser, sees each matched to a payroll or expense record, and can save that check as a CSV. | Yes |
+| Prove a payment | Whoever was paid saves a file that proves the amount of one payment, for a landlord or a bank. Anyone can check it on a public page, in their own browser. The other payments stay private. | Checked against the chain |
 | Reports | Monthly spend, six-month trend, CSV export of a month (with each claim's shop, receipt date, invoice number, purpose and approver, and the reasons for extra pay and deductions), software subscriptions tracker. Payments count on the day they were paid, in the reader's time zone. | Off chain |
 | Invest: buy, sell, lend, borrow | Buy or sell a test asset now, lend tUSDC for interest, or borrow tUSDC against a test asset, with everything added up on one screen. Signed only by the person; the employer sees nothing. All of it is public on Stellar. Lend and Borrow show only where the lending pool is set up, as it is on the live site. | Yes (testnet, test assets) |
 | Invest: recurring buys (adjustable SIP) | An employee's recurring buy of a test asset from their own public tUSDC: pick an amount and every 1, 2 or 4 weeks; edit, skip, pause, resume or stop at any time. Only the employee can change it; the employer sees nothing. The buy itself is public on Stellar. Test assets with simulated prices. | Yes (testnet, test assets) |
 
 ### How the AI is kept inside the limits
 
-1. Claude (`claude-opus-5-5`, structured outputs) only fills form fields. Receipt text is treated as untrusted data.
+1. Claude (`claude-opus-5-5`, structured outputs) reads the form fields, flags anything on a receipt that can't be real, and compares the claim with the company's policy. Its answer can only make a decision stricter. Receipt text is treated as untrusted data.
 2. The policy engine in `packages/core/src/policy.ts` decides:
    - **Rejects:** personal spending, what the company's policy forbids, duplicate receipt.
    - **Approves claims within budget:** nobody has to look, unless something looks wrong. The owner can set a lower amount per category, a monthly total per person, or review everything.
@@ -67,6 +82,7 @@ pnpm dev:web     # terminal 2, open http://localhost:5173
 - **Hidden on chain:** confidential balances and every payroll, reimbursement and operator payment amount.
 - **Public on chain:** who paid whom, when, and the amounts of wraps and unwraps. Unwrapping a whole salary at once reveals it.
 - **The auditor** of a workspace can read every amount on that company's token.
+- **A payment proof** shows its one amount to anyone who has the file, and can be passed on. It proves which wallet was paid, not who is showing it. The circuit is the SDK's `disclose_recipient`, which hasn't been audited.
 - **The Ledgerline server** stores salaries, claim amounts (with each claim's checks, description and decision reason), receipts and what was read on them, and policy limits encrypted with a server key. One exception, on purpose: when a policy limit is changed, the new limit also stays readable in the audit log. The server can read them; it cannot move treasury funds. When AI reading is on, as on the live site, it sends receipts to Anthropic to be read.
 - **Proof caveat:** OpenZeppelin's confidential token v0.8.0 verifier accepts only the non-zero-knowledge UltraHonk flavour, so OpenZeppelin does not guarantee that proofs keep balances and amounts private ([package README](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md)). The verifier now supports zero-knowledge proofs, but the token does not use them yet ([docs/FINDINGS.md](docs/FINDINGS.md)). Treat amount privacy as unproven; use test assets only.
 
@@ -182,4 +198,4 @@ deployments/      canonical, live-site and SIP deployments, and the evidence run
 docs/             ARCHITECTURE.md, SECURITY.md, DEMO.md, AI-AGENTS.md, INVESTING-PLAN.md, SIP-SPEC.md, LEND-SPEC.md, FINDINGS.md, ALERTS.md, CHANGES-2026-12-22.md (state of 22 December), test-invoices/
 ```
 
-Third-party code: OpenZeppelin `stellar-contracts` (MIT) and `stellar-confidential-token-sdk` (MIT), both used as pinned dependencies.
+Third-party code: OpenZeppelin `stellar-contracts` (MIT) and `stellar-confidential-token-sdk` (MIT), both used as pinned dependencies. The notices for everything the web app ships are in [third-party-notices.txt](apps/web/public/third-party-notices.txt).

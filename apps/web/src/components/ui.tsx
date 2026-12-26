@@ -1,6 +1,6 @@
 import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, type SelectHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, Check, ChevronDown, ChevronRight, Copy, Ellipsis } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, Ellipsis } from "lucide-react";
 import { Link } from "react-router-dom";
 import { InsufficientBalanceError, TESTNET, formatAmount } from "@ledgerline/core";
 import { onLive, sameData } from "../lib/live";
@@ -336,22 +336,6 @@ export function TxLink({ hash, label, name }: { hash?: string | null; label?: st
       aria-label={name}
     >
       {label ?? `${hash.slice(0, 8)}…`}
-    </a>
-  );
-}
-
-/** The same link as a small arrow, for lists where the words would only add noise. */
-export function TxIcon({ hash, what }: { hash: string; what: string }) {
-  return (
-    <a
-      className="relative ml-1 inline-flex align-[-2px] text-ink-faint before:absolute before:-inset-2.5 hover:text-ink"
-      href={TESTNET.explorerTx(hash)}
-      target="_blank"
-      rel="noreferrer"
-      title="See this payment on Stellar"
-      aria-label={`See ${what} on Stellar`}
-    >
-      <ArrowUpRight className="size-3.5" aria-hidden />
     </a>
   );
 }

@@ -1,5 +1,5 @@
 /** The books the Audit page compares the chain with: every payment on record, from GET /workspaces/:ws/books. */
-import { paidTwice } from "@ledgerline/core";
+import { csvCell, exactAmount, paidTwice } from "@ledgerline/core";
 
 export interface BookRow {
   hash: string;
@@ -32,3 +32,24 @@ export const paidTwiceIn = (books: BookRow[]) =>
       .filter((b) => b.kind === "payroll")
       .map((b) => ({ period_label: b.label ?? "", period: b.period, kind: b.run_kind, items: [{ tx_hash: b.hash, recipient_address: b.address ?? "", display_name: b.name }] })),
   );
+
+export interface CheckedRow {
+  date: string;
+  type: string;
+  from: string;
+  to: string;
+  chain: bigint;
+  /** What the company's own records say about this transaction; none for money moves it never recorded. */
+  record?: BookRecord;
+  result: string;
+  tx: string;
+}
+
+/** The payment check as a spreadsheet: what Stellar holds beside what the company wrote down, one line per movement. */
+export const checkedCsv = (rows: CheckedRow[]) =>
+  [
+    ["Date", "Type", "From", "To", "Amount on Stellar (tUSDC)", "Amount in records (tUSDC)", "Result", "Record", "Person", "Transaction"],
+    ...rows.map((r) => [r.date, r.type, r.from, r.to, exactAmount(r.chain), r.record ? exactAmount(BigInt(r.record.amount)) : "", r.result, r.record?.what ?? "", r.record?.name ?? "", r.tx]),
+  ]
+    .map((cells) => cells.map(csvCell).join(",") + "\n")
+    .join("");

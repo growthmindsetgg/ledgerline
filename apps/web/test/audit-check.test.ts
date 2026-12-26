@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { Contract, rpc, xdr } from "@stellar/stellar-sdk";
 import { AUDIT_GENESIS, canonicalJson, type AuditEventBody } from "@ledgerline/core";
-import { paidTwiceIn, recordsByTx, type BookRow } from "../src/lib/audit-books";
+import { checkedCsv, paidTwiceIn, recordsByTx, type BookRow } from "../src/lib/audit-books";
 import { checkLog, checkWithStellar, mayStamp, readStamp, stampFrom, type LogEntry } from "../src/lib/audit-stamp";
 
 const WS = "ws_1";
@@ -122,4 +122,16 @@ test("books: every payment by its transaction, and people paid twice for the sam
   assert.deepEqual(records.get("h1"), { what: "Payroll December 2026", name: "Ana", amount: "100" });
   assert.deepEqual(records.get("h5"), { what: "Expense Cafe", name: "Ana", amount: "100" });
   assert.deepEqual(paidTwiceIn(books), [{ name: "Ana", period: "December 2026", txs: ["h1", "h2"] }]);
+});
+
+test("the payment check saves as a spreadsheet with every decimal, and typed names can't run as formulas", () => {
+  const csv = checkedCsv([
+    { date: "2026-12-26", type: "Private payment", from: "GA", to: "GB", chain: 2_500_000_001n, record: { what: "Payroll December, part 1", name: "=Ana", amount: "2500000000" }, result: "Amount differs", tx: "ab" },
+    { date: "", type: "Money added", from: "GA", to: "GA", chain: 10_000_000_000n, result: "Added or cashed out, public", tx: "cd" },
+  ]);
+  const [head, first, second, end] = csv.split("\n");
+  assert.equal(head!.split(",").length, 10);
+  assert.equal(first, `2026-12-26,Private payment,GA,GB,250.0000001,250.00,Amount differs,"Payroll December, part 1",'=Ana,ab`);
+  assert.equal(second, `,Money added,GA,GA,1000.00,,"Added or cashed out, public",,,cd`);
+  assert.equal(end, "");
 });

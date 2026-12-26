@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Asset, Operation, StrKey } from "@stellar/stellar-sdk";
 import { InsufficientBalanceError, formatAmount, horizonUrl, parseAmount, submitOperations, unitsToDecimal, type Allowance, type Balances, type ConfidentialWallet } from "@ledgerline/core";
 import { StackedBars } from "../components/charts";
+import { ProvePaymentSheet, type ProvablePayment } from "../components/prove-payment";
 import {
   Address,
   Amount,
@@ -46,6 +47,7 @@ import {
 } from "../components/ui";
 import { api } from "../lib/api";
 import { onLive, sameData } from "../lib/live";
+import type { ClaimLite } from "../lib/overview";
 import { WAITING_TEXT, balanceHelp, depositMoved, inTurn, paidOn, untilPublic } from "../lib/money";
 import { monthOf } from "../lib/month";
 import { applyApprovers, approverChanges, finishSealedSetup, startSealedSetup, type ApproverChange } from "../lib/sealed";
@@ -1322,7 +1324,7 @@ const paidDate = (p: Payslip) => {
 
 /** Everyone: my confidential wallet, my pay, withdraw. */
 export function Wallet() {
-  const { workspace, wallet } = useSession();
+  const { workspace, wallet, user } = useSession();
   const { balances, error, reload } = useBalances();
   const ws = workspace?.id;
   const payLoad = useLoad(() => (ws ? api<Payslip[]>(`/api/workspaces/${ws}/payroll/mine`) : Promise.resolve([] as Payslip[])), [ws]);
@@ -1330,6 +1332,8 @@ export function Wallet() {
   const [withdrawBusy, setWithdrawBusy] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
   const [sendBusy, setSendBusy] = useState(false);
+  const claims = useLoad(() => (ws ? api<(ClaimLite & { employee_user_id: string })[]>(`/api/workspaces/${ws}/expenses`) : Promise.resolve([])), [ws]);
+  const [proveOpen, setProveOpen] = useState(false);
   const changed = useChanged(payLoad.data, (p) => p.id, (p) => p.status);
   if (!workspace || !wallet) return null;
   const pay = payLoad.data;
@@ -1337,12 +1341,20 @@ export function Wallet() {
   const paid = (pay ?? []).filter((p) => p.status === "paid");
   const perMonth = months.map((m) => paid.filter((p) => monthOf(new Date(paidOn(p)!)) === m).reduce((a, p) => a + BigInt(p.amount), 0n));
   const chart = perMonth.filter((v) => v > 0n).length > 1;
+  // Pay and reimbursements that reached this wallet, newest first: what "Prove a payment" offers.
+  const received: ProvablePayment[] = [
+    ...paid.map((p) => ({ key: p.id, title: `Pay for ${p.period_label}`, date: paidOn(p)!, amount: p.amount, tx: p.tx_hash })),
+    ...(claims.data ?? []).filter((c) => c.status === "paid" && c.employee_user_id === user?.id).map((c) => ({ key: c.id, title: c.vendor, date: c.paying_since ?? c.expense_date, amount: c.amount, tx: c.tx_hash })),
+  ]
+    .filter((p): p is ProvablePayment => !!p.tx)
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
   return (
     <div>
       <PageHeader
         title="My wallet"
         actions={
           <>
+            {received.length ? <Button variant="quiet" onClick={() => setProveOpen(true)}>Prove a payment</Button> : null}
             <Button variant="quiet" onClick={() => setSendOpen(true)} disabled={!balances?.registered}>Transfer</Button>
             <Button variant="quiet" onClick={() => setWithdrawOpen(true)} disabled={balances?.registered === false}>Withdraw</Button>
           </>
@@ -1411,6 +1423,8 @@ export function Wallet() {
           </div>
         )}
       </section>
+
+      <ProvePaymentSheet open={proveOpen} onClose={() => setProveOpen(false)} payments={received} wallet={wallet} token={workspace.contracts.token} />
 
       <Sheet
         open={withdrawOpen}

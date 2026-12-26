@@ -5,7 +5,7 @@ import { DOCS, Ext, TX, TxHash } from "./evidence";
 type View = "public" | "auditor";
 
 /**
- * The hero visual: three real transfers from the evidence run, seen two ways.
+ * Three real transfers from the evidence run, seen two ways.
  * Values are from deployments/judge-run.json; this is a record, not live data.
  */
 const ROWS: { who: string; kind: string; tx: string; amount: string; sealed: boolean }[] = [

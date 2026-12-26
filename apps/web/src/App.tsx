@@ -35,6 +35,7 @@ const Company = lazy(() => import("./pages/company").then((m) => ({ default: m.C
 const ClaimRules = lazy(() => import("./pages/claim-rules").then((m) => ({ default: m.ClaimRules })));
 const Payroll = lazy(() => import("./pages/payroll").then((m) => ({ default: m.Payroll })));
 const Proof = lazy(() => import("./pages/proof").then((m) => ({ default: m.Proof })));
+const VerifyPayment = lazy(() => import("./pages/verify-payment").then((m) => ({ default: m.VerifyPayment })));
 const People = lazy(() => import("./pages/people").then((m) => ({ default: m.People })));
 const Reports = lazy(() => import("./pages/reports").then((m) => ({ default: m.Reports })));
 
@@ -82,8 +83,8 @@ export function App() {
     if (closedCompany !== null && workspace && told.current !== closedCompany) toast({ tone: "info", text: `${closedLine(closedCompany)} You're in ${workspace.name} now.` });
     told.current = workspace ? closedCompany : null;
   }, [closedCompany, workspace, toast]);
-  // About and the proof page need nobody signed in, so they don't wait for a wallet to answer.
-  if (!ready && pathname !== "/about" && pathname !== "/proof")
+  // About and the two proof pages need nobody signed in, so they don't wait for a wallet to answer.
+  if (!ready && pathname !== "/about" && pathname !== "/proof" && pathname !== "/verify-payment")
     return (
       <div className="flex min-h-screen items-center justify-center gap-3 text-ink-soft">
         <span className="size-3 animate-spin rounded-full border-2 border-ink-soft border-t-transparent" aria-hidden />
@@ -96,6 +97,7 @@ export function App() {
       <Route path="/join/:code" element={<Join />} />
       <Route path="/about" element={<Landing />} />
       <Route path="/proof" element={<Proof />} />
+      <Route path="/verify-payment" element={<VerifyPayment />} />
       {!identity ? (
         <>
           <Route path="/" element={<Landing />} />

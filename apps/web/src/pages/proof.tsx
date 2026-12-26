@@ -108,6 +108,7 @@ export function Proof() {
           </p>
           <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3">
             <Link to="/demo" className={btnSecondary}>Try the demo</Link>
+            <Link to="/verify-payment" className={`inline-flex min-h-11 items-center ${linkCls}`}>Check a payment proof</Link>
             <Link to="/docs" className={`inline-flex min-h-11 items-center ${linkCls}`}>How it works</Link>
           </div>
           <p className="mt-3 max-w-[60ch] text-sm text-ink-soft">

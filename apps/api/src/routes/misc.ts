@@ -5,7 +5,7 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { parseAmount, formatAmount, isCalendarDate } from "@ledgerline/core";
+import { parseAmount, csvCell, exactAmount, isCalendarDate } from "@ledgerline/core";
 import { anchorWorkspace, appendAudit, listAudit, verifyAudit } from "../audit.ts";
 import { actorOf, requireMember, requireUser, type AppEnv, type Membership } from "../auth.ts";
 import { ownerOnly } from "../claim-review.ts";
@@ -269,18 +269,6 @@ miscRoutes.get("/workspaces/:ws/reports/summary", requireUser, requireMember("ow
     waiting: waitingFor(db, c.req.param("ws"), c.get("member")),
   });
 });
-
-/**
- * One CSV cell. Names and vendors are typed by people, and a spreadsheet runs a cell starting with = + - @
- * as a formula when the file is opened, so those get a leading apostrophe (shown as plain text). Numbers don't.
- */
-export function csvCell(s: string): string {
-  const safe = /^\s*[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s) ? `'${s}` : s;
-  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-}
-
-/** An amount with every decimal it has (pay can have seven), and at least two: 20.00, 1000.5678901. */
-const exactAmount = (units: bigint) => formatAmount(units, 7).replace(/,/g, "").replace(/(\.\d\d\d*?)0+$/, "$1");
 
 /** New columns go at the end, so that a sheet or an import set up for the old ones still fits. */
 const LEDGER_COLUMNS = "date,kind,party,category,amount_tusdc,status,tx_hash,amount_other_currency,shop,receipt_date,invoice_number,description,approved_by,receipt_file,claim_id,taken_off_tusdc,taken_off_for";

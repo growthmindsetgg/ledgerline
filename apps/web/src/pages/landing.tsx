@@ -22,7 +22,7 @@ export function Landing() {
           <div className="grid items-end gap-12 lg:grid-cols-[1fr_30rem] lg:gap-16">
             <div>
               <p className="max-w-[40ch] text-[1.125rem] leading-relaxed text-ink-soft sm:text-[1.25rem] lg:max-w-[23rem]">
-                Pay salaries and expenses in USDC on Stellar. Others can see who was paid, never how much.
+                Pay salaries and expenses in tUSDC, a test dollar, on Stellar testnet. The chain shows who was paid and when. The amounts on it are encrypted.
               </p>
               <div className="mt-8 flex flex-wrap gap-3">
                 <Link to="/demo" className={btnPrimary}>Try the demo</Link>
@@ -37,7 +37,7 @@ export function Landing() {
 
       <section aria-label="Who can read an amount" className="border-t border-rule">
         <p className="mx-auto max-w-[1200px] px-5 py-20 text-[clamp(1.75rem,4.4vw,3.5rem)] leading-[1.08] font-medium tracking-[-0.035em] text-balance sm:px-6 sm:py-28 lg:py-36">
-          On Stellar, you, the person paid and your auditor can read the amount.{" "}
+          The amount is encrypted on Stellar. Your company, its auditor and the person paid can read it.{" "}
           <span className="text-ink-faint">Everyone else finds it sealed.</span>
         </p>
       </section>

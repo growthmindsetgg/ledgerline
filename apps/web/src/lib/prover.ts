@@ -42,3 +42,17 @@ export function prover(name: BrowserCircuit): CircuitProver {
 
 /** ProverFactory for ConfidentialWallet in the browser. */
 export const browserProvers = (name: BrowserCircuit): CircuitProver => prover(name);
+
+/** The circuit behind "Prove a payment" and its published key. Loaded only when somebody makes or checks a proof. */
+export async function paymentProver(): Promise<{ prover: CircuitProver; pinnedVk: Uint8Array }> {
+  installBrowserProver();
+  const [artifact, vk] = await Promise.all([
+    import("stellar-confidential-token-sdk/circuits/disclosure/disclose_recipient.json"),
+    import("stellar-confidential-token-sdk/circuits/disclosure/disclose_recipient.vk.json"),
+  ]);
+  return {
+    // zk: the proof must give nothing away about the keys behind it, and the published key is for that kind of proof.
+    prover: proverFromArtifact(artifact.default as unknown as { bytecode: string }, { zk: true }),
+    pinnedVk: Uint8Array.from(atob(vk.default.vkBase64), (c) => c.charCodeAt(0)),
+  };
+}

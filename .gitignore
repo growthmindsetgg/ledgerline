@@ -16,6 +16,6 @@ dist/
 !.env.example
 
 # Agent worktrees (local only)
-.claude/worktrees/
+.claude/
 # Contract test snapshots are large and written again by every cargo test
 contracts/*/test_snapshots/

@@ -21,7 +21,7 @@ const LEVELS: { id: Level; label: string }[] = [
   { id: "plain", label: "Simply" },
   { id: "tech", label: "Technically" },
 ];
-const LEDE = "Pay salaries and expenses on Stellar. Others can see who was paid, never how much.";
+const LEDE = "Pay salaries and expenses on Stellar testnet. The chain shows who was paid and when. The amounts on it are encrypted.";
 
 const TECH_SECTIONS = [
   { id: "overview", title: "What Ledgerline is" },
@@ -34,7 +34,7 @@ const TECH_SECTIONS = [
   { id: "invest", title: "Invest" },
   { id: "testing", title: "Testing tools" },
   { id: "stack", title: "Under the hood" },
-  { id: "limits", title: "Limits, plainly" },
+  { id: "limits", title: "Limits" },
   { id: "glossary", title: "Glossary" },
 ];
 const SIMPLE_SECTIONS = [
@@ -352,7 +352,8 @@ function Overview() {
               flavour, so OpenZeppelin does not yet guarantee amount privacy; see Who sees what.
             </P>
             <P>
-              Receipt reading only proposes fields. A deterministic policy engine (<code>packages/core/src/policy.ts</code>) makes every decision, and automatic
+              AI reads the receipt and checks the claim against the company's policy. Its answer can only make a decision stricter. A deterministic policy engine
+              (<code>packages/core/src/policy.ts</code>) decides, and automatic
               payments come from operator allowances that the token contract caps.
             </P>
           </>
@@ -851,7 +852,7 @@ function Stack() {
 
 function Limits() {
   return (
-    <Section id="limits" title="Limits, plainly">
+    <Section id="limits" title="Limits">
       <ul className="m-0 max-w-[68ch] list-disc space-y-2 pl-5 leading-[1.6] text-ink-soft marker:text-ink-faint">
         <li>Testnet only, and nothing is audited. The confidential token contracts and SDK are developer previews.</li>
         <li>

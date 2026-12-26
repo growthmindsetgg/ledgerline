@@ -22,10 +22,10 @@ const { textPdf } = await import("./pdf.ts");
 /** A receipt as a digital PDF (text layer = the given text): typed .txt uploads no longer count as receipt files. */
 const pdfFile = (text: string, name = "receipt.pdf") => new File([new Uint8Array(textPdf(text.split("\n")))], name.replace(/\.txt$/, ".pdf"), { type: "application/pdf" });
 const { encrypt, encAmount, encText, of } = await import("./crypto.ts");
-const { parseAmount } = await import("@ledgerline/core");
+const { csvCell, parseAmount } = await import("@ledgerline/core");
 const { useLeases, withLock } = await import("./chain.ts");
 const { recoverInterruptedPayments } = await import("./routes/payroll.ts");
-const { csvCell, renewsOn } = await import("./routes/misc.ts");
+const { renewsOn } = await import("./routes/misc.ts");
 
 const db = openDb(":memory:");
 const app = withWallets(buildApp(db));

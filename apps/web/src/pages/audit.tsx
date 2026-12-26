@@ -37,7 +37,7 @@ import {
 } from "../components/ui";
 import { api } from "../lib/api";
 import { findAuditorKey } from "../lib/auditor-key";
-import { paidTwiceIn, recordsByTx, type BookRecord, type BookRow } from "../lib/audit-books";
+import { checkedCsv, paidTwiceIn, recordsByTx, type BookRecord, type BookRow } from "../lib/audit-books";
 import { checkWithStellar, mayStamp, readStamp, type LogCheck, type LogEntry } from "../lib/audit-stamp";
 import { can, useSession } from "../lib/session";
 
@@ -175,6 +175,15 @@ export function Audit() {
   const dateOf = (hash: string) => bookByTx.get(hash)?.date ?? rows.find((r) => r.body.data.tx === hash)?.body.at;
   // Every entry about a claim or payslip names the same subject, so the paid one tells what the others were for.
   const bookBySubject = new Map(rows.flatMap((r) => { const b = typeof r.body.data.tx === "string" ? bookByTx.get(r.body.data.tx) : undefined; return b ? [[r.body.subject, b] as const] : []; }));
+  /** The table below as a file. It is made here: the server never sees the amounts the auditor key opened. */
+  const saveCsv = () => {
+    const said: Record<Verdict, string> = { match: "Matches", differs: "Amount differs", unbooked: "Not in your records", public: "Added or cashed out, public", unchecked: "Not checked" };
+    const type = { deposit: "Money added", withdraw: "Cashed out" } as Record<string, string>;
+    const csv = checkedCsv((results ?? []).map(({ e, rec, verdict }) => ({ date: dateOf(e.txHash)?.slice(0, 10) ?? "", type: type[e.type] ?? "Private payment", from: e.from, to: e.to, chain: e.amount, record: rec, result: said[verdict], tx: e.txHash })));
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    Object.assign(document.createElement("a"), { href: url, download: `${workspace.name} payment check.csv` }).click();
+    URL.revokeObjectURL(url);
+  };
   /** What an entry was about, in a few words: who was paid for what, whose wallet, which pay run or category. */
   const about = (r: AuditRow, actor: string) => {
     const d = r.body.data;
@@ -252,7 +261,9 @@ export function Audit() {
       </Card>
 
       <section className="mt-10" aria-labelledby="onchain-title">
-        <PanelTitle id="onchain-title" title="Payments" help="Opens each private amount with the auditor key and checks it against your records." />
+        <PanelTitle id="onchain-title" title="Payments" help="Opens each private amount with the auditor key and checks it against your records."
+          aside={results?.length && !decrypt.busy ? <Button variant="quiet" size="sm" className="max-sm:min-h-11" onClick={saveCsv}>Download CSV</Button> : undefined}
+        />
         <div className="mt-2">
           {bookLoad.error && !bookLoad.data && <div className="mb-3"><LoadError what="your records of payments" error={bookLoad.error} onRetry={() => void bookLoad.reload()} /></div>}
           {people.error && !people.data && <div className="mb-3"><LoadError what="the names of your team, so some show as wallet addresses" error={people.error} onRetry={() => void people.reload()} /></div>}
