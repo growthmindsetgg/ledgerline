@@ -1307,6 +1307,7 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
   const [month, setMonth] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [shop, setShop] = useState<string | null>(null);
+  const [spot, setSpot] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, PolicyDraft>>({});
 
   // The monthly total is optional: left empty there is none.
@@ -1323,15 +1324,20 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
   const savedShop = auto.data?.newShopOver;
   const shopError = shop === null ? null : limitError(shop);
   const shopChanged = shop !== null && savedShop !== undefined && (!!shopError || !sameAmount(shop, savedShop));
+  // Claims that nothing holds, picked at random: the only thing that finds a perfect fake. 0 or empty means none.
+  const savedSpot = auto.data?.spotCheckPercent;
+  const spotNumber = spot === null ? 0 : Number(spot.trim() || "0");
+  const spotError = spot !== null && !/^\d{0,3}$/.test(spot.trim()) ? "Enter a whole number from 0 to 100." : spotNumber > 100 ? "Enter 100 or less." : null;
+  const spotChanged = spot !== null && savedSpot !== undefined && (!!spotError || spotNumber !== savedSpot);
   const rows = (policies.data ?? []).map((p) => ({ p, ...editedPolicy(p, drafts[p.category]) }));
   const edited = rows.filter((r) => r.changed);
-  const changed = monthChanged || overChanged || shopChanged || edited.length > 0;
-  const invalid = !!monthError || !!overError || !!shopError || edited.some((r) => r.invalid);
+  const changed = monthChanged || overChanged || shopChanged || spotChanged || edited.length > 0;
+  const invalid = !!monthError || !!overError || !!shopError || !!spotError || edited.some((r) => r.invalid);
 
   const save = useAction(async () => {
     // Together, so the owner's wallet asks once: all of it is saved, or none.
     const categories = Object.fromEntries(edited.map((r) => [r.p.category, Object.fromEntries(POLICY_FIELDS.map(([k]) => [k, normAmount(r.send[k])]))]));
-    await api(`${base}/spending-limits`, { method: "PUT", body: { categories, ...(monthChanged ? { monthMax: noTotal ? null : normAmount(month!) } : {}), ...(overChanged ? { ownerOver: noOver ? null : normAmount(over!) } : {}), ...(shopChanged ? { newShopOver: normAmount(shop!) } : {}) } });
+    await api(`${base}/spending-limits`, { method: "PUT", body: { categories, ...(monthChanged ? { monthMax: noTotal ? null : normAmount(month!) } : {}), ...(overChanged ? { ownerOver: noOver ? null : normAmount(over!) } : {}), ...(shopChanged ? { newShopOver: normAmount(shop!) } : {}), ...(spotChanged ? { spotCheckPercent: spotNumber } : {}) } });
     await Promise.all([auto.reload(), policies.reload()]);
     toast({ text: "Spending limits saved." });
     return true;
@@ -1344,6 +1350,7 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
     setMonth(null);
     setOver(null);
     setShop(null);
+    setSpot(null);
     setDrafts({});
     save.setError(null);
     onClose();
@@ -1389,6 +1396,11 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
             {savedShop !== undefined ? (
               <Field label="A manager checks new shops over" hint="Until someone approves a claim from that shop. Enter 0 to check every new shop." error={shopError}>
                 <AmountInput value={shop ?? toText(savedShop)} readOnly={save.busy} onChange={(e) => setShop(e.target.value)} />
+              </Field>
+            ) : null}
+            {savedSpot !== undefined ? (
+              <Field label="Random checks, in every 100 automatic claims" hint="A manager looks at these before they are paid. Finds fakes that look perfect. Enter 0 for none." error={spotError}>
+                <Input inputMode="numeric" className="tabular-nums" value={spot ?? String(savedSpot)} readOnly={save.busy} onChange={(e) => setSpot(e.target.value)} />
               </Field>
             ) : null}
             <Field label="Only the owner approves claims over" hint="Leave it empty to let managers approve any amount." error={overError}>

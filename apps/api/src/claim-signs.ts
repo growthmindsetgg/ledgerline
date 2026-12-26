@@ -2,6 +2,7 @@
  * Signs that a claim needs a person, found by looking at the company's other claims: an order claimed in parts, a shop
  * nobody has approved before, and one person's warnings adding up. None of them rejects anything (core/policy.ts).
  */
+import { randomInt } from "node:crypto";
 import { DEFAULT_NEW_SHOP_OVER, WARNING_SIGNS, parseAmount, type ExpenseClaim } from "@ledgerline/core";
 import { decAmount, encAmount, of } from "./crypto.ts";
 import { now, type DB } from "./db.ts";
@@ -16,6 +17,17 @@ export function newShopOver(db: DB, wsId: string): bigint {
 export function setNewShopOver(db: DB, wsId: string, over: bigint): void {
   db.prepare("UPDATE workspaces SET new_shop_over_enc = ? WHERE id = ?").run(encAmount(over, of.newShopOver({ id: wsId })), wsId);
 }
+
+/** How many in a hundred automatic claims are drawn for a manager to look at. 0 until the owner sets a number. */
+export const spotCheckPercent = (db: DB, wsId: string): number =>
+  (db.prepare("SELECT spot_check_percent FROM workspaces WHERE id = ?").get(wsId) as { spot_check_percent: number | null }).spot_check_percent ?? 0;
+
+export function setSpotCheckPercent(db: DB, wsId: string, percent: number): void {
+  db.prepare("UPDATE workspaces SET spot_check_percent = ? WHERE id = ?").run(percent, wsId);
+}
+
+/** Drawn when the claim is sent, so nobody can work out beforehand which one it will be. Taking the claim back and sending it again doesn't draw again: a claim like a withdrawn one goes to a person. */
+export const drawnForCheck = (db: DB, wsId: string): boolean => randomInt(100) < spotCheckPercent(db, wsId);
 
 interface Row {
   id: string; employee_user_id: string; vendor: string | null; read_vendor: string | null; category: string; read_category: string | null;

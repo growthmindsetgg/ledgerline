@@ -90,6 +90,8 @@ export interface ExpenseClaim {
    * `before` is what the same person already claimed from it, so that several small claims count as one large one.
    */
   newShop?: { name: string; over: bigint; before: bigint } | null;
+  /** Drawn at random for a manager to look at, whatever else is true of it. A perfect fake can only be found this way. */
+  spotCheck?: boolean;
   /** Set when the receipt's line items + tax (+ tip) do not add up to the total, or it prints conflicting totals. */
   totalsIssue?: string | null;
   /** Is it a work expense, and one the company's own written policy allows? "ask" goes to a person. Left out when nothing checked it. */
@@ -176,6 +178,8 @@ export const WARNING_SIGNS: ReadonlySet<string> = new Set([
 export const WARNINGS_BEFORE_REVIEW = 3;
 /** Above this, the first claim from a shop goes to a person, until the owner sets another amount. In whole tUSDC. */
 export const DEFAULT_NEW_SHOP_OVER = "100";
+/** Why a claim drawn at random waits. It says nothing against the person, and doesn't count as a warning. */
+export const SPOT_CHECK = "Picked at random for a manager to check. Nothing looks wrong with it";
 
 /** Ends the reason of a claim turned down as personal or against the policy. Its sender can have a person look (POST /expenses/:id/ask). */
 export const ASK_HINT = " If it was for work, ask a manager to look.";
@@ -587,11 +591,18 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
     add("auto_approve_month", !overMonth, "soft", overMonth ?? `${fmt(after)} approved automatically this month, within the ${fmt(monthMax)} for each person`);
   }
 
+  // Last, and only for a claim nothing else holds, so that the share of claims drawn is a share of the automatic ones.
+  const drawn = !!claim.spotCheck && !hardFail.length && !softFail.length && autoEligible && !overMonth;
+  if (drawn) add("spot_check", false, "soft", SPOT_CHECK);
+
   let decision: Decision;
   let summary: string;
   if (hardFail.length) {
     decision = "reject";
     summary = `Rejected: ${hardFail.map((c) => c.detail).join("; ")}`;
+  } else if (drawn) {
+    decision = "needs_approval";
+    summary = `Needs approval: ${SPOT_CHECK}`;
   } else if (softFail.length || !autoEligible || overMonth) {
     decision = "needs_approval";
     summary = softFail.length ? `Needs approval: ${softFail.map((c) => c.detail).join("; ")}` : !p || p.autoApproveUnder === 0n ? "Needs approval: every claim in this category is reviewed" : overMonth ? `Needs approval: ${overMonth}` : `Needs approval: at or above the ${fmt(p.autoApproveUnder)} automatic limit`;

@@ -15,7 +15,7 @@ export interface Extraction {
 }
 export interface Policy { category: string; perClaimMax: string; monthlyMax: string; receiptRequiredOver: string; autoApproveUnder: string }
 /** What one person may have approved without a manager in a month, across every category (null: no total), and how much of it the caller has used. */
-export interface AutoMonth { monthMax: string | null; used: string; /** Only the owner approves a claim above this (null: a manager can approve any). */ ownerOver?: string | null; /** A manager checks the first claims from a shop above this. */ newShopOver?: string }
+export interface AutoMonth { monthMax: string | null; used: string; /** Only the owner approves a claim above this (null: a manager can approve any). */ ownerOver?: string | null; /** A manager checks the first claims from a shop above this. */ newShopOver?: string; /** How many in 100 automatic claims a manager checks anyway, picked at random. */ spotCheckPercent?: number }
 
 const fmt = (units: string | bigint) => formatAmount(BigInt(units));
 

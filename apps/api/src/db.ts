@@ -567,6 +567,8 @@ const MIGRATIONS = [
   "ALTER TABLE workspaces ADD COLUMN new_shop_over_enc TEXT",
   // The order number on the receipt: one order claimed in parts, over days or by several people, is added up.
   "ALTER TABLE expenses ADD COLUMN read_order_no TEXT",
+  // How many in a hundred automatic claims a manager looks at anyway, drawn at random. NULL: none.
+  "ALTER TABLE workspaces ADD COLUMN spot_check_percent INTEGER",
 ];
 
 /**

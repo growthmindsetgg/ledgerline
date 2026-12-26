@@ -33,6 +33,7 @@ export function ClaimRules() {
               A shop stops being new once a person approves a claim from it.
             </li>
             <li>The same person has {WARNINGS_BEFORE_REVIEW} other claims this month with something to check. Approved claims don't count.</li>
+            {auto.data?.spotCheckPercent ? <li>It was picked at random. That happens to {auto.data.spotCheckPercent} in 100 claims that would be paid automatically, and says nothing about you.</li> : null}
             <li>It is over a limit or a cap, has no receipt where one is needed, or is miscellaneous.</li>
           </Rules>
           <Rules id="rejected" title="Rejected">

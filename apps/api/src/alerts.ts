@@ -152,6 +152,7 @@ const RULE_WORDS: Record<string, string> = {
   looks_real: "something on it doesn't look right",
   order_in_parts: "one order claimed in parts",
   new_shop: "first large claim from this shop",
+  spot_check: "picked at random for a check",
   repeat_warnings: "several claims to check this month",
 };
 const OVER_BUDGET = new Set(["per_claim_max", "monthly_max", "monthly_max_incl_pending"]);

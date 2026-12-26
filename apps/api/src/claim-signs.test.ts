@@ -212,3 +212,46 @@ test("a limit, a missing receipt and last month's warnings are not counted", asy
   says = FINE;
   assert.equal((await claim(c.ana, "Moor Cabs", "12")).status, "approved");
 });
+
+// ----- picked at random ------------------------------------------------------------------
+
+const spot = (spotCheckPercent: unknown) => call(c.owner, `${c.w}/spending-limits`, { spotCheckPercent }, "PUT");
+
+test("no claim is picked at random until the owner asks for it", async () => {
+  assert.equal((await call(c.ana, `${c.w}/auto-approval`)).json.spotCheckPercent, 0);
+  for (let i = 0; i < 5; i++) assert.equal((await claim(c.ana, `Quay Cabs ${"abcde"[i]}way`, "12")).status, "approved");
+});
+
+test("a claim picked at random waits for a manager, says so, and is no warning against its sender", async () => {
+  assert.equal((await spot(100)).status, 200);
+  for (let i = 0; i < 4; i++) {
+    const r = await claim(c.ana, `Quay Cabs ${"abcd"[i]}way`, "12", { date: daysAgo(i) });
+    assert.deepEqual([r.status, failed(r)], ["flagged", ["spot_check"]], "never more_warnings, however many are picked");
+    assert.equal(why(r, "spot_check"), "Picked at random for a manager to check. Nothing looks wrong with it");
+    if (!i) await act(c.mina, r.id, "approve");
+  }
+});
+
+test("only claims that nothing else holds are picked", async () => {
+  await spot(100);
+  says = { ...FINE, unreal: "The ticket is for the year 1742." };
+  assert.deepEqual(failed(await claim(c.ana, "Harbour Rail", "40")), ["looks_real"]);
+  says = { verdict: "personal", rule: null, reason: "A night out.", unreal: null };
+  const r = await claim(c.ana, "The Lantern", "30");
+  assert.deepEqual([r.status, failed(r)], ["rejected", ["company_policy"]]);
+});
+
+test("taking back a picked claim and sending it again doesn't get it past the manager", async () => {
+  await spot(100);
+  const r = await claim(c.ana, "Quay Cabs", "12");
+  await act(c.ana, r.id, "withdraw");
+  await spot(0);
+  assert.equal((await claim(c.ana, "Quay Cabs", "12")).status, "flagged");
+});
+
+test("the share is a whole number from 0 to 100, set by the owner alone", async () => {
+  for (const bad of [-1, 101, 2.5, "10", null]) assert.equal((await spot(bad)).status, 400, String(bad));
+  assert.equal((await call(c.mina, `${c.w}/spending-limits`, { spotCheckPercent: 0 }, "PUT")).status, 403);
+  assert.equal((await spot(15)).status, 200);
+  assert.equal((await call(c.ana, `${c.w}/auto-approval`)).json.spotCheckPercent, 15);
+});

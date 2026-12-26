@@ -41,7 +41,7 @@ import { payeeFor, pinPayee } from "../approvals.ts";
 import { actorOf, memberName, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { withLock } from "../chain.ts";
 import { approversOf, needsOwner, ownerOnly, ownerOnlyText, ownerOver, setOwnerOver, tellApprovers, type Waiting } from "../claim-review.ts";
-import { newShop, newShopOver, sameOrder, setNewShopOver, warningsThisMonth } from "../claim-signs.ts";
+import { drawnForCheck, newShop, newShopOver, sameOrder, setNewShopOver, setSpotCheckPercent, spotCheckPercent, warningsThisMonth } from "../claim-signs.ts";
 import { MAX_POLICY, checkCompanyPolicy, cleanPolicy, companyPolicy, saveCompanyPolicy } from "../company-policy.ts";
 import { oneLine, personIn, signed } from "../confirm.ts";
 import { decAmount, decrypt, encAmount, encText, of, scrubAmounts } from "../crypto.ts";
@@ -104,7 +104,7 @@ function autoApprovedThisMonth(db: DB, wsId: string, userId: string): bigint {
 /** The monthly total (null: none), how much of it the caller has used, and the amount above which the owner approves: the claim form says who will look. */
 expenseRoutes.get("/workspaces/:ws/auto-approval", requireUser, requireMember(), (c) => {
   const db = c.get("db");
-  return c.json({ monthMax: autoMonthMax(db, c.req.param("ws"))?.toString() ?? null, used: autoApprovedThisMonth(db, c.req.param("ws"), c.get("user").id).toString(), ownerOver: ownerOver(db, c.req.param("ws"))?.toString() ?? null, newShopOver: newShopOver(db, c.req.param("ws")).toString() });
+  return c.json({ monthMax: autoMonthMax(db, c.req.param("ws"))?.toString() ?? null, used: autoApprovedThisMonth(db, c.req.param("ws"), c.get("user").id).toString(), ownerOver: ownerOver(db, c.req.param("ws"))?.toString() ?? null, newShopOver: newShopOver(db, c.req.param("ws")).toString(), spotCheckPercent: spotCheckPercent(db, c.req.param("ws")) });
 });
 
 /** The most one person can be paid back in a month without anybody looking. Null: no total. */
@@ -149,12 +149,13 @@ const signedLimits = signed((c, b) => {
   if (b.monthMax !== undefined) said.push(`approved automatically per person each month: ${b.monthMax === null ? "no total" : oneLine(b.monthMax, 14)}`);
   if (b.ownerOver !== undefined) said.push(b.ownerOver === null ? "managers can approve any amount" : `only the owner approves claims over ${oneLine(b.ownerOver, 14)}`);
   if (b.newShopOver !== undefined) said.push(`a manager checks the first claims from a new shop over ${oneLine(b.newShopOver, 14)}`);
+  if (b.spotCheckPercent !== undefined) said.push(b.spotCheckPercent === 0 ? "no random checks of automatic claims" : `a manager checks ${oneLine(b.spotCheckPercent, 6)} in 100 automatic claims, picked at random`);
   return `Change spending limits. ${said.join("; ")}`;
 });
 
 /** Every limit that changed, together: all of them are saved or none is, and the owner signs once. */
 expenseRoutes.put("/workspaces/:ws/spending-limits", requireUser, requireMember("owner"), signedLimits, async (c) => {
-  const b = await body(c, z.object({ categories: z.record(z.string(), LimitsSchema).default({}), monthMax: amountStr.nullable().optional(), ownerOver: amountStr.nullable().optional(), newShopOver: amountStr.optional() }));
+  const b = await body(c, z.object({ categories: z.record(z.string(), LimitsSchema).default({}), monthMax: amountStr.nullable().optional(), ownerOver: amountStr.nullable().optional(), newShopOver: amountStr.optional(), spotCheckPercent: z.number().int().min(0).max(100).optional() }));
   for (const cat of Object.keys(b.categories)) if (!(CATEGORIES as readonly string[]).includes(cat)) throw new HTTPException(400, { message: "unknown category" });
   tx(c.get("db"), () => {
     if (b.monthMax !== undefined) setAutoMonth(c, b.monthMax);
@@ -165,6 +166,10 @@ expenseRoutes.put("/workspaces/:ws/spending-limits", requireUser, requireMember(
     if (b.newShopOver !== undefined) {
       setNewShopOver(c.get("db"), c.req.param("ws"), parseAmount(b.newShopOver));
       appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "policy.updated", "new shops", { managerChecksFirstClaimsOver: b.newShopOver });
+    }
+    if (b.spotCheckPercent !== undefined) {
+      setSpotCheckPercent(c.get("db"), c.req.param("ws"), b.spotCheckPercent);
+      appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "policy.updated", "random checks", { percentOfAutomaticClaims: b.spotCheckPercent });
     }
     for (const [cat, limits] of Object.entries(b.categories)) setLimits(c, cat, limits);
   });
@@ -485,6 +490,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         ...sameVendorSameDay(db, wsId, user.id, { filed: b.category, reads: readAs ?? b.category }, [b.vendor, read?.vendor], { typed: b.date, printed: readFacts?.date }),
         sameOrder: orderNo ? sameOrder(db, wsId, user.id, orderNo, [b.vendor, read?.vendor], read?.date ?? b.date, readAs ?? b.category) : null,
         newShop: newShop(db, wsId, user.id, read?.vendor ?? b.vendor),
+        spotCheck: drawnForCheck(db, wsId),
         // Receipt flags come only from the server's stored extraction, never from the request body.
         totalsIssue: risk?.totalsIssue ?? null,
         receiptInstructions: !!risk?.instructions?.length,
