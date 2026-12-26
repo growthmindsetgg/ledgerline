@@ -4,11 +4,12 @@
  * this browser from their Stellar key; proofs made in this tab).
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ConfidentialWallet, LocalStorageStore, confidentialKeysFromRoot, signerRootMessage, type Deployments, type KeyPair, type WorkspaceContracts } from "@ledgerline/core";
+import { ConfidentialWallet, LocalStorageStore, confidentialKeysFromRoot, deriveConfidentialKeys, signerRootMessage, type Deployments, type KeyPair, type WorkspaceContracts } from "@ledgerline/core";
 import { api, ApiError, eventArchive, getSessionToken, setConfirmSigner, setSessionToken } from "./api";
 import { forgetKeys, recallKeys, rememberKeys } from "./key-vault";
 import { reloadPages, sameData, useLivePulse } from "./live";
 import { activeKey, identitySigner, listIdentities, loadToken, saveToken, setActiveKey, signMessage, signMessageRaw, type Identity } from "./identity";
+import { ownerSigner } from "./owner-signer";
 import { browserProvers } from "./prover";
 import { companyToOpen, loadErrorKind, sturdy, WalletSignError, type LoadErrorKind } from "./session-rules";
 import { companySponsor, feesCovered } from "./sponsor";
@@ -42,6 +43,10 @@ export interface WorkspaceInfo {
   me: { role: Role; status: Membership["status"]; onchain_status: Membership["onchain_status"]; user_id: string; wallet_approved?: boolean; awaiting_owner?: number };
   /** For the owner: something on Stellar changed who controls the company. */
   ownershipAlert?: string | null;
+  /** For the owner: who has to sign with them (components/two-person.tsx). Empty: they sign alone. */
+  cosigners?: string[];
+  /** Whether this person signs with the owner. */
+  coSigns?: boolean;
   deployments: Deployments;
 }
 
@@ -372,10 +377,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       store: new LocalStorageStore(`ledgerline:state:${workspace.contracts.token}:`),
       sponsor: feesCovered(workspace.me.role) ? companySponsor(workspace.id) : undefined,
     };
-    if (identity.kind === "demo") return new ConfidentialWallet({ ...common, secret: identity.secret });
+    const two = workspace.me.role === "owner" && !!workspace.cosigners?.length;
+    if (identity.kind === "demo")
+      return new ConfidentialWallet({ ...common, ...(two ? { signer: ownerSigner(identity, workspace.id, true), keys: deriveConfidentialKeys(identity.secret, workspace.contracts.token) } : { secret: identity.secret }) });
     const keys = walletKeys.current.get(`${identity.publicKey}:${workspace.contracts.token}`);
-    return keys ? new ConfidentialWallet({ ...common, signer: identitySigner(identity), keys }) : null;
-  }, [identity, workspace?.id, workspace?.contracts.token, workspace?.me.role, unlocked]); // eslint-disable-line react-hooks/exhaustive-deps
+    return keys ? new ConfidentialWallet({ ...common, signer: ownerSigner(identity, workspace.id, two), keys }) : null;
+  }, [identity, workspace?.id, workspace?.contracts.token, workspace?.me.role, workspace?.cosigners?.join(), unlocked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const walletLocked = !!identity && identity.kind === "wallet" && !!workspace && !wallet;
 

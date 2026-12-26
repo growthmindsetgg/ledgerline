@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Building2, Check, UserRound } from "lucide-react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { TESTNET, createWorkspaceToken, friendbotFund, generateAuditorKey, type Deployments } from "@ledgerline/core";
+import { TESTNET, createWorkspaceToken, friendbotFund, generateAuditorKey, needsOne, readSigning, type Deployments } from "@ledgerline/core";
 import { Wordmark } from "../components/brand";
 import { ThemeToggle } from "../components/theme-toggle";
 import { QuickDemo } from "../components/quick-demo";
@@ -377,6 +377,8 @@ async function createCompany(identity: Identity, name: string, { refresh, openWo
   try {
     const { deployments } = await api<{ deployments: Deployments }>("/api/chain/config");
     if (!d.funded) {
+      const rules = await readSigning(pk).catch(() => null);
+      if (rules && !needsOne(rules)) throw new Error("This account needs two signatures, and a new company can only be made with one. Turn off two-person signing in your other company first, or use another account.");
       await step(0, () => friendbotFund(pk, TESTNET));
       d.funded = true;
     }

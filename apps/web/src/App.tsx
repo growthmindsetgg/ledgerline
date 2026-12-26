@@ -9,6 +9,7 @@ import { Icon } from "./components/icons";
 import { ThemeToggle } from "./components/theme-toggle";
 import { WelcomeTour, openTour } from "./components/welcome-tour";
 import { Button, Notice, PageHeader, Skeleton, buttonCls, dialogOpened, fmtDateTime, humanError, LoadError, menuKeys, sentence, useAction, useDismiss, useToast } from "./components/ui";
+import { CoSignWaiting } from "./components/co-sign-waiting";
 import { api } from "./lib/api";
 import { onLive, sameData } from "./lib/live";
 import { activeKey, endSession, listIdentities, loadIntent, saveIntent, type Identity } from "./lib/identity";
@@ -37,6 +38,7 @@ const Payroll = lazy(() => import("./pages/payroll").then((m) => ({ default: m.P
 const Proof = lazy(() => import("./pages/proof").then((m) => ({ default: m.Proof })));
 const VerifyPayment = lazy(() => import("./pages/verify-payment").then((m) => ({ default: m.VerifyPayment })));
 const People = lazy(() => import("./pages/people").then((m) => ({ default: m.People })));
+const CoSign = lazy(() => import("./pages/co-sign").then((m) => ({ default: m.CoSign })));
 const Reports = lazy(() => import("./pages/reports").then((m) => ({ default: m.Reports })));
 
 /** What shows while a page's code loads: the page's outline, not a spinner. */
@@ -60,6 +62,7 @@ const NAV: { to: string; label: string; roles: Role[] }[] = [
   { to: "/people", label: "Team", roles: ["owner", "manager", "employee", "auditor"] },
   { to: "/reports", label: "Reports", roles: ["owner", "manager", "auditor"] },
   { to: "/audit", label: "Audit", roles: ["owner", "manager", "auditor"] },
+  { to: "/co-sign", label: "Second signature", roles: ["manager", "employee", "auditor"] },
   { to: "/company", label: "Settings", roles: ["owner", "manager"] },
   { to: "/admin", label: "Testing tools", roles: ["owner"] },
   { to: "/docs", label: "How it works", roles: ["owner", "manager", "employee", "auditor"] },
@@ -241,6 +244,7 @@ function WorkspaceRoutes() {
       <Route path="/wallet" element={<RoleRoute path="/wallet"><Wallet /></RoleRoute>} />
       <Route path="/invest" element={<RoleRoute path="/invest"><Invest /></RoleRoute>} />
       <Route path="/reports" element={<RoleRoute path="/reports"><Reports /></RoleRoute>} />
+      <Route path="/co-sign" element={<CoSign />} />
       <Route path="/audit" element={<RoleRoute path="/audit"><Audit /></RoleRoute>} />
       <Route path="/admin" element={<RoleRoute path="/admin"><Admin /></RoleRoute>} />
       <Route path="/docs" element={<Docs inApp />} />
@@ -250,7 +254,7 @@ function WorkspaceRoutes() {
   );
 }
 
-const APP_PATHS = ["/setup", "/treasury", "/payroll", "/expenses", "/claim-rules", "/company", "/people", "/wallet", "/invest", "/reports", "/audit", "/new"];
+const APP_PATHS = ["/setup", "/treasury", "/payroll", "/expenses", "/claim-rules", "/co-sign", "/company", "/people", "/wallet", "/invest", "/reports", "/audit", "/new"];
 
 function NotFound() {
   const { workspace } = useSession();
@@ -321,7 +325,7 @@ function NoWorkspace() {
 type NavItem = (typeof NAV)[number];
 /** The menu: everyday pages, then a rule, then the rest. Testing tools are linked from Settings, not listed here. */
 const GROUPS: string[][] = [
-  ["/", "/treasury", "/wallet", "/payroll", "/expenses", "/invest", "/people", "/reports", "/audit"],
+  ["/", "/treasury", "/wallet", "/payroll", "/expenses", "/invest", "/people", "/reports", "/audit", "/co-sign"],
   ["/company", "/docs"],
 ];
 const EXTRA_TITLES: Record<string, string> = { "/claim-rules": "How claims are checked", "/setup": "Wallet setup", "/new": "New company", "/join": "Join a company" };
@@ -496,6 +500,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             )}
             {/* Mounted for every page and during the guided demo: the account menu and How it works open it anywhere. */}
             <WelcomeTour />
+            <CoSignWaiting />
             {/* Keyed by company, so an error from the last one doesn't stay. */}
             <WalletGate key={workspace?.id}>
               {/* Inside the shell, so the menu still works; keyed by page, so leaving the broken one clears it. */}
@@ -522,7 +527,7 @@ function Shell({ children }: { children: React.ReactNode }) {
 function visibleNav(workspace: ReturnType<typeof useSession>["workspace"]): NavItem[] {
   const role = workspace?.me.role;
   if (!role) return [];
-  return NAV.filter((n) => (workspace?.me.status === "offboarding" ? ["/", "/wallet", "/invest"].includes(n.to) : n.roles.includes(role)));
+  return NAV.filter((n) => n.to !== "/co-sign" || workspace?.coSigns).filter((n) => (workspace?.me.status === "offboarding" ? ["/", "/wallet", "/invest"].includes(n.to) : n.roles.includes(role)));
 }
 
 /** The grouped page navigation: full labels in the sidebar and sheet, icons with tooltips in the rail. */

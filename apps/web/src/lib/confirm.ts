@@ -16,8 +16,11 @@ export function assertOurs(message: string): string {
 }
 
 /** The headers that answer a 428, or null when this answer asks for nothing. */
-export async function confirmation(status: number, answer: unknown, sign: (message: string) => Promise<string>): Promise<Record<string, string> | null> {
-  const ask = status === 428 ? (answer as { confirm?: { nonce?: unknown; message?: unknown } } | null)?.confirm : undefined;
+export async function confirmation(status: number, answer: unknown, sign: (message: string) => Promise<string>, second?: (message: string, signature: string) => Promise<string>): Promise<Record<string, string> | null> {
+  const ask = status === 428 ? (answer as { confirm?: { nonce?: unknown; message?: unknown; cosign?: unknown } } | null)?.confirm : undefined;
   if (typeof ask?.nonce !== "string" || typeof ask.message !== "string") return null;
-  return { "x-confirm-nonce": ask.nonce, "x-confirm-signature": await sign(ask.message) };
+  const signature = await sign(ask.message);
+  const headers = { "x-confirm-nonce": ask.nonce, "x-confirm-signature": signature };
+  // The owner's account needs a second person (lib/co-sign.ts): the same text, signed by them too.
+  return ask.cosign === true && second ? { ...headers, "x-confirm-cosignature": await second(ask.message, signature) } : headers;
 }

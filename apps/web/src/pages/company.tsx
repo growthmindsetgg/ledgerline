@@ -4,6 +4,7 @@ import { CompanyPolicyCard } from "../components/company-policy";
 import { AuditorKeyCopies, AuditorKeyPaste, KEY_WARNING } from "../components/auditor-key";
 import { Amount, Button, Card, CardLink, CardRow, LoadError, PageHeader, PanelTitle, SkeletonRows, StatusPill, claimStatus, colMain, colSide, fmtDate, fmtPayday, pageGrid, tableCls, tableWrap, td, th, useLoad } from "../components/ui";
 import { SpendingCaps } from "../components/spending-caps";
+import { TwoPersonSigning } from "../components/two-person";
 import { api } from "../lib/api";
 import { categoryName, type AutoMonth } from "../lib/claim-form";
 import { auditorKeyText, findAuditorKey } from "../lib/auditor-key";
@@ -148,6 +149,7 @@ export function Company() {
 
         <div className="min-w-0 xl:col-span-12"><SpendingCaps wsId={workspace.id} isOwner={isOwner} /></div>
 
+        {isOwner && identity ? <div className="min-w-0 xl:col-span-12"><TwoPersonSigning key={`${identity.publicKey}:${workspace.id}`} identity={identity} workspace={workspace} /></div> : null}
         {isOwner && identity ? <div className="min-w-0 xl:col-span-12"><AuditorKey key={`${identity.publicKey}:${workspace.id}`} address={identity.publicKey} workspace={workspace} /></div> : null}
       </div>
     </div>

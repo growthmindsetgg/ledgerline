@@ -1,5 +1,6 @@
 /** Tiny fetch wrapper for the Ledgerline API: JSON in/out, session header, readable errors. */
 import { archiveOverHttp, type ArchivePage } from "@ledgerline/core";
+import { askSecondPerson, companyIn } from "./co-sign";
 import { confirmation } from "./confirm";
 
 export class ApiError extends Error {
@@ -31,9 +32,11 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
     body: opts.body === undefined ? undefined : opts.body instanceof FormData ? opts.body : JSON.stringify(opts.body),
   };
   const sign = signer;
+  const ws = companyIn(path);
+  const second = ws ? async (payload: string, signature: string) => (await askSecondPerson(ws, { kind: "message", payload, signature }, api)).signature : undefined;
   let res = await fetch(path, { ...request, headers });
   let data = readJson(await res.text());
-  const confirmed = sign && (await confirmation(res.status, data, sign));
+  const confirmed = sign && (await confirmation(res.status, data, sign, second));
   if (confirmed) {
     res = await fetch(path, { ...request, headers: { ...headers, ...confirmed } });
     data = readJson(await res.text());
