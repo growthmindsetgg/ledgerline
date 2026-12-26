@@ -669,7 +669,7 @@ test("expense gaps: near-copies, totals that don't add up, embedded instructions
   assert.equal(twice.status, "flagged", "the same receipt again, with another vendor and amount typed over it");
   assert.ok(failed(twice, "possible_duplicate"));
   const supper = ["Larkspur Kitchen", `Date: ${today}`, "Working lunch 41.67", "Tax 8% 3.33", "Total 45.00"].join("\n");
-  const lowered = await submit(ana.token, await extract(ana.token, supper), { amount: "41.00", vendor: "Larkspur" });
+  const lowered = await submit(bob.token, await extract(bob.token, supper), { amount: "41.00", vendor: "Larkspur" });
   assert.equal(lowered.status, "approved", lowered.summary);
   assert.ok(failed(lowered, "fields_edited"));
 
@@ -710,6 +710,7 @@ test("where the owner approves everything within budget, a claim doesn't wait un
   };
 
   await put("lodging", "800");
+  assert.equal((await call(`/api/workspaces/${ws}/spending-limits`, { token: owner.token, method: "PUT", body: { newShopOver: "5000" } })).status, 200);
   assert.equal((await call(`/api/workspaces/${ws}/auto-approval`, { token: ana.token, method: "PUT", body: { monthMax: "9999" } })).status, 403);
   assert.equal((await call(`/api/workspaces/${ws}/auto-approval`, { token: owner.token, method: "PUT", body: { monthMax: "2000" } })).status, 200);
   const paid = await claim({ uploadId: (await readable("Alderbank Hotel", "346.82")).uploadId, vendor: "Alderbank Hotel", amount: "346.82" });

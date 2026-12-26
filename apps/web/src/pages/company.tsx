@@ -59,7 +59,7 @@ export function Company() {
               id="limits-title"
               title="Spending limits"
               help="Per person. A claim over a limit goes to a manager."
-              aside={isOwner ? <CardLink to="/expenses?policy=1">Edit limits</CardLink> : undefined}
+              aside={<span className="flex shrink-0"><CardLink to="/claim-rules">Rules</CardLink>{isOwner ? <CardLink to="/expenses?policy=1">Edit limits</CardLink> : null}</span>}
             />
             {limits.error && !limits.data ? (
               <div className="mt-3"><LoadError what="the spending limits" error={limits.error} onRetry={() => void limits.reload()} /></div>

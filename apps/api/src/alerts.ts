@@ -142,6 +142,10 @@ const RULE_WORDS: Record<string, string> = {
   withdrawn_before: "a claim like it was withdrawn before",
   owner_over: "only the owner can approve this amount",
   miscellaneous: "miscellaneous",
+  looks_real: "something on it doesn't look right",
+  order_in_parts: "one order claimed in parts",
+  new_shop: "first large claim from this shop",
+  repeat_warnings: "several claims to check this month",
 };
 const OVER_BUDGET = new Set(["per_claim_max", "monthly_max", "monthly_max_incl_pending"]);
 

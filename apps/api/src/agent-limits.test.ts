@@ -44,6 +44,7 @@ const { decAmount, encAmount, encrypt, of } = await import("./crypto.ts");
 const { textPdf } = await import("./pdf.ts");
 const { verifyAudit } = await import("./audit.ts");
 const { payExpense } = await import("./routes/expenses.ts");
+const { setNewShopOver } = await import("./claim-signs.ts");
 const { executeRunWithOperator, nextPayday, payrollTick, recoverInterruptedPayments, settleLostPayments, startPayrollScheduler } = await import("./routes/payroll.ts");
 const { setTxFate } = await import("./sent-payments.ts");
 const { setSealedChain } = await import("./sealed-service.ts");
@@ -155,6 +156,7 @@ async function company(staff: number, limits: Record<string, string> = {}): Prom
     db.prepare("INSERT INTO memberships (workspace_id, user_id, role, onchain_status, created_at) VALUES (?, ?, ?, 'registered', ?)").run(id, p.id, role, now());
   const c = { id, owner, manager, staff: crew, allowance: allowanceOf(operator.publicKey()), payroll: allowanceOf(payroll.publicKey()) };
   for (const cat of ["meals", "travel"]) await setLimits(c, cat, limits);
+  setNewShopOver(db, id, parseAmount("1000000")); // new shops: claim-signs.test.ts
   return c;
 }
 async function setLimits(c: Company, category: string, limits: Record<string, string> = {}): Promise<void> {
@@ -1315,7 +1317,7 @@ test("in: made-up receipts stop at the monthly total the owner sets for one pers
   assert.deepEqual(got, ["approved", "approved", "flagged", "approved", "flagged"]);
   assert.equal(total(), $("300"));
   assert.equal((await claim(c, ben, "150.00")).json.status, "approved", "everyone has their own");
-  assert.deepEqual((await call(ana, `/workspaces/${c.id}/auto-approval`)).json, { monthMax: "3000000000", used: "3000000000", ownerOver: null });
+  assert.deepEqual((await call(ana, `/workspaces/${c.id}/auto-approval`)).json, { monthMax: "3000000000", used: "3000000000", ownerOver: null, newShopOver: "10000000000000" });
   // A person can still approve what is over it, and that doesn't count as automatic.
   const flagged = db.prepare("SELECT id FROM expenses WHERE workspace_id = ? AND employee_user_id = ? AND status = 'flagged' LIMIT 1").get(c.id, ana.id) as { id: string };
   assert.equal((await approve(c, flagged.id)).status, 200);
@@ -1334,7 +1336,7 @@ test("in: a new company pays every claim within budget by itself, and none over 
   const [ana] = c.staff as [Person];
   assert.equal((await claim(c, ana, "100.00")).json.status, "approved", "the per-claim limit exactly");
   assert.equal((await claim(c, ana, "100.01")).json.status, "flagged", "one cent over");
-  assert.deepEqual((await call(ana, `/workspaces/${c.id}/auto-approval`)).json, { monthMax: null, used: "1000000000", ownerOver: null });
+  assert.deepEqual((await call(ana, `/workspaces/${c.id}/auto-approval`)).json, { monthMax: null, used: "1000000000", ownerOver: null, newShopOver: "10000000000000" });
   await setLimits(c, "meals", { perClaimMax: "1500", monthlyMax: "4000", autoApproveUnder: "1500", receiptRequiredOver: "0" });
   db.prepare("UPDATE expense_policies SET auto_default = 1 WHERE workspace_id = ?").run(c.id);
   // Every person's own weekly and monthly cap (spending-caps.test.ts) is out of the way here.

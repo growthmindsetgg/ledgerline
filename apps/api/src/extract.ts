@@ -63,6 +63,8 @@ export interface Extraction {
    * is known again under another date or total. Read by the rules, never by the model. Absent when none is printed.
    */
   invoiceNo?: string;
+  /** The order or booking number printed on it, in the same form. Several invoices can carry one. */
+  orderNo?: string;
   /** Where the text the checks ran on came from. Absent on older uploads. */
   textFrom?: "typed" | "pdf_text" | "ai_transcript" | null;
   /** True for a real photo, scan or PDF (decided from the bytes); false for typed text. Absent on older uploads. */
@@ -305,6 +307,7 @@ function crossCheck(ai: Extraction, { x: rules, addsUp }: RuleReading, text: str
     confidence: hint ? Math.min(ai.confidence, 0.5) : ai.confidence,
     notes: hint ? [ai.notes, REFUND_NOTE].filter(Boolean).join("; ") : ai.notes,
     ...(rules.invoiceNo ? { invoiceNo: rules.invoiceNo } : {}),
+    ...(rules.orderNo ? { orderNo: rules.orderNo } : {}),
     risk: { instructions, refund: a.refund || r.refund, totalsIssue, currency: r.currency ?? a.currency ?? null, billedTo: r.billedTo ?? a.billedTo ?? null, doubt: joined(r.doubt, a.doubt, moved) },
   };
 }
@@ -1009,6 +1012,20 @@ function documentNumber(lines: string[]): string | undefined {
   return undefined;
 }
 
+/** "Your order: 7714", "Order #A-1042", "Booking reference QX7F2K". Built like DOC_NUMBER, for the same reason. */
+const ORDER_NUMBER = new RegExp(`(?<![\\p{L}\\d])(?:order|booking|reservation)[\\s-]*(?:(?:${NUMBER_WORD})(?![\\p{L}])[\\s.:#№-]*|[:#№][\\s:#№]*)(?<no>[\\p{L}\\d][\\p{L}\\d/._-]*)(?=$|[\\s,;)|])`, "iu");
+
+/** The order several invoices can belong to. Short numbers are left out: a kitchen counts its orders from 1 every morning. */
+function orderNumber(lines: string[]): string | undefined {
+  for (const whole of lines) {
+    const printed = whole.slice(0, LABEL_LINE).match(ORDER_NUMBER)?.groups?.no;
+    if (!printed || datesOn(printed).length || /^\d+[.,]\d{2}$/.test(printed)) continue;
+    const key = printed.normalize("NFKC").toUpperCase().replace(/[^\p{L}\d]/gu, "").replace(/^0+/, "");
+    if (/\d/.test(key) && key.length >= (/^\d+$/.test(key) ? 4 : 5)) return key.slice(0, 40);
+  }
+  return undefined;
+}
+
 // --- the date of the expense ---
 
 const BOUGHT = /\b(issued|issue\s+date|date\s+(of\s+)?(issue|purchase|sale|invoice|receipt)|purchased?|bought|transaction|paid(\s+on)?|payment\s+date|ordered|order\s+(date|placed)|(invoice|receipt|sale|billing|booking)\s+date|booked(\s+on)?|charged(\s+on)?|billed\s+on|invoiced)\b/i;
@@ -1271,6 +1288,7 @@ function readByRules(fullText: string, unseen: string[] = [], today = new Date()
   if (refundHint) doubts.unshift(REFUND_NOTE);
 
   const invoiceNo = documentNumber(lines);
+  const orderNo = orderNumber(lines);
   const found = [vendor, amount, date].filter(Boolean).length;
   let confidence = chosen && found === 3 ? 0.85 : found === 3 ? 0.7 : 0.4;
   const notes: string[] = [];
@@ -1291,6 +1309,7 @@ function readByRules(fullText: string, unseen: string[] = [], today = new Date()
       source: "rules",
       notes: notes.join("; ") || undefined,
       ...(invoiceNo ? { invoiceNo } : {}),
+      ...(orderNo ? { orderNo } : {}),
       risk: { instructions: instructions.map((l) => l.slice(0, 200)), refund, totalsIssue, currency, billedTo, doubt: doubts.join("; ") || null },
     },
     addsUp: !!chosen && !totalsIssue && (itemised || subtotals.length > 0),

@@ -32,6 +32,7 @@ const JoinWithCode = lazy(() => import("./pages/onboarding").then((m) => ({ defa
 const WalletSetup = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.WalletSetup })));
 const Welcome = lazy(() => import("./pages/onboarding").then((m) => ({ default: m.Welcome })));
 const Company = lazy(() => import("./pages/company").then((m) => ({ default: m.Company })));
+const ClaimRules = lazy(() => import("./pages/claim-rules").then((m) => ({ default: m.ClaimRules })));
 const Payroll = lazy(() => import("./pages/payroll").then((m) => ({ default: m.Payroll })));
 const Proof = lazy(() => import("./pages/proof").then((m) => ({ default: m.Proof })));
 const People = lazy(() => import("./pages/people").then((m) => ({ default: m.People })));
@@ -233,6 +234,7 @@ function WorkspaceRoutes() {
       <Route path="/payroll" element={<RoleRoute path="/payroll"><Payroll /></RoleRoute>} />
       <Route path="/expenses" element={<RoleRoute path="/expenses"><Expenses /></RoleRoute>} />
       <Route path="/company" element={<RoleRoute path="/company"><Company /></RoleRoute>} />
+      <Route path="/claim-rules" element={<ClaimRules />} />
       <Route path="/people" element={<RoleRoute path="/people"><People /></RoleRoute>} />
       <Route path="/wallet" element={<RoleRoute path="/wallet"><Wallet /></RoleRoute>} />
       <Route path="/invest" element={<RoleRoute path="/invest"><Invest /></RoleRoute>} />
@@ -246,7 +248,7 @@ function WorkspaceRoutes() {
   );
 }
 
-const APP_PATHS = ["/setup", "/treasury", "/payroll", "/expenses", "/company", "/people", "/wallet", "/invest", "/reports", "/audit", "/new"];
+const APP_PATHS = ["/setup", "/treasury", "/payroll", "/expenses", "/claim-rules", "/company", "/people", "/wallet", "/invest", "/reports", "/audit", "/new"];
 
 function NotFound() {
   const { workspace } = useSession();
@@ -320,7 +322,7 @@ const GROUPS: string[][] = [
   ["/", "/treasury", "/wallet", "/payroll", "/expenses", "/invest", "/people", "/reports", "/audit"],
   ["/company", "/docs"],
 ];
-const EXTRA_TITLES: Record<string, string> = { "/setup": "Wallet setup", "/new": "New company", "/join": "Join a company" };
+const EXTRA_TITLES: Record<string, string> = { "/claim-rules": "How claims are checked", "/setup": "Wallet setup", "/new": "New company", "/join": "Join a company" };
 
 /** True while the media query matches; read synchronously so the first render is right. */
 function useMedia(query: string) {

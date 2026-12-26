@@ -41,6 +41,7 @@ import { payeeFor, pinPayee } from "../approvals.ts";
 import { actorOf, memberName, requireMember, requireUser, type AppEnv } from "../auth.ts";
 import { withLock } from "../chain.ts";
 import { approversOf, needsOwner, ownerOnly, ownerOnlyText, ownerOver, setOwnerOver, tellApprovers, type Waiting } from "../claim-review.ts";
+import { newShop, newShopOver, sameOrder, setNewShopOver, warningsThisMonth } from "../claim-signs.ts";
 import { MAX_POLICY, checkCompanyPolicy, cleanPolicy, companyPolicy, saveCompanyPolicy } from "../company-policy.ts";
 import { oneLine, personIn, signed } from "../confirm.ts";
 import { decAmount, decrypt, encAmount, encText, of, scrubAmounts } from "../crypto.ts";
@@ -68,7 +69,7 @@ const amountStr = z.string().regex(/^\d{1,12}(\.\d{1,2})?$/, "amount like 42.50"
 
 // ----- policies ----------------------------------------------------------------
 
-function loadPolicy(db: DB, wsId: string, category: string): CategoryPolicy | null {
+export function loadPolicy(db: DB, wsId: string, category: string): CategoryPolicy | null {
   const r = db.prepare("SELECT * FROM expense_policies WHERE workspace_id = ? AND category = ?").get(wsId, category) as (Record<string, string> & { auto_default?: number }) | undefined;
   if (!r) return null;
   const at = { workspace_id: wsId, category };
@@ -103,7 +104,7 @@ function autoApprovedThisMonth(db: DB, wsId: string, userId: string): bigint {
 /** The monthly total (null: none), how much of it the caller has used, and the amount above which the owner approves: the claim form says who will look. */
 expenseRoutes.get("/workspaces/:ws/auto-approval", requireUser, requireMember(), (c) => {
   const db = c.get("db");
-  return c.json({ monthMax: autoMonthMax(db, c.req.param("ws"))?.toString() ?? null, used: autoApprovedThisMonth(db, c.req.param("ws"), c.get("user").id).toString(), ownerOver: ownerOver(db, c.req.param("ws"))?.toString() ?? null });
+  return c.json({ monthMax: autoMonthMax(db, c.req.param("ws"))?.toString() ?? null, used: autoApprovedThisMonth(db, c.req.param("ws"), c.get("user").id).toString(), ownerOver: ownerOver(db, c.req.param("ws"))?.toString() ?? null, newShopOver: newShopOver(db, c.req.param("ws")).toString() });
 });
 
 /** The most one person can be paid back in a month without anybody looking. Null: no total. */
@@ -147,18 +148,23 @@ const signedLimits = signed((c, b) => {
   const said = parts.map(([cat, l]) => `${oneLine(cat, 12)} ${oneLine(l?.perClaimMax, 14)} a claim, ${oneLine(l?.monthlyMax, 14)} a month, automatic under ${oneLine(l?.autoApproveUnder, 14)}`);
   if (b.monthMax !== undefined) said.push(`approved automatically per person each month: ${b.monthMax === null ? "no total" : oneLine(b.monthMax, 14)}`);
   if (b.ownerOver !== undefined) said.push(b.ownerOver === null ? "managers can approve any amount" : `only the owner approves claims over ${oneLine(b.ownerOver, 14)}`);
+  if (b.newShopOver !== undefined) said.push(`a manager checks the first claims from a new shop over ${oneLine(b.newShopOver, 14)}`);
   return `Change spending limits. ${said.join("; ")}`;
 });
 
 /** Every limit that changed, together: all of them are saved or none is, and the owner signs once. */
 expenseRoutes.put("/workspaces/:ws/spending-limits", requireUser, requireMember("owner"), signedLimits, async (c) => {
-  const b = await body(c, z.object({ categories: z.record(z.string(), LimitsSchema).default({}), monthMax: amountStr.nullable().optional(), ownerOver: amountStr.nullable().optional() }));
+  const b = await body(c, z.object({ categories: z.record(z.string(), LimitsSchema).default({}), monthMax: amountStr.nullable().optional(), ownerOver: amountStr.nullable().optional(), newShopOver: amountStr.optional() }));
   for (const cat of Object.keys(b.categories)) if (!(CATEGORIES as readonly string[]).includes(cat)) throw new HTTPException(400, { message: "unknown category" });
   tx(c.get("db"), () => {
     if (b.monthMax !== undefined) setAutoMonth(c, b.monthMax);
     if (b.ownerOver !== undefined) {
       setOwnerOver(c.get("db"), c.req.param("ws"), b.ownerOver === null ? null : parseAmount(b.ownerOver));
       appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "policy.updated", "owner approval", { onlyOwnerApprovesOver: b.ownerOver ?? "no amount" });
+    }
+    if (b.newShopOver !== undefined) {
+      setNewShopOver(c.get("db"), c.req.param("ws"), parseAmount(b.newShopOver));
+      appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "policy.updated", "new shops", { managerChecksFirstClaimsOver: b.newShopOver });
     }
     for (const [cat, limits] of Object.entries(b.categories)) setLimits(c, cat, limits);
   });
@@ -263,7 +269,7 @@ const sameFacts = (a: Facts, b: ReadFacts) => a.date === b.date && a.amount === 
 const sameReading = (a: ReadFacts, b: ReadFacts) => !!a.date && a.date === b.date && a.amount === b.amount && (!a.vendor || !b.vendor || vendorKey(a.vendor) === vendorKey(b.vendor));
 
 /** A claim's vendor is the one typed or the one printed: changing the first doesn't make it another shop. */
-const sameVendor = (a: (string | null | undefined)[], b: (string | null | undefined)[]) => {
+export const sameVendor = (a: (string | null | undefined)[], b: (string | null | undefined)[]) => {
   const keys = a.map((v) => vendorKey(v ?? "")).filter(Boolean);
   return b.some((v) => keys.includes(vendorKey(v ?? "")));
 };
@@ -344,7 +350,7 @@ function triedBefore(db: DB, wsId: string, userId: string, typed: Facts, read: R
 }
 
 type Checks = ReturnType<typeof evaluateExpense>["checks"];
-const checksOf = (r: { id: string; policy_json: string; policy_enc: string | null }) => JSON.parse(textOf(r.policy_json, NO_CHECKS, r.policy_enc, of.claimText(r, "checks"))) as Checks;
+export const checksOf = (r: { id: string; policy_json: string; policy_enc: string | null }) => JSON.parse(textOf(r.policy_json, NO_CHECKS, r.policy_enc, of.claimText(r, "checks"))) as Checks;
 
 /**
  * What this person already claimed from this vendor for this day, in this category and in all of them: the other parts
@@ -423,6 +429,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
   // The receipt's number is stored in the open. One that is only the total again would tell the sealed amount.
   const figures = [amount, readFacts?.amount].map((v) => (v === undefined ? "" : String(v / parseAmount("1"))));
   const invoiceNo = read?.invoiceNo && !figures.includes(read.invoiceNo.replace(/^0+/, "")) ? read.invoiceNo : undefined;
+  const orderNo = read?.orderNo && !figures.includes(read.orderNo) ? read.orderNo : undefined;
   // From the bytes at upload (a photo, scan or PDF); a typed .txt counts as pasted text. Older uploads: by name.
   const hasReceipt = !!upload && (ex?.receiptFile ?? upload.file_name !== "pasted-text.txt");
   // Text typed beside a file says nothing about what is on the file.
@@ -474,6 +481,8 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         printedDate: read?.date ?? null,
         similarClaim,
         ...sameVendorSameDay(db, wsId, user.id, { filed: b.category, reads: readAs ?? b.category }, [b.vendor, read?.vendor], { typed: b.date, printed: readFacts?.date }),
+        sameOrder: orderNo ? sameOrder(db, wsId, user.id, orderNo, [b.vendor, read?.vendor], read?.date ?? b.date, readAs ?? b.category) : null,
+        newShop: newShop(db, wsId, user.id, read?.vendor ?? b.vendor),
         // Receipt flags come only from the server's stored extraction, never from the request body.
         totalsIssue: risk?.totalsIssue ?? null,
         receiptInstructions: !!risk?.instructions?.length,
@@ -500,14 +509,14 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
         readingDoubt: ex && !risk ? "this receipt was never screened" : (risk?.doubt ?? null),
         edits: read ? describeEdits(read, { vendor: b.vendor, amount: b.amount, date: b.date, category: b.category }) : undefined,
       },
-      { policy: loadPolicy(db, wsId, b.category), spentThisMonth: spent, pendingThisMonth: pending, unreceiptedThisMonth: unreceipted, caps, auto: monthMax === null ? undefined : { approvedThisMonth: autoApprovedThisMonth(db, wsId, user.id), monthMax }, today: now().slice(0, 10) },
+      { policy: loadPolicy(db, wsId, b.category), spentThisMonth: spent, pendingThisMonth: pending, unreceiptedThisMonth: unreceipted, warningsThisMonth: c.get("member").role === "owner" ? undefined : warningsThisMonth(db, wsId, user.id), caps, auto: monthMax === null ? undefined : { approvedThisMonth: autoApprovedThisMonth(db, wsId, user.id), monthMax }, today: now().slice(0, 10) },
       (v) => formatAmount(v),
     );
     const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
     db.prepare(
       `INSERT INTO expenses (id, workspace_id, employee_user_id, file_name, file_sha256, vendor, expense_date, amount_enc, category, description_enc,
-        ai_source, edited, policy_decision, ai_confidence, policy_json, policy_enc, status, decision_reason_enc, created_at, read_vendor, read_date, read_amount_enc, has_receipt, foreign_currency, upload_id, read_invoice_no, read_category)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ai_source, edited, policy_decision, ai_confidence, policy_json, policy_enc, status, decision_reason_enc, created_at, read_vendor, read_date, read_amount_enc, has_receipt, foreign_currency, upload_id, read_invoice_no, read_category, read_order_no)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       wsId,
@@ -538,6 +547,7 @@ expenseRoutes.post("/workspaces/:ws/expenses", requireUser, rateLimit(LIMITS.sub
       b.uploadId ?? null,
       invoiceNo ?? null,
       readAs,
+      orderNo ?? null,
     );
     // Fix the payout address now; payment never reads the live users row.
     pinPayee(db, id, user.stellar_address);

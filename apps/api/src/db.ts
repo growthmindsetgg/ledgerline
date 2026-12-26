@@ -558,6 +558,10 @@ const MIGRATIONS = [
   "ALTER TABLE expenses ADD COLUMN withdrawn_at TEXT",
   // When the claimant asked a person to look at a claim the AI had rejected.
   "ALTER TABLE expenses ADD COLUMN asked_at TEXT",
+  // The first claim from a shop above this goes to a person (claim-signs.ts). NULL: the amount in core/policy.ts.
+  "ALTER TABLE workspaces ADD COLUMN new_shop_over_enc TEXT",
+  // The order number on the receipt: one order claimed in parts, over days or by several people, is added up.
+  "ALTER TABLE expenses ADD COLUMN read_order_no TEXT",
 ];
 
 /**
