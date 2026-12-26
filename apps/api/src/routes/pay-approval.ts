@@ -60,7 +60,9 @@ payApprovalRoutes.post("/workspaces/:ws/payroll/runs/:run/approval", requireUser
     const found = await findPayslip((id) => sealedChain().readClaim(ws, account.contract, id), owner, item.recipient_address, payPeriod(run));
     const fresh = sealAmount(amount);
     const slip = tx(db, () => {
-      if (!db.prepare("SELECT 1 FROM payroll_items WHERE id = ? AND status IN ('pending','failed')").get(item.id)) return null; // being paid since
+      const still = db.prepare("SELECT amount_enc FROM payroll_items WHERE id = ? AND status IN ('pending','failed')").get(item.id) as { amount_enc: string } | undefined;
+      if (!still) return null; // being paid since
+      if (still.amount_enc !== item.amount_enc) throw new HTTPException(409, { message: "someone's pay in this run has just changed; open it again" });
       const had = sealedPayslip(db, item.id);
       const elsewhere = db.prepare("SELECT 1 FROM sealed_payslips WHERE claim_id = ? AND item_id != ?").get(found.claimId, item.id);
       if (elsewhere || (found.claim && (had?.claim_id !== found.claimId || had.commitment !== found.claim.commitment)))

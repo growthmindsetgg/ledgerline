@@ -423,7 +423,7 @@ function Roles() {
   const rows: { role: string; does: ReactNode; cannot: ReactNode }[] = [
     {
       role: "Owner",
-      does: "Creates the company and holds its treasury. Pays from it, sets the monthly schedule, expense limits and each person's weekly and monthly caps, grants the automatic payers their allowances, approves each member's wallet, offboards people. Each of these, and each change of pay, needs a fresh signature from the owner's wallet.",
+      does: "Creates the company and holds its treasury. Pays from it, pays one person extra or takes something off their next payslip, sets the monthly schedule, expense limits and each person's weekly and monthly caps, grants the automatic payers their allowances, approves each member's wallet, offboards people. Each of these, and each change of pay, needs a fresh signature from the owner's wallet.",
       cannot: "Approve their own expense claim.",
     },
     {

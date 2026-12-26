@@ -27,7 +27,7 @@ Object.assign(process.env, { LEDGERLINE_DB: ":memory:", LEDGERLINE_DATA_KEY: Buf
 
 const { openDb, now } = await import("./db.ts");
 const { buildApp } = await import("./app.ts");
-const { withWallets } = await import("./test-wallets.ts");
+const { signedTexts, withWallets } = await import("./test-wallets.ts");
 const { sep53Digest } = await import("./auth.ts");
 const { useLeases } = await import("./chain.ts");
 const { encAmount, encrypt, of } = await import("./crypto.ts");
@@ -719,4 +719,218 @@ test("saving a payday keeps the owner's time zone and the day of the month they 
   assert.deepEqual(saved(), { at: first, day: 1, zone: "Australia/Sydney" });
   assert.equal((await save(null, "Australia/Sydney")).status, 200);
   assert.deepEqual(saved(), { at: null, day: null, zone: "Australia/Sydney" });
+});
+
+// ---- one person's pay: extra, or something taken off -------------------------------------------------------------
+
+const onePerson = (c: Company, who: Person, body: Record<string, unknown>) =>
+  call(who, `/workspaces/${c.id}/payroll/one-person`, { key: crypto.randomUUID(), reason: "Closed the Acme deal", ...body });
+const staffId = (c: Company, n: number) => (db.prepare("SELECT id FROM employees WHERE workspace_id = ? AND user_id = ?").get(c.id, c.staff[n]!.id) as { id: string }).id;
+const extra = (c: Company, n: number, amount: string, more = {}) => onePerson(c, c.owner, { employeeId: staffId(c, n), change: "extra", amount, ...more });
+const deduct = (c: Company, n: number, amount: string, more = {}) => onePerson(c, c.owner, { employeeId: staffId(c, n), change: "deduct", amount, reason: "Overpaid in November", ...more });
+const received = (c: Company, n: number) => [...[...chain.values()].flatMap((a) => a.sent), ...contractPaid].filter((s) => s.to === c.staff[n]!.kp.publicKey()).map((s) => s.amount);
+const openDeductions = async (c: Company) => (await call(c.owner, `/workspaces/${c.id}/payroll/deductions`)).json as unknown as { id: string; amount: string; reason: string; period: string | null }[];
+const payAll = async (c: Company, run: { id: string }) => {
+  await pressPay(c, run, c.owner);
+  await until("the run is paid", () => statuses(run).every((s) => s === "paid"));
+};
+
+test("extra pay goes to one person, on top of the month's pay, and nobody else is paid", async () => {
+  const c = await company(3);
+  signedTexts.length = 0;
+  const r = await extra(c, 0, "500");
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.match(signedTexts.at(-1)!, /action: Prepare 500 tUSDC extra pay for Ana 1: Closed the Acme deal\n/);
+  assert.equal(r.json.run.items.length, 1);
+  assert.equal(r.json.run.items[0].reason, "Closed the Acme deal");
+  await payAll(c, r.json.run);
+  assert.deepEqual([received(c, 0), received(c, 1), received(c, 2)], [[$("500")], [], []]);
+  // The month's pay is untouched by it: still everybody, in full.
+  await payAll(c, await newRun(c));
+  assert.deepEqual([received(c, 0), received(c, 1), received(c, 2)], [[$("500"), $("123.45")], [$("123.45")], [$("123.45")]]);
+  const mine = (await call(c.staff[0]!, `/workspaces/${c.id}/payroll/mine`)).json as unknown as { reason: string | null; amount: string }[];
+  assert.deepEqual(mine.map((p) => [p.amount, p.reason]).sort(), [[$("123.45").toString(), null], [$("500").toString(), "Closed the Acme deal"]].sort());
+  // Neither the amount nor the reason is kept or told anywhere it can be read.
+  const readable = JSON.stringify([listAudit(db, c.id), db.prepare("SELECT * FROM notifications WHERE workspace_id = ?").all(c.id), db.prepare("SELECT * FROM payroll_items WHERE run_id = ?").all(r.json.run.id), db.prepare("SELECT * FROM payroll_runs WHERE workspace_id = ?").all(c.id)]);
+  assert.doesNotMatch(readable, /Acme deal|\b500\b|5000000000/);
+  assert.ok(verifyAudit(db, c.id));
+});
+
+test("the same press sent twice, or twice at once, is one extra payment and one deduction", async () => {
+  const c = await company(1);
+  const key = crypto.randomUUID();
+  const both = await Promise.all([extra(c, 0, "50", { key }), extra(c, 0, "50", { key })]);
+  const again = await extra(c, 0, "50", { key });
+  assert.equal(new Set([...both, again].map((r) => r.json.run.id)).size, 1);
+  await payAll(c, again.json.run);
+  assert.equal((await extra(c, 0, "50", { key })).json.run.status, "completed");
+  assert.deepEqual(received(c, 0), [$("50")]);
+  const other = crypto.randomUUID();
+  await Promise.all([deduct(c, 0, "3.45", { key: other }), deduct(c, 0, "3.45", { key: other })]);
+  assert.equal((await deduct(c, 0, "3.45", { key: other })).status, 200);
+  assert.equal((await openDeductions(c)).length, 1);
+  await payAll(c, await newRun(c));
+  assert.deepEqual(received(c, 0), [$("50"), $("120")]);
+});
+
+test("a deduction waits for the next payslip, comes off once, and never off extra pay", async () => {
+  const c = await company(2);
+  assert.equal((await deduct(c, 1, "23.45")).json.period, null);
+  assert.match(signedTexts.at(-1)!, /action: Take 23.45 tUSDC off Ana 2's next payslip: Overpaid in November\n/);
+  await payAll(c, (await extra(c, 1, "10")).json.run);
+  assert.equal((await openDeductions(c))[0]!.period, null);
+  const everyone = await call(c.owner, `/workspaces/${c.id}/payroll/runs`, { periodLabel: "All again", kind: "bonus" });
+  await payAll(c, { id: everyone.json.id });
+  await payAll(c, await newRun(c));
+  assert.deepEqual(await openDeductions(c), []);
+  await payAll(c, await newRun(c, "Next", new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1)).toISOString().slice(0, 7)));
+  assert.deepEqual(received(c, 1), [$("10"), $("123.45"), $("100"), $("123.45")]);
+  assert.deepEqual(received(c, 0), [$("123.45"), $("123.45"), $("123.45")]);
+  const mine = (await call(c.staff[1]!, `/workspaces/${c.id}/payroll/mine`)).json as unknown as { deductions: { amount: string; reason: string }[] }[];
+  assert.deepEqual(mine.flatMap((p) => p.deductions).map((d) => [d.amount, d.reason]), [[$("23.45").toString(), "Overpaid in November"]]);
+  assert.doesNotMatch(JSON.stringify([listAudit(db, c.id), db.prepare("SELECT * FROM pay_deductions WHERE workspace_id = ?").all(c.id)]), /Overpaid|23\.45|234500000/);
+});
+
+test("a payslip prepared already is lowered; discarding the run or removing the deduction puts it right again", async () => {
+  const c = await company(2);
+  const run = await newRun(c);
+  assert.equal((await deduct(c, 0, "20")).json.period, "December");
+  assert.equal((await deduct(c, 0, "3.45")).json.period, "December");
+  const total = async () => (await call(c.owner, `/workspaces/${c.id}/payroll/runs`)).json[0].items.map((i: { amount: string }) => BigInt(i.amount));
+  assert.deepEqual(await total(), [$("100"), $("123.45")]);
+  // The lower payslip is still the pay they are on: nothing to warn about.
+  const same = await call(c.owner, `/workspaces/${c.id}/employees/${staffId(c, 0)}`, { salary: "123.45" }, "PATCH");
+  assert.equal(same.json.stale, null);
+  const [first] = await openDeductions(c);
+  signedTexts.length = 0;
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/payroll/deductions/${first!.id}/remove`, {})).status, 200);
+  assert.match(signedTexts.at(-1)!, /action: Pay 20.00 tUSDC after all that was to come off Ana 1's pay\n/);
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/payroll/deductions/${first!.id}/remove`, {})).status, 200, "removed twice puts it back once");
+  assert.deepEqual(await total(), [$("120"), $("123.45")]);
+  assert.equal((await call(c.owner, runPath(c, run, "close"), {})).json.removed, true);
+  assert.deepEqual((await openDeductions(c)).map((d) => [d.amount, d.period]), [[$("3.45").toString(), null]]);
+  await payAll(c, await newRun(c));
+  assert.deepEqual(received(c, 0), [$("120")]);
+  const taken = (db.prepare("SELECT id FROM pay_deductions WHERE workspace_id = ?").get(c.id) as { id: string }).id;
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/payroll/deductions/${taken}/remove`, {})).status, 409, "that payslip is paid");
+});
+
+test("only the owner, with their wallet, for someone on payroll here, and never down to nothing", async () => {
+  const [c, other] = [await company(2), await company(1)];
+  const mine = { employeeId: staffId(c, 0), change: "extra", amount: "5" };
+  assert.equal((await onePerson(c, c.manager, mine)).status, 403);
+  assert.equal((await onePerson(c, c.staff[0]!, mine)).status, 403);
+  assert.equal((await onePerson(c, other.owner, mine)).status, 403);
+  // A copied session without the wallet.
+  const bare = await buildApp(db).request(`/api/workspaces/${c.id}/payroll/one-person`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${c.owner.token}` }, body: JSON.stringify({ ...mine, reason: "x", key: crypto.randomUUID() }) });
+  assert.equal(bare.status, 428);
+  assert.equal((await onePerson(c, c.owner, { ...mine, employeeId: staffId(other, 0) })).status, 404);
+  for (const bad of [{ amount: "0" }, { amount: "-5" }, { amount: "1e3" }, { amount: "10000001" }, { amount: "000000000000000000005000" }, { reason: "  " }, { reason: "x".repeat(81) }, { change: "both" }, { key: "1" }]) assert.equal((await onePerson(c, c.owner, { ...mine, ...bad })).status, 400, JSON.stringify(bad));
+  assert.equal((await deduct(c, 0, "123.45")).status, 400, "all of it");
+  assert.equal((await deduct(c, 0, "100")).status, 200);
+  assert.equal((await deduct(c, 0, "23.45")).status, 400, "all of it, in two parts");
+  const [d] = await openDeductions(c);
+  assert.equal((await call(c.manager, `/workspaces/${c.id}/payroll/deductions/${d!.id}/remove`, {})).status, 403);
+  await call(other.owner, `/workspaces/${other.id}/payroll/deductions/${d!.id}/remove`, {});
+  assert.equal((await openDeductions(c)).length, 1, "another company's owner can't touch it");
+  assert.equal((await call(c.staff[0]!, `/workspaces/${c.id}/payroll/deductions`)).status, 403);
+  // Another wallet than the approved one, one that isn't set up, and somebody taken off payroll.
+  db.prepare("INSERT OR REPLACE INTO member_approvals (workspace_id, user_id, address, approved_by, approved_at) VALUES (?, ?, ?, ?, ?)").run(c.id, c.staff[1]!.id, Keypair.random().publicKey(), c.owner.id, now());
+  assert.match((await extra(c, 1, "5")).json.error, /isn't the one the owner approved/);
+  db.prepare("DELETE FROM member_approvals WHERE workspace_id = ?").run(c.id);
+  db.prepare("UPDATE memberships SET onchain_status = 'pending' WHERE workspace_id = ? AND user_id = ?").run(c.id, c.staff[1]!.id);
+  assert.match((await extra(c, 1, "5")).json.error, /wallet isn't set up/);
+  db.prepare("UPDATE memberships SET onchain_status = 'registered' WHERE workspace_id = ?").run(c.id);
+  db.prepare("UPDATE employees SET active = 0 WHERE id = ?").run(staffId(c, 1));
+  assert.equal((await extra(c, 1, "5")).status, 409);
+  assert.equal((await deduct(c, 1, "5")).status, 409);
+  assert.equal(runOf(c), undefined, "no run was left behind");
+});
+
+test("someone who is leaving can still get extra pay, and have something taken off their last payslip", async () => {
+  const c = await company(1);
+  const run = await newRun(c);
+  db.prepare("UPDATE employees SET active = 0 WHERE id = ?").run(staffId(c, 0));
+  db.prepare("UPDATE memberships SET status = 'offboarding' WHERE workspace_id = ? AND user_id = ?").run(c.id, c.staff[0]!.id);
+  assert.equal((await deduct(c, 0, "3.45")).json.period, "December");
+  await payAll(c, run);
+  await payAll(c, (await extra(c, 0, "40", { reason: "Unused holiday" })).json.run);
+  assert.deepEqual(received(c, 0), [$("120"), $("40")]);
+  assert.match((await deduct(c, 0, "1")).json.error, /no next payslip/);
+});
+
+test("a deduction made while the run is being paid: the person not reached yet gets the lower amount, the one being paid is refused", async () => {
+  const c = await company(3);
+  const g = gate();
+  c.payroll.hold = g.closed;
+  const run = await newRun(c);
+  await pressPay(c, run, c.owner);
+  await until("the first one is being paid", () => statuses(run)[0] === "paying");
+  // In the order they are paid, which is not the order they joined in.
+  const [first, second, last] = items(run).map((i) => c.staff.findIndex((p) => p.kp.publicKey() === i.wallet)) as [number, number, number];
+  assert.match((await deduct(c, first, "23.45")).json.error, /being paid right now/);
+  assert.equal((await deduct(c, last, "23.45")).status, 200);
+  g.open();
+  await until("the run is paid", () => statuses(run).every((s) => s === "paid"));
+  assert.deepEqual([received(c, first), received(c, second), received(c, last)], [[$("123.45")], [$("123.45")], [$("100")]]);
+});
+
+test("the owner's browser can't pay an amount that has changed since its page was opened", async () => {
+  const c = await company(1);
+  const run = await newRun(c);
+  const [item] = items(run);
+  const start = (body: unknown) => call(c.owner, runPath(c, run, `items/${item!.id}/start`), body);
+  assert.equal((await deduct(c, 0, "23.45")).status, 200);
+  assert.match((await start({ amount: $("123.45").toString() })).json.error, /changed after this page was opened/);
+  assert.equal((await start({})).status, 409, "a page from before this check");
+  assert.deepEqual(statuses(run), ["pending"]);
+  assert.equal((await start({ amount: $("100").toString() })).status, 200);
+  assert.equal((await deduct(c, 0, "1")).status, 409);
+});
+
+test("a payslip approved on chain, or being signed for, keeps its amount; once that offer has run out it can change, and the new amount is what is approved", async () => {
+  const c = await approvingCompany(1);
+  const run = await newRun(c);
+  assert.equal((await call(c.owner, runPath(c, run, "approval"), { signing: false })).status, 200, "only looked at");
+  assert.equal((await deduct(c, 0, "3.45")).status, 200);
+  assert.equal((await call(c.owner, runPath(c, run, "approval"), { signing: true })).json.slips[0].amount, $("120").toString());
+  assert.match((await deduct(c, 0, "20")).json.error, /approving this pay run right now/);
+  db.prepare("UPDATE sealed_payslips SET offered_at = ? WHERE item_id = ?").run(minutesAgo(60), items(run)[0]!.id);
+  assert.equal((await deduct(c, 0, "20")).status, 200);
+  const [slip] = await approve(c, run);
+  assert.match((await deduct(c, 0, "1")).json.error, /approved their payslip on chain/);
+  const [d] = await openDeductions(c);
+  assert.match((await call(c.owner, `/workspaces/${c.id}/payroll/deductions/${d!.id}/remove`, {})).json.error, /approved their payslip on chain/);
+  noted(slip!.item);
+  await executeRunWithOperator(db, c.id, run.id, "test", true);
+  assert.deepEqual(received(c, 0), [$("100")]);
+  // Extra pay is approved the same way, beside the month's.
+  const more = (await extra(c, 0, "7")).json.run;
+  noted((await approve(c, more))[0]!.item);
+  await executeRunWithOperator(db, c.id, more.id, "test", true);
+  assert.deepEqual(received(c, 0), [$("100"), $("7")]);
+});
+
+test("a payment whose answer was lost: it is found and kept, and the deduction goes to the payslip after it", async () => {
+  const c = await company(1);
+  const run = await newRun(c);
+  c.payroll.faults = ["after"];
+  await pressPay(c, run, c.owner);
+  await until("the answer is lost", () => statuses(run)[0] === "failed");
+  assert.equal((await deduct(c, 0, "23.45")).json.period, null);
+  assert.deepEqual(statuses(run), ["paid"]);
+  assert.deepEqual(received(c, 0), [$("123.45")]);
+});
+
+test("payday takes it off by itself, leaves extra pay to a person, and never stops over a deduction that no longer fits", async () => {
+  const c = await company(2);
+  assert.equal((await deduct(c, 0, "23.45")).status, 200);
+  assert.equal((await deduct(c, 1, "100")).status, 200);
+  assert.equal((await call(c.owner, `/workspaces/${c.id}/employees/${staffId(c, 1)}`, { salary: "90" }, "PATCH")).status, 200);
+  const more = (await extra(c, 1, "5")).json.run;
+  due(c, minutesAgo(1));
+  await round();
+  assert.deepEqual([received(c, 0), received(c, 1)], [[$("100")], [$("90")]]);
+  assert.deepEqual(statuses(more), ["pending"]);
+  assert.deepEqual((await openDeductions(c)).map((d) => d.period), [null]);
 });

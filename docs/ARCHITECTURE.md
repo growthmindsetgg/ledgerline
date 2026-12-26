@@ -69,6 +69,7 @@ Managers and employees need no XLM. Code: `packages/core/src/sponsor.ts` (what m
 - The owner pays from the treasury, with one proof per payslip made in their browser.
 - The payroll operator pays from an allowance the owner granted with `set_spender`. The chain caps the total and stops at expiry.
 - With sealed claims and pay on, the owner approves a run instead (`routes/pay-approval.ts`): one `approve_payroll` call holds every payee and hidden amount, and the SealedPay contract pays each payslip once. Its id is worked out from the owner, the person and the month (`payslipId`), so the contract refuses a second regular payslip for the same month. A payslip that is approved, or may be being signed, is never paid another way.
+- Extra pay for one person is a run with one payslip, so it takes the same paths. A deduction lowers that person's next regular payslip, prepared or not; if that run is discarded it waits for the next one (`POST /payroll/one-person`).
 
 **D2. The AI cannot bypass limits.** Three layers enforce this:
 1. Claude only proposes fields. The deterministic policy engine (`packages/core/src/policy.ts`) decides:
@@ -104,7 +105,7 @@ SQLite tables (see `apps/api/src/db.ts`):
 
 - users, user_sessions (a keyed hash of each token, never the token; deleted once they have ended, at the next sign-in), sign_in_challenges (several pending per address)
 - workspaces (encrypted agent and operator keys, schedule and its time zone), memberships (role, status, on-chain status, the name they joined under), invites, workspace_drafts (the encrypted keys of a company being set up; refused and deleted after 7 days if nobody finished it)
-- employees (salary encrypted), payroll_runs, payroll_items (tx hash per payslip)
+- employees (salary encrypted), payroll_runs, payroll_items (tx hash per payslip), pay_deductions (what comes off one person's next payslip, amount and reason encrypted)
 - spending_roles (role caps, encrypted; a person's own caps and role are on memberships, the start days on workspaces)
 - expense_policies (limits encrypted), uploads (SHA-256 per receipt, and what was read on it, encrypted), receipt_files (the receipt itself, encrypted; if never claimed, deleted at the next upload once a day old), expenses (policy checks, description and decision reason, encrypted; payment error without figures; tx hash)
 - Every encrypted amount is sealed to its own row (`of` in `apps/api/src/crypto.ts`): a salary to its person and wallet, a payslip to its payee. Copied elsewhere, it doesn't open. Databases from before this are sealed once when opened (`seal-amounts.ts`), and older code can't read them afterwards. Texts that quote amounts are sealed the same way; old ones are converted when the database is opened (`sealOldTexts` in `apps/api/src/db.ts`), and older code then shows those claims without their checks, description and reason.

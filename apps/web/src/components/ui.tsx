@@ -1025,6 +1025,20 @@ export function tabForKey(key: string, at: number, count: number): number | null
   return null;
 }
 
+/** Under a payslip's name: why it is extra pay, and what was taken off it. */
+export function PayNotes({ slip }: { slip: { reason?: string | null; deductions?: { id: string; amount: string; reason: string }[] } }) {
+  return (
+    <>
+      {slip.reason ? <div className="mt-0.5 text-xs break-words text-ink-faint">{slip.reason}</div> : null}
+      {slip.deductions?.map((d) => (
+        <div key={d.id} className="mt-0.5 text-xs break-words text-ink-faint">
+          {formatAmount(BigInt(d.amount))} taken off: {d.reason}
+        </div>
+      ))}
+    </>
+  );
+}
+
 /** What the element showing the selected tab's content needs: `<div {...tabPanel("claims", tab)}>` beside `<Tabs panel="claims" …>`. */
 export const tabPanel = (panel: string, value: string) => ({ role: "tabpanel", id: panel, "aria-labelledby": `${panel}-${value}` });
 

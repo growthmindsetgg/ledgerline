@@ -17,6 +17,7 @@ import {
   Notice,
   PageHeader,
   PanelTitle,
+  PayNotes,
   Sealed,
   Select,
   Sheet,
@@ -1312,7 +1313,7 @@ function lastSixMonths(now = new Date()): string[] {
 }
 
 /** `created_at` is when the pay run was made. `paid_at` is when the money went out. */
-export type Payslip = { id: string; amount: string; status: string; tx_hash: string | null; period_label: string; created_at: string; paid_at?: string | null };
+export type Payslip = { id: string; amount: string; status: string; tx_hash: string | null; period_label: string; created_at: string; paid_at?: string | null; reason?: string | null; deductions?: { id: string; amount: string; reason: string }[] };
 
 const paidDate = (p: Payslip) => {
   const at = paidOn(p);
@@ -1393,6 +1394,7 @@ export function Wallet() {
                   <tr key={p.id} className={`${rowHover} ${changed.has(p.id) ? "row-changed" : ""}`}>
                     <td className={`${td} ${cols.name}`}>
                       <div className="truncate font-medium">{p.period_label}</div>
+                      <PayNotes slip={p} />
                       <div className="text-xs text-ink-faint tabular-nums xl:hidden">{paidDate(p)}</div>
                     </td>
                     <td className={`${td} ${cols.extra} text-ink-soft tabular-nums`}>{paidDate(p)}</td>
