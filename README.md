@@ -195,7 +195,7 @@ packages/core     wallet, workspace helpers, policy engine, audit chain (shared)
 contracts/        AuditAnchor, SealedPay, the SIP and the lending pool (Rust), the SIP test mocks, prebuilt wasm for all contracts
 scripts/          judge.ts, sealed-pay.ts, judge-sip.ts, judge-invest.ts, judge-sponsor.ts, deploy-testnet.ts, sip-setup.ts, sip-lib.ts, keep-contracts.ts, build-vercel.ts, test-invoices/
 deployments/      canonical, live-site and SIP deployments, and the evidence runs
-docs/             ARCHITECTURE.md, SECURITY.md, DEMO.md, AI-AGENTS.md, INVESTING-PLAN.md, SIP-SPEC.md, LEND-SPEC.md, FINDINGS.md, ALERTS.md, CHANGES-2026-12-22.md (state of 22 December), test-invoices/
+docs/             ARCHITECTURE.md, SECURITY.md, two-person-signing.md, DEMO.md, AI-AGENTS.md, INVESTING-PLAN.md, SIP-SPEC.md, LEND-SPEC.md, FINDINGS.md, ALERTS.md, CHANGES-2026-12-22.md (state of 22 December), test-invoices/
 ```
 
 Third-party code: OpenZeppelin `stellar-contracts` (MIT) and `stellar-confidential-token-sdk` (MIT), both used as pinned dependencies. The notices for everything the web app ships are in [third-party-notices.txt](apps/web/public/third-party-notices.txt).

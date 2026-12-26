@@ -96,7 +96,7 @@ export function CoSign() {
   const d = waiting.data;
   return (
     <div>
-      <PageHeader title="Second signature" lede="The owner's account needs you to sign as well. Read what each request does, and sign only what you expect." />
+      <PageHeader title="Second signature" lede="Some owners need a second person to sign with them. Read what each request does, and sign only what you expect." />
       {!d && waiting.error ? (
         <LoadError what="the requests" error={waiting.error} onRetry={() => void reload()} />
       ) : !d ? (

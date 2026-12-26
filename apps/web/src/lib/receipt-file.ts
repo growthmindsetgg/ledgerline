@@ -2,7 +2,8 @@
  * Phone photos are often 5 to 12 MB, and the host refuses requests over 4.5 MB. A receipt stays readable at a
  * fraction of that, so a photo that is too large is redrawn smaller here, before it is sent. Files that fit are
  * sent untouched: the server recognises a receipt it has seen by its bytes. The exception is an iPhone's HEIC photo,
- * which can't be read or shown to a reviewer: it is always redrawn as a JPEG, where the browser can open it.
+ * which can't be read or shown to a reviewer: it is always redrawn as a JPEG. Only Safari opens HEIC by itself, so
+ * other browsers load a decoder for it (libheif, in WebAssembly) the first time somebody attaches one.
  */
 import { isHeic } from "@ledgerline/core";
 
@@ -14,8 +15,9 @@ export async function fitForUpload(file: File): Promise<File> {
   const heic = isHeic(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
   if (file.size <= MAX_BYTES && !heic) return file;
   if (!heic && !file.type.startsWith("image/")) throw new Error("This file is over 4 MB. Attach a smaller PDF, or a photo of the receipt.");
-  const image = await createImageBitmap(file).catch(() => null); // applies the photo's own rotation
-  if (!image && heic) throw new Error("This is an iPhone HEIC photo, and this browser can't open it. Save it as a JPEG, or attach a screenshot of it.");
+  let image = await createImageBitmap(file).catch(() => null); // applies the photo's own rotation
+  if (!image && heic) image = await openHeic(file).catch(() => null);
+  if (!image && heic) throw new Error("This iPhone HEIC photo can't be opened. Save it as a JPEG, or attach a screenshot of it.");
   if (!image) throw new Error("This photo is over 4 MB and your browser can't shrink it. Save it as a JPEG, or attach a smaller one.");
   try {
     for (const [side, quality] of STEPS) {
@@ -35,4 +37,20 @@ export async function fitForUpload(file: File): Promise<File> {
     image.close();
   }
   throw new Error("This photo is too large to send. Attach a smaller one.");
+}
+
+/** Opens a HEIC photo in a browser that can't: the largest picture in the file, already turned the right way up. */
+async function openHeic(file: File): Promise<ImageBitmap> {
+  const { default: libheif } = await import("libheif-js/wasm-bundle");
+  const images = new libheif.HeifDecoder().decode(new Uint8Array(await file.arrayBuffer()));
+  const area = (i: { get_width(): number; get_height(): number }) => i.get_width() * i.get_height();
+  const photo = images.sort((a, b) => area(b) - area(a))[0];
+  if (!photo) throw new Error("no picture in this file");
+  try {
+    const pixels = new ImageData(photo.get_width(), photo.get_height());
+    await new Promise<void>((done, fail) => photo.display(pixels, (shown) => (shown ? done() : fail(new Error("can't decode this photo")))));
+    return await createImageBitmap(pixels);
+  } finally {
+    for (const i of images) i.free();
+  }
 }

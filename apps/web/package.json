@@ -20,6 +20,7 @@
     "@ledgerline/core": "workspace:*",
     "@stellar/stellar-sdk": "^14.2.0",
     "buffer": "^6.0.3",
+    "libheif-js": "1.19.8",
     "lucide-react": "^1.94.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
