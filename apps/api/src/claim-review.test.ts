@@ -407,6 +407,13 @@ test("the export says what each claim was and who let it be paid, and runs nothi
   assert.equal((await send(c.ana, `${c.w}/reports/ledger.csv`)).status, 403);
 });
 
+test("one person's unclaimed files can't use up the company's space", () => {
+  const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(96)]);
+  const keep = (who: Person, sha: string) => keepReceipt(db, c.id, upload(who, sha), jpg, undefined, 250);
+  assert.deepEqual([keep(c.ana, "u1"), keep(c.ana, "u2"), keep(c.ana, "u3")], [true, true, false]);
+  assert.equal(keep(c.mina, "u4"), true, "a colleague still has room");
+});
+
 test("the owner hears that receipts are no longer kept, once a day and not per receipt", async () => {
   const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(96)]);
   assert.equal(keepReceipt(db, c.id, upload(c.ana, "e1"), jpg, 105), true);

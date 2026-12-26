@@ -860,6 +860,7 @@ test("what waits for a person: claims of any month but never their own, and wall
 test("a renewal date that doesn't exist is refused, and so is a file too large for the host or in a format nobody can open", async () => {
   const owner = await signIn(Keypair.random(), "Owner");
   const ws = fakeWorkspace(owner.userId, "ws_dates");
+  db.prepare("UPDATE memberships SET onchain_status = 'registered' WHERE workspace_id = ?").run(ws);
   const add = (nextRenewal: string) => call(`/api/workspaces/${ws}/subscriptions`, { token: owner.token, body: { vendor: "Lumenstack Cloud", amount: "20", cycle: "monthly", nextRenewal } });
   for (const bad of ["2026-99-99", "2026-02-30", "2027-1-5", ""]) assert.equal((await add(bad)).status, 400, bad);
   assert.equal((await add("2028-02-29")).status, 200);

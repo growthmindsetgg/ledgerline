@@ -144,6 +144,9 @@ test("the owner's stolen session can't add people, wallets or pay, or loosen a l
     [`${c.w}/spending-caps/periods`, { weekStart: 5, monthStart: 26, zone: "UTC" }, "PUT"],
     [`${c.w}/invites`, { role: "employee", spendingRoleId: sales }],
     [`${c.w}/members/${c.ana.id}/offboard`, {}],
+    // Another month's pay is money twice in one month, whatever it is called.
+    ...[1, 12, -1].map((n): [string, unknown] => [`${c.w}/payroll/runs`, { periodLabel: "Pay", period: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + n, 1)).toISOString().slice(0, 7) }]),
+    [`${c.w}/payroll/runs`, { periodLabel: "Pay", kind: "bonus" }],
   ];
   const before = (await call(c.owner, `${c.w}/audit`)).json.rows.length;
   for (const [path, body, method] of tries) {
@@ -314,4 +317,20 @@ test("the owner is told once when somebody else controls the company on Stellar"
   assert.deepEqual(await look(), [1, null]);
   assert.equal(told(), 4);
   assert.equal((await call(c.ana, c.w)).json.ownershipAlert, null, "only the owner sees it");
+});
+
+test("someone whose wallet the owner never approved gets no colleague's address and no receipt read", async () => {
+  const c = await company();
+  const eve = await c.join("Eve", "employee");
+  const read = (who: Person) => {
+    const form = new FormData();
+    form.append("text", "Harbour Cabs\nTotal 12.00");
+    return app.request(`/api${c.w}/expenses/extract`, { method: "POST", headers: { authorization: `Bearer ${who.token}`, "x-forwarded-for": who.ip }, body: form });
+  };
+  const addressFor = (who: Person) => call(who, `${c.w}/members/${c.ana.id}/address`);
+  assert.equal((await addressFor(eve)).status, 409);
+  assert.equal((await read(eve)).status, 409);
+  db.prepare("UPDATE memberships SET onchain_status = 'registered' WHERE user_id = ?").run(eve.id);
+  assert.equal((await addressFor(eve)).json.address, c.ana.address);
+  assert.equal((await read(eve)).status, 200);
 });

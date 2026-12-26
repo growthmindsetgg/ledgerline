@@ -149,8 +149,10 @@ export const aiClient = (): ParseClient => (client ??= new Anthropic());
 
 const NO_RISK = (): ReceiptRisk => ({ instructions: [], refund: false, totalsIssue: null, currency: null, billedTo: null });
 
-/** Enough for what was bought; the rest of a long receipt is small print. */
+/** Enough for what was bought. The end is kept too: that is where a receipt says it is a sample. */
 const MAX_LINES = 1_500;
+const MAX_TAIL = 500;
+const shorten = (t: string) => (t.length <= MAX_LINES + MAX_TAIL ? t : `${t.slice(0, MAX_LINES)}\n...\n${t.slice(-MAX_TAIL)}`);
 const TRANSCRIPT_CAP = 0.6; // below MIN_AUTO_CONFIDENCE (0.8): a person checks it
 
 export async function extractReceipt(
@@ -174,7 +176,7 @@ export async function extractReceipt(
     ...x,
     textFrom: x.textFrom !== undefined ? x.textFrom : textFrom,
     receiptFile,
-    ...(printed ? { lines: printed.slice(0, MAX_LINES) } : {}),
+    ...(printed ? { lines: shorten(printed) } : {}),
     ...(pdf?.doubt ? { risk: { ...(x.risk ?? NO_RISK()), doubt: joined(pdf.doubt, x.risk?.doubt) } } : {}),
   });
 
@@ -205,6 +207,7 @@ export async function extractReceipt(
         }
         // A photo, or a scan with only a footer or a stamp as its text layer: the total must be in the text the model read back.
         const seen = confirmByTranscript(ai);
+        if (ai.transcript?.trim()) printed = [ai.transcript, asText].filter(Boolean).join("\n");
         const inLayer = rules?.x.risk;
         if (!inLayer) return tag(seen);
         const risk = seen.risk ?? NO_RISK();

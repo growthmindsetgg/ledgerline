@@ -11,6 +11,8 @@ import { membersWithRole, notify } from "./util.ts";
 const UNCLAIMED_MS = 24 * 60 * 60_000;
 /** Per company: about 500 shrunk photos. Past it, claims work as before but their files aren't kept. */
 const MAX_COMPANY_BYTES = 200 * 1024 * 1024;
+/** Per person, of files no claim uses yet: without it one person could fill the company's space in a few minutes. */
+const MAX_UNCLAIMED_BYTES = 40 * 1024 * 1024;
 
 /** From here on the owner is told that the space is running out. */
 const NEARLY_FULL = 0.9;
@@ -24,15 +26,23 @@ function warnOwner(db: DB, wsId: string, message: string): void {
 
 /**
  * Keeps a just-uploaded file. A file that can't be kept never stops a claim: the reviewer is told there is none.
- * False only when the company has no space left for it.
+ * False only when there is no space left for it.
  */
-export function keepReceipt(db: DB, wsId: string, uploadId: string, bytes: Buffer, maxBytes = MAX_COMPANY_BYTES): boolean {
+export function keepReceipt(db: DB, wsId: string, uploadId: string, bytes: Buffer, maxBytes = MAX_COMPANY_BYTES, maxUnclaimed = MAX_UNCLAIMED_BYTES): boolean {
   const mime = sniffMime(bytes);
   if (!mime) return true;
   try {
     db.prepare("DELETE FROM receipt_files WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM expenses e WHERE e.upload_id = receipt_files.upload_id)").run(
       new Date(Date.now() - UNCLAIMED_MS).toISOString(),
     );
+    const { unclaimed } = db
+      .prepare(
+        `SELECT COALESCE(SUM(f.size), 0) AS unclaimed FROM receipt_files f JOIN uploads u ON u.id = f.upload_id
+         WHERE f.workspace_id = ? AND u.user_id = (SELECT user_id FROM uploads WHERE id = ?)
+         AND NOT EXISTS (SELECT 1 FROM expenses e WHERE e.upload_id = f.upload_id)`,
+      )
+      .get(wsId, uploadId) as { unclaimed: number };
+    if (Number(unclaimed) + bytes.length > maxUnclaimed) return false;
     const { used } = db.prepare("SELECT COALESCE(SUM(size), 0) AS used FROM receipt_files WHERE workspace_id = ?").get(wsId) as { used: number };
     const after = Number(used) + bytes.length;
     if (after > maxBytes) {

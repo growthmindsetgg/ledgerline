@@ -4,3 +4,8 @@ packages:
 onlyBuiltDependencies:
   - esbuild
   - stellar-confidential-token-sdk
+# Patched versions of packages that others pull in; same major, so nothing else changes.
+overrides:
+  "es-toolkit@<1.53.1": ^1.53.1
+  "axios@>=1 <1.22.0": ^1.22.0
+  "semver@>=7 <7.8.6": ^7.8.6

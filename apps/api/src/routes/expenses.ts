@@ -212,6 +212,8 @@ expenseRoutes.put("/workspaces/:ws/company-policy", requireUser, requireMember("
 
 expenseRoutes.post("/workspaces/:ws/expenses/extract", requireUser, rateLimit(LIMITS.extract, "user"), requireMember("owner", "manager", "employee"), bodyLimit({ maxSize: MAX_FORM, onError: tooBig }), async (c) => {
   const db = c.get("db");
+  // Nobody can claim before this either, and reading a receipt uses the company's AI budget and storage.
+  if (c.get("member").onchain_status !== "registered") throw new HTTPException(409, { message: "finish wallet setup before claiming expenses" });
   const form = await c.req.formData();
   const file = form.get("file");
   const text = (form.get("text") as string | null)?.slice(0, 20_000) || undefined;

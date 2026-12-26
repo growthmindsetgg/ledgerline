@@ -409,10 +409,17 @@ function needsOwner(db: DB, wsId: string, runId: string): boolean {
 /** The month `n` months from now, as YYYY-MM. */
 const monthAhead = (n: number) => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + n, 1)).toISOString().slice(0, 7);
 
-/** Extra pay is the one run that pays people twice, and it can be prepared as often as someone likes. */
-const signedBonus = signed((_c, b) => (b.kind === "bonus" ? `Prepare extra pay for everyone on payroll: ${oneLine(b.periodLabel, 40)}` : null));
+/**
+ * Runs that pay people more than once this month: extra pay, and another month's salary. Without a signature, a copied
+ * session could prepare and pay a year of them.
+ */
+const signedExtra = signed((_c, b) => {
+  if (b.kind === "bonus") return `Prepare extra pay for everyone on payroll: ${oneLine(b.periodLabel, 40)}`;
+  if (b.period === undefined || b.period === monthAhead(0)) return null;
+  return `Prepare pay for everyone on payroll for ${oneLine(b.period, 7)}, which is not this month: ${oneLine(b.periodLabel, 40)}`;
+});
 
-payrollRoutes.post("/workspaces/:ws/payroll/runs", requireUser, requireMember("owner", "manager"), signedBonus, async (c) => {
+payrollRoutes.post("/workspaces/:ws/payroll/runs", requireUser, requireMember("owner", "manager"), signedExtra, async (c) => {
   const b = await body(
     c,
     z.object({

@@ -121,13 +121,15 @@ test("one order over three days: the part that takes it over the limit waits", a
   assert.equal(why(third, "order_in_parts"), "With 264.60 already claimed for the same order this comes to 405.00, over the per-claim limit of 300.00");
 });
 
-test("one order shared between two people is added up, without telling either what the other claimed", async () => {
+test("one order shared between two people waits whatever the amounts, so neither can work out the other's claim", async () => {
   await anyShop();
   assert.equal((await invoice(c.ana, "200.00")).status, "approved");
-  const r = await invoice(c.ben, "150.00");
-  assert.deepEqual(failed(r), ["order_in_parts"]);
-  assert.equal(why(r, "order_in_parts"), "Another team member already claimed part of this order, and together it is over the per-claim limit");
-  assert.doesNotMatch(JSON.stringify(r), /200\.00|350\.00/);
+  const [small, large] = [await invoice(c.ben, "5.00"), await invoice(c.ben, "150.00")];
+  for (const r of [small, large]) {
+    assert.equal(r.status, "flagged");
+    assert.equal(why(r, "order_in_parts"), "Another team member already claimed under this order number");
+    assert.doesNotMatch(JSON.stringify(r), /200\.00|205\.00|350\.00/);
+  }
 });
 
 test("the same order number says nothing for another shop, another order or an old one", async () => {

@@ -27,7 +27,7 @@ export function ClaimRules() {
             <li>It is an estimate, or a bill nobody has paid yet.</li>
             <li>The receipt tells the AI or the reviewer what to decide.</li>
             <li>AI sees something that can't be real, or a receipt marked as a sample.</li>
-            <li>One bill or order is split into claims that together go over the limit.</li>
+            <li>One bill or order is split into claims that together go over the limit, or two people claim under one order number.</li>
             <li>
               {over === undefined ? "It is a large first claim from a new shop." : BigInt(over) === 0n ? "It is from a new shop." : <>It is from a new shop and over <span className="tabular-nums"><Amount units={over} /></span> tUSDC, alone or with earlier claims.</>}{" "}
               A shop stops being new once a person approves a claim from it.

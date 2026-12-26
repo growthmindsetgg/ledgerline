@@ -310,10 +310,12 @@ workspaceRoutes.get("/workspaces/:ws/members", requireUser, requireMember(), (c)
   return c.json(rows.map((r, i) => ({ ...r, same_name: !!keys[i] && keys.some((k, j) => j !== i && k === keys[i]) })));
 });
 
-/** One teammate's wallet, for sending them money. Only someone who can receive it has one to give. */
+/** One teammate's wallet, for sending them money. Only for someone set up to send it, about someone who can receive it. */
 workspaceRoutes.get("/workspaces/:ws/members/:userId/address", requireUser, requireMember(), rateLimit(LIMITS.memberAddress, "user"), (c) => {
   const db = c.get("db");
   const [ws, userId] = [c.req.param("ws"), c.req.param("userId")];
+  const me = c.get("member");
+  if (me.role !== "owner" && me.role !== "auditor" && (me.status !== "active" || me.onchain_status !== "registered")) throw new HTTPException(409, { message: "Finish wallet setup before sending money." });
   const m = db
     .prepare(
       `SELECT u.stellar_address FROM memberships m JOIN users u ON u.id = m.user_id

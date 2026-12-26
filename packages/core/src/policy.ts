@@ -81,7 +81,8 @@ export interface ExpenseClaim {
   /**
    * What the company already claimed under the order number printed on this receipt, from the same vendor within a month,
    * and the largest per-claim limit among those claims. Soft: over it, one order may have been cut into several claims.
-   * `others` is set when somebody else sent some of it: then no amount is named, because the sender reads this.
+   * `others` is set when somebody else sent some of it. Then a person always looks: the sender reads this answer, and one
+   * that depended on the sum would let them work out the other claim by trying amounts.
    */
   sameOrder?: { amount: bigint; largestLimit: bigint; others: boolean } | null;
   /**
@@ -459,12 +460,12 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
       const cap = order.largestLimit > p.perClaimMax ? order.largestLimit : p.perClaimMax;
       add(
         "order_in_parts",
-        both <= cap,
+        !order.others && both <= cap,
         "soft",
-        both <= cap
-          ? "with the other claims for this order, still within the per-claim limit"
-          : order.others
-            ? "Another team member already claimed part of this order, and together it is over the per-claim limit"
+        order.others
+          ? "Another team member already claimed under this order number"
+          : both <= cap
+            ? "with the other claims for this order, still within the per-claim limit"
             : `With ${fmt(order.amount)} already claimed for the same order this comes to ${fmt(both)}, over the per-claim limit of ${fmt(cap)}`,
       );
     }
