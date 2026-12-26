@@ -123,6 +123,12 @@ export function simulateCall(server: rpc.Server, tx: Transaction, method: string
   });
 }
 
+/** A signer who may need longer than a moment, because somebody else has to sign as well (co-sign.ts). */
+export type PatientSigner = Signer & { /** Seconds a transaction stays valid while it is being signed. */ signFor?: number };
+
+/** How long a transaction is good for: as usual, or as long as this signer needs. */
+export const validFor = (signer: PatientSigner, usual: number): number => Math.max(usual, signer.signFor ?? 0);
+
 /**
  * The token SDK's client, sending contract calls through `sendAndWait` with a fee that holds up on a busy network, and
  * asking again when a read is turned away.
@@ -139,7 +145,7 @@ export class NetworkClient extends ChainClient {
     const { networkPassphrase } = this.cfg;
     const tx = new TransactionBuilder(await this.server.getAccount(signer.publicKey), { fee: MAX_INCLUSION_FEE, networkPassphrase })
       .addOperation(new Contract(contractId).call(method, ...args))
-      .setTimeout(180)
+      .setTimeout(validFor(signer, 180))
       .build();
     const sim = await simulateCall(this.server, tx, method);
     if (this.dollar) {
@@ -165,7 +171,7 @@ export async function submitOperations(
 ): Promise<SubmitResult> {
   const server = rpcServer(net);
   const source = await server.getAccount(signer.publicKey);
-  const builder = new TransactionBuilder(source, { fee: MAX_INCLUSION_FEE, networkPassphrase: net.passphrase }).setTimeout(180);
+  const builder = new TransactionBuilder(source, { fee: MAX_INCLUSION_FEE, networkPassphrase: net.passphrase }).setTimeout(validFor(signer, 180));
   for (const op of ops) builder.addOperation(op);
   if (memo) builder.addMemo(Memo.text(memo));
   let tx = builder.build();

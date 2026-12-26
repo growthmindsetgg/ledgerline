@@ -64,7 +64,7 @@ test("who controls a company is read from the chain, and what the network leaves
         return {
           latestLedger: 100,
           entries: keys.flatMap((key): unknown[] => {
-            if (key.switch().name === "account") return [{ key, val: { account: () => ({ signers: () => [] }) } }];
+            if (key.switch().name === "account") return [{ key, val: { account: () => ({ signers: () => [], thresholds: () => Buffer.from([1, 0, 0, 0]) }) } }];
             const id = Address.fromScAddress(key.contractData().contract()).toString();
             if (gone.includes(id)) return [];
             const offer = key.contractData().durability().name === "temporary";
@@ -77,7 +77,7 @@ test("who controls a company is read from the chain, and what the network leaves
     }) as unknown as Parameters<typeof companyControl>[0];
   const company = { token, policy, owner };
   const [now] = await companyControl(server(150), [company]);
-  assert.deepEqual(now, { tokenAdmin: { known: true, admin: owner }, policyAdmin: { known: true, admin: stranger }, pending: [stranger], otherSigners: [] });
+  assert.deepEqual(now, { tokenAdmin: { known: true, admin: owner }, policyAdmin: { known: true, admin: stranger }, pending: [stranger], otherSigners: [], signing: { master: 1, low: 0, medium: 0, high: 0, signers: [] } });
   const [late] = await companyControl(server(99), [company]);
   assert.deepEqual(late!.pending, [], "an offer that ran out is no offer");
   const [missing, broken] = await companyControl(server(99, [policy]), [company, { token: "CTOKEN", policy: "CPOLICY", owner }]);

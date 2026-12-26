@@ -12,12 +12,16 @@ import { Keypair } from "@stellar/stellar-sdk";
 import type { Context, MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { sep53Digest, siteName, type AppEnv } from "./auth.ts";
+import { CO_SIGN_SECONDS } from "@ledgerline/core";
+import { coSignersOf } from "./co-sign.ts";
 import { now } from "./db.ts";
 import { LIMITS, limitKey, takeSlot } from "./ratelimit.ts";
 
 const MINUTES = 5;
 export const NONCE_HEADER = "x-confirm-nonce";
 export const SIGNATURE_HEADER = "x-confirm-signature";
+/** The second person's signature on the same message, where the owner doesn't sign alone (co-sign.ts). */
+export const COSIGNATURE_HEADER = "x-confirm-cosignature";
 
 /** One line, with nothing that could look like another line of the message. */
 export const oneLine = (s: unknown, max = 80) =>
@@ -52,18 +56,25 @@ export function signed(describe: (c: Context<AppEnv>, body: Record<string, unkno
     const { name } = db.prepare("SELECT name FROM workspaces WHERE id = ?").get(c.req.param("ws")!) as { name: string };
     const message = (nonce: string) => messageOf(what, oneLine(name, 60), user.stellar_address, request, nonce);
 
+    const cosigners = c.get("member")?.role === "owner" ? coSignersOf(db, c.req.param("ws")!) : [];
     const [nonce, signature] = [c.req.header(NONCE_HEADER), c.req.header(SIGNATURE_HEADER)];
     if (!nonce || !signature) {
       const slot = takeSlot(db, LIMITS.confirm, limitKey("user", user.id));
       if (!slot.ok) throw new HTTPException(429, { message: "Too many confirmations asked for. Wait a few minutes and try again." });
       const fresh = randomBytes(16).toString("hex");
       db.prepare("DELETE FROM action_challenges WHERE expires_at < ?").run(now());
-      db.prepare("INSERT INTO action_challenges (nonce, user_id, expires_at) VALUES (?, ?, ?)").run(fresh, user.id, new Date(Date.now() + MINUTES * 60_000).toISOString());
-      return c.json({ error: "Confirm this with your wallet. If nothing asks you to, reload the page and try again.", confirm: { nonce: fresh, message: message(fresh) } }, 428);
+      db.prepare("INSERT INTO action_challenges (nonce, user_id, expires_at) VALUES (?, ?, ?)").run(fresh, user.id, new Date(Date.now() + (cosigners.length ? CO_SIGN_SECONDS * 1000 : MINUTES * 60_000)).toISOString());
+      return c.json({ error: "Confirm this with your wallet. If nothing asks you to, reload the page and try again.", confirm: { nonce: fresh, message: message(fresh), ...(cosigners.length ? { cosign: true } : {}) } }, 428);
     }
     const sig = Buffer.from(signature.slice(0, 100), "base64");
     if (sig.length !== 64 || !Keypair.fromPublicKey(user.stellar_address).verify(sep53Digest(message(nonce)), sig)) {
       throw new HTTPException(403, { message: "That signature isn't for this action. Try again." });
+    }
+    if (cosigners.length) {
+      const second = Buffer.from((c.req.header(COSIGNATURE_HEADER) ?? "").slice(0, 100), "base64");
+      if (second.length !== 64 || !cosigners.some((a) => Keypair.fromPublicKey(a).verify(sep53Digest(message(nonce)), second))) {
+        throw new HTTPException(403, { message: "This company needs a second person's signature for that. Reload the page and try again." });
+      }
     }
     // Used up in one statement: of two requests with the same signature, one gets through.
     const used = db.prepare("DELETE FROM action_challenges WHERE nonce = ? AND user_id = ? AND expires_at >= ?").run(nonce, user.id, now());

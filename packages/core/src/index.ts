@@ -13,6 +13,7 @@ export * from "./payment-proof.ts";
 export * from "./audit-chain.ts";
 export * from "./deployments.ts";
 export * from "./tx.ts";
+export * from "./co-sign.ts";
 export * from "./keepalive.ts";
 export * from "./sponsor.ts";
 export * from "./wallet.ts";

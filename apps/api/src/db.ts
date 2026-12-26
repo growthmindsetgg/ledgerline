@@ -303,6 +303,19 @@ CREATE TABLE IF NOT EXISTS action_challenges (
   user_id TEXT NOT NULL,
   expires_at TEXT NOT NULL
 );
+-- What the owner has signed and a co-signer still has to (routes/co-sign.ts).
+CREATE TABLE IF NOT EXISTS co_sign_requests (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  kind TEXT NOT NULL,
+  payload_enc TEXT NOT NULL,
+  status TEXT NOT NULL,
+  signer_address TEXT,
+  signature TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS co_sign_open ON co_sign_requests (workspace_id, status);
 -- Pay a manager asked for. Nobody is paid by it until the owner sets it (routes/payroll.ts).
 CREATE TABLE IF NOT EXISTS pay_requests (
   workspace_id TEXT NOT NULL,
@@ -569,6 +582,8 @@ const MIGRATIONS = [
   "ALTER TABLE expenses ADD COLUMN read_order_no TEXT",
   // How many in a hundred automatic claims a manager looks at anyway, drawn at random. NULL: none.
   "ALTER TABLE workspaces ADD COLUMN spot_check_percent INTEGER",
+  // The addresses that sign with the owner, as JSON (co-sign.ts). NULL: the owner signs alone.
+  "ALTER TABLE workspaces ADD COLUMN cosigners TEXT",
 ];
 
 /**

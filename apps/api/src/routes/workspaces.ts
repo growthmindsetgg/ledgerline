@@ -20,6 +20,7 @@ import { allowlistGate, checkApprovedWallet, recordApproval, walletApproved } fr
 import { actorOf, issueChallenge, requireMember, requireUser, verifyChallenge, type AppEnv, type Role } from "../auth.ts";
 import { chainContext, withLock } from "../chain.ts";
 import { oneLine, personIn, signed } from "../confirm.ts";
+import { coSignersOf } from "../co-sign.ts";
 import { setOwnerOver } from "../claim-review.ts";
 import { decAmount, encAmount, encrypt, of, sessionKey } from "../crypto.ts";
 import { now, tx, type DB } from "../db.ts";
@@ -241,6 +242,9 @@ workspaceRoutes.get("/workspaces/:ws", requireUser, requireMember(), async (c) =
     nextPayrollAt: ws.next_payroll_at,
     paydayZone: ws.payday_zone,
     payrollAuto: !!ws.payroll_auto,
+    // Who signs with the owner. Nobody else needs to know, except a co-signer about themselves.
+    cosigners: c.get("member").role === "owner" ? coSignersOf(db, ws.id) : [],
+    coSigns: coSignersOf(db, ws.id).includes(c.get("user").stellar_address),
     ownershipAlert: c.get("member").role === "owner" ? ownershipAlert(db, ws.id) : null,
     me: { ...c.get("member"), wallet_approved: walletApproved(db, ws.id, c.get("member"), c.get("user").stellar_address) },
     deployments: ctx.d,
@@ -574,6 +578,7 @@ workspaceRoutes.post("/workspaces/:ws/members/:userId/offboard", requireUser, re
     .get(ws.id, c.req.param("userId")) as { role: string; onchain_status: string; stellar_address: string; display_name: string } | undefined;
   if (!target) throw new HTTPException(404, { message: "active member not found" });
   if (target.role === "owner") throw new HTTPException(400, { message: "the owner cannot be offboarded" });
+  if (coSignersOf(db, ws.id).includes(target.stellar_address)) throw new HTTPException(409, { message: `${target.display_name} signs with the owner. Change that in Settings first, or the company can't act any more.` });
   const cancelledInvites = tx(db, () => {
     db.prepare("UPDATE memberships SET status = 'offboarding', left_at = ? WHERE workspace_id = ? AND user_id = ?").run(now(), ws.id, c.req.param("userId"));
     // Links they made, or could read as a manager, would let them back in as someone else.

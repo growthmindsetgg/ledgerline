@@ -284,7 +284,7 @@ test("the owner is told once when somebody else controls the company on Stellar"
       entries: !is.answers
         ? []
         : keys.flatMap((k): unknown[] => {
-            if (k.switch().name === "account") return [{ key: k, val: { account: () => ({ signers: () => is.signers.map((s) => new xdr.Signer({ key: xdr.SignerKey.signerKeyTypeEd25519(StrKey.decodeEd25519PublicKey(s)), weight: 1 })) }) } }];
+            if (k.switch().name === "account") return [{ key: k, val: { account: () => ({ signers: () => is.signers.map((s) => new xdr.Signer({ key: xdr.SignerKey.signerKeyTypeEd25519(StrKey.decodeEd25519PublicKey(s)), weight: 1 })), thresholds: () => Buffer.from([1, 0, 0, 0]) }) } }];
             const which = { [c.token]: "token" as const, [c.policy]: "policy" as const }[Address.fromScAddress(k.contractData().contract()).toString()];
             if (!which) return []; // the other tests' companies
             if (k.contractData().durability().name === "temporary") return is.offered && which === "token" ? [{ key: k, val: data(k, nativeToScVal(is.offered, { type: "address" })), liveUntilLedgerSeq: 200 }] : [];

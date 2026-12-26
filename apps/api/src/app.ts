@@ -15,6 +15,7 @@ import { payApprovalRoutes } from "./routes/pay-approval.ts";
 import { payrollRoutes } from "./routes/payroll.ts";
 import { sealedRoutes } from "./routes/sealed.ts";
 import { sipRoutes } from "./routes/sip.ts";
+import { coSignRoutes } from "./routes/co-sign.ts";
 import { sponsorRoutes } from "./routes/sponsor.ts";
 import { workspaceRoutes } from "./routes/workspaces.ts";
 
@@ -66,5 +67,6 @@ export function buildApp(db: DB, extra?: (app: Hono<AppEnv>) => void): Hono<AppE
   app.route("/api", adminRoutes);
   app.route("/api", sipRoutes);
   app.route("/api", sponsorRoutes);
+  app.route("/api", coSignRoutes);
   return app;
 }

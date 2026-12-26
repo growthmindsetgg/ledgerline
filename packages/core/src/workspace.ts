@@ -23,6 +23,7 @@ import {
 } from "stellar-confidential-token-sdk";
 import type { Deployments } from "./deployments.ts";
 import { TESTNET, type NetworkConfig } from "./network.ts";
+import { signingRules, type SigningRules } from "./co-sign.ts";
 import { NetworkClient, submitOperations, whenNotBusy } from "./tx.ts";
 import type { WorkspaceContracts } from "./wallet.ts";
 
@@ -81,7 +82,7 @@ interface ContractAdmin {
 export async function companyControl(
   server: Pick<rpc.Server, "getLedgerEntries">,
   companies: { token: string; policy: string; owner: string }[],
-): Promise<{ tokenAdmin: ContractAdmin; policyAdmin: ContractAdmin; pending: string[]; otherSigners: string[] }[]> {
+): Promise<{ tokenAdmin: ContractAdmin; policyAdmin: ContractAdmin; pending: string[]; otherSigners: string[]; signing: SigningRules | null }[]> {
   const pendingKey = (contract: string) =>
     xdr.LedgerKey.contractData(
       new xdr.LedgerKeyContractData({ contract: new Address(contract).toScAddress(), key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("PendingAdmin")]), durability: xdr.ContractDataDurability.temporary() }),
@@ -110,11 +111,13 @@ export async function companyControl(
     const owner = companies[i]!.owner;
     const offered = rest.slice(0, 2).flatMap((k) => (found.has(id(k)) ? [String(scValToNative(found.get(id(k))!.contractData().val()))] : []));
     const account = rest[2] && found.get(id(rest[2]))?.account();
+    const signing = account ? signingRules(account) : null;
     return {
       tokenAdmin: adminOf(token),
       policyAdmin: adminOf(policy),
       pending: [...new Set(offered)].filter((a) => a !== owner),
-      otherSigners: (account?.signers() ?? []).filter((s) => s.weight() > 0).map((s) => (s.key().switch().name === "signerKeyTypeEd25519" ? StrKey.encodeEd25519PublicKey(s.key().ed25519()) : s.key().toXDR("hex"))),
+      otherSigners: signing?.signers.map((s) => s.key) ?? [],
+      signing,
     };
   });
 }

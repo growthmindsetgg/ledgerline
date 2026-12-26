@@ -52,6 +52,7 @@ export const LIMITS = {
   sponsorSetup: { scope: "sponsor.setup", limit: 20, windowMs: 60 * MIN },
   // Messages to sign for an action (confirm.ts). Each leaves a row for five minutes.
   confirm: { scope: "actions.confirm", limit: 120, windowMs: 10 * MIN },
+  cosign: { scope: "cosign.ask", limit: 120, windowMs: 10 * MIN },
   // Opening invite links (per IP). A code is 64 random bits, so this only stops noise.
   invite: { scope: "invites.open", limit: 60, windowMs: 10 * MIN },
   createUser: { scope: "workspaces.create.user", limit: 10, windowMs: 60 * MIN },
