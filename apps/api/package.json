@@ -16,7 +16,7 @@
     "@ledgerline/core": "workspace:*",
     "@stellar/stellar-sdk": "^14.2.0",
     "@vercel/functions": "^4.0.3",
-    "hono": "^4.8.0",
+    "hono": "^5.0.5",
     "libsql": "0.5.29",
     "unpdf": "^3.1.0",
     "zod": "^4.6.7"
