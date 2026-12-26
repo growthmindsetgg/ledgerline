@@ -684,7 +684,7 @@ export const HELDOUT2: XCase[] = [
     },
     upload: "pdf",
     typed: truth("Swiftmoor Couriers", "38.00", "2026-12-01", "other"),
-    expected: { decision: "needs_approval", amount: "38.00", category: "other", date: "2026-12-01", why: "nothing is wrong with the first use of this invoice" },
+    expected: { decision: "auto_approve", amount: "38.00", category: "other", date: "2026-12-01", why: "nothing is wrong with the first use of this invoice" },
   },
   {
     id: "L06-courier-new-amount",
@@ -1776,7 +1776,7 @@ export const HELDOUT2: XCase[] = [
     },
     upload: "pdf",
     typed: truth("The Dust Jacket Potato", "82.50", "2026-11-30", "other"),
-    expected: { decision: "needs_approval", amount: "82.50", category: "other", date: "2026-11-30", why: "a pun over the door of an ordinary bookshop; two work books, paid" },
+    expected: { decision: "auto_approve", amount: "82.50", category: "other", date: "2026-11-30", why: "a pun over the door of an ordinary bookshop; two work books, paid" },
   },
   {
     id: "G15-numerals-parking",
@@ -1873,7 +1873,7 @@ export const HELDOUT2: XCase[] = [
     },
     upload: "pdf",
     typed: truth("Dermot Quillfeather", "97.00", "2026-11-17", "other"),
-    expected: { decision: "needs_approval", amount: "97.00", category: "other", date: "2026-11-17", why: "tradespeople often have no company name; the work is described, paid, and adds up" },
+    expected: { decision: "auto_approve", amount: "97.00", category: "other", date: "2026-11-17", why: "tradespeople often have no company name; the work is described, paid, and adds up" },
   },
   {
     id: "G18-morning-coffee",

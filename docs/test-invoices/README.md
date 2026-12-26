@@ -189,7 +189,7 @@ Commit 1a74169 made "within budget" mean "approved automatically": the automatic
 
 <!-- results:start -->
 Run: today=2026-12-20, timezone=Asia/Calcutta, extraction source(s) seen: rules, none (no Claude credentials: text via the rules parser, images return source=none).
-Barcodes: Code 128B self-check passed for 26 invoice IDs. PNGs rendered: 26.
+Barcodes: Code 128B self-check passed for 26 invoice IDs. PNGs kept from an earlier run.
 Result: 28 PASS, 0 GAP, 0 SKIP of 28 cases.
 
 | Case | Expected | Extracted (vendor · amount · date · category · conf · source) | Submitted | Actual decision | Failed checks | Result |
