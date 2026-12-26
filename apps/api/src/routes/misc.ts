@@ -14,6 +14,7 @@ import { now, textOf, type DB } from "../db.ts";
 import { dateIn, zoneOf } from "../payday.ts";
 import { approvedName, body, newId } from "../util.ts";
 import { waiting } from "./expenses.ts";
+import { wordsOn } from "./payroll.ts";
 
 export const miscRoutes = new Hono<AppEnv>();
 
@@ -116,6 +117,8 @@ interface LedgerLine {
   /** Set while a claim is in another currency: its amount isn't dollars, so it belongs in no total. */
   currency: string | null;
   claim?: ClaimDetails;
+  /** What the payslip says besides its amount, which is lower by the deductions already. Only the export has it. */
+  slip?: ReturnType<typeof wordsOn>;
 }
 
 /** What a bookkeeper needs to file a claim. Only the export has it. */
@@ -139,10 +142,10 @@ function ledger(db: DB, wsId: string, zone: string, details = false): LedgerLine
     .prepare(
       // Payments from before the payment time was kept: when their run was finished, or prepared.
       `SELECT CASE pi.status WHEN 'paid' THEN COALESCE(pi.paying_since, r.completed_at, r.created_at) ELSE r.created_at END AS at,
-         ${approvedName("r.workspace_id")} AS party, e.user_id, pi.id, pi.employee_id, pi.recipient_address, pi.amount_enc, pi.status, pi.tx_hash, r.period_label FROM payroll_items pi
+         ${approvedName("r.workspace_id")} AS party, e.user_id, pi.id, pi.employee_id, pi.recipient_address, pi.amount_enc, pi.reason_enc, pi.status, pi.tx_hash, r.period_label FROM payroll_items pi
        JOIN payroll_runs r ON r.id = pi.run_id JOIN employees e ON e.id = pi.employee_id JOIN users u ON u.id = e.user_id WHERE r.workspace_id = ?`,
     )
-    .all(wsId) as { at: string; party: string; user_id: string; id: string; employee_id: string; recipient_address: string; amount_enc: string; status: string; tx_hash: string | null; period_label: string }[];
+    .all(wsId) as { at: string; party: string; user_id: string; id: string; employee_id: string; recipient_address: string; amount_enc: string; reason_enc: string | null; status: string; tx_hash: string | null; period_label: string }[];
   const exp = db
     .prepare(
       // A claim without a receipt date has the day it was sent in.
@@ -161,7 +164,7 @@ function ledger(db: DB, wsId: string, zone: string, details = false): LedgerLine
     status: string;
   }[];
   return [
-    ...pay.map((p) => ({ date: dateIn(p.at, zone), kind: "payroll" as const, userId: p.user_id, party: p.party, category: p.period_label, amount: decAmount(p.amount_enc, of.payslip(p)), status: p.status, tx: p.tx_hash, currency: null })),
+    ...pay.map((p) => ({ date: dateIn(p.at, zone), kind: "payroll" as const, userId: p.user_id, party: p.party, category: p.period_label, amount: decAmount(p.amount_enc, of.payslip(p)), status: p.status, tx: p.tx_hash, currency: null, ...(details ? { slip: wordsOn(db, p) } : {}) })),
     ...exp.map((e) => ({ date: e.at ? dateIn(e.at, zone) : e.expense_date, kind: "expense" as const, userId: e.employee_user_id, party: e.party, category: e.category, amount: decAmount(e.amount_enc, of.claim(e)), status: e.status, tx: e.tx_hash, currency: e.foreign_currency, ...(details ? { claim: claimDetails(e) } : {}) })),
     ...subs.map((s) => ({ date: renewal(s), kind: "subscription" as const, userId: null, party: s.vendor, category: s.cycle, amount: decAmount(s.amount_enc, of.subscription(s)), status: s.status, tx: null, currency: null })),
   ].sort((a, b) => b.date.localeCompare(a.date));
@@ -280,7 +283,7 @@ export function csvCell(s: string): string {
 const exactAmount = (units: bigint) => formatAmount(units, 7).replace(/,/g, "").replace(/(\.\d\d\d*?)0+$/, "$1");
 
 /** New columns go at the end, so that a sheet or an import set up for the old ones still fits. */
-const LEDGER_COLUMNS = "date,kind,party,category,amount_tusdc,status,tx_hash,amount_other_currency,shop,receipt_date,invoice_number,description,approved_by,receipt_file,claim_id";
+const LEDGER_COLUMNS = "date,kind,party,category,amount_tusdc,status,tx_hash,amount_other_currency,shop,receipt_date,invoice_number,description,approved_by,receipt_file,claim_id,taken_off_tusdc,taken_off_for";
 
 miscRoutes.get("/workspaces/:ws/reports/ledger.csv", requireUser, requireMember("owner", "manager", "auditor"), (c) => {
   // Every line there is, or the lines of one month.
@@ -290,8 +293,10 @@ miscRoutes.get("/workspaces/:ws/reports/ledger.csv", requireUser, requireMember(
     .map((l) => {
       const [dollars, other] = l.currency ? ["", `${exactAmount(l.amount)} ${l.currency}`] : [exactAmount(l.amount), ""];
       const x = l.claim;
-      const claim = x ? [x.shop, x.receiptDate, x.invoiceNo, x.what, x.approver, x.receipt ? "yes" : "no", x.id] : ["", "", "", "", "", "", ""];
-      return [l.date, l.kind, l.party, l.category, dollars, l.status, l.tx ?? "", other, ...claim].map(csvCell).join(",");
+      const claim = x ? [x.shop, x.receiptDate, x.invoiceNo, x.what, x.approver, x.receipt ? "yes" : "no", x.id] : ["", "", "", l.slip?.reason ?? "", "", "", ""];
+      const off = l.slip?.deductions ?? [];
+      const takenOff = off.length ? [exactAmount(off.reduce((s, d) => s + BigInt(d.amount), 0n)), off.map((d) => d.reason).join("; ")] : ["", ""];
+      return [l.date, l.kind, l.party, l.category, dollars, l.status, l.tx ?? "", other, ...claim, ...takenOff].map(csvCell).join(",");
     });
   appendAudit(c.get("db"), c.req.param("ws"), actorOf(c), "report.exported", "ledger.csv", { rows: rows.length });
   c.header("content-type", "text/csv; charset=utf-8");

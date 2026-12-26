@@ -399,7 +399,7 @@ test("the export says what each claim was and who let it be paid, and runs nothi
   const no = await claim({ amount: "1700", vendor: "Hill Hotel" });
   await act(c.mina, no.id, "reject", { reason: "No" });
   const csv = await (await send(c.mina, `${c.w}/reports/ledger.csv`)).text();
-  assert.match(csv, /^date,kind,party,category,amount_tusdc,status,tx_hash,amount_other_currency,shop,receipt_date,invoice_number,description,approved_by,receipt_file,claim_id\n/);
+  assert.match(csv, /^date,kind,party,category,amount_tusdc,status,tx_hash,amount_other_currency,shop,receipt_date,invoice_number,description,approved_by,receipt_file,claim_id,taken_off_tusdc,taken_off_for\n/);
   assert.ok(csv.includes(`"Harbour, Cabs",${today()},,"'=HYPERLINK(""http://x"")",automatic,no,`));
   assert.ok(csv.includes(`Sea Hotel,${today()},,"Line one\nline two",Mina,no,${held.id}`));
   assert.match(csv, new RegExp(`1600.00,withdrawn,,,Land Hotel,${today()},,To a client,,no,${back.id}`));

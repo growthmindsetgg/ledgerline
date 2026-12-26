@@ -330,7 +330,7 @@ const waitingDeductions = (db: DB, employeeId: string) =>
 const deductionsOn = (db: DB, itemId: string) => (db.prepare("SELECT * FROM pay_deductions WHERE item_id = ? ORDER BY rowid").all(itemId) as unknown as DeductionRow[]).map(deduction);
 const sumOf = (ds: Deduction[]) => ds.reduce((s, d) => s + d.amount, 0n);
 /** What a payslip says besides its amount: why it is extra, and what was taken off it. */
-const wordsOn = (db: DB, i: { id: string; reason_enc: string | null }) => ({
+export const wordsOn = (db: DB, i: { id: string; reason_enc: string | null }) => ({
   reason: i.reason_enc ? decText(i.reason_enc, of.payReason(i)) : null,
   deductions: deductionsOn(db, i.id).map((d) => ({ id: d.id, amount: d.amount.toString(), reason: d.reason })),
 });
