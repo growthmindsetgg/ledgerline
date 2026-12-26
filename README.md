@@ -2,9 +2,9 @@
 
 **Confidential payroll and expense reimbursements for companies that pay in stablecoins, on Stellar.**
 
-Salaries and reimbursements move as confidential transfers on Stellar: the chain records who was paid and when, with the amount encrypted (see the proof caveat under [Privacy](#privacy-what-is-hidden-and-what-is-not)). An AI assistant reads receipts and checks claims against the company's policy; it can make a decision stricter but never approves or pays one. A deterministic policy engine decides, and automatic payments come from an on-chain allowance that the contract caps. The company's auditor can decrypt every amount and match it against the books, without trusting the server.
+Pay salaries and expense claims on Stellar with the amounts hidden. Small claims that pass every check are paid automatically, up to limits the owner sets. Anything over a limit goes to a person. The company's auditor can decrypt every amount and match it against the books, without trusting the server.
 
-Runs on **Stellar testnet** with a test dollar, tUSDC.
+It runs on **Stellar testnet** with a test dollar, tUSDC. What the chain still shows is under [Privacy](#privacy-what-is-hidden-and-what-is-not).
 
 [![CI](https://github.com/growthmindsetgg/ledgerline/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/growthmindsetgg/ledgerline/actions/workflows/ci.yml)
 
@@ -12,23 +12,32 @@ Runs on **Stellar testnet** with a test dollar, tUSDC.
 
 | To see | Do this |
 | --- | --- |
-| The product, without a wallet | Open [the demo](https://ledgerline-stellar.vercel.app/demo) and press **Set up a test company for me** (about 100 seconds) |
+| The product, without a wallet | Open [the demo](https://ledgerline-stellar.vercel.app/demo) and press **Set up a test company for me** (about two minutes) |
 | A salary with its amount hidden | [Payment from the owner to Ana](https://stellar.expert/explorer/testnet/tx/d9259e2ea084c442c20f292615cc788cf63e6bfc96398d5c24e219eac12685cf) on a public explorer: sender and receiver show, the amount doesn't |
 | A payment the owner didn't have to sign | [The operator pays Ana](https://stellar.expert/explorer/testnet/tx/8ccfea69c415cd92718048833bfb39924c711bcbec9dfd17f2a104bec15c784a) from a capped allowance |
+| A private salary received in Freighter | [Paid to an employee on the live site](https://stellar.expert/explorer/testnet/tx/6f8ba30b2ce4676a823743d1f598bec9db85d171b9938b289ec568499c53c655) who joined with a Freighter wallet |
 | One payment proved to an outsider | As Ana, **My wallet**, then **Prove a payment**. Check the saved file at [/verify-payment](https://ledgerline-stellar.vercel.app/verify-payment), signed out |
 | Every step, run by yourself | `pnpm install && pnpm judge` (4 to 6 minutes, new transactions each time) |
 
-What is ours, what is a library and what is simulated: [Integrated vs stubbed](#integrated-vs-stubbed). What isn't done or audited: [Known limitations](#known-limitations).
+More: [security work](#security-work), [what is ours, integrated and simulated](#integrated-vs-stubbed), and [current scope](#scope-and-limits).
 
 ## Try it live
 
-**https://ledgerline-stellar.vercel.app**: the landing page explains the product. **Try the demo** ([ledgerline-stellar.vercel.app/demo](https://ledgerline-stellar.vercel.app/demo)): create a demo account (a fresh testnet key kept in your browser, no install), keep "Show the guided demo" ticked to have the steps beside you, and see [docs/DEMO.md](docs/DEMO.md). In a hurry, **Set up a test company for me** on the same page builds a funded test company with a demo owner, employee and auditor, pays the employee once privately and sets a 100 tUSDC expense allowance, in about two minutes of real testnet transactions. **Sign in with a wallet** (header: **Sign in**) opens wallet sign-in (`/start`) for a Stellar wallet set to Testnet; creating a company that way takes up to six wallet approvals. Proofs are made in your tab; a registration proof takes about 10 seconds and a payment about 15. Anyone can run the live test at `/proof` without signing in: it runs the whole money flow on testnet in about two minutes, with a link to each transaction. Company owners also get a **Testing tools** page (`/admin`) with the 28 specimen invoice checks (a dry run) and the same live test. **How it works** (`/docs`) explains every part of the app with diagrams, in plain words or technically.
+**https://ledgerline-stellar.vercel.app**
 
-The live site is the same code as this repository (branch `overnight`), deployed on Vercel (web app plus one Node function, with Turso as its database and Vercel crons for scheduled payroll, audit anchoring, recurring buys, closing unsafe loans and keeping the contracts alive). It runs its **own copy** of the shared contracts, listed under [Deployed contracts](#deployed-contracts-stellar-testnet); the evidence run below used the canonical copy. Claude reads receipts there, photos and text, so they are sent to Anthropic; without a key, the rule-based parser is used. Anyone with the link can create companies on it; treat everything on it as public test data.
+- **Demo, no install.** [Open the demo](https://ledgerline-stellar.vercel.app/demo) and create a demo account (a fresh testnet key kept in your browser). Keep "Show the guided demo" ticked to have the steps beside you, or follow [docs/DEMO.md](docs/DEMO.md).
+- **One click.** **Set up a test company for me** builds a funded company with an owner, an employee and an auditor, pays the employee privately and sets a 100 tUSDC expense allowance, all in real testnet transactions.
+- **Your own wallet.** Choose **Sign in** and connect a wallet such as Freighter, set to Testnet. Employees need no XLM: the company pays their fees.
+- **Live test.** [/proof](https://ledgerline-stellar.vercel.app/proof) runs the whole money flow on testnet in about two minutes, without signing in, with a link to each transaction.
+- **How it works.** [/docs](https://ledgerline-stellar.vercel.app/docs) explains every part with diagrams, in plain words or technically. Company owners also get **Testing tools** (`/admin`), with 28 specimen invoice checks and the same live test.
+
+Proofs are made in your browser tab: about 10 seconds to register and 15 to pay.
+
+The live site runs on Vercel (web app plus one Node function), with Turso as its database and scheduled jobs for payroll, audit anchoring, recurring buys, unsafe loans and contract upkeep. It has its own copy of the contracts, listed under [Deployed contracts](#deployed-contracts-stellar-testnet). Claude reads receipts there, photos and text, so they are sent to Anthropic. Anyone can create a company on it, so treat everything on it as public test data.
 
 ## How to run
 
-Requirements: Node 24 (tested; 22.13 is the minimum, for built-in `node:sqlite`), pnpm 10, internet. No Rust and no API keys needed. Developed and tested on Windows 11; the code uses no platform-specific paths, but macOS and Linux were not tried.
+Requirements: Node 24 (22.13 minimum), pnpm 10, internet. No Rust and no API keys needed.
 
 ```sh
 pnpm install
@@ -44,7 +53,7 @@ pnpm dev:api     # terminal 1, API on :8787
 pnpm dev:web     # terminal 2, open http://localhost:5173
 ```
 
-**On a fresh clone**, the first `pnpm judge` or `pnpm dev:api` deploys your own copy of the shared contracts to testnet. No admin keys are committed, and your copy funds the tUSDC faucet. This takes one to two minutes, once; later runs reuse it. In our clean-copy rehearsals, `pnpm judge` took 5 min 47 s including that deploy, and `pnpm dev:api` was listening after about 90 s. Until the API prints `listening`, the web app shows "Can't reach the Ledgerline server".
+**On a fresh clone**, the first `pnpm judge` or `pnpm dev:api` deploys your own copy of the shared contracts to testnet. No admin keys are committed, and your copy funds the tUSDC faucet. This takes one to two minutes, once; later runs reuse it. Wait for the API to print `listening` before using the web app.
 
 [docs/DEMO.md](docs/DEMO.md) is a 10-minute click-through playing owner, employee and auditor in one browser. More commands (tests, typecheck, environment variables) are in [AGENTS.md](AGENTS.md).
 
@@ -54,39 +63,51 @@ pnpm dev:web     # terminal 2, open http://localhost:5173
 | --- | --- | --- |
 | Company workspace | The owner deploys the company's own confidential tUSDC token and allowlist from the browser, and creates an auditor key. Roles: owner, manager, employee, auditor. Invite links. Two-step offboarding. | Yes |
 | Treasury | Get test dollars, wrap them into the confidential balance, unwrap. Turn on **Automatic payments** for pay and claims: money set aside up to a cap and an end date, held on chain as an allowance the owner can change or take back. | Yes |
-| Payroll | Salaries (encrypted at rest), pay runs, extra pay or a one-time deduction for one person with a reason, monthly schedule (on the day and hour where the owner lives). Pay from the treasury (one proof per payslip in the owner's browser), from the money set aside for automatic payments (the payroll operator's allowance), or, with sealed claims and pay on, approve the whole run with one signature and the SealedPay contract pays exactly those people those amounts. | Yes |
-| Expenses | Upload a receipt. Claude (or the built-in parser) proposes the fields. The policy engine rejects, sends to review, or auto-approves, and approved claims are paid from the money set aside for them (the expense operator's allowance). Reviewers approve or reject with a reason. | Yes |
+| Payroll | Salaries (encrypted at rest), pay runs, extra pay or a one-time deduction with a reason, a monthly schedule. Pay from the treasury (one proof per payslip), from the money set aside, or, with sealed claims and pay on, approve the whole run with one signature and the SealedPay contract pays exactly those people those amounts. | Yes |
+| Expenses | Upload a receipt. Claude (or the built-in parser) reads it. The policy engine rejects, sends to review or approves, and approved claims are paid from the money set aside. Reviewers approve or reject with a reason. | Yes |
 | Audit | Hash-chained activity log anchored on chain. The auditor decrypts every amount on the company token in their browser, sees each matched to a payroll or expense record, and can save that check as a CSV. | Yes |
 | Prove a payment | Whoever was paid saves a file that proves the amount of one payment, for a landlord or a bank. Anyone can check it on a public page, in their own browser. The other payments stay private. | Checked against the chain |
-| Reports | Monthly spend, six-month trend, CSV export of a month (with each claim's shop, receipt date, invoice number, purpose and approver, and the reasons for extra pay and deductions), software subscriptions tracker. Payments count on the day they were paid, in the reader's time zone. | Off chain |
-| Invest: buy, sell, lend, borrow | Buy or sell a test asset now, lend tUSDC for interest, or borrow tUSDC against a test asset, with everything added up on one screen. Signed only by the person; the employer sees nothing. All of it is public on Stellar. Lend and Borrow show only where the lending pool is set up, as it is on the live site. | Yes (testnet, test assets) |
-| Invest: recurring buys (adjustable SIP) | An employee's recurring buy of a test asset from their own public tUSDC: pick an amount and every 1, 2 or 4 weeks; edit, skip, pause, resume or stop at any time. Only the employee can change it; the employer sees nothing. The buy itself is public on Stellar. Test assets with simulated prices. | Yes (testnet, test assets) |
+| Reports | Monthly spend, six-month trend, CSV export of a month, software subscriptions tracker. | Off chain |
+| Invest: buy, sell, lend, borrow | Buy or sell a test asset, lend tUSDC for interest, or borrow tUSDC against a test asset. Signed only by the person; the employer sees nothing. | Yes (testnet, test assets) |
+| Invest: recurring buys (adjustable SIP) | An employee buys a test asset every 1, 2 or 4 weeks from their own tUSDC, and can edit, skip, pause, resume or stop at any time. Only the employee can change it. | Yes (testnet, test assets) |
 
-### How the AI is kept inside the limits
+## How approvals work
 
-1. Claude (`claude-opus-5-5`, structured outputs) reads the form fields, flags anything on a receipt that can't be real, and compares the claim with the company's policy. Its answer can only make a decision stricter. Receipt text is treated as untrusted data.
-2. The policy engine in `packages/core/src/policy.ts` decides:
-   - **Rejects:** personal spending, what the company's policy forbids, duplicate receipt.
-   - **Approves claims within budget:** nobody has to look, unless something looks wrong. The owner can set a lower amount per category, a monthly total per person, or review everything.
-   - **Weekly and monthly caps:** every employee and manager has both, from their spending role or set for them alone. A claim that goes over either one always needs a manager's approval.
-   - **Sends to a human:** over a category limit or a weekly or monthly cap, however small the claim, no receipt file where one is required, a required receipt whose amount couldn't be read, a likely duplicate, an invoice number already claimed, one bill or order claimed in parts to stay under a limit, something on it that can't be real, a large first claim from a shop nobody has approved before, a third warning for one person in a month, a shop name that looks made up, an amount above the receipt's total, totals that don't add up, a vendor that isn't the one on the receipt, small claims without a receipt that add up over the month (ones a person approved no longer count), an owner's own claim, another currency (the approver enters the amount in USD), someone else's bill, text aimed at the reviewer, a date out of range.
-   - **Checks that it's for work:** the claim says what it was for, and Claude compares it with the company's policy, which the owner writes or uploads as a text file. A night at a pub is rejected; one that names a client or a team event goes to a manager, and so does a claim no rule clearly allows, every miscellaneous one, and a rejected one whose sender chooses **Ask a manager** or sends it again. Claude can only make a decision stricter.
-   - **Notes on the record:** details the employee typed or corrected.
-   - **Large claims go to the owner:** above an amount the owner sets (2,000 in a new company), a manager can't approve, and the owner's wallet signs for it. Bills from one shop for one day count together. A manager signs with their wallet to let a claim over any other limit.
-   - Whoever sent a claim can withdraw it until somebody decides. Sent again, it waits for a person.
-   - Nobody can approve their own claim.
-3. Automatically approved claims are paid by the expense operator, which can only spend the confidential allowance the owner granted, until it expires. When the allowance is short, the payment is refused before anything is sent (the contract would refuse it too), and the claim waits with the reason shown. It is paid by itself once enough money is set aside. A payment that fails, usually because the network didn't answer, is tried again by itself up to five times, but never while an earlier attempt could still go through.
+1. **The AI checks the claim.** Claude (`claude-opus-5-5`, structured outputs) reads the form fields, flags anything on a receipt that can't be real, checks that the claim is for work and compares it with the company's own written policy. It can turn a claim down or pass it to a manager. It never approves or pays one, and receipt text is treated as untrusted data.
+2. **Fixed rules decide.** The policy engine in [`packages/core/src/policy.ts`](packages/core/src/policy.ts):
+   - **Approves and pays** small claims that pass every check, within the limits the owner sets: per claim and per month for each category, and weekly and monthly caps for each person. The owner can lower the automatic amount, review everything, or have a share of claims checked at random.
+   - **Sends to a person** anything over a limit, and anything doubtful: a missing or unreadable receipt, a likely duplicate, a bill split into parts, totals that don't add up, a shop or amount that doesn't match the receipt, something that can't be real, text aimed at the reviewer, and more.
+   - **Rejects** personal spending, what the company's policy forbids, and duplicate receipts. An employee can ask a manager to look at a claim turned down as personal or against policy.
+3. **People keep the last word.** Nobody can approve their own claim. Above an amount the owner sets (2,000 in a new company), only the owner can approve, with a wallet signature.
+4. **Payment stays capped.** Automatic payments come from a confidential allowance the owner granted on chain: the expense operator can spend only that, and only until it expires. If the allowance runs short, the claim waits and is paid once there is enough. A failed payment is retried, never while an earlier attempt could still go through.
+
+A check reads what a receipt says, so a convincing fake inside the limits can pass. The owner decides how much can be paid unseen: the limits, the money set aside and the random checks.
+
+Full limits for the AI and the automated operators: [docs/AI-AGENTS.md](docs/AI-AGENTS.md).
+
+## Security work
+
+The team reviewed its own code and fixed what it found:
+
+- **Security reviews and fixes**, including a red-team pass on payments and roles ([`d3f565a`](https://github.com/growthmindsetgg/ledgerline/commit/d3f565a)), a test and review round on expenses, payroll and browser security headers ([`6367506`](https://github.com/growthmindsetgg/ledgerline/commit/6367506)), serving the proving files from our own site with a hash check ([`cd695bd`](https://github.com/growthmindsetgg/ledgerline/commit/cd695bd)), and the 26 December security review ([`e3fb40c`](https://github.com/growthmindsetgg/ledgerline/commit/e3fb40c)).
+- **Random attack tests for all four of our contracts**: thousands of right and wrong calls per run, checked against rules worked out separately from the contracts ([`860b4d7`](https://github.com/growthmindsetgg/ledgerline/commit/860b4d7)).
+- **Testnet runs where forbidden actions must be refused**: `pnpm judge`, `pnpm judge:sealed`, `pnpm judge:sip`, `pnpm judge:invest` and `pnpm judge:sponsor`.
+- **Spending limits enforced on chain**: automatic payments can't exceed the allowance the owner granted, and stop when it expires or is revoked.
+- **Two-person signing**, optional: Stellar itself refuses the owner's transactions without a second signature. Without it, one owner key controls the company. See [docs/two-person-signing.md](docs/two-person-signing.md).
+- **CI on every pull request and on `main`**: typecheck, app tests, contract tests and the site build ([workflow](.github/workflows/ci.yml)).
+
+These are the team's own reviews. No outside audit has been done yet of our contracts, our app or the payment-proof circuit (the SDK's `disclose_recipient`). Threat model, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Privacy: what is hidden and what is not
 
 - **Hidden on chain:** confidential balances and every payroll, reimbursement and operator payment amount.
-- **Public on chain:** who paid whom, when, and the amounts of wraps and unwraps. Unwrapping a whole salary at once reveals it.
-- **The auditor** of a workspace can read every amount on that company's token.
-- **A payment proof** shows its one amount to anyone who has the file, and can be passed on. It proves which wallet was paid, not who is showing it. The circuit is the SDK's `disclose_recipient`, which hasn't been audited.
-- **The Ledgerline server** stores salaries, claim amounts (with each claim's checks, description and decision reason), receipts and what was read on them, and policy limits encrypted with a server key. One exception, on purpose: when a policy limit is changed, the new limit also stays readable in the audit log. The server can read them; it cannot move treasury funds. When AI reading is on, as on the live site, it sends receipts to Anthropic to be read.
-- **Proof caveat:** OpenZeppelin's confidential token v0.8.0 verifier accepts only the non-zero-knowledge UltraHonk flavour, so OpenZeppelin does not guarantee that proofs keep balances and amounts private ([package README](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md)). The verifier now supports zero-knowledge proofs, but the token does not use them yet ([docs/FINDINGS.md](docs/FINDINGS.md)). Treat amount privacy as unproven; use test assets only.
+- **Public on chain:** who paid whom, when, and the amounts of wraps and unwraps, so unwrapping a whole salary at once reveals it. Investing uses public tUSDC, so it is public too.
+- **The auditor** of a company can read every amount on that company's token, and so can the owner, who makes and keeps the auditor key.
+- **A payment proof** shows its one amount to anyone who has the file, and can be passed on. It proves which wallet was paid, not who is showing it.
+- **The Ledgerline server** can read salaries, claims and receipts. It stores them encrypted with a server key (a changed policy limit is also written to the audit log in the clear, so the auditor sees which rules applied). It cannot move treasury funds. With AI reading on, as on the live site, receipts go to Anthropic.
+- **The proofs:** the current OpenZeppelin proofs (confidential token v0.8.0) aren't zero-knowledge, so OpenZeppelin does not guarantee that amounts stay private ([package README](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/packages/confidential/README.md)). Our verification keys match OpenZeppelin's v0.8.0 files, which include its fix for a known leak. Zero-knowledge support exists in the verifier and the token does not use it yet ([docs/FINDINGS.md](docs/FINDINGS.md)). Use test assets only.
 
-Details, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md). What the AI and the automated operators can do, their limits, and how to run them: [docs/AI-AGENTS.md](docs/AI-AGENTS.md). Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Measurements, open problems and the roadmap: [docs/FINDINGS.md](docs/FINDINGS.md).
+Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Measurements and roadmap: [docs/FINDINGS.md](docs/FINDINGS.md).
 
 ## Integrated vs stubbed
 
@@ -95,14 +116,14 @@ Details, keys and trust assumptions: [docs/SECURITY.md](docs/SECURITY.md). What 
 | OpenZeppelin confidential token suite v0.8.0 (verifier, auditor registry, factory, compliant token, allowlist) | **Integrated**, deployed by us from the pinned tag |
 | `stellar-confidential-token-sdk` (MIT, commit `aad1706`), bb.js 0.87.0 | **Integrated**, proofs made in the browser and in Node |
 | AuditAnchor contract | **Ours**, Rust |
-| SealedPay contract ([`contracts/sealed-pay`](contracts/sealed-pay/src/lib.rs)) | **Ours**, Rust, with random attack tests. Optional per company (Treasury, **Sealed claims and pay**). Pays a payslip only if the owner approved that exact hidden amount and payee on chain, once per person and month. Pays a claim only if a person who is still an approver approved that exact hidden amount and payee on chain: once a claim is filed and signed, the server cannot change its amount or payee. A hacked server could still try to substitute a different claim or approver, which the approver's and owner's full-address checks are there to catch ([SECURITY.md](docs/SECURITY.md#sealed-claims-what-a-hacked-server-can-and-cannot-do)). **Not audited.** `pnpm judge:sealed` runs it on testnet with attacks that must all be refused, in 2 to 5 minutes. |
+| SealedPay contract ([`contracts/sealed-pay`](contracts/sealed-pay/src/lib.rs)) | **Ours**, Rust, with random attack tests. Optional per company (Treasury, **Sealed claims and pay**). Pays a payslip or a claim only for the exact hidden amount and payee that an authorised person approved on chain, once. Once a claim is filed and signed, the server cannot change its amount or payee; against a swapped claim or approver, the app shows full addresses to check before signing ([what it covers](docs/SECURITY.md#sealed-claims-what-a-hacked-server-can-and-cannot-do)). `pnpm judge:sealed` runs it on testnet, attacks included, in 2 to 5 minutes. |
 | Network fees paid by the company | **Ours, on testnet.** Employees and managers never need XLM: a fee account per company opens their account and pays every fee, with daily limits. On testnet Friendbot fills it; on a real network the company would. `pnpm judge:sponsor` shows it, and the refusals. |
-| Claude receipt extraction | **Integrated, optional.** Used when `ANTHROPIC_API_KEY` is set; otherwise a rule-based parser reads text receipts and the text layer of digital PDFs (pdf.js). The deterministic receipt checks run on that text, or on the model's verbatim transcript for photos. See the note under Known limitations. |
+| Claude receipt extraction | **Integrated, optional.** Used when `ANTHROPIC_API_KEY` is set, as on the live site; otherwise a rule-based parser reads text receipts and digital PDFs. The deterministic receipt checks run on that text, or on the model's transcript for photos. |
 | tUSDC | Classic Stellar asset plus its SAC, issued by our deployment so anyone can use the faucet. Circle's testnet USDC is not used. |
 | Hosting | **Vercel** (static web app, one Node function, five crons) with **Turso** (libSQL) storage. Locally the same API runs as a Node server on `node:sqlite`. See [AGENTS.md](AGENTS.md#hosting-on-vercel). |
-| Adjustable SIP (recurring buys) | **Ours, on testnet.** Rust contract `contracts/sip` (no admin, no upgrade) swapping on **Soroswap testnet**, with two mock SEP-40 price feeds. The assets (`tGOLDTEST`, `tSILVERTEST`, `tSTOCKTEST`) are test assets we issue; their prices are **simulated** by the keeper, not real market data. Spec: [docs/SIP-SPEC.md](docs/SIP-SPEC.md). |
-| Lending pool ([`contracts/lend`](contracts/lend/src/lib.rs)) | **Ours, on testnet.** Rust, no admin, no upgrade. Loans against the same test assets and **simulated** prices. **Not audited.** Spec: [docs/LEND-SPEC.md](docs/LEND-SPEC.md). `pnpm judge:invest` runs every action and refusal on testnet. A job closes unsafe loans every two minutes. |
-| Partner lending or yield, real tokenized stocks | **Not integrated.** `GET /api/modules` documents each interface. No partner protocol is called. Design: [docs/INVESTING-PLAN.md](docs/INVESTING-PLAN.md). |
+| Adjustable SIP (recurring buys) | **Ours, on testnet.** Rust contract `contracts/sip` (no admin, no upgrade) swapping on **Soroswap testnet**, with two mock SEP-40 price feeds. The assets (`tGOLDTEST`, `tSILVERTEST`, `tSTOCKTEST`) are test assets we issue; their prices are **simulated**, not real market data. Spec: [docs/SIP-SPEC.md](docs/SIP-SPEC.md). |
+| Lending pool ([`contracts/lend`](contracts/lend/src/lib.rs)) | **Ours, on testnet.** Rust, no admin, no upgrade. Loans against the same test assets and **simulated** prices. Spec: [docs/LEND-SPEC.md](docs/LEND-SPEC.md). `pnpm judge:invest` runs every action and refusal on testnet. A job closes unsafe loans every two minutes. |
+| Partner lending or yield, real tokenized stocks | **Not integrated.** `GET /api/modules` documents each interface. Design: [docs/INVESTING-PLAN.md](docs/INVESTING-PLAN.md). |
 
 ## Deployed contracts (Stellar testnet)
 
@@ -177,15 +198,12 @@ Run of 17 Dec 2026: 27 transactions in 234 s.
 | Auditor decrypts all 5 confidential payments | totals match the payroll ledger |
 | Audit-log head anchored on chain | [`24a71ec2…`](https://stellar.expert/explorer/testnet/tx/24a71ec265bb874cae58025c8b22fb53fad3f322102d672087ef64cdba343033) |
 
-## Known limitations
+## Scope and limits
 
-- Testnet only; Ledgerline's own code is not audited, and the v0.8.0 proofs are not yet zero-knowledge (see Privacy above). Demo accounts keep their Stellar key in the browser's `localStorage` so one browser can play every role.
-- **One owner key** controls a company unless the owner turns on two-person signing in Settings (off by default). See [docs/two-person-signing.md](docs/two-person-signing.md).
-- **Wallets** connect through the Stellar Wallets Kit's modules (Freighter/Varial, Hana, Klever, OneKey, Bitget). Ledgerline needs a wallet that signs transactions and SEP-53 messages, because each person's confidential keys come from a message signature (the SDK's signer root). The code verifies every such signature, requires two identical signatures before the keys are registered, and afterwards requires the keys to match the ones registered on chain. The full flow (sign-in, company creation, registration, wrap) was tested with a development wallet that answers like a SEP-53 extension; Freighter has joined a company as an employee on the live site (sign-in, trustline and [private balance registration](https://stellar.expert/explorer/testnet/tx/cb3d5002bc14f41f59e59887b0bc66141a80765b3f9076346112af18c2bc4648), with the company paying both fees) and was then [paid a private salary](https://stellar.expert/explorer/testnet/tx/6f8ba30b2ce4676a823743d1f598bec9db85d171b9938b289ec568499c53c655) by a company whose owner uses a demo account. Creating a company, sending payments and withdrawing haven't been run with a wallet extension yet, and the other wallets haven't been run at all. Albedo, Rabet, Ledger, Trezor and HOT are not offered: their modules cannot sign messages, only reach testnet unreliably, or use a popup that the cross-origin isolation needed by the in-browser prover blocks. xBull and LOBSTR are not offered because of the licences of their connector packages.
-- The public RPC keeps events for about 7 days, so the server copies each company's events to its own database about every half hour. They hold what is already public on chain, and each browser still checks the balance it rebuilds against the chain. Events the network had already dropped before a company's copy began can't be recovered.
-- Holders are G-accounts. Passkey smart accounts were not attempted.
-- **The SIP** spends public tUSDC, so each buy shows its amount on chain. Its prices are simulated, and the Soroswap testnet pools have no arbitrage, so pool prices drift a little with every buy. No wallet extension has signed its transactions yet. On Vercel the keeper runs only once `LEDGERLINE_SIP_KEEPER_SECRET` and the two feed keys are set.
-- Claude extraction has unit tests with a stubbed client: schema normalisation, the non-USD confidence cap, and refusal fallback. It was not run against the live API during development, because no API key was available there; the live site has used it since 24 December 2026. The rule-based path is what the tests and the specimen checks exercise.
+- **Test network.** Ledgerline uses test money, and investment prices are simulated.
+- **Wallets.** With Freighter, an employee has joined on the live site ([private balance registration](https://stellar.expert/explorer/testnet/tx/cb3d5002bc14f41f59e59887b0bc66141a80765b3f9076346112af18c2bc4648), fees paid by the company) and received a [private salary](https://stellar.expert/explorer/testnet/tx/6f8ba30b2ce4676a823743d1f598bec9db85d171b9938b289ec568499c53c655). Sign-in, company creation, registration and wrapping have run with a development wallet that signs the same way. Hana, Klever, OneKey and Bitget are offered through Stellar Wallets Kit and are not yet verified. A wallet must sign transactions and SEP-53 messages, because private keys are derived from a signature.
+- **Demo accounts** keep their key in the browser, so one browser can play every role.
+- **Accounts** are standard Stellar G-accounts.
 
 ## Repository
 
