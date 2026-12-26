@@ -37,11 +37,7 @@ export interface WalletOption {
   /** Logo URL (served with CORS, so it loads under cross-origin isolation with crossOrigin="anonymous"). */
   icon?: string;
   load: () => Promise<KitModule>;
-  /** Extra availability check on top of the module's own. */
-  available?: () => boolean;
 }
-
-type W = Window & { xBullSDK?: unknown };
 
 export const WALLETS: WalletOption[] = [
   {
@@ -53,30 +49,12 @@ export const WALLETS: WalletOption[] = [
     load: async () => new (await import("@creit.tech/stellar-wallets-kit/modules/varial")).VarialModule() as unknown as KitModule,
   },
   {
-    id: "xbull",
-    icon: "https://stellar.creit.tech/wallet-icons/xbull.png",
-    name: "xBull",
-    url: "https://wallet.xbull.app/",
-    note: "Browser extension. Set its network to Testnet.",
-    load: async () => new (await import("@creit.tech/stellar-wallets-kit/modules/xbull")).xBullModule() as unknown as KitModule,
-    // Without the extension xBull falls back to a popup, which cross-origin isolation blocks.
-    available: () => typeof window !== "undefined" && !!(window as W).xBullSDK,
-  },
-  {
     id: "hana",
     icon: "https://stellar.creit.tech/wallet-icons/hana.png",
     name: "Hana",
     url: "https://www.hanawallet.io/",
     note: "Browser extension.",
     load: async () => new (await import("@creit.tech/stellar-wallets-kit/modules/hana")).HanaModule() as unknown as KitModule,
-  },
-  {
-    id: "lobstr",
-    icon: "https://stellar.creit.tech/wallet-icons/lobstr.png",
-    name: "LOBSTR",
-    url: "https://lobstr.co/signer-extension/",
-    note: "Signer extension. Testnet support depends on the wallet.",
-    load: async () => new (await import("@creit.tech/stellar-wallets-kit/modules/lobstr")).LobstrModule() as unknown as KitModule,
   },
   {
     id: "klever",
@@ -164,7 +142,6 @@ export async function detectWallets(): Promise<Record<string, boolean>> {
   const out: Record<string, boolean> = {};
   await Promise.all(
     walletOptions().map(async (w) => {
-      if (w.available && !w.available()) return void (out[w.id] = false);
       try {
         const m = await moduleFor(w.id);
         out[w.id] = await Promise.race([m.isAvailable(), new Promise<boolean>((r) => setTimeout(() => r(false), 1500))]);

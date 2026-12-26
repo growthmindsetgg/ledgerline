@@ -2,7 +2,7 @@
  * People on this device. Two kinds:
  * - demo: a Stellar testnet keypair kept in this browser's localStorage, so
  *   one judge can play owner, manager, employee and auditor side by side;
- * - wallet: an external Stellar wallet (Freighter, xBull, ...). Only its
+ * - wallet: an external Stellar wallet (Freighter, Hana, ...). Only its
  *   address and wallet id are stored; every signature comes from the wallet.
  */
 import { assertOurs } from "./confirm";
