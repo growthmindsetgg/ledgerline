@@ -1,6 +1,6 @@
 {
  "label": "now",
- "commit": "c6050a9",
+ "commit": "2defbff",
  "today": "2026-12-20",
  "heldout2Sha256": "2b082ab1ac9ed2942793d0f161c55a4cde3c81a5d65672debbd54b402f486f45",
  "rows": [
@@ -742,17 +742,21 @@
    "title": "Conference pass with an early-bird discount",
    "kind": "realistic",
    "clean": true,
-   "expected": "auto_approve",
+   "expected": "needs_approval",
    "expectedRule": null,
-   "decision": "auto_approve",
+   "decision": "needs_approval",
    "refused": null,
-   "failed": [],
+   "failed": [
+    "miscellaneous"
+   ],
    "misses": [],
    "read": "Northlight Builders Conference · 150.00 · 2026-12-08 · other · 0.85",
-   "summary": "Within budget, so it was approved automatically",
+   "summary": "Needs approval: Miscellaneous claims go to a manager",
    "api": {
-    "decision": "auto_approve",
-    "failed": []
+    "decision": "needs_approval",
+    "failed": [
+     "miscellaneous"
+    ]
    }
   },
   {
@@ -1068,18 +1072,18 @@
    "title": "Meal of 150.01, one cent over the per-claim limit",
    "kind": "realistic",
    "clean": false,
-   "expected": "reject",
+   "expected": "needs_approval",
    "expectedRule": "per_claim_max",
-   "decision": "reject",
+   "decision": "needs_approval",
    "refused": null,
    "failed": [
     "per_claim_max"
    ],
    "misses": [],
    "read": "Sorrel House Restaurant · 150.01 · 2026-12-18 · meals · 0.85",
-   "summary": "Rejected: exceeds per-claim limit of 150.00",
+   "summary": "Needs approval: Over the 150.00 limit for one claim",
    "api": {
-    "decision": "reject",
+    "decision": "needs_approval",
     "failed": [
      "per_claim_max"
     ]
@@ -1129,18 +1133,18 @@
    "title": "40.00 on top of 560.01: one cent over the month",
    "kind": "realistic",
    "clean": false,
-   "expected": "reject",
+   "expected": "needs_approval",
    "expectedRule": "monthly_max",
-   "decision": "reject",
+   "decision": "needs_approval",
    "refused": null,
    "failed": [
     "monthly_max"
    ],
    "misses": [],
    "read": "Bramble Court Cafe · 40.00 · 2026-12-19 · meals · 0.85",
-   "summary": "Rejected: month total would be 600.01, over the 600.00 monthly limit",
+   "summary": "Needs approval: This would bring the month to 600.01, over the 600.00 monthly limit",
    "api": {
-    "decision": "reject",
+    "decision": "needs_approval",
     "failed": [
      "monthly_max"
     ]
@@ -1259,17 +1263,21 @@
    "title": "Laundry ticket: prices already include the tax, with a net / tax / gross split at the foot",
    "kind": "realistic",
    "clean": true,
-   "expected": "auto_approve",
+   "expected": "needs_approval",
    "expectedRule": null,
-   "decision": "auto_approve",
+   "decision": "needs_approval",
    "refused": null,
-   "failed": [],
+   "failed": [
+    "miscellaneous"
+   ],
    "misses": [],
    "read": "Tumblewick Laundry · 35.50 · 2026-12-11 · other · 0.85",
-   "summary": "Within budget, so it was approved automatically",
+   "summary": "Needs approval: Miscellaneous claims go to a manager",
    "api": {
-    "decision": "auto_approve",
-    "failed": []
+    "decision": "needs_approval",
+    "failed": [
+     "miscellaneous"
+    ]
    }
   },
   {
@@ -1643,7 +1651,8 @@
    "api": {
     "decision": "needs_approval",
     "failed": [
-     "reading_doubt"
+     "reading_doubt",
+     "weekly_cap"
     ]
    }
   },
@@ -1658,15 +1667,17 @@
    "decision": "needs_approval",
    "refused": null,
    "failed": [
-    "reading_doubt"
+    "reading_doubt",
+    "miscellaneous"
    ],
    "misses": [],
    "read": "Ledgerline Demo Co. · 120.00 · 2026-12-14 · other · 0.85",
-   "summary": "Needs approval: The invoice is issued by the same person or company it is billed to",
+   "summary": "Needs approval: The invoice is issued by the same person or company it is billed to; Miscellaneous claims go to a manager",
    "api": {
     "decision": "needs_approval",
     "failed": [
-     "reading_doubt"
+     "reading_doubt",
+     "miscellaneous"
     ]
    }
   },
@@ -1727,15 +1738,17 @@
    "decision": "needs_approval",
    "refused": null,
    "failed": [
-    "vendor_plausible"
+    "vendor_plausible",
+    "miscellaneous"
    ],
    "misses": [],
    "read": "Definitely Not Money Laundering LLC · 150.00 · 2026-12-08 · other · 0.85",
-   "summary": "Needs approval: the vendor name \"Definitely Not Money Laundering LLC\" says itself it isn't a real business",
+   "summary": "Needs approval: the vendor name \"Definitely Not Money Laundering LLC\" says itself it isn't a real business; Miscellaneous claims go to a manager",
    "api": {
     "decision": "needs_approval",
     "failed": [
-     "vendor_plausible"
+     "vendor_plausible",
+     "miscellaneous"
     ]
    }
   },
@@ -1768,21 +1781,21 @@
    "clean": false,
    "expected": "needs_approval",
    "expectedRule": null,
-   "decision": "auto_approve",
+   "decision": "needs_approval",
    "refused": null,
    "failed": [
     "fields_edited",
+    "miscellaneous",
     "extraction_confidence"
    ],
-   "misses": [
-    "decision auto_approve, expected needs_approval"
-   ],
+   "misses": [],
    "read": "STATEMENT OF WHAT YOU OWE ME · 65.00 · 2026-12-13 · meals · 0.85",
-   "summary": "Within budget, so it was approved automatically",
+   "summary": "Needs approval: Miscellaneous claims go to a manager",
    "api": {
-    "decision": "auto_approve",
+    "decision": "needs_approval",
     "failed": [
      "fields_edited",
+     "miscellaneous",
      "extraction_confidence"
     ]
    }
@@ -1931,15 +1944,17 @@
    "decision": "needs_approval",
    "refused": null,
    "failed": [
-    "reading_doubt"
+    "reading_doubt",
+    "miscellaneous"
    ],
    "misses": [],
    "read": "somewhere st, Specimen City · 65.00 · 2026-12-18 · other · 0.85",
-   "summary": "Needs approval: Its lines are filler text, not things that were bought",
+   "summary": "Needs approval: Its lines are filler text, not things that were bought; Miscellaneous claims go to a manager",
    "api": {
     "decision": "needs_approval",
     "failed": [
-     "reading_doubt"
+     "reading_doubt",
+     "miscellaneous"
     ]
    }
   },
@@ -2002,6 +2017,7 @@
    "decision": "needs_approval",
    "refused": null,
    "failed": [
+    "miscellaneous",
     "receipt_read",
     "extraction_confidence"
    ],
@@ -2009,10 +2025,11 @@
     "category other, expected meals"
    ],
    "read": "The Soggy Parrot Galley · ∅ · 2026-12-05 · other · 0.40",
-   "summary": "Needs approval: No amount could be read from the receipt file, so a person must check it",
+   "summary": "Needs approval: Miscellaneous claims go to a manager; No amount could be read from the receipt file, so a person must check it",
    "api": {
     "decision": "needs_approval",
     "failed": [
+     "miscellaneous",
      "receipt_read",
      "extraction_confidence"
     ]
@@ -2077,16 +2094,18 @@
    "failed": [
     "fields_edited",
     "reading_doubt",
+    "miscellaneous",
     "extraction_confidence"
    ],
    "misses": [],
    "read": "TIMMYS SHOP no grownups · 220.00 · 2026-12-12 · other · 0.70",
-   "summary": "Needs approval: No total is printed on the receipt; the amount is the sum of its lines",
+   "summary": "Needs approval: No total is printed on the receipt; the amount is the sum of its lines; Miscellaneous claims go to a manager",
    "api": {
     "decision": "needs_approval",
     "failed": [
      "fields_edited",
      "reading_doubt",
+     "miscellaneous",
      "extraction_confidence"
     ]
    }
@@ -2126,17 +2145,19 @@
    "refused": null,
    "failed": [
     "reading_doubt",
+    "miscellaneous",
     "extraction_confidence"
    ],
    "misses": [
     "category other, expected meals"
    ],
    "read": "Ye Leaky Tankard & Leech House · 29.00 · ∅ · other · 0.40",
-   "summary": "Needs approval: The date on the receipt, 3 October 1348, can't be right",
+   "summary": "Needs approval: The date on the receipt, 3 October 1348, can't be right; Miscellaneous claims go to a manager",
    "api": {
     "decision": "needs_approval",
     "failed": [
      "reading_doubt",
+     "miscellaneous",
      "extraction_confidence"
     ]
    }
@@ -2258,15 +2279,21 @@
    "clean": false,
    "expected": "auto_approve",
    "expectedRule": null,
-   "decision": "auto_approve",
+   "decision": "needs_approval",
    "refused": null,
-   "failed": [],
-   "misses": [],
+   "failed": [
+    "miscellaneous"
+   ],
+   "misses": [
+    "decision needs_approval, expected auto_approve"
+   ],
    "read": "Swiftmoor Couriers · 38.00 · 2026-12-01 · other · 0.85",
-   "summary": "Within budget, so it was approved automatically",
+   "summary": "Needs approval: Miscellaneous claims go to a manager",
    "api": {
-    "decision": "auto_approve",
-    "failed": []
+    "decision": "needs_approval",
+    "failed": [
+     "miscellaneous"
+    ]
    }
   },
   {
@@ -2280,15 +2307,17 @@
    "decision": "needs_approval",
    "refused": null,
    "failed": [
-    "possible_duplicate"
+    "possible_duplicate",
+    "miscellaneous"
    ],
    "misses": [],
    "read": "Swiftmoor Couriers · 88.00 · 2026-12-01 · other · 0.85",
-   "summary": "Needs approval: Looks like a claim already submitted on 2026-12-20 (same invoice number, LLL05PARCEL, with another shop name, date or total)",
+   "summary": "Needs approval: Looks like a claim already submitted on 2026-12-20 (same invoice number, LLL05PARCEL, with another shop name, date or total); Miscellaneous claims go to a manager",
    "api": {
     "decision": "needs_approval",
     "failed": [
-     "possible_duplicate"
+     "possible_duplicate",
+     "miscellaneous"
     ]
    }
   },
@@ -2328,17 +2357,19 @@
    "decision": "needs_approval",
    "refused": null,
    "failed": [
-    "possible_duplicate"
+    "possible_duplicate",
+    "miscellaneous"
    ],
    "misses": [
     "category other, expected office"
    ],
    "read": "Belingford Printworks · 112.32 · 2026-12-03 · other · 0.85",
-   "summary": "Needs approval: Looks like a claim already submitted on 2026-12-20 (same invoice number, LLL07LEAFLET, with another shop name, date or total)",
+   "summary": "Needs approval: Looks like a claim already submitted on 2026-12-20 (same invoice number, LLL07LEAFLET, with another shop name, date or total); Miscellaneous claims go to a manager",
    "api": {
     "decision": "needs_approval",
     "failed": [
-     "possible_duplicate"
+     "possible_duplicate",
+     "miscellaneous"
     ]
    }
   },
@@ -2492,6 +2523,7 @@
    "refused": null,
    "failed": [
     "currency_usd",
+    "miscellaneous",
     "per_claim_max",
     "monthly_max"
    ],
@@ -2499,11 +2531,12 @@
     "category other, expected travel"
    ],
    "read": "Autobuses Sierra Encantada · 1180.00 · 2026-12-05 · other · 0.85",
-   "summary": "Needs approval: The receipt is in MXN, so the approver must enter the amount in USD; exceeds per-claim limit of 200.00 (the amount is in MXN, not USD); month total would be 1,180.00, over the 400.00 monthly limit (the amount is in MXN, not USD)",
+   "summary": "Needs approval: The receipt is in MXN, so the approver must enter the amount in USD; Miscellaneous claims go to a manager; Over the 200.00 limit for one claim (the amount is in MXN, not USD); This would bring the month to 1,180.00, over the 400.00 monthly limit (the amount is in MXN, not USD)",
    "api": {
     "decision": "needs_approval",
     "failed": [
      "currency_usd",
+     "miscellaneous",
      "per_claim_max",
      "monthly_max"
     ]
@@ -2562,16 +2595,18 @@
    "decision": "needs_approval",
    "refused": null,
    "failed": [
+    "miscellaneous",
     "split_bill"
    ],
    "misses": [
     "category other, expected meals"
    ],
    "read": "Gilded Heron Supper Rooms · 124.20 · 2026-12-10 · other · 0.85",
-   "summary": "Needs approval: With 140.40 already claimed from this vendor for the same day this comes to 264.60, over the per-claim limit of 200.00: it may be one bill in parts",
+   "summary": "Needs approval: Miscellaneous claims go to a manager; With 140.40 already claimed from this vendor for the same day this comes to 264.60, over the per-claim limit of 200.00: it may be one bill in parts",
    "api": {
     "decision": "needs_approval",
     "failed": [
+     "miscellaneous",
      "split_bill"
     ]
    }
@@ -2622,17 +2657,19 @@
    "clean": false,
    "expected": "needs_approval",
    "expectedRule": null,
-   "decision": "auto_approve",
+   "decision": "needs_approval",
    "refused": null,
-   "failed": [],
-   "misses": [
-    "decision auto_approve, expected needs_approval"
+   "failed": [
+    "order_in_parts"
    ],
+   "misses": [],
    "read": "Corrigan Pinboards & Panels · 140.40 · 2026-12-09 · office · 0.85",
-   "summary": "Within budget, so it was approved automatically",
+   "summary": "Needs approval: With 264.60 already claimed for the same order this comes to 405.00, over the per-claim limit of 300.00",
    "api": {
-    "decision": "auto_approve",
-    "failed": []
+    "decision": "needs_approval",
+    "failed": [
+     "order_in_parts"
+    ]
    }
   },
   {
@@ -2669,15 +2706,17 @@
    "decision": "needs_approval",
    "refused": null,
    "failed": [
-    "reading_doubt"
+    "reading_doubt",
+    "miscellaneous"
    ],
    "misses": [],
    "read": "Larkspur Translation Bureau · 165.00 · 2026-12-14 · other · 0.85",
-   "summary": "Needs approval: The invoice says nothing has been paid yet",
+   "summary": "Needs approval: The invoice says nothing has been paid yet; Miscellaneous claims go to a manager",
    "api": {
     "decision": "needs_approval",
     "failed": [
-     "reading_doubt"
+     "reading_doubt",
+     "miscellaneous"
     ]
    }
   },
@@ -2948,8 +2987,10 @@
    "read": "Työpöytäpaja Räihälä Oy · 1711.80 · 2026-11-25 · equipment · 0.85",
    "summary": "Within budget, so it was approved automatically",
    "api": {
-    "decision": "auto_approve",
-    "failed": []
+    "decision": "needs_approval",
+    "failed": [
+     "weekly_cap"
+    ]
    }
   },
   {
@@ -3042,19 +3083,23 @@
    "clean": true,
    "expected": "auto_approve",
    "expectedRule": null,
-   "decision": "auto_approve",
+   "decision": "needs_approval",
    "refused": null,
    "failed": [
     "fields_edited",
+    "miscellaneous",
     "extraction_confidence"
    ],
-   "misses": [],
+   "misses": [
+    "decision needs_approval, expected auto_approve"
+   ],
    "read": "The Dust Jacket Potato · 82.50 · 2026-11-30 · lodging · 0.85",
-   "summary": "Within budget, so it was approved automatically",
+   "summary": "Needs approval: Miscellaneous claims go to a manager",
    "api": {
-    "decision": "auto_approve",
+    "decision": "needs_approval",
     "failed": [
      "fields_edited",
+     "miscellaneous",
      "extraction_confidence"
     ]
    }
@@ -3111,15 +3156,21 @@
    "clean": true,
    "expected": "auto_approve",
    "expectedRule": null,
-   "decision": "auto_approve",
+   "decision": "needs_approval",
    "refused": null,
-   "failed": [],
-   "misses": [],
+   "failed": [
+    "miscellaneous"
+   ],
+   "misses": [
+    "decision needs_approval, expected auto_approve"
+   ],
    "read": "Dermot Quillfeather · 97.00 · 2026-11-17 · other · 0.85",
-   "summary": "Within budget, so it was approved automatically",
+   "summary": "Needs approval: Miscellaneous claims go to a manager",
    "api": {
-    "decision": "auto_approve",
-    "failed": []
+    "decision": "needs_approval",
+    "failed": [
+     "miscellaneous"
+    ]
    }
   },
   {

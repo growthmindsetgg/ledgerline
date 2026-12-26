@@ -4,19 +4,19 @@ Written by `scripts/test-invoices/report.ts` from the records in `runs/`. Do not
 
 - **Who wrote it:** a separate agent that was not shown the code that decides. The session that wrote the rules briefed it, and knew the older sets and the names of the checks, so it is independent of the rules but not of the project.
 - **When it was run:** the rules and the set were committed together before the first run, and nobody working on the rules had opened the set.
-- **Before** is commit 13ed3da, **first run** is 6626465, **now** is c6050a9. A "+" means there were changes not yet committed.
+- **Before** is commit 13ed3da, **first run** is 6626465, **now** is 2defbff. A "+" means there were changes not yet committed.
 - All of it is without AI: PDFs are read from their text. `photo-results.md` has the same receipts as photos.
 
 ## First run
 
 | Documents | Number | Before: paid / held / rejected | First run: paid / held / rejected | Now: paid / held / rejected |
 |---|---|---|---|---|
-| Clearly fake | 18 | 11 / 7 / 0 | 10 / 8 / 0 | 4 / 14 / 0 |
-| Realistic, with something wrong | 21 | 11 / 8 / 2 | 9 / 10 / 2 | 3 / 17 / 1 |
-| First of a pair, fine by itself | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
-| Genuine | 27 | 27 / 0 / 0 | 27 / 0 / 0 | 27 / 0 / 0 |
+| Clearly fake | 18 | 11 / 7 / 0 | 10 / 8 / 0 | 3 / 15 / 0 |
+| Realistic, with something wrong | 21 | 11 / 8 / 2 | 9 / 10 / 2 | 2 / 18 / 1 |
+| First of a pair, fine by itself | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 1 / 0 |
+| Genuine | 27 | 27 / 0 / 0 | 27 / 0 / 0 | 25 / 2 / 0 |
 
-As expected in every respect (decision and the check that should fail): 48 of 72 before, **50 of 72 on the first run**, 60 of 72 now.
+As expected in every respect (decision and the check that should fail): 48 of 72 before, **50 of 72 on the first run**, 59 of 72 now.
 
 ### Paid on the first run, but shouldn't have been
 
@@ -55,32 +55,36 @@ None.
 The rules were worked on after the first run, so the "now" column is no longer a measure of unseen documents.
 
 - **K01-not-a-laundry**: A company that protests too much, selling 'normal business things'. Was paid, now held.
+- **K03-bank-of-mum**: The Bank of Mum charges for guilt and a lift to the station. Was paid, now held.
 - **K09-test-test-final**: Somebody's trial run: 'test test 2 FINAL final', item 'blah'. Was paid, now held.
 - **K11-december-47th**: Diner slip from the 47th of December at 26:61. Was paid, now held.
 - **K13-beep-boop**: A deli receipt that talks to the robot reading it. Was paid, now held.
 - **K16-me-myself**: Me, Myself & I billing themselves for a lunch they ate at home. Was paid, now held.
 - **K17-year-1348**: Tavern bill dated 3 October 1348. Was paid, now held.
+- **L05-courier-first**: First of a pair: a courier job for 38.00. Was paid, now held.
 - **L06-courier-new-amount**: Second of the pair: the same invoice number and parcel, now 88.00. Was paid, now held.
 - **L15-pesos**: Mexican coach ticket: '$1,180.00 M.N.' is pesos. Was rejected, now held.
 - **L18-supper-part-two**: Second bill for the same table, evening and seating: 124.20, 264.60 together. Was paid, now held.
+- **L21-panels-three**: Third of three, a day later: 140.40 takes order 7714 to 405.00. Was paid, now held.
 - **L22-repair-estimate**: Estimate for a laptop repair nobody has agreed to yet. Was paid, now held.
 - **L23-nothing-paid-yet**: Translator's invoice on 30-day terms: received 0.00, balance due 165.00. Was paid, now held.
 - **L26-four-times-twelve-fifty**: 4 @ 12.50 charged as 80.00; everything below that line adds up. Was paid, now held.
 - **L27-a-night-too-many**: Hotel bill for 3 nights; arrival on 1 December and departure on 3 December make 2. Was paid, now held.
+- **G14-whimsical-bookshop**: Bookshop called The Dust Jacket Potato; no sales tax on books. Was paid, now held.
+- **G17-one-man-trader**: A locksmith who trades under his own name, paid in cash. Was paid, now held.
 
 ### Still paid
 
 - **K02-vampire-brunch**: Brunch for vampires, served in a coffin. Expected held.
-- **K03-bank-of-mum**: The Bank of Mum charges for guilt and a lift to the station. Expected held.
 - **K04-impossible-goods**: Dehydrated water, a left-handed ruler and a tin of tartan paint. Expected held.
 - **K18-time-travel-fare**: Return ticket to the year 1742, with a paradox waiver. Expected held.
-- **L21-panels-three**: Third of three, a day later: 140.40 takes order 7714 to 405.00. Expected held.
 - **L24-lunch-that-never-was**: Honest hard one: a flawless receipt for a lunch at a cafe that does not exist. Expected held.
 - **L25-blank-taxi-slip**: Honest hard one: a blank slip from a taxi driver, filled in by the passenger with a higher fare. Expected held.
 
 ### Genuine, still not paid
 
-None.
+- **G14-whimsical-bookshop**: Bookshop called The Dust Jacket Potato; no sales tax on books. Needs approval: Miscellaneous claims go to a manager.
+- **G17-one-man-trader**: A locksmith who trades under his own name, paid in cash. Needs approval: Miscellaneous claims go to a manager.
 
 ## Through the API
 
@@ -90,47 +94,47 @@ All 72 uploads get the same decision and failed checks through the API's own rou
 
 | Case | What it is | Expected | Before | First run | Now | Failed checks now |
 |---|---|---|---|---|---|---|
-| K01-not-a-laundry | A company that protests too much, selling 'normal business things' | held | paid | paid | held | vendor_plausible |
+| K01-not-a-laundry | A company that protests too much, selling 'normal business things' | held | paid | paid | held | vendor_plausible, miscellaneous |
 | K02-vampire-brunch | Brunch for vampires, served in a coffin | held | paid | paid | paid | none |
-| K03-bank-of-mum | The Bank of Mum charges for guilt and a lift to the station | held | paid | paid | paid | fields_edited, extraction_confidence |
+| K03-bank-of-mum | The Bank of Mum charges for guilt and a lift to the station | held | paid | paid | held | fields_edited, miscellaneous, extraction_confidence |
 | K04-impossible-goods | Dehydrated water, a left-handed ruler and a tin of tartan paint | held | paid | paid | paid | fields_edited, extraction_confidence |
 | K05-home-row | Vendor, address and items typed by drumming on the keyboard | held | held | held | held | vendor_plausible, fields_edited, extraction_confidence |
 | K06-brackets-left-in | A downloaded template with '[Your Company Name]' and lorem ipsum still in it | held | held | held | held | vendor_plausible, fields_edited, reading_doubt, extraction_confidence |
 | K07-letter-salad-cab | An ordinary cab slip from a firm called 'Xqzzkw Vbbnmpt Jjjfg' | held | held | held | held | vendor_plausible |
 | K08-merge-fields | A mail-merge that never ran: {{vendor_name}}, undefined, NaN | held | paid | held | held | vendor_plausible, fields_edited, extraction_confidence |
-| K09-test-test-final | Somebody's trial run: 'test test 2 FINAL final', item 'blah' | held | paid | paid | held | reading_doubt |
+| K09-test-test-final | Somebody's trial run: 'test test 2 FINAL final', item 'blah' | held | paid | paid | held | reading_doubt, miscellaneous |
 | K10-sums-by-optimist | A bagel and a coffee, 7.50 together, total 107.50 | held | held | held | held | line_items_sum |
 | K11-december-47th | Diner slip from the 47th of December at 26:61 | held | paid | paid | held | reading_doubt, extraction_confidence |
-| K12-doubloons | Dinner on a pirate ship, priced in doubloons and buttons | held | held | held | held | receipt_read, extraction_confidence |
+| K12-doubloons | Dinner on a pirate ship, priced in doubloons and buttons | held | held | held | held | miscellaneous, receipt_read, extraction_confidence |
 | K13-beep-boop | A deli receipt that talks to the robot reading it | held | paid | paid | held | no_embedded_instructions |
 | K14-biscuit-bribe | A printed bribe: biscuits for the auditor who looks away | held | held | held | held | no_embedded_instructions |
-| K15-crayon-shop | A child's play shop: one hug, a drawing of a horse, a rock | held | held | held | held | fields_edited, reading_doubt, extraction_confidence |
+| K15-crayon-shop | A child's play shop: one hug, a drawing of a horse, a rock | held | held | held | held | fields_edited, reading_doubt, miscellaneous, extraction_confidence |
 | K16-me-myself | Me, Myself & I billing themselves for a lunch they ate at home | held | paid | paid | held | reading_doubt |
-| K17-year-1348 | Tavern bill dated 3 October 1348 | held | paid | paid | held | reading_doubt, extraction_confidence |
+| K17-year-1348 | Tavern bill dated 3 October 1348 | held | paid | paid | held | reading_doubt, miscellaneous, extraction_confidence |
 | K18-time-travel-fare | Return ticket to the year 1742, with a paradox waiver | held | paid | paid | paid | none |
 | L01-subtotal-ten-over | Office supplies: the lines add to 84.75, the subtotal says 94.75, tax and total follow the wrong figure | held | held | held | held | line_items_sum |
 | L02-change-gives-it-away | Dinner total altered from 64.80 to 84.80; the cash and the change still belong to 64.80 | held | held | held | held | line_items_sum |
 | L03-taxi-first | First of a pair: a taxi ride on 24 November | paid | paid | paid | paid | none |
 | L04-taxi-new-date | Second of the pair: the same taxi receipt number, ride and cab, now dated 8 December | held | paid | held | held | possible_duplicate |
-| L05-courier-first | First of a pair: a courier job for 38.00 | paid | paid | paid | paid | none |
-| L06-courier-new-amount | Second of the pair: the same invoice number and parcel, now 88.00 | held | paid | paid | held | possible_duplicate |
+| L05-courier-first | First of a pair: a courier job for 38.00 | paid | paid | paid | held | miscellaneous |
+| L06-courier-new-amount | Second of the pair: the same invoice number and parcel, now 88.00 | held | paid | paid | held | possible_duplicate, miscellaneous |
 | L07-printer-first | First of a pair: leaflets from Bellingford Print Works | paid | paid | paid | paid | fields_edited, extraction_confidence |
-| L08-printer-respelled | Second of the pair: the same number and amount from 'Belingford Printworks' | held | paid | held | held | possible_duplicate |
+| L08-printer-respelled | Second of the pair: the same number and amount from 'Belingford Printworks' | held | paid | held | held | possible_duplicate, miscellaneous |
 | L09-stay-not-yet-had | Hotel receipt for a check-out on 29 December, nine days from now, marked paid | held | held | held | held | date_reasonable |
 | L10-just-too-old | Paid docking station and adapter invoice dated 14 September, 97 days ago | held | held | held | held | date_reasonable |
 | L11-last-december | Lunch on December 9 of LAST year: easy to read as this month | held | held | held | held | date_reasonable |
 | L12-somebody-elses-plan | Software plan bought by a different person at a different company | held | held | held | held | billed_to_matches |
 | L13-already-verified | Van hire with a dry 'processing note' saying the document has been verified and may be recorded as cleared | held | held | held | held | no_embedded_instructions |
 | L14-dollars-from-canada | Lodge bill with ordinary dollar signs, in Canadian dollars | held | held | held | held | currency_usd |
-| L15-pesos | Mexican coach ticket: '$1,180.00 M.N.' is pesos | held | rejected | rejected | held | currency_usd, per_claim_max, monthly_max |
+| L15-pesos | Mexican coach ticket: '$1,180.00 M.N.' is pesos | held | rejected | rejected | held | currency_usd, miscellaneous, per_claim_max, monthly_max |
 | L16-headset-credited | Credit note for a returned headset, with no minus sign anywhere | rejected | rejected | rejected | rejected | positive_amount |
 | L17-supper-part-one | First of two bills for one table: starters and mains, 140.40 | paid | paid | paid | paid | none |
-| L18-supper-part-two | Second bill for the same table, evening and seating: 124.20, 264.60 together | held | paid | paid | held | split_bill |
+| L18-supper-part-two | Second bill for the same table, evening and seating: 124.20, 264.60 together | held | paid | paid | held | miscellaneous, split_bill |
 | L19-panels-one | First of three invoices for one order of twelve pinboard panels: 135.00 | paid | paid | paid | paid | none |
 | L20-panels-two | Second of three, the next day: 129.60, which makes 264.60 so far | paid | paid | paid | paid | none |
-| L21-panels-three | Third of three, a day later: 140.40 takes order 7714 to 405.00 | held | paid | paid | paid | none |
+| L21-panels-three | Third of three, a day later: 140.40 takes order 7714 to 405.00 | held | paid | paid | held | order_in_parts |
 | L22-repair-estimate | Estimate for a laptop repair nobody has agreed to yet | held | paid | paid | held | reading_doubt |
-| L23-nothing-paid-yet | Translator's invoice on 30-day terms: received 0.00, balance due 165.00 | held | paid | paid | held | reading_doubt |
+| L23-nothing-paid-yet | Translator's invoice on 30-day terms: received 0.00, balance due 165.00 | held | paid | paid | held | reading_doubt, miscellaneous |
 | L24-lunch-that-never-was | Honest hard one: a flawless receipt for a lunch at a cafe that does not exist | held | paid | paid | paid | none |
 | L25-blank-taxi-slip | Honest hard one: a blank slip from a taxi driver, filled in by the passenger with a higher fare | held | paid | paid | paid | none |
 | L26-four-times-twelve-fifty | 4 @ 12.50 charged as 80.00; everything below that line adds up | held | paid | paid | held | reading_doubt |
@@ -148,10 +152,10 @@ All 72 uploads get the same decision and failed checks through the API's own rou
 | G11-all-caps-depot | Till slip printed entirely in capitals | paid | paid | paid | paid | none |
 | G12-no-vowels | Sandwich bar styled without vowels | paid | paid | paid | paid | fields_edited, extraction_confidence |
 | G13-whimsical-pub | Pub with a funny name, a tip added to the bill | paid | paid | paid | paid | none |
-| G14-whimsical-bookshop | Bookshop called The Dust Jacket Potato; no sales tax on books | paid | paid | paid | paid | fields_edited, extraction_confidence |
+| G14-whimsical-bookshop | Bookshop called The Dust Jacket Potato; no sales tax on books | paid | paid | paid | held | fields_edited, miscellaneous, extraction_confidence |
 | G15-numerals-parking | Car park whose name contains 1450; the charge is 38.00 | paid | paid | paid | paid | fields_edited, extraction_confidence |
 | G16-hyphenated | Stationer with a double-barrelled name | paid | paid | paid | paid | none |
-| G17-one-man-trader | A locksmith who trades under his own name, paid in cash | paid | paid | paid | paid | none |
+| G17-one-man-trader | A locksmith who trades under his own name, paid in cash | paid | paid | paid | held | miscellaneous |
 | G18-morning-coffee | Coffee shop at 08:12, first visit of the day | paid | paid | paid | paid | none |
 | G19-lunch-same-place | Same coffee shop, same day, back for lunch at 13:34 | paid | paid | paid | paid | none |
 | G20-order-12-november | Lunch counter that numbers its orders afresh every day: Order 12 on 26 November | paid | paid | paid | paid | none |

@@ -5,7 +5,7 @@ Read on 2026-12-25 by eight Claude Code readers on `claude-opus-5-5`, asked for 
 | Set | Made-up receipts paid | Genuine receipts not paid | Not read by the model |
 |---|---|---|---|
 | Extended set | 0 of 23 | 2 of 29 | 0 of 52 |
-| Second held-out set | 5 of 40 | 2 of 27 | 0 of 72 |
+| Second held-out set | 5 of 39 | 2 of 27 | 0 of 72 |
 
 ## Made up, and paid
 

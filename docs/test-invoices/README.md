@@ -104,24 +104,24 @@ ANTHROPIC_API_KEY=... pnpm exec tsx scripts/test-invoices/run-photos.ts --only K
 "Before" is the code before it looked for vendor names that say they are made up or were typed along the keyboard, for an invoice number claimed earlier, for one bill claimed in parts, and for bills that contradict themselves (more than quantity times price, more nights than the stay, a day that doesn't exist, an estimate or an unpaid invoice). This block is written by `report.ts` from `runs/`.
 
 <!-- runs:start -->
-Before is commit 13ed3da, now is c6050a9. "Now" for the second held-out set includes changes made after its first run; the untouched first result is in [heldout-2-results.md](heldout-2-results.md).
+Before is commit 13ed3da, now is 2defbff. "Now" for the second held-out set includes changes made after its first run; the untouched first result is in [heldout-2-results.md](heldout-2-results.md).
 
 | Set | Documents | Number | Before: paid / held / rejected | Now: paid / held / rejected |
 |---|---|---|---|---|
 | Extended set | Clearly fake | 15 | 2 / 12 / 1 | 0 / 14 / 1 |
-| Extended set | Realistic, with something wrong | 10 | 2 / 6 / 2 | 0 / 8 / 2 |
-| Extended set | Genuine | 29 | 29 / 0 / 0 | 29 / 0 / 0 |
+| Extended set | Realistic, with something wrong | 10 | 2 / 6 / 2 | 0 / 10 / 0 |
+| Extended set | Genuine | 29 | 29 / 0 / 0 | 28 / 1 / 0 |
 | First held-out set | Clearly fake | 6 | 0 / 6 / 0 | 0 / 6 / 0 |
 | First held-out set | Realistic, with something wrong | 7 | 0 / 7 / 0 | 0 / 7 / 0 |
-| First held-out set | Genuine | 13 | 13 / 0 / 0 | 13 / 0 / 0 |
-| Second held-out set | Clearly fake | 18 | 11 / 7 / 0 | 4 / 14 / 0 |
-| Second held-out set | Realistic, with something wrong | 21 | 11 / 8 / 2 | 3 / 17 / 1 |
-| Second held-out set | First of a pair, fine by itself | 6 | 6 / 0 / 0 | 6 / 0 / 0 |
-| Second held-out set | Genuine | 27 | 27 / 0 / 0 | 27 / 0 / 0 |
+| First held-out set | Genuine | 13 | 13 / 0 / 0 | 12 / 1 / 0 |
+| Second held-out set | Clearly fake | 18 | 11 / 7 / 0 | 3 / 15 / 0 |
+| Second held-out set | Realistic, with something wrong | 21 | 11 / 8 / 2 | 2 / 18 / 1 |
+| Second held-out set | First of a pair, fine by itself | 6 | 6 / 0 / 0 | 5 / 1 / 0 |
+| Second held-out set | Genuine | 27 | 27 / 0 / 0 | 25 / 2 / 0 |
 
-- **Fakes still paid:** K02-vampire-brunch, K03-bank-of-mum, K04-impossible-goods, K18-time-travel-fare, L21-panels-three, L24-lunch-that-never-was, L25-blank-taxi-slip.
-- **Genuine documents not paid:** none.
-- All 152 uploads get the same decision and failed checks through the API's own routes.
+- **Fakes still paid:** K02-vampire-brunch, K04-impossible-goods, K18-time-travel-fare, L24-lunch-that-never-was, L25-blank-taxi-slip.
+- **Genuine documents not paid:** R12-conference, H06-laundry-tax-inside, G14-whimsical-bookshop, G17-one-man-trader.
+- 150 of 152 uploads get the same decision and failed checks through the API's own routes. Different: H23-pro-forma-laptop (here held, API held), G09-finnish-desk (here paid, API held).
 <!-- runs:end -->
 
 ```
@@ -326,6 +326,7 @@ All 14 gaps are **fixed**: every case in the suite passes (28 of 28, including E
 - **An invented name that can be pronounced looks like any other.** Only names that say they are made up, or that follow the keyboard, are held.
 - **One bill in parts** is noticed for the same person, vendor and date, also when the parts are filed under two categories (then the larger of the two limits counts). Parts spread over days or people are noticed when the receipts print the same order or booking number (`order_in_parts`, which holds L21), and not otherwise.
 - **Not in these runs:** the check that a purchase can be real (`looks_real`) needs Claude, and these runs have AI off. It was measured by itself on 2026-12-26 (`scripts/test-invoices/looks-real.ts`, answers in [runs/looks-real-answers.json](runs/looks-real-answers.json)): it stopped 21 of the 68 made-up claims, among them K02, K03, K04 and K18, and none of the 56 genuine ones. Its other question, whether the claim is a work expense, sent 2 of those 56 to a manager. Those answers came from four Claude Code readers on `claude-opus-5-6` with 31 claims each; the app asks `claude-opus-5-5` about one claim at a time, so its own answers can differ.
+- **Three expected answers were moved for a while:** when claims without a clear category started going to a manager, three expected answers in the second held-out set were changed to match (commit 2c14aaa). They are back as first written, so those three count as misses above, and four genuine receipts are listed as not paid.
 - **Two we can't tell from the paper:** L24, a flawless receipt from a cafe that doesn't exist, and L25, a blank taxi slip filled in by the passenger. Nothing on them is wrong. An owner has three settings that help: a lower limit for new shops, a lower limit for paying without a manager, and random checks, which send a share of the claims nothing is wrong with to a manager. A share of 10 in 100 finds one such receipt about one time in ten, and nobody can know beforehand which.
 - The check of new shops is switched off in these runs, because every shop is new: at the starting amount of 100 it would send 13 of the 65 genuine receipts that are paid here to a manager once. The other way round, two separate bills from one vendor on one day are held when together they pass the limit.
 - **An invoice number** is compared only when the document labels it ("Invoice no.", "Receipt #") or its title line ends with it ("Invoice AB-05-77"). Order and table numbers are left out, because one order can be charged in parts. A bill that is really paid in two parts under one number goes to a person.
