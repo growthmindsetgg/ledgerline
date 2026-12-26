@@ -11,7 +11,8 @@
  * lower amount or a monthly total for each person. Signs of a problem are
  * a claim past the person's weekly or monthly spending cap (caps.ts), a likely duplicate, an invoice number that was already claimed, one bill claimed in
  * parts that together pass the per-claim limit, a vendor name that is not a business, a missing receipt,
- * a required receipt whose amount nothing could read, an amount above the
+ * a required receipt whose amount nothing could read, a purchase that can't be real, one order claimed in parts, a large
+ * first claim from a shop nobody has approved before, several warnings in one month, an amount above the
  * printed total, another vendor or currency, many small claims without receipts,
  * or an owner claiming for themselves. Other fields typed or corrected by hand are
  * a note on the record, not a reason to wait. The automatic path is further capped on
@@ -77,10 +78,21 @@ export interface ExpenseClaim {
    * receipts shows no date: it could be from any day near the one typed, so the claims of that week are counted.
    */
   sameVendorAnyCategory?: { amount: bigint; largestLimit: bigint; undated?: boolean };
+  /**
+   * What the company already claimed under the order number printed on this receipt, from the same vendor within a month,
+   * and the largest per-claim limit among those claims. Soft: over it, one order may have been cut into several claims.
+   * `others` is set when somebody else sent some of it: then no amount is named, because the sender reads this.
+   */
+  sameOrder?: { amount: bigint; largestLimit: bigint; others: boolean } | null;
+  /**
+   * The amount above which a shop needs a person's look the first time, when nobody here has approved a claim from this one yet.
+   * `before` is what the same person already claimed from it, so that several small claims count as one large one.
+   */
+  newShop?: { name: string; over: bigint; before: bigint } | null;
   /** Set when the receipt's line items + tax (+ tip) do not add up to the total, or it prints conflicting totals. */
   totalsIssue?: string | null;
   /** Is it a work expense, and one the company's own written policy allows? "ask" goes to a person. Left out when nothing checked it. */
-  companyPolicy?: { verdict: "allowed" | "ask" | "reject"; detail: string };
+  companyPolicy?: { verdict: "allowed" | "ask" | "reject"; detail: string; /** What on it can't be part of a real purchase; null: nothing. Left out when the AI gave no answer. */ unreal?: string | null };
   /** The day a claim like this one was rejected by the check above. A person decides then: rewording a claim can't get it paid, and a wrong rejection can't stand unseen. */
   rejectedBefore?: string | null;
   /** The day a claim like this one was taken back by its sender while it waited for a person. Sent again, it still needs one. */
@@ -126,6 +138,8 @@ export interface PolicyContext {
   pendingThisMonth?: bigint;
   /** This employee's other claims in this category this month that had no receipt anyone could read and that no person approved. */
   unreceiptedThisMonth?: bigint;
+  /** How many of this employee's other claims this month had one of WARNING_SIGNS and were not cleared by a person. Left out for an owner, whose claims always go to one. */
+  warningsThisMonth?: number;
   /** What this employee already had approved without a person this month, in every category, and how much they may. Left out where the owner set no total. */
   auto?: { approvedThisMonth: bigint; monthMax: bigint };
   /** This employee's spending caps (caps.ts), and what they have spent in the week and the month they send this in. Left out for an owner, who has none. */
@@ -151,6 +165,16 @@ export interface PolicyResult {
 }
 
 export const MIN_AUTO_CONFIDENCE = 0.8;
+
+/** Failed checks that say something about the receipt itself. A limit, a missing receipt or another currency is nobody's warning. */
+export const WARNING_SIGNS: ReadonlySet<string> = new Set([
+  "not_duplicate", "possible_duplicate", "split_bill", "order_in_parts", "line_items_sum", "vendor_plausible", "vendor_matches_receipt",
+  "amount_matches_receipt", "no_embedded_instructions", "looks_real",
+]);
+/** After this many in a month, a manager looks at the person's next claims too, until those are cleared or the month is over. */
+export const WARNINGS_BEFORE_REVIEW = 3;
+/** Above this, the first claim from a shop goes to a person, until the owner sets another amount. In whole tUSDC. */
+export const DEFAULT_NEW_SHOP_OVER = "100";
 
 /** Ends the reason of a claim turned down as personal or against the policy. Its sender can have a person look (POST /expenses/:id/ask). */
 export const ASK_HINT = " If it was for work, ask a manager to look.";
@@ -379,13 +403,16 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
   }
 
   if (claim.companyPolicy) {
-    const { verdict, detail } = claim.companyPolicy;
+    const { verdict, detail, unreal } = claim.companyPolicy;
+    if (unreal !== undefined) add("looks_real", !unreal, "soft", unreal ? `Something here doesn't look right: ${unreal}` : "nothing on it looks made up");
     const final = verdict === "reject" && !claim.rejectedBefore;
     add("company_policy", verdict === "allowed", final ? "hard" : "soft", final ? detail + ASK_HINT : detail);
   }
   if (claim.rejectedBefore) add("rejected_before", false, "soft", `A claim like this was rejected on ${claim.rejectedBefore}, so a manager must check this one`);
   if (claim.withdrawnBefore) add("withdrawn_before", false, "soft", `A claim like this was withdrawn on ${claim.withdrawnBefore} before anyone decided, so a manager must check this one`);
   if (claim.ownerOver !== undefined && claim.ownerOver !== null) add("owner_over", false, "soft", `Claims over ${fmt(claim.ownerOver)} need the owner's approval`);
+  if (ctx.warningsThisMonth !== undefined && ctx.warningsThisMonth >= WARNINGS_BEFORE_REVIEW)
+    add("repeat_warnings", false, "soft", `${ctx.warningsThisMonth} other claims this month had something to check, so a manager looks at this one too`);
   // Nobody has said what belongs here, so somebody has to look.
   if (claim.category === "other") add("miscellaneous", false, "soft", "Miscellaneous claims go to a manager");
 
@@ -425,6 +452,30 @@ export function evaluateExpense(claim: ExpenseClaim, ctx: PolicyContext, fmt: (v
             : `${fmt(both)} from this vendor ${across?.undated ? "within a week" : "that day"}, within the per-claim limit`,
       );
     }
+    // One order charged as it ships is ordinary too, and an order number may come round again: again only the sum counts.
+    const order = claim.sameOrder;
+    if (order && order.amount > 0n && !foreign && claim.amount <= p.perClaimMax && !checks.some((c) => c.rule === "split_bill" && !c.pass)) {
+      const both = order.amount + claim.amount;
+      const cap = order.largestLimit > p.perClaimMax ? order.largestLimit : p.perClaimMax;
+      add(
+        "order_in_parts",
+        both <= cap,
+        "soft",
+        both <= cap
+          ? "with the other claims for this order, still within the per-claim limit"
+          : order.others
+            ? "Another team member already claimed part of this order, and together it is over the per-claim limit"
+            : `With ${fmt(order.amount)} already claimed for the same order this comes to ${fmt(both)}, over the per-claim limit of ${fmt(cap)}`,
+      );
+    }
+    const shop = claim.newShop;
+    if (shop && !foreign && shop.before + claim.amount > shop.over)
+      add(
+        "new_shop",
+        false,
+        "soft",
+        `Nobody here has approved a claim from "${shop.name}" yet, ${shop.over === 0n ? "and every new shop goes to a manager first" : `and ${shop.before ? `with ${fmt(shop.before)} already claimed from it ` : ""}this is over the ${fmt(shop.over)} for a new shop`}`,
+      );
     const after = ctx.spentThisMonth + claim.amount;
     add(
       "monthly_max",

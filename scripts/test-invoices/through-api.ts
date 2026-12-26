@@ -52,8 +52,8 @@ export async function apiDecisions(cases: Case[], fileOf: (c: Case) => SpecimenF
   const categories = Object.fromEntries(
     [...DEFAULT_POLICY.values()].map((p) => [p.category, { perClaimMax: usd(p.perClaimMax), monthlyMax: usd(p.monthlyMax), receiptRequiredOver: usd(p.receiptRequiredOver), autoApproveUnder: usd(p.autoApproveUnder) }]),
   );
-  // No monthly total here, as in evaluate.ts: these cases are about the receipts.
-  const limits = await send(`/workspaces/${WS}/spending-limits`, owner.ip, owner.token, { categories, monthMax: "1000000" }, "PUT");
+  // No monthly total here, and no check of new shops, as in evaluate.ts: these cases are about the receipts.
+  const limits = await send(`/workspaces/${WS}/spending-limits`, owner.ip, owner.token, { categories, monthMax: "1000000", newShopOver: "1000000" }, "PUT");
   if (limits.status !== 200) throw new Error(`limits: ${await limits.text()}`);
 
   const staff = new Map<string, Awaited<ReturnType<typeof signIn>>>();

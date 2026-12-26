@@ -264,6 +264,7 @@ export function Expenses() {
         help="Claims within the limits and the expense policy are paid automatically. The rest wait for a manager."
         actions={
           <>
+            <Link to="/claim-rules" className={buttonCls("quiet")}>Rules</Link>
             {companyPolicy.data ? (
               <Button variant="quiet" onClick={() => setReading(true)}>Policy</Button>
             ) : isOwner && companyPolicy.data === null ? (
@@ -1305,6 +1306,7 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
   const policies = useLoad(() => (open ? api<Policy[]>(`${base}/expense-policies`) : Promise.resolve(undefined)), [base, open]);
   const [month, setMonth] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
+  const [shop, setShop] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, PolicyDraft>>({});
 
   // The monthly total is optional: left empty there is none.
@@ -1317,15 +1319,19 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
   const noOver = over !== null && over.trim() === "";
   const overError = over === null || noOver ? null : limitError(over);
   const overChanged = over !== null && !!auto.data && (noOver ? savedOver !== null : !!overError || savedOver === null || !sameAmount(over, savedOver));
+  // How much a shop nobody has approved before can be paid without a look. There is always one; 0 means every new shop.
+  const savedShop = auto.data?.newShopOver;
+  const shopError = shop === null ? null : limitError(shop);
+  const shopChanged = shop !== null && savedShop !== undefined && (!!shopError || !sameAmount(shop, savedShop));
   const rows = (policies.data ?? []).map((p) => ({ p, ...editedPolicy(p, drafts[p.category]) }));
   const edited = rows.filter((r) => r.changed);
-  const changed = monthChanged || overChanged || edited.length > 0;
-  const invalid = !!monthError || !!overError || edited.some((r) => r.invalid);
+  const changed = monthChanged || overChanged || shopChanged || edited.length > 0;
+  const invalid = !!monthError || !!overError || !!shopError || edited.some((r) => r.invalid);
 
   const save = useAction(async () => {
     // Together, so the owner's wallet asks once: all of it is saved, or none.
     const categories = Object.fromEntries(edited.map((r) => [r.p.category, Object.fromEntries(POLICY_FIELDS.map(([k]) => [k, normAmount(r.send[k])]))]));
-    await api(`${base}/spending-limits`, { method: "PUT", body: { categories, ...(monthChanged ? { monthMax: noTotal ? null : normAmount(month!) } : {}), ...(overChanged ? { ownerOver: noOver ? null : normAmount(over!) } : {}) } });
+    await api(`${base}/spending-limits`, { method: "PUT", body: { categories, ...(monthChanged ? { monthMax: noTotal ? null : normAmount(month!) } : {}), ...(overChanged ? { ownerOver: noOver ? null : normAmount(over!) } : {}), ...(shopChanged ? { newShopOver: normAmount(shop!) } : {}) } });
     await Promise.all([auto.reload(), policies.reload()]);
     toast({ text: "Spending limits saved." });
     return true;
@@ -1337,6 +1343,7 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
   const leave = () => {
     setMonth(null);
     setOver(null);
+    setShop(null);
     setDrafts({});
     save.setError(null);
     onClose();
@@ -1378,7 +1385,12 @@ function LimitsSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
           </div>
         ) : null}
         {auto.data ? (
-          <div className="mb-6">
+          <div className="mb-6 space-y-6">
+            {savedShop !== undefined ? (
+              <Field label="A manager checks new shops over" hint="Until someone approves a claim from that shop. Enter 0 to check every new shop." error={shopError}>
+                <AmountInput value={shop ?? toText(savedShop)} readOnly={save.busy} onChange={(e) => setShop(e.target.value)} />
+              </Field>
+            ) : null}
             <Field label="Only the owner approves claims over" hint="Leave it empty to let managers approve any amount." error={overError}>
               <AmountInput placeholder="No amount" value={over ?? (savedOver === null ? "" : toText(savedOver))} readOnly={save.busy} onChange={(e) => setOver(e.target.value)} />
             </Field>

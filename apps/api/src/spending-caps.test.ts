@@ -68,6 +68,7 @@ async function company(): Promise<Company> {
   for (const [p, role] of [[owner, "owner"], [manager, "manager"], [ana, "employee"]] as const)
     db.prepare("INSERT INTO memberships (workspace_id, user_id, role, onchain_status, created_at) VALUES (?, ?, ?, 'registered', ?)").run(id, p.id, role, now());
   for (const cat of ["meals", "travel"]) await ok(call(owner, `/workspaces/${id}/expense-policies/${cat}`, { perClaimMax: "5000", monthlyMax: "50000", receiptRequiredOver: "5000", autoApproveUnder: "5000" }, "PUT"));
+  await ok(call(owner, `/workspaces/${id}/spending-limits`, { newShopOver: "1000000" }, "PUT")); // new shops: claim-signs.test.ts
   return { id, owner, manager, ana };
 }
 async function ok(r: ReturnType<typeof call>) {

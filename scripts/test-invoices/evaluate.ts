@@ -7,14 +7,15 @@
  * /workspaces/:ws/expenses: edited confidence, duplicate by sha256, semantic
  * duplicate by vendor key + date + total or by invoice number, the same vendor's other bills that day, month spend and pending, hasReceipt,
  * the receipt risk flags, vendor, currency, "Bill to", edits, the printed total,
- * a claim moved out of its budget, and doubts about the reading).
+ * a claim moved out of its budget, doubts about the reading, one order in parts, and warnings adding up).
+ * Left out: the first claim from a new shop (every shop is new here), and what AI thinks of a claim (it is off).
  * A dry run: it keeps its own in-memory claims list and writes nothing anywhere.
  * The claimant is the specimens' own (CLAIMANT), never the signed-in user.
  */
 import { createHash } from "node:crypto";
 import type { Extraction } from "../../apps/api/src/extract.ts";
 import { formatAmount, parseAmount } from "../../packages/core/src/amounts.ts";
-import { billedToMatches, describeEdits, evaluateExpense, isCalendarDate, isOwnVendor, vendorKey, type CategoryPolicy, type PolicyResult } from "../../packages/core/src/policy.ts";
+import { WARNING_SIGNS, billedToMatches, describeEdits, evaluateExpense, isCalendarDate, isOwnVendor, vendorKey, type CategoryPolicy, type PolicyResult } from "../../packages/core/src/policy.ts";
 import { CASES, CLAIMANT, TODAY, type Case, type Category, type Doc } from "./cases.ts";
 import { renderTxt } from "./render.ts";
 
@@ -82,6 +83,9 @@ interface Row {
   /** What the reader read on the receipt, when it read an amount. */
   read?: Facts | null;
   invoiceNo?: string;
+  orderNo?: string;
+  /** It has one of the WARNING_SIGNS. */
+  warned?: boolean;
   readVendor?: string | null;
   /** The category the receipt reads as, when it says. */
   readCategory?: string | null;
@@ -177,6 +181,13 @@ export async function runSuite(opts: {
       const parts = [[sub.date, read?.date ?? sub.date], ...(read && !read.date ? claims.filter(near).map((r) => [r.read?.date ?? r.date]) : [])].map(bill).reduce((most, one) => (summed(one) > summed(most) ? one : most));
       const sameVendorSameDay = parts.filter((r) => r.category === sub.category).reduce((s, r) => s + r.amount, 0n);
       const sameVendorAnyCategory = { amount: parts.reduce((s, r) => s + r.amount, 0n), largestLimit: [readCategory ?? sub.category, ...parts.map((r) => r.readCategory ?? r.category)].map((k) => policy.get(k)?.perClaimMax ?? 0n).reduce((m, v) => (v > m ? v : m), 0n) };
+      // As sameOrder() and warningsThisMonth() in claim-signs.ts.
+      const at = Date.parse(read?.date ?? sub.date);
+      const order = printed?.orderNo ? store.filter((r) => r.orderNo === printed.orderNo && r.status !== "rejected" && !r.foreign && !r.copy && fromVendor(r) && Math.abs(Date.parse(r.read?.date ?? r.date) - at) <= 31 * 86_400_000) : [];
+      const sameOrder = order.length
+        ? { amount: summed(order), others: order.some((r) => r.employee !== who), largestLimit: [readCategory ?? sub.category, ...order.map((r) => r.readCategory ?? r.category)].map((k) => policy.get(k)?.perClaimMax ?? 0n).reduce((m, v) => (v > m ? v : m), 0n) }
+        : null;
+      const warningsThisMonth = store.filter((r) => r.employee === who && r.warned && ["flagged", "rejected"].includes(r.status)).length;
       const month = sub.date.slice(0, 7);
       const total = (statuses: string[], category = sub.category, inMonth = month) =>
         store.filter((r) => r.employee === who && r.category === category && r.date.slice(0, 7) === inMonth && statuses.includes(r.status)).reduce((s, r) => s + r.amount, 0n);
@@ -211,6 +222,7 @@ export async function runSuite(opts: {
           similarClaim,
           sameVendorSameDay,
           sameVendorAnyCategory,
+          sameOrder,
           totalsIssue: risk?.totalsIssue ?? null,
           receiptInstructions: !!risk?.instructions.length,
           refund: !!risk?.refund,
@@ -224,11 +236,11 @@ export async function runSuite(opts: {
           readingDoubt: risk ? (risk.doubt ?? null) : "this receipt was never screened",
           edits: ex.source !== "none" ? describeEdits(ex, sub) : undefined,
         },
-        { policy: policy.get(sub.category) ?? null, spentThisMonth: spent, pendingThisMonth: pending, today },
+        { policy: policy.get(sub.category) ?? null, spentThisMonth: spent, pendingThisMonth: pending, warningsThisMonth, today },
         (v) => formatAmount(v),
       );
       const status = result.decision === "reject" ? "rejected" : result.decision === "auto_approve" ? "approved" : "flagged";
-      store.push({ employee: who, vendor: sub.vendor, category: sub.category, amount, date: sub.date, status, sha: duplicate || status === "rejected" ? null : sha, read, invoiceNo: printed?.invoiceNo, readVendor: printed?.vendor, readCategory, copy: status === "flagged" && !!similarClaim, foreign: !!risk?.currency && !!ex.amount && parseAmount(ex.amount) === amount });
+      store.push({ employee: who, vendor: sub.vendor, category: sub.category, amount, date: sub.date, status, sha: duplicate || status === "rejected" ? null : sha, read, invoiceNo: printed?.invoiceNo, orderNo: printed?.orderNo, warned: result.checks.some((k) => !k.pass && k.severity !== "note" && WARNING_SIGNS.has(k.rule)), readVendor: printed?.vendor, readCategory, copy: status === "flagged" && !!similarClaim, foreign: !!risk?.currency && !!ex.amount && parseAmount(ex.amount) === amount });
       Object.assign(out, { edited, duplicate, result });
     }
 

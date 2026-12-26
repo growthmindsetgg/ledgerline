@@ -74,7 +74,7 @@ beforeEach(async () => {
     db.prepare("INSERT INTO memberships (workspace_id, user_id, role, joined_name, onchain_status, created_at) VALUES (?, ?, ?, ?, 'registered', ?)").run(id, p.id, role, name, now());
   c = { id, w: `/workspaces/${id}`, owner, mina, ana, ben };
   const limits = { perClaimMax: "1000", monthlyMax: "9000", receiptRequiredOver: "1000", autoApproveUnder: "1000" };
-  assert.equal((await call(owner, `${c.w}/spending-limits`, { categories: { travel: limits, meals: limits, other: limits } }, "PUT")).status, 200);
+  assert.equal((await call(owner, `${c.w}/spending-limits`, { categories: { travel: limits, meals: limits, other: limits }, newShopOver: "1000000" }, "PUT")).status, 200);
   says = FINE;
 });
 const today = () => now().slice(0, 10);

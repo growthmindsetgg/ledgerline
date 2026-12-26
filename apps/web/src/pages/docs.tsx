@@ -178,7 +178,7 @@ function Simple({ inApp }: { inApp: boolean }) {
         <P>Claims are for money you spent on the company's work. Upload a receipt, check the details, say what it was for, and submit. Then one of three things happens:</P>
         <ul className={`${listCls} list-disc`}>
           <li><b>Paid automatically:</b> it's a work expense within the limits, the company's expense policy allows it, and nothing looks wrong.</li>
-          <li><b>Checked by a manager:</b> it goes over a limit or cap, however small it is, no rule in the policy covers it, it's miscellaneous, or something doesn't add up.</li>
+          <li><b>Checked by a manager:</b> it goes over a limit or cap, however small it is, no rule in the policy covers it, it's miscellaneous, or something looks wrong, such as a split order or a large first claim from a new shop.</li>
           <li><b>Rejected:</b> it's personal spending, such as a night at a pub, the policy forbids it, or the same receipt was already claimed. You see why.</li>
         </ul>
         <P>
@@ -189,6 +189,7 @@ function Simple({ inApp }: { inApp: boolean }) {
           <b>Your caps:</b> each employee and manager has a weekly and a monthly cap across all categories. You see what is left on your Overview and
           Expenses pages. You can still send a claim that goes over: a manager has to approve it. Claims waiting for a decision don't use up your cap.
         </P>
+        <P>Every rule is listed under <b>Expenses</b>, <b>Rules</b>. AI can send a claim to a manager, but it never pays or approves one.</P>
         <P>Nobody can approve their own claim. An owner's claim waits for someone else. Above an amount the owner sets in <b>Spending limits</b>, only the owner can approve.</P>
       </Section>
 
@@ -627,6 +628,10 @@ function Expenses() {
             "it is over an automatic limit the owner set, for the category or for one person's month",
             "it looks like an earlier claim, its invoice number was claimed before, or its totals don't add up",
             "it may be one bill claimed in parts to stay under a limit",
+            "one order, by the order number on its receipts, is claimed in parts that together pass the limit, over several days or by several people",
+            "AI sees something on it that can't be real, or a document marked as a sample (looks_real)",
+            "nobody has approved a claim from this shop yet, and this person's claims from it pass the amount the owner sets (100 to begin with)",
+            "three other claims of the same person this month had a warning sign and weren't approved by anyone",
             "the receipt contains instructions aimed at a reviewer or the AI",
             "it is in another currency (the approver enters the amount in dollars), or billed to someone else",
             "the vendor typed isn't the one on the receipt, or the receipt reads as another category or month whose budget is used up",
