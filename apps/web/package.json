@@ -18,7 +18,7 @@
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
     "@ledgerline/core": "workspace:*",
-    "@stellar/stellar-sdk": "^14.2.0",
+    "@stellar/stellar-sdk": "^17.5.0",
     "buffer": "^6.0.3",
     "lucide-react": "^1.94.0",
     "react": "^19.1.0",
