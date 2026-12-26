@@ -78,3 +78,16 @@ export function confirmationParts(message: string): { action: string; website: s
   const line = (name: string) => new RegExp(`^${name}: (.*)$`, "m").exec(message)?.[1] ?? "";
   return { action: line("action"), website: line("website") };
 }
+
+/**
+ * Who an address in a request is. Setting money aside for automatic payments names one of the company's own two paying
+ * accounts, which belong to no person, so without their names every such request would warn of a stranger.
+ */
+export const whoIs = (company: { payrollOperator: string; expenseOperator: string }, people: Record<string, string>) => (address: string) =>
+  address === company.payrollOperator
+    ? "Ledgerline, which pays payroll by itself,"
+    : address === company.expenseOperator
+      ? "Ledgerline, which pays expenses by itself,"
+      : Object.hasOwn(people, address)
+        ? people[address]!
+        : null;

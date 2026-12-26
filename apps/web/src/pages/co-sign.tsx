@@ -5,7 +5,7 @@
 import { useEffect } from "react";
 import { describeTransaction, ownersConfirmation, ownersTransaction, signatureBy, type KnownContracts, type Told } from "@ledgerline/core";
 import { api } from "../lib/api";
-import { confirmationParts } from "../lib/co-sign";
+import { confirmationParts, whoIs } from "../lib/co-sign";
 import { identitySigner, signMessage, type Identity } from "../lib/identity";
 import { useSession, type WorkspaceInfo } from "../lib/session";
 import { Button, Card, Empty, fmtDateTime, humanError, LoadError, Notice, PageHeader, sentence, SkeletonRows, useAction, useLoad, useToast } from "../components/ui";
@@ -25,7 +25,7 @@ const known = (ws: WorkspaceInfo): KnownContracts => ({
 /** What a request does, or why it must not be signed here. */
 function read(r: Request, owner: string, ws: WorkspaceInfo, names: Record<string, string>): Told & { refuse?: string } {
   try {
-    if (r.kind === "transaction") return describeTransaction(ownersTransaction(r.payload, owner), known(ws), (a) => names[a] ?? null);
+    if (r.kind === "transaction") return describeTransaction(ownersTransaction(r.payload, owner), known(ws), whoIs(ws, names));
     if (!ownersConfirmation(r.payload, owner)) return { does: [], warnings: [], refuse: "This text isn't one of the owner's confirmations, so it can't be signed here." };
     const { action, website } = confirmationParts(r.payload);
     return { does: [sentence(action)], warnings: website === location.host ? [] : [`The request names the website ${website}, and you're on ${location.host}.`] };

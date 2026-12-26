@@ -1,7 +1,7 @@
 /** Waiting for the second signature: what the owner's page does with each answer. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { askSecondPerson, companyIn, confirmationParts, waitingNow } from "../src/lib/co-sign.ts";
+import { askSecondPerson, companyIn, confirmationParts, waitingNow, whoIs } from "../src/lib/co-sign.ts";
 import { confirmation } from "../src/lib/confirm.ts";
 
 const later = () => new Date(Date.now() + 60_000).toISOString();
@@ -59,4 +59,13 @@ test("the company comes from the address, the action and website from the text",
   assert.equal(companyIn("/api/workspaces/abc-1/members?x=1"), "abc-1");
   assert.equal(companyIn("/api/me"), null);
   assert.deepEqual(confirmationParts("Confirm in Ledgerline\nwebsite: a.example\ncompany: X\naction: remove Ben\naccount: G"), { action: "remove Ben", website: "a.example" });
+});
+
+test("the company's own paying accounts are named to the second person, and a stranger never is", () => {
+  const who = whoIs({ payrollOperator: "GPAY", expenseOperator: "GEXP" }, { GBEN: "Ben" });
+  assert.match(who("GPAY")!, /pays payroll by itself/);
+  assert.match(who("GEXP")!, /pays expenses by itself/);
+  assert.equal(who("GBEN"), "Ben");
+  assert.equal(who("GSTRANGER"), null);
+  assert.equal(who("toString"), null);
 });

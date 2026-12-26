@@ -124,6 +124,8 @@ An approved payslip stays payable until it is paid or the owner cancels it, whic
 | SIP mock feeds | updater (sets the simulated prices) | Feed keys A and B, held by the API |
 | Test assets (`tGOLDTEST`, `tSILVERTEST`, `tSTOCKTEST`) | classic issuer | SIP setup key in `.local/` |
 
+The company owner is one key unless they turn on two-person signing. Then Stellar itself refuses every transaction of theirs without a second person's signature, and the server refuses settings changes without it: [two-person-signing.md](two-person-signing.md). It is off by default, and a stolen owner key can still sign in and read.
+
 On the canonical testnet deployment the deployer key has not been burned, because this is testnet. Production would move the verifier manager to a multisig or burn it.
 
 ## Recurring buys (SIP)

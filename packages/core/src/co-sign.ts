@@ -167,7 +167,7 @@ export function describeTransaction(tx: Transaction, known: KnownContracts, name
       case "money.withdraw": return `Take ${dollars(c)} out of the private balance, to ${who(b)}`;
       case "money.merge": return "Make received money ready to spend";
       case "money.register": return "Open the owner's private account";
-      case "money.set_spender": return `Let ${who(b)} spend from the owner's private balance, up to a private amount`;
+      case "money.set_spender": return `Let ${who(b)} spend from the owner's private balance, up to a private amount. Ask the owner how much`;
       case "money.revoke_spender": return `Stop ${name(String(b)) ?? String(b)} spending from the owner's private balance`;
       case "dollar.transfer": return `Send ${dollars(c)} to ${who(b)}, in public`;
       case "people.allow": return `Let ${who(a)} hold this company's money`;

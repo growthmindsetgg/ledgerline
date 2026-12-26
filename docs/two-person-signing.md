@@ -42,7 +42,8 @@ On 26 December 2026, on Stellar testnet, through the app in a browser with throw
 | Change a spending limit, declined | Nothing changed |
 | Change a spending limit, signed | Saved |
 | Prepare and pay a pay run | Paid after the second signature |
+| Set 300.00 tUSDC aside for automatic payroll | Set aside after the second signature |
 | Turn it off | Off after both signatures |
 
-The accounts were the app's own test accounts. It has not been tried with two hardware or extension wallets.
+Most of these used the app's own test accounts. Turning it on and setting money aside used two wallet accounts, with a script answering in place of the Freighter extension. It has not been tried with two real extensions or hardware wallets.
 The tests are in `packages/core/src/co-sign.test.ts`, `apps/api/src/co-sign.test.ts` and `apps/web/test/co-sign.test.ts`.
