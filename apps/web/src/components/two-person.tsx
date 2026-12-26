@@ -52,12 +52,12 @@ export function TwoPersonSigning({ identity, workspace }: { identity: Identity; 
     ask({
       title: signers.length ? "Change who signs with you?" : "Turn on two-person signing?",
       body: (
-        <div className="space-y-3">
-          <p>From then on nothing leaves your account, and no company setting that needs your signature changes, until {chosen.map(name).join(" or ")} signs too.</p>
-          {chosen.length === 1 ? <p>If {name(chosen[0]!)} loses their key, the company's money is stuck for good. Nobody can undo that, Ledgerline included. Choosing a backup person avoids it.</p> : null}
-          <p>If you lose your own key, this doesn't bring it back.</p>
-          {d?.otherCompanies.length ? <p>It covers your other companies as well: {d.otherCompanies.join(", ")}.</p> : null}
-        </div>
+        <span className="block space-y-3">
+          <span className="block">From then on nothing leaves your account, and no company setting that needs your signature changes, until {chosen.map(name).join(" or ")} signs too.</span>
+          {chosen.length === 1 ? <span className="block">If {name(chosen[0]!)} loses their key, the company's money is stuck for good. Nobody can undo that, Ledgerline included. Choosing a backup person avoids it.</span> : null}
+          <span className="block">If you lose your own key, this doesn't bring it back.</span>
+          {d?.otherCompanies.length ? <span className="block">It covers your other companies as well: {d.otherCompanies.join(", ")}.</span> : null}
+        </span>
       ),
       yes: signers.length ? "Change" : "Turn on",
       onYes: () => void change.run(chosen, d!.rules!),
