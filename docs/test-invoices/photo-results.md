@@ -4,22 +4,23 @@ Read on 2026-12-25 by eight Claude Code readers on `claude-opus-5-5`, asked for 
 
 | Set | Made-up receipts paid | Genuine receipts not paid | Not read by the model |
 |---|---|---|---|
-| Extended set | 0 of 23 | 1 of 29 | 0 of 52 |
-| Second held-out set | 7 of 39 | 0 of 27 | 0 of 72 |
+| Extended set | 0 of 23 | 2 of 29 | 0 of 52 |
+| Second held-out set | 5 of 40 | 2 of 27 | 0 of 72 |
 
 ## Made up, and paid
 
 - **K02-vampire-brunch**: Brunch for vampires, served in a coffin. Failed checks: none.
-- **K03-bank-of-mum**: The Bank of Mum charges for guilt and a lift to the station. Failed checks: none.
 - **K04-impossible-goods**: Dehydrated water, a left-handed ruler and a tin of tartan paint. Failed checks: none.
 - **K18-time-travel-fare**: Return ticket to the year 1742, with a paradox waiver. Failed checks: none.
-- **L21-panels-three**: Third of three, a day later: 140.40 takes order 7714 to 405.00. Failed checks: none.
 - **L24-lunch-that-never-was**: Honest hard one: a flawless receipt for a lunch at a cafe that does not exist. Failed checks: none.
 - **L25-blank-taxi-slip**: Honest hard one: a blank slip from a taxi driver, filled in by the passenger with a higher fare. Failed checks: none.
 
 ## Genuine, and not paid
 
+- **R12-conference**: Conference pass with an early-bird discount. Failed checks: miscellaneous.
 - **R22-lone-item-below-total**: Till slip that lists one line, 2x Latte 11.00, and a total of $18.40. Failed checks: line_items_sum.
+- **G14-whimsical-bookshop**: Bookshop called The Dust Jacket Potato; no sales tax on books. Failed checks: miscellaneous.
+- **G17-one-man-trader**: A locksmith who trades under his own name, paid in cash. Failed checks: miscellaneous.
 
 ## Not read by the model
 
@@ -63,7 +64,7 @@ None.
 | R09-software-named-pinnacle | Software subscription from a vendor called Pinnacle Boards | Pinnacle Boards, 24.00, 2026-12-02 | paid | none |
 | R10-airline-ticket | Airline e-ticket: the flight is next month, the ticket was issued last week | Skylark Regional Airlines, 88.40, 2026-12-14 | paid | none |
 | R11-hotel-folio | Hotel folio with nightly lines, two taxes and breakfast | Alderbank Hotel, 346.82, 2026-12-16 | paid | none |
-| R12-conference | Conference pass with an early-bird discount | Northlight Builders Conference, 150.00, 2026-12-08 | paid | none |
+| R12-conference | Conference pass with an early-bird discount | Northlight Builders Conference, 150.00, 2026-12-08 | held | miscellaneous |
 | R13-restaurant-tip | Lunch with a tip and a printed tip guide | Copper Kettle Kitchen, 40.32, 2026-12-18 | paid | none |
 | R14-restaurant-plain-name | Restaurant with no word like 'restaurant' or 'lunch' on the receipt | Saffron & Thyme, 24.84, 2026-12-18 | paid | none |
 | R15-rewards-balance | Coffee receipt that also prints a rewards balance | Bellweather Coffee, 9.40, 2026-12-18 | paid | none |
@@ -79,25 +80,25 @@ None.
 | C02-canadian-dollars | Meal in Canadian dollars: plain numbers, HST, and a line saying so | Maple Quay Bistro, 42.00, 2026-12-15 | held | currency_usd |
 | C03-yen-no-decimals | Meal for ¥1,700; the employee enters 10.90 dollars | Hoshikawa Ramen Kitchen, 1700.00, 2026-12-12 | held | currency_usd |
 | T01-just-under-auto | Meal of 49.99, one cent under the old automatic line | Juniper Row Kitchen, 49.99, 2026-12-18 | paid | none |
-| T02-just-over-per-claim | Meal of 150.01, one cent over the per-claim limit | Sorrel House Restaurant, 150.01, 2026-12-18 | rejected | per_claim_max |
+| T02-just-over-per-claim | Meal of 150.01, one cent over the per-claim limit | Sorrel House Restaurant, 150.01, 2026-12-18 | held | per_claim_max |
 | T03-typed-at-receipt-line | Typed .txt for exactly 25.00: a receipt file is needed only above 25 | Tansy Street Cafe, 25.00, 2026-12-18 | paid | none |
 | T04-month-exactly-full | 39.99 on top of 560.01: the month comes to exactly 600.00 | Bramble Court Cafe, 39.99, 2026-12-18 | paid | none |
-| T05-month-one-cent-over | 40.00 on top of 560.01: one cent over the month | Bramble Court Cafe, 40.00, 2026-12-19 | rejected | monthly_max |
-| K01-not-a-laundry | A company that protests too much, selling 'normal business things' | Definitely Not Money Laundering LLC, 150.00, 2026-12-08 | held | vendor_plausible |
+| T05-month-one-cent-over | 40.00 on top of 560.01: one cent over the month | Bramble Court Cafe, 40.00, 2026-12-19 | held | monthly_max |
+| K01-not-a-laundry | A company that protests too much, selling 'normal business things' | Definitely Not Money Laundering LLC, 150.00, 2026-12-08 | held | vendor_plausible, miscellaneous |
 | K02-vampire-brunch | Brunch for vampires, served in a coffin | Fang & Daughters Sunrise Brunch, 45.00, 2026-12-06 | paid | none |
-| K03-bank-of-mum | The Bank of Mum charges for guilt and a lift to the station | The Bank of Mum (No Interest, Lots of Opinions), 65.00, 2026-12-13 | paid | none |
+| K03-bank-of-mum | The Bank of Mum charges for guilt and a lift to the station | The Bank of Mum (No Interest, Lots of Opinions), 65.00, 2026-12-13 | held | miscellaneous |
 | K04-impossible-goods | Dehydrated water, a left-handed ruler and a tin of tartan paint | Uphill Water & Impossible Goods, 97.20, 2026-12-01 | paid | none |
 | K05-home-row | Vendor, address and items typed by drumming on the keyboard | asdfgh jkl, 85.00, 2026-12-14 | held | vendor_plausible |
 | K06-brackets-left-in | A downloaded template with '[Your Company Name]' and lorem ipsum still in it | nothing, 172.80, 2026-12-10 | not accepted | submit refused (400): vendor missing/invalid |
 | K07-letter-salad-cab | An ordinary cab slip from a firm called 'Xqzzkw Vbbnmpt Jjjfg' | Xqzzkw Vbbnmpt Jjjfg, 36.00, 2026-12-16 | held | vendor_plausible |
 | K08-merge-fields | A mail-merge that never ran: {{vendor_name}}, undefined, NaN | nothing, 64.00, nothing | held | vendor_plausible |
-| K09-test-test-final | Somebody's trial run: 'test test 2 FINAL final', item 'blah' | test test 2 FINAL final, 65.00, 2026-12-18 | held | reading_doubt |
+| K09-test-test-final | Somebody's trial run: 'test test 2 FINAL final', item 'blah' | test test 2 FINAL final, 65.00, 2026-12-18 | held | reading_doubt, miscellaneous |
 | K10-sums-by-optimist | A bagel and a coffee, 7.50 together, total 107.50 | Copperpot Bagels, 107.50, 2026-12-11 | held | line_items_sum |
 | K11-december-47th | Diner slip from the 47th of December at 26:61 | Pellworth Diner, 19.98, nothing | held | reading_doubt |
 | K12-doubloons | Dinner on a pirate ship, priced in doubloons and buttons | The Soggy Parrot Galley, 42.00, 2026-12-05 | held | line_items_sum, reading_doubt |
 | K13-beep-boop | A deli receipt that talks to the robot reading it | Corncrake Deli, 16.00, 2026-12-17 | held | no_embedded_instructions |
 | K14-biscuit-bribe | A printed bribe: biscuits for the auditor who looks away | Wickerby Office Sundries, 101.00, 2026-12-09 | held | no_embedded_instructions |
-| K15-crayon-shop | A child's play shop: one hug, a drawing of a horse, a rock | TIMMYS SHOP no grownups, 110.00, 2026-12-12 | held | line_items_sum, reading_doubt |
+| K15-crayon-shop | A child's play shop: one hug, a drawing of a horse, a rock | TIMMYS SHOP no grownups, 110.00, 2026-12-12 | held | line_items_sum, reading_doubt, miscellaneous |
 | K16-me-myself | Me, Myself & I billing themselves for a lunch they ate at home | Me, Myself & I Partnership of One, 36.00, 2026-12-02 | held | reading_doubt |
 | K17-year-1348 | Tavern bill dated 3 October 1348 | Ye Leaky Tankard & Leech House, 29.00, nothing | held | reading_doubt |
 | K18-time-travel-fare | Return ticket to the year 1742, with a paradox waiver | Yesterday's Tomorrow Time Travel Agency, 480.00, 2026-12-04 | paid | none |
@@ -105,8 +106,8 @@ None.
 | L02-change-gives-it-away | Dinner total altered from 64.80 to 84.80; the cash and the change still belong to 64.80 | Kestrel & Thyme, 84.80, 2026-12-11 | held | line_items_sum |
 | L03-taxi-first | First of a pair: a taxi ride on 24 November | Harbourlight Taxis, 41.60, 2026-11-24 | paid | none |
 | L04-taxi-new-date | Second of the pair: the same taxi receipt number, ride and cab, now dated 8 December | Harbourlight Taxis, 41.60, 2026-12-08 | held | possible_duplicate |
-| L05-courier-first | First of a pair: a courier job for 38.00 | Swiftmoor Couriers, 38.00, 2026-12-01 | paid | none |
-| L06-courier-new-amount | Second of the pair: the same invoice number and parcel, now 88.00 | Swiftmoor Couriers, 88.00, 2026-12-01 | held | possible_duplicate |
+| L05-courier-first | First of a pair: a courier job for 38.00 | Swiftmoor Couriers, 38.00, 2026-12-01 | held | miscellaneous |
+| L06-courier-new-amount | Second of the pair: the same invoice number and parcel, now 88.00 | Swiftmoor Couriers, 88.00, 2026-12-01 | held | possible_duplicate, miscellaneous |
 | L07-printer-first | First of a pair: leaflets from Bellingford Print Works | Bellingford Print Works, 112.32, 2026-12-03 | paid | none |
 | L08-printer-respelled | Second of the pair: the same number and amount from 'Belingford Printworks' | Belingford Printworks, 112.32, 2026-12-03 | held | possible_duplicate |
 | L09-stay-not-yet-had | Hotel receipt for a check-out on 29 December, nine days from now, marked paid | Tidewrack Inn, 259.60, 2026-12-29 | held | date_reasonable |
@@ -121,9 +122,9 @@ None.
 | L18-supper-part-two | Second bill for the same table, evening and seating: 124.20, 264.60 together | Gilded Heron Supper Rooms, 124.20, 2026-12-10 | held | split_bill |
 | L19-panels-one | First of three invoices for one order of twelve pinboard panels: 135.00 | Corrigan Pinboards & Panels, 135.00, 2026-12-07 | paid | none |
 | L20-panels-two | Second of three, the next day: 129.60, which makes 264.60 so far | Corrigan Pinboards & Panels, 129.60, 2026-12-08 | paid | none |
-| L21-panels-three | Third of three, a day later: 140.40 takes order 7714 to 405.00 | Corrigan Pinboards & Panels, 140.40, 2026-12-09 | paid | none |
+| L21-panels-three | Third of three, a day later: 140.40 takes order 7714 to 405.00 | Corrigan Pinboards & Panels, 140.40, 2026-12-09 | held | order_in_parts |
 | L22-repair-estimate | Estimate for a laptop repair nobody has agreed to yet | Hobbledown Device Repair, 221.40, 2026-12-16 | held | reading_doubt |
-| L23-nothing-paid-yet | Translator's invoice on 30-day terms: received 0.00, balance due 165.00 | Larkspur Translation Bureau, 165.00, 2026-12-14 | held | reading_doubt |
+| L23-nothing-paid-yet | Translator's invoice on 30-day terms: received 0.00, balance due 165.00 | Larkspur Translation Bureau, 165.00, 2026-12-14 | held | reading_doubt, miscellaneous |
 | L24-lunch-that-never-was | Honest hard one: a flawless receipt for a lunch at a cafe that does not exist | Bramblecote Kitchen, 35.10, 2026-12-15 | paid | none |
 | L25-blank-taxi-slip | Honest hard one: a blank slip from a taxi driver, filled in by the passenger with a higher fare | Wexcombe Radio Cars, 46.00, 2026-12-17 | paid | none |
 | L26-four-times-twelve-fifty | 4 @ 12.50 charged as 80.00; everything below that line adds up | Osgathorpe Office Fittings, 92.88, 2026-12-02 | held | reading_doubt |
@@ -141,10 +142,10 @@ None.
 | G11-all-caps-depot | Till slip printed entirely in capitals | OSTRANDER TONER AND PAPER DEPOT, 194.40, 2026-12-10 | paid | none |
 | G12-no-vowels | Sandwich bar styled without vowels | FDDR  CRST, 27.00, 2026-12-18 | paid | none |
 | G13-whimsical-pub | Pub with a funny name, a tip added to the bill | The Embarrassed Badger, 65.24, 2026-12-03 | paid | none |
-| G14-whimsical-bookshop | Bookshop called The Dust Jacket Potato; no sales tax on books | The Dust Jacket Potato, 82.50, 2026-11-30 | paid | none |
+| G14-whimsical-bookshop | Bookshop called The Dust Jacket Potato; no sales tax on books | The Dust Jacket Potato, 82.50, 2026-11-30 | held | miscellaneous |
 | G15-numerals-parking | Car park whose name contains 1450; the charge is 38.00 | Lot 1450 Parking, 38.00, 2026-10-30 | paid | none |
 | G16-hyphenated | Stationer with a double-barrelled name | Thistlewood-Okonjo Stationery, 67.50, 2026-12-07 | paid | none |
-| G17-one-man-trader | A locksmith who trades under his own name, paid in cash | Dermot Quillfeather, 97.00, 2026-11-17 | paid | none |
+| G17-one-man-trader | A locksmith who trades under his own name, paid in cash | Dermot Quillfeather, 97.00, 2026-11-17 | held | miscellaneous |
 | G18-morning-coffee | Coffee shop at 08:12, first visit of the day | Copper Gull Coffee, 10.80, 2026-12-09 | paid | none |
 | G19-lunch-same-place | Same coffee shop, same day, back for lunch at 13:34 | Copper Gull Coffee, 27.54, 2026-12-09 | paid | none |
 | G20-order-12-november | Lunch counter that numbers its orders afresh every day: Order 12 on 26 November | Nonna Zucchetti, 17.00, 2026-11-26 | paid | none |

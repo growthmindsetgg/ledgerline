@@ -189,7 +189,7 @@ Commit 1a74169 made "within budget" mean "approved automatically": the automatic
 
 <!-- results:start -->
 Run: today=2026-12-20, timezone=Asia/Calcutta, extraction source(s) seen: rules, none (no Claude credentials: text via the rules parser, images return source=none).
-Barcodes: Code 128B self-check passed for 26 invoice IDs. PNGs kept from an earlier run.
+Barcodes: Code 128B self-check passed for 26 invoice IDs. PNGs rendered: 26.
 Result: 28 PASS, 0 GAP, 0 SKIP of 28 cases.
 
 | Case | Expected | Extracted (vendor · amount · date · category · conf · source) | Submitted | Actual decision | Failed checks | Result |
@@ -325,7 +325,9 @@ All 14 gaps are **fixed**: every case in the suite passes (28 of 28, including E
 - The reader judges one document by its own text. A well-made fake with consistent numbers passes. [heldout-2-results.md](heldout-2-results.md) lists the ones we know are still paid.
 - **An invented name that can be pronounced looks like any other.** Only names that say they are made up, or that follow the keyboard, are held.
 - **One bill in parts** is noticed for the same person, vendor and date, also when the parts are filed under two categories (then the larger of the two limits counts). Parts spread over days or people are noticed when the receipts print the same order or booking number (`order_in_parts`, which holds L21), and not otherwise.
-- **Not in these runs:** the check that a purchase can be real (`looks_real`) needs Claude, and these runs have AI off. The check of new shops is switched off here, because every shop is new: at the starting amount of 100 it would send 13 of the 65 genuine receipts that are paid here to a manager once. The other way round, two separate bills from one vendor on one day are held when together they pass the limit.
+- **Not in these runs:** the check that a purchase can be real (`looks_real`) needs Claude, and these runs have AI off. It was measured by itself on 2026-12-26 (`scripts/test-invoices/looks-real.ts`, answers in [runs/looks-real-answers.json](runs/looks-real-answers.json)): it stopped 21 of the 68 made-up claims, among them K02, K03, K04 and K18, and none of the 56 genuine ones. Its other question, whether the claim is a work expense, sent 2 of those 56 to a manager. Those answers came from four Claude Code readers on `claude-opus-5-6` with 31 claims each; the app asks `claude-opus-5-5` about one claim at a time, so its own answers can differ.
+- **Two we can't tell from the paper:** L24, a flawless receipt from a cafe that doesn't exist, and L25, a blank taxi slip filled in by the passenger. Nothing on them is wrong. An owner has three settings that help: a lower limit for new shops, a lower limit for paying without a manager, and random checks, which send a share of the claims nothing is wrong with to a manager. A share of 10 in 100 finds one such receipt about one time in ten, and nobody can know beforehand which.
+- The check of new shops is switched off in these runs, because every shop is new: at the starting amount of 100 it would send 13 of the 65 genuine receipts that are paid here to a manager once. The other way round, two separate bills from one vendor on one day are held when together they pass the limit.
 - **An invoice number** is compared only when the document labels it ("Invoice no.", "Receipt #") or its title line ends with it ("Invoice AB-05-77"). Order and table numbers are left out, because one order can be charged in parts. A bill that is really paid in two parts under one number goes to a person.
 - A receipt file proves only that it is a PDF or an image. Anyone can print a typed receipt to PDF; that is what the duplicate, totals and vendor checks are for.
 

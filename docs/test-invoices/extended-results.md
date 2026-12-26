@@ -2,7 +2,7 @@
 
 Written by `scripts/test-invoices/run-extended.ts`. Do not edit by hand. The cases and their expectations are in `cases-extended.ts`.
 
-Run: today=2026-12-20, claimant Jordan Vale, Ledgerline Demo Co., no AI. PNGs kept from an earlier run.
+Run: today=2026-12-20, claimant Jordan Vale, Ledgerline Demo Co., no AI. PNGs rendered: 54.
 
 "Reader before" is the old reader (4648b58) with the policy of 13ed3da. "Rules before" is 13ed3da, kept in `runs/before.json`: the new reader, before made-up names, reused invoice numbers and split bills were looked for.
 
