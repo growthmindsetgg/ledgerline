@@ -756,6 +756,18 @@ test("extra pay goes to one person, on top of the month's pay, and nobody else i
   assert.ok(verifyAudit(db, c.id));
 });
 
+test("the export says why somebody was paid extra, and what was taken off and why", async () => {
+  const c = await company(1);
+  await payAll(c, (await extra(c, 0, "7.50", { reason: "=Acme, closed" })).json.run);
+  await deduct(c, 0, "20");
+  await deduct(c, 0, "3.45", { reason: "Lost badge" });
+  await payAll(c, await newRun(c));
+  const res = await app.request(`/api/workspaces/${c.id}/reports/ledger.csv`, { headers: { authorization: `Bearer ${c.owner.token}` } });
+  const csv = await res.text();
+  assert.match(csv, / extra pay,7\.50,paid,[0-9a-f]{64},,,,,"'=Acme, closed",,,,,\n/);
+  assert.match(csv, /,December,100\.00,paid,[0-9a-f]{64},,,,,,,,,23\.45,Overpaid in November; Lost badge\n/);
+});
+
 test("the same press sent twice, or twice at once, is one extra payment and one deduction", async () => {
   const c = await company(1);
   const key = crypto.randomUUID();

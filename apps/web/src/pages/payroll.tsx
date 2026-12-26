@@ -1374,7 +1374,10 @@ function ApprovePay({ open, run, onClose, onApproved }: { open: boolean; run: Ru
     setPart(null);
     check.setError(null);
     sign.setError(null);
-    if (open) void check.run();
+    if (!open) return;
+    // Not at once: React's dev mode runs this twice, and the second check would be skipped while the first, now out of date, is going.
+    const start = window.setTimeout(() => void check.run());
+    return () => clearTimeout(start);
   }, [open, run.id]); // once per opening: the list being signed must not change under the owner
   const total = checked?.slips.reduce((a, s) => a + BigInt(s.amount), 0n) ?? 0n;
   const left = setAside.read.state === "live" ? setAside.read.left : setAside.read.state === "none" || setAside.read.state === "expired" ? 0n : null;

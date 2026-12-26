@@ -1651,10 +1651,10 @@ test("the CSV puts a claim in another currency in its own column, never under th
   assert.equal(
     await res.text(),
     [
-      "date,kind,party,category,amount_tusdc,status,tx_hash,amount_other_currency,shop,receipt_date,invoice_number,description,approved_by,receipt_file,claim_id",
-      "2026-03-11,expense,Cleo Csv,meals,,flagged,,2500.00 JPY,Corner Cafe,2026-03-11,,,,no,csv_jpy",
+      "date,kind,party,category,amount_tusdc,status,tx_hash,amount_other_currency,shop,receipt_date,invoice_number,description,approved_by,receipt_file,claim_id,taken_off_tusdc,taken_off_for",
+      "2026-03-11,expense,Cleo Csv,meals,,flagged,,2500.00 JPY,Corner Cafe,2026-03-11,,,,no,csv_jpy,,",
       // A paid claim is dated the day it was paid; this one has no such day, so the day it was sent in.
-      "2025-01-01,expense,Cleo Csv,meals,1234.50,paid,abc123,,Corner Cafe,2026-03-12,,,automatic,no,csv_usd",
+      "2025-01-01,expense,Cleo Csv,meals,1234.50,paid,abc123,,Corner Cafe,2026-03-12,,,automatic,no,csv_usd,,",
     ].join("\n") + "\n",
   );
 });
